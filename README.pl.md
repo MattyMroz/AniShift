@@ -185,7 +185,7 @@ i wypala nimi napisy w MP4; szyldy zostają w czcionkach wydania.
 
 ## Wymagania
 
-- Windows i Python 3.14+
+- Windows i Python 3.15+
 - MKVToolNix i FFmpeg w `external/bin/`, pobierane na żądanie albo przez `anishift setup`
 - qBittorrent przygotowywany prywatnie na żądanie; własna instalacja nie jest potrzebna
 - Klucze API dla wybranych silników tłumaczenia i TTS

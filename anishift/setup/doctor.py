@@ -34,7 +34,7 @@ __all__ = [
     "run_doctor",
 ]
 
-_MIN_PYTHON: Final[tuple[int, int]] = (3, 14)
+_MIN_PYTHON: Final[tuple[int, int]] = (3, 15)
 """Minimum Python version supported by the project."""
 
 _REQUIRED_BINARIES: Final[tuple[Binary, ...]] = (

@@ -188,7 +188,7 @@ whenever they fit. Spoken lines keep their exact places either way.
 
 ## Requirements
 
-- Windows and Python 3.14+
+- Windows and Python 3.15+
 - MKVToolNix and FFmpeg in `external/bin/`, installed on demand or by `anishift setup`
 - qBittorrent is prepared privately on demand; a personal installation is not required
 - API credentials required by the selected translation or TTS engines
