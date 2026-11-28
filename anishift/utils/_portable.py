@@ -44,5 +44,5 @@ PORTABLE_MODULES: Final[list[str]] = [
 ]
 """Names of all portable modules/packages in utils/."""
 
-MIN_PYTHON: Final[str] = "3.14"
+MIN_PYTHON: Final[str] = "3.15"
 """Minimum Python version required by all portable modules."""
