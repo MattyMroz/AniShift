@@ -212,8 +212,8 @@ def test_every_row_is_one_line_of_title_episodes_ready_and_state(panel: StateCon
         "Problem": ("0/?", "0", "Nie rozpoznano sezonu"),
         "Moved": ("1/?", "0", "Wstrzymane"),
         "Review": ("0/4", "0", "Weryfikacja"),
-        "Soon": ("1/12", "1", "Odcinek · Czeka na emisję · "),
-        "Hour": ("1/4", "0", "Odcinek · Czeka na emisję · "),
+        "Soon": ("1/12", "1", "Odcinek · "),
+        "Hour": ("1/4", "0", "Odcinek · "),
         "Waiting": ("1/4", "0", "Odcinek · Czeka na wydanie"),
         "Yesterday": ("1/4", "0", "Odcinek · Czeka na wydanie"),
         "Recent": ("1/4", "0", "Odcinek · Czeka na wydanie"),
@@ -273,11 +273,7 @@ def test_the_longest_typical_states_stay_whole_in_their_rows(panel: StateControl
 
     lines: list[str] = _frame(panel, columns, 24).splitlines()
 
-    assert (
-        lines[_line(lines, "E9 ")]
-        .rstrip()
-        .endswith(f"  E9  · Czeka na emisję · {(now + week).astimezone():%d.%m %H:%M}")
-    )
+    assert lines[_line(lines, "E9 ")].rstrip().endswith(f"  E9  · {(now + week).astimezone():%d.%m %H:%M}")
     assert lines[_line(lines, "E12 · ")].rstrip().endswith("  E12 · Czeka na PL")
 
 
@@ -296,7 +292,7 @@ def test_episode_labels_of_different_widths_keep_the_separator_in_one_column() -
     )
 
     assert {row.status.index("·") for row in rows[:3]} == {5}
-    assert rows[0].status.startswith("E8   · Czeka na emisję · ")
+    assert rows[0].status == f"E8   · {datetime.fromisoformat(due).astimezone():%d.%m %H:%M}"
     assert rows[3].status == "Wstrzymane"
 
 
