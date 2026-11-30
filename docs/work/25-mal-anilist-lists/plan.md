@@ -169,7 +169,7 @@ Warunkowo:
 - Biblioteka: nowy klawisz i znacznik. Obowiązek: `test_library_titles.py`, `test_library_actions.py`.
 - Subskrypcje: tylko wywołanie istniejącego szkicu. Obowiązek: testy subskrypcji bez zmian.
 - Logi: nowe zdarzenia. Obowiązek: redakcja sekretów i brak tytułów list w logu (test).
-- Dane właściciela: nowy katalog `config/lists/`; `state.json` bez zmian.
+- Dane właściciela: nowy katalog `config/lists/`; `config/watch/state.json` bez zmian.
 
 ## Target design
 
@@ -210,23 +210,37 @@ Warunkowo:
 
 ### Przepływ danych
 
+Sesja interaktywna: połączenie Panelu albo Ustawień z rezydentem, które wysłało polecenie `list_*` albo `accounts_*`,
+aż do jego rozłączenia. `AutomationOwner` przekazuje `ListOwner` zdarzenia otwarcia i zamknięcia takiej sesji
+(miejsce w `_bind_session` i obsłudze rozłączenia ustala etap 1). Odświeżenie, wysyłka i ponowienia biegną tylko w
+czasie sesji interaktywnej (I-6).
+
 ```text
-zmiana w panelu (wartości bezwzględne: status, ocena, postęp…)
--> ResidentSession.list_change(command_id, rodzaj, klucz wpisu, wartości)
+zmiana w panelu
+  - względna: postęp +1 / −1, „obejrzane do odcinka N” (postęp = max(obecny, N))
+  - bezwzględna: status, ocena, formularz, powtórka
+-> ResidentSession.list_change(command_id, rodzaj, klucz wpisu, operacja)
 -> AutomationOwner._dispatch -> kolejka ListOwner (wątek anishift-lists)
 -> receipt z tym command_id istnieje: odpowiedź z receipt, nic więcej
--> lists.apply: pozycja kolejki per serwis aktywny (scalona z poprzednią, z czasem zmiany)
--> list_store: JEDEN zapis atomowy stanu (kolejka + receipt), dopiero potem odpowiedź do panelu
+-> ostatni pełny odczyt serwisu starszy niż 5 minut: odczyt tego jednego wpisu z każdego serwisu aktywnego
+   (MAL GET /anime|manga/{id}?fields=my_list_status, AniList MediaList(userId, mediaId)); zmiana w serwisie od k_X
+   aktualizuje k_X i widok, zanim operacja zostanie zastosowana
+-> lists.apply: operacja względna liczona od świeżej wartości; wynik = wartość wpisu; pozycja kolejki dla KAŻDEGO
+   serwisu aktywnego (scalona z poprzednią, changed_at = teraz); zmniejszenie postępu względem świeżej wartości
+   przez operację bezwzględną: komunikat
+-> list_store: JEDEN zapis atomowy pliku lists.json (kolejka + receipt), dopiero potem odpowiedź do panelu
 -> snapshot z nową rewizją (wiersz ze znacznikiem „wysyłam”)
--> wysyłka przy podłączonym panelu: MAL (PATCH/DELETE), AniList (SaveMediaListEntry/DeleteMediaListEntry),
-   niezależnie; usunięcie czeka do końca sesji panelu (W-27)
--> sukces: stan znany TEGO serwisu = wysłane wartości, pozycja usunięta, zapis, snapshot
--> błąd chwilowy: ponowienie z odstępem, tylko przy podłączonym panelu; 401: serwis wstrzymany „zaloguj ponownie”
-   bez znaku „w trakcie”; błąd trwały: pozycja odrzucona z komunikatem
+-> wysyłka w sesji interaktywnej: MAL (PATCH/DELETE), AniList (SaveMediaListEntry/DeleteMediaListEntry),
+   niezależnie; usunięcie czeka do zamknięcia sesji, w której powstało (W-27)
+-> sukces: k_X = wartości z ODPOWIEDZI serwisu (PATCH zwraca my_list_status, SaveMediaListEntry zwraca MediaList),
+   po tym samym przeliczeniu co odczyt; przyjęte usunięcie usuwa k_X; pozycja usunięta, zapis, snapshot
+-> błąd chwilowy: ponowienie z odstępem w sesji interaktywnej; 401: serwis wstrzymany „zaloguj ponownie” bez znaku
+   „w trakcie”, kolejka zostaje; błąd trwały: pozycja odrzucona z komunikatem
 ```
 
 ```text
-odświeżenie (wejście na Listę, gdy kopia ma ponad 5 min, albo klawisz; tylko przy podłączonym panelu)
+odświeżenie (wejście na Listę, gdy kopia ma ponad 5 min, albo klawisz; w sesji interaktywnej)
+-> niedokończony tryb lustra w lists.json: wznowienie trybu lustra, nie trybu bieżącego
 -> odczyt każdego serwisu aktywnego i rodzaju w całości (MAL: strony po paging.next, nsfw=true, pola wiersza;
    AniList: Viewer, MediaListCollection po 500 do hasNextChunk == false, deduplikacja po id wpisu);
    błąd jednej strony = odczyt tego serwisu i rodzaju odrzucony
@@ -234,6 +248,10 @@ odświeżenie (wejście na Listę, gdy kopia ma ponad 5 min, albo klawisz; tylko
 -> lists.plan_sync(stan, odczyty, kolejka) -> pozycje do wysłania, rozbieżności, nowy stan znany
 -> zapis, wysyłka jak wyżej, snapshot
 ```
+
+Wolumen AniList: każde odświeżenie czyta pełne listy anime i mangi (po jednym zapytaniu na 500 wpisów i rodzaj),
+plus `idMal_in` dla nowych tytułów, plus odczyt jednego wpisu przed zmianą przy starym odczycie, plus jeden zapis na
+zmianę. Przy kilkuset wpisach to 2–4 zapytania na odświeżenie i 1–2 na zmianę.
 
 ### Docelowe drzewo
 
@@ -279,6 +297,7 @@ anishift/
         ├── state_texts.py                 # MODIFY: stany Listy
         ├── actions.py                     # MODIFY: klawisze Listy
         ├── state_library.py               # MODIFY: znacznik i klawisz „obejrzane”
+        ├── covers.py                      # MODIFY: CoverImages z kluczem okładki (AniList albo MAL)
         ├── settings.py                    # MODIFY: sekcja kont
         ├── anime.py, anime_state.py,
         │   anime_view.py, anime_rows.py   # MODIFY: tryby Szukaj/Sezon, szczegóły, dodaj do listy
@@ -307,13 +326,14 @@ ListEntry (frozen):
 
 ```text
 config/lists/                (private_dir; wpis config/lists/ w .gitignore)
-  state.json   {schema_version, accounts: {mal_user_id, anilist_user_id},
+  lists.json   {schema_version, accounts: {mal_user_id, anilist_user_id},
                 kinds: {anime|manga: {refreshed_at: {service: czas}, entries: {key: ListEntry}}},
-                queue: [{service, kind, key, values, changed_at, command_ids, attempts, next_at, last_error,
-                         state, hold_until_session_end}],
+                queue: [{service, kind, key, values | delete, changed_at, command_ids, attempts, next_at,
+                         last_error, state, held_by_session}],
                 receipts: [{command_id, kind, outcome}] (ograniczona liczba, najstarsze wypadają),
+                mirror: {kind, started_at, pending_keys} | None (niedokończony tryb lustra),
                 links: {manual: [...], only_in: [...]}, discrepancies: [...]}
-               — jeden plik, jeden zapis: kolejka, receipt i stan znany nigdy się nie rozjeżdżają
+               — jeden plik, jeden zapis: kolejka, receipt, tryb lustra i stan znany nigdy się nie rozjeżdżają
   rows.json    dane wiersza z MAL (tytuły, typ, liczby, daty, sezon, gatunki, mean, adres okładki) — do odtworzenia
                następnym odczytem, więc osobny plik
   tokens.bin   DPAPI({mal: {access, refresh, expires_at}, anilist: {token, expires_at}}) — zapis niezależny
@@ -323,18 +343,28 @@ migracja: LISTS_SCHEMA_VERSION = 1; kolejne zmiany tylko jednorazowym skryptem
 ```
 
 Stan zawiera tylko wpisy właściciela i dane potrzebne do wiersza; spis sezonu i szczegóły tytułów żyją w pamięci
-procesu (Z-4). Okładki Listy to `main_picture` z MAL, zapisywane obok okładek AniList pod własną nazwą; `ListOwner`
-podaje zbiór okładek Listy, który sprzątanie `config/covers/` zostawia (wszystkie wpisy listy, rzędu kilkudziesięciu
-KB na okładkę MAL, do potwierdzenia w etapie 0).
+procesu (Z-4).
+
+Okładki Listy to `main_picture` z MAL; wpisy `al:` mają okładkę AniList z odczytu listy AniList. Dziś cały łańcuch
+okładek zna tylko liczbowe ID AniList: `paths.cover_name(anilist_id)`, `prune_covers(kept: frozenset[int])`, nazwy
+ładunków SIXEL `<id>-…`, snapshot `covers`, `CoverImages`, a `AniListCatalog.cover` pobiera wyłącznie z
+`https://s4.anilist.co`. Etap 2 zmienia klucz okładki na ogólny (`al-<id>` albo `mal-<rodzaj>-<id>`) w całym
+łańcuchu naraz, bez starej nazwy (cache odtwarza się sam), i dodaje pobieranie z hosta CDN MAL (host potwierdza etap
+0) z tymi samymi zabezpieczeniami (bez przekierowań, limit rozmiaru). Okładki MAL pobiera owner w puli I/O jak
+okładki AniList (`_request_covers`), a `ListOwner` podaje zbiór kluczy wpisów listy do pobrania i ochrony przed
+sprzątaniem. Ochrona jpg chroni też jego ładunki SIXEL (69–188 KB każdy, research-covers §4): przy kilkuset wpisach
+to kilkadziesiąt MB; etap 2 mierzy i może ograniczyć ochronę SIXEL do wpisów pokazanych w sesji.
 
 ### Publiczne kontrakty (IPC)
 
 ```text
 list_snapshot(kind, after_revision?) -> strony {revision, entries, filters, counts, sync_state, discrepancies}
   stronicowanie jak workspace_page, gdy snapshot przekracza połowę ramki
-list_change(command_id, kind, key, values) -> {accepted, revision}
+list_change(command_id, kind, key, operation) -> {accepted, values, revision}
+  operation: progress_step(+1|−1) | progress_at_least(N) | set(values bezwzględne)
 list_add(command_id, kind, mal_id | anilist_id, status) -> {accepted, key, revision}
-list_remove(command_id, kind, key) -> {accepted, revision}          (usunięcie czeka do końca sesji panelu)
+  dodanie tytułu z czekającym usunięciem anuluje to usunięcie
+list_remove(command_id, kind, key) -> {accepted, revision}          (usunięcie czeka do zamknięcia sesji)
 list_undo_remove(command_id, kind, key) -> {accepted, revision}     (anuluje czekające usunięcie)
 list_refresh(kind) -> {started} ; wynik przez snapshot
 list_resolve(command_id, kind, key, action) -> akcje rozbieżności: link, keep_only, take_mal, take_anilist,
@@ -342,11 +372,12 @@ list_resolve(command_id, kind, key, action) -> akcje rozbieżności: link, keep_
 list_mirror_plan() / list_mirror_start(command_id)   (W-9, W-11a: pierwsza synchronizacja i ponowne włączenie)
 list_watched(command_id, anilist_id, episode) -> {progress, status, changed}   (W-38, W-39)
 accounts_status() / mal_sign_in() / anilist_token(command_id, token) / sign_out(service)
-idempotencja: każde polecenie zmieniające stan ma receipt w state.json zapisany razem ze skutkiem; powtórzenie
+idempotencja: każde polecenie zmieniające stan ma receipt w lists.json zapisany razem ze skutkiem; powtórzenie
   command_id zwraca zapisany wynik i niczego nie stosuje ponownie (reguła cli/AGENTS.md o odzyskiwaniu odpowiedzi)
 błędy: ControlError z kodem REFUSED i powodem (not_signed_in, wrong_account, unknown_entry, no_mal_counterpart,
   no_episode_number)
-efekty uboczne: zapis config/lists/, zapytania do serwisów w wątku anishift-lists, tylko przy podłączonym panelu
+efekty uboczne: zapis config/lists/, zapytania do serwisów w wątku anishift-lists, tylko w sesji interaktywnej
+  (polecenia accounts_* i list_* same otwierają sesję interaktywną swojego połączenia)
 sekrety: token z anilist_token nie trafia do receipt (receipt zapisuje tylko wynik), odpowiedzi, logu ani zdarzeń
 ```
 
@@ -360,39 +391,51 @@ Oznaczenia dla jednego wpisu i jednego serwisu `X` (MAL albo AniList): `r_X` = w
 (ocena przeliczona do 0–10), `k_X` = stan znany w `X`, `q_X` = pozycja kolejki dla `X` (może jej nie być). Serwis
 nieaktywny albo bez pełnego odczytu w tym odświeżeniu nie ma `r_X` i nigdy nie jest źródłem zmian.
 
-Tryb lustra (pierwsza synchronizacja, ponowne włączenie AniList, nowe konto AniList; W-10, W-11a):
+Zasada stanu znanego (obowiązuje w obu trybach): `k_X` zmienia się tylko z pełnego odczytu `X`, z odczytu jednego
+wpisu w `X` albo z odpowiedzi `X` na zapis (wartości zwrócone przez serwis po tym samym przeliczeniu co odczyt, nie
+wartości wysłane); przyjęte usunięcie usuwa `k_X`; nigdy z odczytu drugiego serwisu.
+
+Tryb lustra (pierwsza synchronizacja, włączenie AniList po wyłączeniu, nowe konto AniList; W-10, W-11a). Nie
+uruchamia go wstrzymanie serwisu (sieć, limit, wygasły token):
 
 1. Brak wpisu na AniList, jest odpowiednik: dodanie na AniList wartościami z MAL.
 2. Różne wartości i `updated_at` MAL nowsze albo równe: zapis na AniList wartościami z MAL.
 3. Różne wartości i AniList nowszy: rozbieżność „nowsze na AniList” (akcje `take_mal`, `take_anilist`, zbiorczo).
-4. Wpis tylko na AniList: rozbieżność „tylko na AniList”. Na MAL nic się nie zapisuje.
-5. Po zatwierdzeniu planu i wysłaniu: `k_MAL = r_MAL`, `k_AniList` = wartości przyjęte przez AniList.
+4. Wpis tylko na AniList: rozbieżność „tylko na AniList”, poza wpisami `al:`, które AniShift zna jako dodane bez
+   odpowiednika MAL. Na MAL nic się nie zapisuje.
+5. Zatwierdzony plan zapisuje się w `lists.json` (`mirror.pending_keys`) przed pierwszym zapisem; każdy przyjęty zapis
+   usuwa swój klucz i ustawia `k_AniList` z odpowiedzi. Przerwany plan (zamknięcie sesji, awaria) wznawia się przy
+   następnym odświeżeniu jako tryb lustra dla pozostałych kluczy, nigdy jako tryb bieżący. Pusty `pending_keys`
+   kończy tryb lustra.
 
-Tryb bieżący (każde kolejne odświeżenie), po pełnych odczytach:
+Tryb bieżący (każde kolejne odświeżenie), po pełnych odczytach, dla każdego wpisu osobno:
 
-1. `changed_X = (r_X != k_X)` dla każdego serwisu z odczytem.
-2. Jest `q_X` i `changed_X`: serwis zmienił się, odkąd AniShift zaplanował zapis. Reguła D-04 między
-   `q_X.changed_at` a `updated_at` z `r_X`; przegrany zapis znika z kolejki z komunikatem; zmniejszenie postępu
-   trafia do rozbieżności (W-32b). Jest `q_X` bez `changed_X`: pozycja idzie do wysłania.
-3. Brak kolejki, `changed_MAL` i nie `changed_AniList`: pozycja kolejki AniList z `r_MAL`; `k_MAL = r_MAL`.
-   Symetrycznie dla AniList, przy D-04 w wariancie dwustronnym.
-4. `changed` w obu i `r_MAL != r_AniList`: reguła D-04 (A: nowszy `updated_at`, remis: MAL), pozycja dla przegranego
-   serwisu, komunikat z liczbą. `changed` w obu i równe wartości: tylko `k_X = r_X`.
-5. Wpis nowy w jednym serwisie (nie ma go w stanie): dodanie w drugim, gdy jest odpowiednik; inaczej rozbieżność
+1. Kandydaci wpisu: każda pozycja kolejki `q_X` (czas `q_X.changed_at`) i każdy serwis z `changed_X = (r_X != k_X)`
+   (czas `updated_at` z `r_X`). Brak kandydatów: nic.
+2. Wszyscy kandydaci mają tę samą wartość: ona wygrywa. Różne wartości: reguła D-04 dla całego wpisu (A: najnowszy
+   czas, remis: MAL).
+3. Wygrana wartość idzie do każdego serwisu aktywnego, którego wartość (`r_X`, a bez odczytu `k_X`) jest inna: jedna
+   pozycja kolejki na serwis z `changed_at` = czas wygranego kandydata (nie czas planu, N9). Pozycje przegrane znikają
+   z kolejki wszystkich serwisów. Komunikat z liczbą wpisów rozstrzygniętych regułą D-04.
+4. Wygrana wartość zmniejsza postęp względem wartości pokazywanej dotąd w Liście: zostaje wysłana (nie wstrzymana) i
+   trafia do filtra rozbieżności z komunikatem do końca sesji (W-32b).
+5. `k_X = r_X` dla każdego serwisu z odczytem.
+6. Wpis nowy w jednym serwisie (nie ma go w stanie): dodanie w drugim, gdy jest odpowiednik; inaczej rozbieżność
    „bez odpowiednika” (W-35).
-6. Wpis był w stanie, a pełny odczyt serwisu `X` go nie zawiera: usunięty poza AniShift, rozbieżność D-05 (A: bez
-   automatycznego usunięcia w drugim serwisie).
-7. Odpowiednik niejednoznaczny (kilka wpisów AniList z tym samym `idMal`): rozbieżność do ręcznego przypisania.
-8. Nowe `idMal` dla wpisu `al:`: zdarzenie połączenia z wpisem `mal:` (albo utworzenie go), z komunikatem.
-9. Stan znany `k_X` zmienia się tylko z pełnego odczytu `X` albo po przyjęciu zapisu przez `X`; nigdy z odczytu
-   drugiego serwisu.
+7. Wpis był w stanie, ma `k_X`, a pełny odczyt serwisu `X` go nie zawiera: usunięty poza AniShift, rozbieżność D-05
+   (A: bez automatycznego usunięcia w drugim serwisie). Wpis z czekającym usunięciem z AniShift (W-27) pozostaje
+   ukryty po odświeżeniu i nie jest rozbieżnością.
+8. Odpowiednik niejednoznaczny (kilka wpisów AniList z tym samym `idMal`): rozbieżność do ręcznego przypisania.
+9. Nowe `idMal` dla wpisu `al:`: połączenie z wpisem `mal:` (albo jego utworzenie), w jednym zapisie razem z
+   przeniesieniem pozycji kolejki, receipt i powiązań na nowy klucz; komunikat.
 
 Kolejka: jedna pozycja na `(service, kind, key)`; nowa zmiana nadpisuje wartości i `changed_at`; pozycja w trakcie
-wysyłki, zmieniona w tym czasie, zostaje w kolejce z nowymi wartościami (wzorzec Taigi). Zmiana zrobiona przy
-podłączonym panelu idzie od razu, bez odczytu przed wysłaniem (jest najnowsza z definicji); pozycja, która
-przeczekała odświeżenie albo restart, wychodzi dopiero po kroku 2 trybu bieżącego. Odstęp ponowień rośnie do 30 minut
-i biegnie tylko przy podłączonym panelu; 401 wstrzymuje cały serwis bez znaku „w trakcie” (Taiga #1278). Pozycje
-różnych wpisów nie blokują się nawzajem. Usunięcie ma `hold_until_session_end` (W-27).
+wysyłki, zmieniona w tym czasie, zostaje w kolejce z nowymi wartościami (wzorzec Taigi). Pozycja, która przeczekała
+odświeżenie albo restart, wychodzi dopiero po kroku 2 trybu bieżącego. Odstęp ponowień rośnie do 30 minut i biegnie
+tylko w sesji interaktywnej; 401 wstrzymuje cały serwis bez znaku „w trakcie” (Taiga #1278), a kolejka czeka do
+ponownego zalogowania na to samo konto, po którym wychodzi przez tryb bieżący. Wylogowanie albo wyłączenie serwisu
+pyta o potwierdzenie z liczbą pozycji jego kolejki, które przepadną (W-5). Pozycje różnych wpisów nie blokują się
+nawzajem. Usunięcie ma `held_by_session` i wychodzi po zamknięciu tej sesji (W-27).
 
 ### Zachowanie UI
 
@@ -445,7 +488,7 @@ różnych wpisów nie blokują się nawzajem. Usunięcie ma `hold_until_session_
 - nie duplikuj: drugiego klienta katalogu AniList, drugiego slotu okładki, drugiej palety, drugiego pola tekstowego;
 - nowa zależność: żadna (stdlib: `ctypes`, `http.server`, `webbrowser`, `secrets`, `base64`, `hashlib` niepotrzebny
   przy `plain`);
-- kompatybilność: brak poprzedniego formatu list; `state.json` bez zmian.
+- kompatybilność: brak poprzedniego formatu list; `config/watch/state.json` bez zmian.
 
 ## Zależność od decyzji
 
@@ -485,11 +528,13 @@ działający rezydent właściciela, wykonawca prosi o jego zamknięcie.
 4. Jednorazowy skrypt `scripts/tmp/lists_probe.py` (nie trafia do commita) na koncie właściciela, za jego zgodą:
    logowanie obu serwisów, odczyt listy anime i mangi z polami wiersza, `anime_statistics`, `Viewer.mediaListOptions`
    i `options.disabledListActivity`, pokrycie `idMal` partiami po 50, nagłówki limitów, rozmiar okładki MAL. Zapis
-   tylko na jednym tytule SPOZA listy właściciela, wskazanym przez niego (dodanie, zmiany, usunięcie): PATCH z
+   tylko na jednym tytule SPOZA listy właściciela, wskazanym przez niego (dodanie, zmiany, usunięcie), na AniList
+   wyłącznie przy D-02 A i po działaniu 3; czytać wartości z odpowiedzi zapisu (research §9.16): PATCH z
    postępem równym liczbie odcinków, `start_date`, `SaveMediaListEntry` z częścią pól (czy `notes`/`private` zostają),
    `scoreRaw`, `updated_at` obu serwisów, czy MAL pokazuje zmianę w „ostatnich aktualizacjach” profilu, kilka
    mutacji z aliasami w jednym żądaniu i ich koszt w limicie (tylko pomiar; plan na tym nie polega).
-5. Sprawdzenie istnienia eksportu listy MAL (XML) i importu XML na AniList (strony ustawień, bez użycia).
+5. Sprawdzenie istnienia eksportu listy MAL (XML), eksportu listy AniList i importu XML na AniList (strony ustawień,
+   bez użycia).
 6. Wynik zapisuje się w `research/probe-results.md`: liczby, kształty odpowiedzi (nazwy pól i typy), kody, czasy
    tokenów; bez nazw kont, tytułów z listy i tokenów.
 7. Z kształtów powstają syntetyczne fixture'y testów (publiczne tytuły katalogu, zmyślone wartości listy).
@@ -534,7 +579,7 @@ Przekaż wynik jako: „próba OK” albo co się nie zgadza
 
 **Pliki:** drzewo wyżej, części oznaczone dla etapu 1.
 
-**Inwarianty:** I-1, I-2, I-6; S-1–S-6; `state.json` bez zmian; brak zapisów do serwisów.
+**Inwarianty:** I-1, I-2, I-6; S-1–S-6; `config/watch/state.json` bez zmian; brak zapisów do serwisów.
 
 **Automatyczna kontrola:**
 
@@ -543,7 +588,7 @@ uv run ruff check anishift/ tests/
 uv run ruff format --check anishift/ tests/
 uv run mypy anishift/ tests/
 uv run pytest -n 6
-git check-ignore config/lists/state.json config/lists/rows.json config/lists/tokens.bin   (każdy plik ignorowany)
+git check-ignore config/lists/lists.json config/lists/rows.json config/lists/tokens.bin   (każdy plik ignorowany)
 testy: mapowanie statusów i ocen (tabele ze specyfikacji), store (zły JSON, inna wersja, brak pliku, przerwany
 zapis), oauth (state, jedno żądanie, timeout, PKCE 43–128 znaków), klienci na fixture'ach z etapu 0
 (httpx.MockTransport), odczyt urwany na drugiej stronie, budżet AniList (seria zapytań list nie wywołuje przerwy, a
@@ -601,12 +646,13 @@ Przekaż wynik jako: OK albo lista poprawek wyglądu
 1. Warunek wejścia: D-03 rozstrzygnięta; właściciel zrobił eksport listy MAL (funkcja strony MAL, jeśli etap 0 ją
    potwierdził) jako kopię przed pierwszym zapisem z AniShift.
 2. Przy D-03 A, przed pierwszym zapisem z AniShift: jednorazowy skrypt `scripts/tmp/` pokazuje wpisy „oglądam”,
-   „wstrzymane” i „porzucone” z korektą N → N−1, zapisuje na MAL po zatwierdzeniu właściciela, sprawdza wynik
-   odczytem i zostaje usunięty. Odczyt po korekcie staje się stanem znanym MAL.
+   „wstrzymane” i „porzucone” z korektą N → N−1 (N = 0 zostaje 0), zapisuje na MAL po zatwierdzeniu właściciela,
+   sprawdza wynik odczytem i zostaje usunięty. Odczyt po korekcie staje się stanem znanym MAL.
 3. `lists.py`: reguły edycji W-22–W-26 według D-03, scalanie kolejki, krok 2 trybu bieżącego dla pozycji, które
    przeczekały odświeżenie.
 4. `ListOwner`: `list_change`, `list_add`, `list_remove` (z wstrzymaniem do końca sesji), `list_undo_remove`; kolejka
-   MAL z ponowieniami przy podłączonym panelu i wstrzymaniem przy 401.
+   MAL z ponowieniami w sesji interaktywnej i wstrzymaniem przy 401; operacje względne i odczyt jednego wpisu przed
+   zmianą przy starym odczycie.
 5. Panel: klawisze wiersza, „+” myszą, formularz edycji, pytanie przy usunięciu, Ctrl+Z, znacznik „wysyłam”.
 6. Dodawanie do listy: wyszukiwarka MAL w Liście dla anime, mangi i manhwy (W-28, W-51) oraz wyniki wyszukiwania
    zakładki Anime.
@@ -634,7 +680,9 @@ Przekaż wynik jako: OK albo co się nie zgadza
 **Działania:**
 
 1. Warunek wejścia: D-02 A i D-06 ustawione na koncie AniList (odczyt `options.disabledListActivity` i
-   `scoreFormat` przy planie; plan ostrzega, gdy się nie zgadzają).
+   `scoreFormat` przy planie; plan ostrzega, gdy się nie zgadzają); właściciel zrobił eksport listy AniList (jeśli
+   etap 0 go potwierdził), bo tryb lustra nadpisuje wartości na AniList. Bez eksportu: decyzja właściciela przed
+   pierwszym trybem lustra.
 2. `lists.plan_sync`: tryb lustra (W-10, W-11a) i tryb bieżący z regułami D-04 i D-05; rozbieżności i ich akcje
    (`list_resolve`, także zbiorczo `take_mal`/`take_anilist`).
 3. Pierwsza synchronizacja: plan W-9 (zapisy na AniList, nowsze na AniList, tylko na AniList, bez odpowiednika, zero
@@ -645,7 +693,11 @@ Przekaż wynik jako: OK albo co się nie zgadza
 
 **Automatyczna kontrola:** bramki; testy obu trybów na każdym kroku, w tym ścieżki z recenzji: AniList wstrzymany
 przy udanym zapisie na MAL, wyłączenie i ponowne włączenie AniList, wpis usunięty z MAL a obecny na AniList przy
-pierwszej synchronizacji, pozycja offline kontra zmiana na telefonie; brak przepisywania tam i z powrotem przy
+pierwszej synchronizacji, pozycja offline dla obu serwisów kontra zmiana na telefonie w jednym (oba kończą z wartością
+z telefonu, W-32c), zmiana w MAL przy czekającej pozycji tylko dla AniList, wygasły token MAL i ponowne zalogowanie
+bez trybu lustra, tryb lustra przerwany w połowie i wznowiony, serwis zapisujący inną wartość niż wysłana (stan znany
+z odpowiedzi, brak przepisywania), własne usunięcie po odświeżeniu, połączenie `al:` → `mal:` z przeniesieniem
+kolejki i receipt; brak przepisywania tam i z powrotem przy
 ocenach (W-33), pola niezarządzane bez zmian (I-7), budżet AniList (wyszukiwanie przechodzi w trakcie pierwszej
 synchronizacji, brak przerwy dostawcy), wyłącznik.
 

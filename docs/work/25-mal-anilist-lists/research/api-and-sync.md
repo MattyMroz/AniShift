@@ -255,7 +255,8 @@ kod oparłby się na założeniach.
    `start_date`, `end_date`, `media_type`, `num_episodes`, `main_picture`).
 2. Czy `anime_statistics` działa na serwerze.
 3. Prawdziwy czas życia tokenów MAL (godzina i miesiąc czy około 28 dni).
-4. Czy redirect `http://localhost:<port>` działa dla MAL z zarejestrowanym portem.
+4. Czy MAL przyjmuje redirect `http://127.0.0.1:<port>`, a jeśli nie, czy działa `http://localhost:<port>` z
+   zarejestrowanym portem (i na który adres pętli zwrotnej idzie przeglądarka).
 5. Czy `SaveMediaListEntry` bez części argumentów zostawia `notes`, `private` i `customLists` bez zmian.
 6. Zapis `scoreRaw` przy formacie właściciela na AniList.
 7. Czy MAL przy `num_watched_episodes` równym liczbie odcinków sam zmienia status na `completed`.
@@ -263,6 +264,13 @@ kod oparłby się na założeniach.
 9. Czy MAL przyjmuje `start_date` i `finish_date` w zapisie.
 10. Jak MAL i AniList zapisują `updated_at` (strefa, rozdzielczość) i czy zapis przez API go zmienia.
 11. Czy AniList przyjmuje kilka mutacji `SaveMediaListEntry` z aliasami w jednym żądaniu i jak liczy je limit.
+12. Czy wyłączenie aktywności list na AniList (`options.disabledListActivity`) rzeczywiście pomija wpis aktywności przy
+    zapisie przez API.
+13. Czy zmiana listy przez API MAL pojawia się w „ostatnich aktualizacjach” profilu MAL.
+14. Host CDN i typowy rozmiar okładki `main_picture` MAL.
+15. Czy istnieją eksport listy MAL (XML), eksport listy AniList i import XML z MAL na AniList.
+16. Czy odpowiedzi zapisu (`PATCH` MAL zwraca `my_list_status`, `SaveMediaListEntry` zwraca `MediaList`) niosą
+    wartości faktycznie zapisane, łącznie z automatyczną zmianą statusu i zaokrągleniem oceny.
 
 ## Źródła
 

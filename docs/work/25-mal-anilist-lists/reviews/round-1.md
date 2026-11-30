@@ -42,4 +42,26 @@ D-02 i D-03 postawione nieuczciwie). Autor sprawdził w źródle znaleziska 1, 3
 
 ## Runda 2
 
-Wynik drugiej rundy na samych poprawkach: sekcja niżej.
+Ten sam recenzent, tylko poprawki z rundy 1 (commit `cb0be8e1`). Werdykt: FAIL dla algorytmu w planie. Zamknięte w
+całości znaleziska rundy 1: 3, 8–14, 16, 19, 21–25; częściowo: 1, 2, 5, 6, 7, 15, 17, 20 (przez N1–N14 niżej). Starych
+identyfikatorów (D-10–D-13, `synced`, `list_restore`) nie było. Plik stanu list nazywa się teraz `lists.json`, nie
+`state.json`, jak w tabeli rundy 1 (N10).
+
+| Nr | Waga | Znalezisko | Rozstrzygnięcie |
+|---|---|---|---|
+| N1 | krytyczne | D-04 rozstrzygane osobno dla każdego serwisu: zmiana offline wysłana do AniList mimo nowszej zmiany na MAL zostawia trwałą, cichą rozbieżność; zmiana w MAL przy pozycji tylko dla AniList nie pasuje do żadnego kroku | przyjęte: D-04 dla całego wpisu (kandydaci to wszystkie pozycje kolejki i wszystkie zmiany w serwisach), wygrany idzie do obu, przegrane znikają ze wszystkich kolejek (plan: tryb bieżący, kroki 1–5; spec W-32c); testy obu przypadków w etapie 4 |
+| N2 | poważne | stan znany po zapisie: „wysłane” kontra „przyjęte” | przyjęte: jedna zasada stanu znanego w planie, `k_X` z odpowiedzi serwisu po tym samym przeliczeniu co odczyt; research §9.16 |
+| N3 | poważne | wygasły token kontra tryb lustra; los kolejki przy wylogowaniu | przyjęte: wstrzymanie nigdy nie uruchamia trybu lustra, kolejka wychodzi zwykłą synchronizacją po ponownym zalogowaniu; wylogowanie pyta z liczbą traconych pozycji (W-5, W-11a, plan: kolejka) |
+| N4 | poważne | przerwana pierwsza synchronizacja | przyjęte: `mirror.pending_keys` w `lists.json`, wznowienie jako tryb lustra (plan: tryb lustra, krok 5; W-11a), test przerwania |
+| N5 | poważne | „+” wysyła wartość bezwzględną ze starego widoku | przyjęte: operacje względne (`progress_step`, `progress_at_least`) liczone od świeżej wartości i odczyt jednego wpisu przed zmianą przy odczycie starszym niż 5 minut (W-22, plan: przepływ i IPC) |
+| N6 | poważne | fałszywe zdanie w D-02 A o wolumenie AniList i „tylko zapis” | przyjęte: D-02 A podaje pełny odczyt list przy każdym odświeżeniu, zapisy i wyjątek wpisów `al:`; plan: akapit „Wolumen AniList” |
+| N7 | drobne | brak definicji „podłączonego panelu”; Ustawienia poza `panel_attach` | przyjęte: „sesja interaktywna” (Panel albo Ustawienia z poleceniem `list_*`/`accounts_*`), zdarzenia sesji przekazywane `ListOwner` (I-6, K-4, plan: przepływ). Wysyłka zostaje związana z sesją, bo zasada „bezczynny rezydent nie pracuje” (application/AGENTS.md) i I-6 |
+| N8 | drobne | przyjęte usunięcie nie kasuje stanu znanego; czekające usunięcie po odświeżeniu | przyjęte: przyjęte usunięcie usuwa `k_X`, czekające usunięcie ukryte i nie jest rozbieżnością, dodanie tytułu anuluje usunięcie (W-27, plan: krok 7, IPC) |
+| N9 | drobne | czas zmiany pozycji przeniesionej z drugiego serwisu | przyjęte: `changed_at` = czas wygranego kandydata (plan: krok 3) |
+| N10 | drobne | `config/lists/state.json` myli się z `config/watch/state.json` | przyjęte: plik nazywa się `lists.json`, pełne ścieżki w planie |
+| N11 | drobne | okładki MAL: host, klucze liczbowe AniList w całym łańcuchu, SIXEL | przyjęte: ogólny klucz okładki w całym łańcuchu naraz, host CDN MAL z tymi samymi zabezpieczeniami, pobiera owner w puli I/O, pomiar rozmiaru SIXEL w etapie 2; `cli/interactive/covers.py` w drzewie |
+| N12 | drobne | research §9 bez nowych prób etapu 0 | przyjęte: §9.4 poprawione, dodane §9.12–§9.16 |
+| N13 | drobne | zapis próbny AniList bez warunku D-02 A; N = 0 w skrypcie D-03; brak eksportu AniList przed lustrem | przyjęte: etap 0 działanie 4, etap 3 działanie 2, etap 4 warunek wejścia |
+| N14 | drobne | wpisy `al:` w trybie lustra; przeniesienie kolejki przy połączeniu `al:` → `mal:`; spadek postępu wstrzymany czy wysłany | przyjęte: znane wpisy `al:` nie są rozbieżnością (tryb lustra, krok 4), połączenie w jednym zapisie z kolejką i receipt (krok 9), spadek postępu wysłany z komunikatem (W-32b) |
+
+Trzeciej rundy nie było; poprawki N1–N14 nie przeszły jeszcze niezależnego przeglądu.

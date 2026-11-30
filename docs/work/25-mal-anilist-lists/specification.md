@@ -128,7 +128,8 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
   Ustawieniach (raz na rok). Pole maskuje wartość.
 - W-4 (M). Client ID obu serwisów wpisuje właściciel (własne aplikacje zarejestrowane w MAL i AniList); AniShift mówi,
   gdzie je zarejestrować i jaki redirect podać.
-- W-5 (M). Wylogowanie usuwa token z dysku i zatrzymuje kolejkę tego serwisu; kopia robocza zostaje.
+- W-5 (M). Wylogowanie pyta o potwierdzenie z liczbą pozycji kolejki tego serwisu, które przepadną, potem usuwa token
+  z dysku i tę kolejkę; kopia robocza zostaje. Ponowne zalogowanie po wylogowaniu przechodzi przez plan z W-11a.
 - W-6 (M). Gdy token wygasł albo serwis go odrzucił, AniShift pokazuje „Zaloguj ponownie <serwis>” w Liście i w
   Ustawieniach; kolejka czeka i nie gubi zmian.
 - W-7 (M). Gdy zalogowane konto jest inne niż konto z kopii roboczej, AniShift nie synchronizuje tego serwisu, dopóki
@@ -144,8 +145,10 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
   Wpis z nowszymi wartościami na AniList i wpis obecny tylko na AniList trafiają do rozbieżności z akcjami „weź MAL” i
   „weź AniList”, także zbiorczo.
 - W-11 (M). Import nie tworzy subskrypcji, nie pobiera odcinków i nie zmienia Biblioteki (I-3).
-- W-11a (M). Ten sam plan i ten sam kierunek obowiązują po ponownym włączeniu synchronizacji AniList, po ponownym
-  zalogowaniu po wstrzymaniu i po zmianie konta.
+- W-11a (M). Ten sam plan i ten sam kierunek obowiązują po włączeniu wyłączonej synchronizacji AniList, po ponownym
+  zalogowaniu po wylogowaniu i po zmianie konta. Wstrzymanie (brak sieci, limit, wygasły token) go nie uruchamia: po
+  ponownym zalogowaniu na to samo konto kolejka wychodzi zwykłą synchronizacją. Przerwany plan wznawia się jako
+  ten sam plan przy następnym odświeżeniu.
 
 ### Zakładka Lista
 
@@ -169,8 +172,9 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
 
 ### Edycja wpisu
 
-- W-22 (M). „+” i „−” zmieniają postęp o 1 (mysz: kliknięcie „+” w wierszu). Postęp nie spada poniżej 0 ani nie
-  rośnie ponad znaną liczbę odcinków.
+- W-22 (M). „+” i „−” zmieniają postęp o 1 względem aktualnej wartości w serwisach, nie względem starego widoku: gdy
+  ostatni odczyt jest starszy niż 5 minut, AniShift najpierw czyta ten jeden wpis (mysz: kliknięcie „+” w wierszu).
+  Postęp nie spada poniżej 0 ani nie rośnie ponad znaną liczbę odcinków.
 - W-23 (M). Postęp równy liczbie odcinków przy statusie „oglądam” zmienia status na „obejrzane” w tej samej zmianie
   i mówi o tym komunikatem.
 - W-24 (M). Klawisz statusu ustawia jeden z pięciu statusów; znacznik powtórki ma osobny przełącznik.
@@ -178,8 +182,9 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
   oceny”).
 - W-26 (M). Formularz edycji (Enter albo klawisz edycji) zmienia naraz status, ocenę, postęp (i tomy dla mangi) oraz
   liczbę powtórek.
-- W-27 (M). Usunięcie z listy pyta o potwierdzenie; wiersz znika od razu, ale usunięcie czeka w kolejce do końca
-  sesji panelu. Ctrl+Z w tej sesji anuluje je bez żadnego zapytania do serwisów. Pytanie mówi wprost, że po
+- W-27 (M). Usunięcie z listy pyta o potwierdzenie; wiersz znika od razu (także po odświeżeniu), ale usunięcie
+  czeka w kolejce do zamknięcia sesji interaktywnej, w której powstało. Ctrl+Z w tej sesji albo ponowne dodanie tego
+  tytułu anuluje je bez żadnego zapytania do serwisów. Pytanie mówi wprost, że po
   wysłaniu usunięcia notatki, tagi i daty wpisu w serwisach przepadną.
 - W-28 (M). Dodanie do listy jest dostępne z wyszukiwania w Liście (anime, manga i manhwa, wyszukiwarka MAL), z
   wyników wyszukiwania i spisu sezonu w zakładce Anime oraz ze szczegółów tytułu; domyślny status: planowane. Tytułu
@@ -204,7 +209,11 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
   błędem którejkolwiek strony nie zmienia kopii i nie tworzy rozbieżności. Wpis AniList obecny na kilku listach
   własnych liczy się raz.
 - W-32b (M). Synchronizacja nigdy po cichu nie zmniejsza postępu: każde zmniejszenie, które nie pochodzi z działania
-  właściciela w AniShift, ma komunikat z liczbą wpisów i jest widoczne w filtrze rozbieżności do końca sesji.
+  właściciela w AniShift, zostaje wysłane, ale ma komunikat z liczbą wpisów i jest widoczne w filtrze rozbieżności do
+  końca sesji.
+- W-32c (M). Konflikt rozstrzyga się dla całego wpisu, nie dla każdego serwisu osobno: wygrana wartość trafia do
+  obu serwisów, a przegrane zmiany znikają z kolejek obu serwisów; po synchronizacji oba serwisy mają tę samą wartość
+  wpisu albo wpis jest w rozbieżnościach.
 - W-33 (M). Zmiana wprowadzona przez AniShift nie wraca jako zmiana z serwisu (brak przepisywania tam i z powrotem).
 - W-34 (M). AniShift zmienia w serwisie tylko pola, które zarządza: status, ocenę, postęp, tomy, znacznik i liczbę
   powtórek. Notatki, tagi, priorytet, prywatność i listy własne AniList zostają nietknięte.
@@ -290,8 +299,9 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
 - I-4. Subskrypcja z listy zaczyna od następnego odcinka do obejrzenia (postęp + 1 przy znaczeniu z modelu danych).
 - I-5. Zmiana zaakceptowana w panelu nie ginie: jest w kolejce, dopóki oba serwisy jej nie przyjmą albo jeden jej
   nie odrzuci z komunikatem.
-- I-6. Bez podłączonego panelu rezydent nie pyta serwisów list. Odświeżenie, wysyłka kolejki i jej ponowienia biegną
-  tylko przy podłączonym panelu; zmiany czekające w kolejce wychodzą przy następnym otwarciu panelu.
+- I-6. Bez sesji interaktywnej (Panel albo Ustawienia połączone z rezydentem) rezydent nie pyta serwisów list.
+  Odświeżenie, wysyłka kolejki i jej ponowienia biegną tylko w sesji interaktywnej; zmiany czekające w kolejce
+  wychodzą przy następnym otwarciu Panelu albo Ustawień.
 - I-7. Pola, których AniShift nie zarządza, mają po synchronizacji tę samą wartość co przed nią (W-34).
 
 ## Ograniczenia
@@ -359,7 +369,8 @@ Ocenia właściciel na swoim rezydencie, scenariusze w planie.
 - K-2. Po pierwszej synchronizacji AniList ma te same wpisy, statusy, oceny i postępy co MAL, poza zgłoszonymi
   rozbieżnościami; sprawdza to na stronach obu serwisów na próbce wybranej przez siebie.
 - K-3. Zmiana postępu, statusu, oceny, dodanie i usunięcie w Liście są widoczne na obu stronach po odświeżeniu.
-- K-4. Zmiana zrobiona bez sieci trafia na oba serwisy po powrocie sieci, także po restarcie AniShift.
+- K-4. Zmiana zrobiona bez sieci trafia na oba serwisy po powrocie sieci, także po restarcie AniShift; wychodzi przy
+  najbliższej sesji interaktywnej (Panel albo Ustawienia).
 - K-5. Zmiana zrobiona w aplikacji AniList na telefonie pojawia się w Liście i na MAL po odświeżeniu (przy D-04 w
   wariancie dwustronnym).
 - K-6. Oznaczenie odcinka w Bibliotece zmienia postęp na obu listach.
@@ -404,14 +415,15 @@ ustalenia techniczne T-1–T-4, przyjęte domyślnie; właściciel może je zmie
   trackerem regulamin nie wyznacza. Najgorszy skutek nie dotyczy tylko list: AniList może odebrać dostęp klientowi
   zarejestrowanemu na twoje konto, zablokować samo konto albo zablokować IP. Blokada IP wyłącza też katalog, na którym
   dziś stoją wyszukiwanie, subskrypcje, rozpoznanie Biblioteki i okładki.
-  - A: synchronizować AniList jako lustro MAL, z wyłącznikiem w Ustawieniach (W-37). Lista i jej dane (wiersze,
-    okładki, statystyki) pochodzą z MAL, więc AniList służy tylko do zapisu twojej listy, a jego wyłączenie nie psuje
-    Listy. Ryzyko przyjęte świadomie.
+  - A: synchronizować AniList jako lustro MAL, z wyłącznikiem w Ustawieniach (W-37). Wiersze, okładki i statystyki
+    Listy pochodzą z MAL (poza wpisami, które są tylko na AniList), więc wyłączenie AniList nie psuje Listy. AniShift
+    czyta jednak twoją listę AniList przy każdym odświeżeniu (pełna lista anime i mangi, 2–4 zapytania przy kilkuset
+    wpisach) i zapisuje każdą zmianę (1–2 zapytania na zmianę). Ryzyko przyjęte świadomie.
   - B: nie synchronizować AniList; lista tylko na MAL; AniList zostaje w katalogu jak dziś.
   - C: zapytać AniList przed pracą (odpowiedź najpewniej brzmi „nie”, a pytanie ujawnia projekt).
   - Rekomendacja: **A, jeśli akceptujesz najgorszy skutek; inaczej B**. Prawdopodobieństwa sankcji nie da się
-    zmierzyć. A ogranicza zasięg: AniList dostaje od AniShift tyle zapytań, ile zmian robisz w liście, a Lista działa
-    bez AniList. B usuwa ryzyko dla list, ale zostawia ręczne prowadzenie AniList albo jego porzucenie. Spis sezonu i
+    zmierzyć. A ogranicza zasięg: ruch do AniList to kilka zapytań na odświeżenie i na zmianę, bez pobierania
+    katalogu na zapas, a Lista działa bez AniList. B usuwa ryzyko dla list, ale zostawia ręczne prowadzenie AniList albo jego porzucenie. Spis sezonu i
     szczegóły tytułu (etap 6) używają katalogu AniList tak samo jak dzisiejsze wyszukiwanie w każdym wariancie.
 - **D-03. Znaczenie licznika postępu.** Dziś licznik N na MAL znaczy u ciebie „odcinek N oglądam następny”; serwisy
   traktują go jako „obejrzano N”, z tego liczą statystyki i tak ustawi go klawisz „obejrzane”. Decyzja musi zapaść
