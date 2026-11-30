@@ -21,17 +21,19 @@ from anishift.application.control import (
     AutomationPolicy,
     EpisodeChoice,
     ProcessingRequest,
+    ReadyGroup,
     RequestState,
     SourceSelection,
     TorrentioReference,
     WatchState,
 )
 from anishift.application.control_views import RetryProposal, decode_view
-from anishift.application.episode_commands import EpisodeStatus
+from anishift.application.episode_commands import EpisodeReason, EpisodeStatus
 from anishift.application.episode_identity import IdentityVerdict
 from anishift.application.inspection import InspectedSourceGroup, InspectedWorkspace
 from anishift.application.intents import RequestOrigin
 from anishift.application.watch_state import WATCH_STATE_FILE_NAME, WatchStateStore
+from anishift.application.workflows import WorkflowTarget
 from anishift.errors import ConfigError, ErrorCode, ErrorContext
 from anishift.platform.local_control import ControlResponse
 from anishift.services.torrents import TorrentClientError, TorrentFile, TorrentInfo, parse_release_name
@@ -457,6 +459,88 @@ def test_a_failed_episode_without_its_video_or_after_a_success_has_no_retry_grou
         assert owner._on_owner(lambda: owner._save(replace(owner.state, requests=(failed, succeeded))))
         done: EpisodeStatus = _episode_status(owner, "states-succeeded")
         assert (done.state, done.retry_group) == ("ready", None)
+
+
+@pytest.mark.parametrize(
+    ("size_shift", "time_shift", "expected"),
+    [(0, 0, "ready"), (1, 0, "processing_failed"), (0, 1, "processing_failed")],
+)
+@pytest.mark.parametrize("state", [RequestState.FAILED, RequestState.PARTIAL, RequestState.CANCELLED])
+def test_a_failed_episode_is_ready_when_another_group_processed_the_same_video(
+    setup: _Setup, state: RequestState, size_shift: int, time_shift: int, expected: str
+) -> None:
+    with _running(setup) as owner:
+        group: InspectedSourceGroup = _published_group(setup, owner)
+        failed: ProcessingRequest = _failed_request(group, state)
+        manual: str = "group-manual"
+        renamed: tuple[tuple[str, int, int], ...] = tuple(
+            (f"renamed{Path(name).suffix}", size + size_shift, modified + time_shift)
+            for name, size, modified in failed.fingerprints[group.group_id]
+        )
+        succeeded: ProcessingRequest = replace(
+            failed,
+            request_id="manual",
+            group_ids=(manual,),
+            fingerprints={manual: renamed},
+            state=RequestState.SUCCEEDED,
+        )
+        assert owner._on_owner(lambda: owner._save(replace(owner.state, requests=(succeeded, failed))))
+        status: EpisodeStatus = _episode_status(owner, "states-elsewhere")
+        assert (status.state, status.set_id) == (expected, manual if expected == "ready" else None)
+
+
+def _processed_elsewhere(group: InspectedSourceGroup, manual: str) -> tuple[ProcessingRequest, ProcessingRequest]:
+    failed: ProcessingRequest = _failed_request(group, RequestState.PARTIAL)
+    renamed: tuple[tuple[str, int, int], ...] = tuple(
+        (f"renamed{Path(name).suffix}", size, modified) for name, size, modified in failed.fingerprints[group.group_id]
+    )
+    succeeded: ProcessingRequest = replace(
+        failed, request_id="manual", group_ids=(manual,), fingerprints={manual: renamed}, state=RequestState.SUCCEEDED
+    )
+    return failed, succeeded
+
+
+@pytest.mark.parametrize(
+    ("present", "expected"),
+    [(True, ("ready", None, "set-manual")), (False, ("not_ordered", EpisodeReason.RESULT_MISSING, None))],
+)
+def test_a_failed_episode_takes_the_ready_set_of_the_group_that_processed_its_video(
+    setup: _Setup, present: bool, expected: tuple[str, str | None, str | None]
+) -> None:
+    with _running(setup) as owner:
+        group: InspectedSourceGroup = _published_group(setup, owner)
+        failed, succeeded = _processed_elsewhere(group, "group-manual")
+        ready: ReadyGroup = ReadyGroup(
+            "set-manual",
+            "group-manual",
+            "renamed",
+            "",
+            "renamed",
+            WorkflowTarget.VIDEO,
+            ("ready/renamed.mkv",),
+            ("ready/renamed.pl.mkv",),
+            "ready/renamed.pl.mkv",
+        )
+        if present:
+            (setup.root / "ready").mkdir(exist_ok=True)
+            (setup.root / "ready" / "renamed.pl.mkv").write_bytes(b"result")
+        assert owner._on_owner(
+            lambda: owner._save(replace(owner.state, requests=(succeeded, failed), ready_groups=(ready,)))
+        )
+        status: EpisodeStatus = _episode_status(owner, "states-ready-set")
+        assert (status.state, status.reason, status.set_id) == expected
+
+
+def test_a_failed_episode_is_ready_when_an_older_run_of_the_same_video_succeeded_after_a_newer_failed(
+    setup: _Setup,
+) -> None:
+    with _running(setup) as owner:
+        group: InspectedSourceGroup = _published_group(setup, owner)
+        failed, succeeded = _processed_elsewhere(group, "group-manual")
+        retried: ProcessingRequest = replace(succeeded, request_id="manual-retry", state=RequestState.FAILED)
+        assert owner._on_owner(lambda: owner._save(replace(owner.state, requests=(succeeded, retried, failed))))
+        status: EpisodeStatus = _episode_status(owner, "states-older-success")
+        assert (status.state, status.set_id) == ("ready", "group-manual")
 
 
 def test_explicit_resume_preserves_confirmed_content_start_without_starting_twice(setup: _Setup) -> None:

@@ -5583,9 +5583,7 @@ class AutomationOwner:
         downloaded: bool = False,
         reason: str | None = None,
     ) -> tuple[str, str | None, str | None]:
-        ready: ReadyGroup | None = next(
-            (item for item in self._state.ready_groups if group_id in {item.set_id, item.group_id}), None
-        )
+        ready: ReadyGroup | None = self._ready_record(group_id)
         if ready is not None:
             return "ready", None, ready.set_id
         request: ProcessingRequest | None = next(
@@ -5594,9 +5592,12 @@ class AutomationOwner:
         if (transfer.state is AcquisitionState.COMPLETE and transfer.problem) or group_id in self._ready_problems:
             reason = EpisodeReason.FINALIZATION_FAILED
         if request is not None:
-            if group_id in self._succeeded_groups(request):
-                return "ready", reason, group_id
             failed: bool = request.state in {RequestState.FAILED, RequestState.PARTIAL, RequestState.CANCELLED}
+            done: str | None = group_id if group_id in self._succeeded_groups(request) else None
+            if done is None and failed and group_id is not None:
+                done = self._ready_elsewhere(request, group_id)
+            if done is not None:
+                return "ready", reason, done
             return "processing_failed" if failed else "processing", reason, None
         if transfer.state in {AcquisitionState.FAILED, AcquisitionState.UNCERTAIN} or (
             transfer.problem and transfer.state is not AcquisitionState.COMPLETE
@@ -5605,6 +5606,29 @@ class AutomationOwner:
         if downloaded or transfer.state is AcquisitionState.COMPLETE:
             return "downloaded", reason, None
         return "downloading" if _content_started(transfer) else "ordered", reason, None
+
+    def _ready_elsewhere(self, request: ProcessingRequest, group_id: str) -> str | None:
+        video: tuple[int, int] | None = _video_stamp(request.fingerprints.get(group_id, ()))
+        if video is None:
+            return None
+        other: str | None = next(
+            (
+                identifier
+                for item in reversed(self._state.requests)
+                for identifier, fingerprint in item.fingerprints.items()
+                if identifier != group_id
+                and _video_stamp(fingerprint) == video
+                and identifier in self._succeeded_groups(item)
+            ),
+            None,
+        )
+        if other is None:
+            return None
+        ready: ReadyGroup | None = self._ready_record(other)
+        return other if ready is None else ready.set_id
+
+    def _ready_record(self, group_id: str | None) -> ReadyGroup | None:
+        return next((item for item in self._state.ready_groups if group_id in {item.set_id, item.group_id}), None)
 
     def _legacy_episode_status(self, key: EpisodeKey, batches: Mapping[EpisodeKey, str] | None) -> EpisodeStatus:
         records: tuple[AcquisitionConfirmation, ...] = self._legacy_episode_records(key)
@@ -9631,6 +9655,13 @@ def _copied(data: Path, private: Path, file: PublishedFile, expected: FileStamp 
 
 def _is_video(path: str) -> bool:
     return Path(path).suffix.casefold() in VIDEO_SOURCE_SUFFIXES
+
+
+def _video_stamp(fingerprint: SourceFingerprint) -> tuple[int, int] | None:
+    stamps: tuple[tuple[int, int], ...] = tuple(
+        (size, modified) for name, size, modified in fingerprint if _is_video(name)
+    )
+    return stamps[0] if len(stamps) == 1 else None
 
 
 def _selection_mismatch(
