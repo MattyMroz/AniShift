@@ -42,7 +42,8 @@ Home shows an animated pixel-art slime on terminals with SIXEL support; other te
 use a text fallback. The interface uses one Prompt Toolkit renderer.
 
 In Panel, switch tabs with Left/Right, Tab/Shift+Tab or a click. **O** turns the automation
-on or off from any tab, **?** lists the keys of the current screen and **Esc** goes back.
+on or off from any tab, **L** shows the latest log entries live, **?** lists the keys of the
+current screen and **Esc** goes back.
 Panel opens on Subskrypcje.
 
 ### Anime: search and download
