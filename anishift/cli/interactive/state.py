@@ -94,6 +94,7 @@ from anishift.cli.interactive.state_library import (
     titles_actions,
     unsettled_deletions,
 )
+from anishift.cli.interactive.state_log import LOG_EMPTY, LogTail
 from anishift.cli.interactive.state_processing import (
     HISTORY_PROBLEMS,
     HISTORY_SPAN,
@@ -136,6 +137,7 @@ from anishift.cli.interactive.state_texts import (
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
+from anishift.paths import log_path
 from anishift.platform.local_control import ControlError
 from anishift.platform.tray import open_path as _open_path
 
@@ -189,6 +191,9 @@ _WORK_COUNTS: Final[tuple[str, ...]] = ("downloading", "processing", "waiting")
 
 _HISTORY_CRUMB: Final[tuple[str, ...]] = ("Przetwarzanie", "Historia")
 """Breadcrumb levels above the History list."""
+
+_LOG_CRUMB: Final[str] = "Log"
+"""Breadcrumb level of the log view, below the screen it opened over."""
 
 _TOP: Final[Click] = Click(ClickKind.CRUMB, 0)
 """Click target of the shown tab below its list level, which leaves for the tab's list like its first crumb."""
@@ -304,6 +309,11 @@ class StateController:
         self._cancelled: set[tuple[str, str]] = set()
         self._help: bool = False
         self._help_offset: int = 0
+        self._log: LogTail | None = None
+        self._log_shown: tuple[Text, ...] = ()
+        self._log_lines: tuple[int, tuple[Text, ...], tuple[Text, ...]] = (0, (), ())
+        self._log_top: int | None = None
+        self._log_last: int = 0
         self._page: int = 1
         self._thread: threading.Thread = threading.Thread(target=self._watch, name="anishift-state", daemon=True)
         self._thread.start()
@@ -315,6 +325,7 @@ class StateController:
             self._anime.cancel()
         with self._lock:
             self._view_generation += 1
+            self._close_log()
         session: ResidentSession | None = self._session
         if session is not None:
             session.close()
@@ -403,6 +414,9 @@ class StateController:
         with self._lock:
             if key == _AUTOMATION_KEY:
                 return self._action_key("o")
+            logged: StateResult | None = None if self._log is None else self._log_key(key)
+            if logged is not None:
+                return logged
             self._library_target = None
             if self._tab in {_Tab.FILES, _Tab.SUBSCRIPTIONS} and key in {
                 *_MOVE_KEYS,
@@ -442,25 +456,47 @@ class StateController:
         elif key in _TAB_KEYS:
             self._help = False
             return self._list_key(key)
-        elif key.casefold() in {"text:o", "text:k"}:
+        elif key.casefold() in {"text:o", "text:k", "text:l"}:
             return self._action_key(key.casefold().removeprefix("text:"))
         elif key in _MOVE_KEYS:
-            offset: int = self._help_offset
-            moves: dict[str, int] = {
-                "up": offset - 1,
-                "down": offset + 1,
-                "pageup": offset - self._page,
-                "pagedown": offset + self._page,
-                "home": 0,
-                "end": sys.maxsize,
-            }
-            self._help_offset = max(moves[key], 0)
+            self._help_offset = max(_shifted(self._help_offset, key, self._page), 0)
         self._invalidate()
         return StateResult.CONTINUE
 
     def _open_help(self) -> None:
         self._help = True
         self._help_offset = 0
+
+    def _open_log(self) -> None:
+        self._help = False
+        self._log_top = None
+        self._log_shown = ()
+        self._log = LogTail(log_path(), self._invalidate)
+
+    def _close_log(self) -> None:
+        if self._log is not None:
+            self._log.close()
+        self._log = None
+
+    def _log_key(self, key: str) -> StateResult | None:
+        letter: str = key.casefold()
+        if key in _TAB_KEYS:
+            self._close_log()
+            return None
+        if letter in {"text:o", "text:k"}:
+            return self._action_key(letter.removeprefix("text:"))
+        if key in {"escape", "interrupt", "backspace"} or letter == "text:l":
+            self._close_log()
+        elif key in _MOVE_KEYS:
+            self._scroll_log(_shifted(self._log_position(), key, self._page))
+        self._invalidate()
+        return StateResult.CONTINUE
+
+    def _log_position(self) -> int:
+        return self._log_last if self._log_top is None else self._log_top
+
+    def _scroll_log(self, top: int) -> None:
+        self._log_top = None if top >= self._log_last else max(top, 0)
 
     def _history_navigation(self, key: str) -> bool:
         if self._tab != _Tab.PROGRESS or not self._history_open:
@@ -612,7 +648,7 @@ class StateController:
             self._selected = self._detail_selection
             if key in _TAB_KEYS:
                 return self._list_key(key)
-        elif letter in {"o", "m", "u", "k"}:
+        elif letter in {"o", "m", "u", "k", "l"}:
             return self._action_key(letter)
         elif key == "delete" and details is not None:
             self._details = None
@@ -661,6 +697,7 @@ class StateController:
         """Invalidate child completion navigation when the enclosing panel is hidden."""
         with self._lock:
             self._library_target = None
+            self._close_log()
             if self._anime is not None:
                 self._anime.cancel()
 
@@ -671,6 +708,7 @@ class StateController:
         self._library_marks.clear()
         self._library_confirm = None
         self._help = False
+        self._close_log()
         self._view_generation += 1
         if self._tab == _Tab.ANIME and self._anime is not None:
             if self._anime.in_subscriptions:
@@ -696,7 +734,7 @@ class StateController:
         with self._lock:
             if event.event_type is MouseEventType.MOUSE_DOWN and not is_copy_press(event):
                 self._frame_press = self._anime is None or not self._anime.covers(event.position.y - self._anime_top)
-            if self._tab != _Tab.ANIME or self._anime is None or self._frame_press:
+            if self._tab != _Tab.ANIME or self._anime is None or self._frame_press or self._log is not None:
                 return None
             click: Click = self._anime.mouse(
                 MouseEvent(
@@ -712,7 +750,14 @@ class StateController:
     def view_key(self) -> tuple[object, ...]:
         """Identify the painted tab and list, so a selection never outlives them."""
         with self._lock:
-            return (self._shown_tab(), self._viewport(), self._history_open, self._retry is not None, self._help)
+            return (
+                self._shown_tab(),
+                self._viewport(),
+                self._history_open,
+                self._retry is not None,
+                self._log is not None,
+                self._help,
+            )
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting from ``anchor``."""
@@ -728,6 +773,8 @@ class StateController:
     def select(self, index: int) -> bool:
         """Move the cursor to a clicked row without running its action and report whether it stands there."""
         with self._lock:
+            if self._log is not None:
+                return False
             if self._tab == _Tab.ANIME:
                 return self._anime is not None and self._anime.points_at(index)
             if self._retry is not None or self._help or not 0 <= index < len(self._entries(120)):
@@ -745,6 +792,10 @@ class StateController:
         """Move the visible list without changing its selected identity."""
         with self._lock:
             viewport: int = self._viewport()
+            if self._log is not None:
+                self._scroll_log(self._log_position() + direction * 3)
+                self._invalidate()
+                return
             if self._tab == _Tab.ANIME:
                 if self._anime is not None:
                     self._anime.scroll(direction)
@@ -766,7 +817,7 @@ class StateController:
             self._switch_tab(_tab_target(self._shown_tab(), key))
             self._invalidate()
             return StateResult.CONTINUE
-        if key.casefold() in {"text:o", "text:k"} and not anime.accepts_text:
+        if key.casefold() in {"text:o", "text:k", "text:l"} and not anime.accepts_text:
             return self._action_key(key.casefold().removeprefix("text:"))
         result: AnimeResult = anime.handle_key(key)
         command: tuple[str, Mapping[str, object], int | None] | None = anime.take_subscription_command()
@@ -810,6 +861,8 @@ class StateController:
             self._command("set_auto", {"enabled": not self._snapshot.get("auto_enabled", False)})
         elif key == "?":
             self._open_help()
+        elif key == "l":
+            self._open_log()
         elif self._tab == _Tab.SUBSCRIPTIONS and key in {"/", "d", "f", "r", "w", "x"}:
             self._subscription_key(f"text:{key}")
         elif self._tab == _Tab.PROGRESS and not self._history_open:
@@ -1569,9 +1622,13 @@ class StateController:
             heading.append(mark_inert(_centered(self._tabs(columns), columns)))
             heading.extend(Text() for _ in range(int(spaced)))
             area: int = max(budget - len(heading), 1)
-            table: Text | None = None if self._help or self._retry is not None else self._table(columns, area)
+            log: LogTail | None = self._log
+            overlay: bool = self._help or self._retry is not None or log is not None
+            table: Text | None = None if overlay else self._table(columns, area)
             if table is not None:
                 body: Text = table
+            elif log is not None:
+                body = self._log_body(log, columns, area)
             elif self._tab == _Tab.ANIME and self._anime is not None:
                 body = self._anime_body(self._anime, columns, area)
             else:
@@ -1770,6 +1827,35 @@ class StateController:
             ]
         )
 
+    def _log_body(self, log: LogTail, columns: int, rows: int) -> Text:
+        width: int = max(columns - 4, 1)
+        footer: list[Text] = _keys(["Esc wróć", self._global_status(width)])
+        area: int = rows - len(footer)
+        visible: int = max(area - 1, 1)
+        entries: tuple[Text, ...] | None = log.entries()
+        if self._log_top is None and entries is not None:
+            self._log_shown = entries
+        wrapped_width, source, lines = self._log_lines
+        if wrapped_width != width or source is not self._log_shown:
+            console: Console = Console(width=width)
+            lines = tuple(line for entry in self._log_shown for line in entry.wrap(console, width))
+            self._log_lines = (width, self._log_shown, lines)
+        self._page = visible
+        self._log_last = max(len(lines) - visible, 0)
+        top: int = min(self._log_position(), self._log_last)
+        shown: list[Text] = [Text("  ").append_text(line) for line in lines[top : top + visible]]
+        if not lines:
+            empty: str = _LOADING if entries is None else log.problem() or LOG_EMPTY
+            shown = [mark_inert(_centered(Text(empty, style="gray"), columns))]
+        return Text("\n").join(
+            [
+                self._breadcrumb(columns),
+                *shown,
+                *(Text() for _ in range(max(area - 1 - len(shown), 0))),
+                *(_centered(line, columns) for line in footer),
+            ]
+        )
+
     def _actions(self) -> ScreenActions:
         if self._details is not None:
             chosen: LibraryFile | None = detail_file(self._details, self._selected)
@@ -1912,22 +1998,28 @@ class StateController:
         return Text("\n").join([*lines, *padding, status])
 
     def breadcrumb(self) -> tuple[str, ...]:
-        """Return the breadcrumb levels above the shown content, none on the list levels."""
+        """Return the breadcrumb levels above the shown content, none on a tab list without the log over it."""
         with self._lock:
-            if self._tab == _Tab.ANIME and self._anime is not None:
-                return self._anime.breadcrumb()
-            if self._tab == _Tab.PROGRESS and self._history_open:
-                return _HISTORY_CRUMB
-            title: LibraryTitle | None = self._open_title_view() if self._tab == _Tab.FILES else None
-            if self._details is not None:
-                label: LibraryLabel = details_label(self._details)
-                if title is None:
-                    return ("Biblioteka", safe_text(label.text))
-                shown: str = label.episode_text if label.episode is not None else self._details.name
-                return ("Biblioteka", safe_text(title.title), safe_text(shown))
-            if title is not None:
-                return ("Biblioteka", safe_text(title.title))
-            return ()
+            crumbs: tuple[str, ...] = self._view_crumbs()
+            if self._log is None:
+                return crumbs
+            return (*(crumbs or (_TABS[self._shown_tab()],)), _LOG_CRUMB)
+
+    def _view_crumbs(self) -> tuple[str, ...]:
+        if self._tab == _Tab.ANIME and self._anime is not None:
+            return self._anime.breadcrumb()
+        if self._tab == _Tab.PROGRESS and self._history_open:
+            return _HISTORY_CRUMB
+        title: LibraryTitle | None = self._open_title_view() if self._tab == _Tab.FILES else None
+        if self._details is not None:
+            label: LibraryLabel = details_label(self._details)
+            if title is None:
+                return ("Biblioteka", safe_text(label.text))
+            shown: str = label.episode_text if label.episode is not None else self._details.name
+            return ("Biblioteka", safe_text(title.title), safe_text(shown))
+        if title is not None:
+            return ("Biblioteka", safe_text(title.title))
+        return ()
 
     def _breadcrumb(self, columns: int) -> Text:
         parts: tuple[str, ...] = self.breadcrumb()
@@ -2079,6 +2171,18 @@ def _centered(line: Text, columns: int) -> Text:
     result: Text = Text(" " * max((columns - line.cell_len) // 2, 0))
     result.append_text(line)
     return result
+
+
+def _shifted(offset: int, key: str, page: int) -> int:
+    moves: dict[str, int] = {
+        "up": offset - 1,
+        "down": offset + 1,
+        "pageup": offset - page,
+        "pagedown": offset + page,
+        "home": 0,
+        "end": sys.maxsize,
+    }
+    return moves[key]
 
 
 def _moved(selected: int, key: str, count: int, page: int) -> int:
