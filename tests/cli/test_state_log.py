@@ -14,7 +14,7 @@ from test_panel_keys import _FIXTURES, _Probe
 
 from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive import state_log
-from anishift.cli.interactive.pointer import CRUMB_SEPARATOR
+from anishift.cli.interactive.pointer import CRUMB_SEPARATOR, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import StateController, StateResult
 from anishift.cli.interactive.state_log import LogTail
 
@@ -101,7 +101,7 @@ def _opened(probe: _Probe, *, text: str = "") -> str:
 
 
 def _crumb(frame: str) -> str:
-    return next(line.strip() for line in frame.splitlines() if line.strip().endswith(f"{CRUMB_SEPARATOR}Log"))
+    return next(line.strip() for line in frame.splitlines() if line.strip().endswith("Log"))
 
 
 @pytest.mark.parametrize("name", sorted(_TABS))
@@ -111,10 +111,23 @@ def test_l_opens_the_log_over_every_panel_tab(build: Callable[[str], _Probe], lo
 
     frame: str = _opened(probe, text="Library graph lookup completed")
 
-    assert probe.panel.breadcrumb()[0] == _TABS[name]
-    assert _crumb(frame) == CRUMB_SEPARATOR.join(probe.panel.breadcrumb())
+    assert probe.panel.breadcrumb() == ("Log",)
+    assert _crumb(frame) == "Log"
+    assert CRUMB_SEPARATOR not in _crumb(frame)
     assert "| anishift.services.catalog.anilist | Library graph lookup completed" in frame
     assert "Esc wróć" in frame
+
+
+def test_a_click_on_the_shown_tab_closes_the_log(build: Callable[[str], _Probe], log: Path) -> None:
+    _append(log, "Library graph lookup completed")
+    probe: _Probe = build("subscriptions")
+    _opened(probe, text="Library graph lookup completed")
+
+    frame: Text = probe.panel.render(_COLUMNS, 30)
+    lines: list[str] = frame.plain.split("\n")
+    row: int = next(index for index, line in enumerate(lines) if "Subskrypcje" in line and "Biblioteka" in line)
+
+    assert click_at(frame, TextPoint(row, lines[row].index("Subskrypcje"))) == Click(ClickKind.KEY, key="escape")
 
 
 @pytest.mark.parametrize("key", ["escape", "backspace", "interrupt", "text:l", "text:L"])

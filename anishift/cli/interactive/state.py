@@ -193,10 +193,13 @@ _HISTORY_CRUMB: Final[tuple[str, ...]] = ("Przetwarzanie", "Historia")
 """Breadcrumb levels above the History list."""
 
 _LOG_CRUMB: Final[str] = "Log"
-"""Breadcrumb level of the log view, below the screen it opened over."""
+"""Only breadcrumb level of the log view, which shows the whole application whatever tab it opened over."""
 
 _TOP: Final[Click] = Click(ClickKind.CRUMB, 0)
 """Click target of the shown tab below its list level, which leaves for the tab's list like its first crumb."""
+
+_CLOSE_LOG: Final[Click] = Click(ClickKind.KEY, key="escape")
+"""Click target of the shown tab under the log view, which closes the log like Esc."""
 
 _CLICKED_TAB: Final[str] = "tab:"
 """Prefix of the key a click on a tab name sends, followed by the tab index."""
@@ -1773,7 +1776,7 @@ class StateController:
             if index:
                 tabs.append(" · ", style="gray")
             tabs.append(name, style="brand_accent" if shown == index else "gray")
-            target: Click | None = Click(ClickKind.TAB, index) if index != shown else _TOP if nested else None
+            target: Click | None = Click(ClickKind.TAB, index) if index != shown else self._shown_tab_click(nested)
             if target is not None:
                 mark_target(tabs, len(tabs) - len(name), len(tabs), target)
         if tabs.cell_len <= max(columns - 2, 1):
@@ -1782,6 +1785,11 @@ class StateController:
         mark_target(compact, 0, 1, Click(ClickKind.TAB, (shown - 1) % len(_TABS)))
         mark_target(compact, len(compact) - 1, len(compact), Click(ClickKind.TAB, (shown + 1) % len(_TABS)))
         return compact
+
+    def _shown_tab_click(self, nested: bool) -> Click | None:
+        if self._log is not None:
+            return _CLOSE_LOG
+        return _TOP if nested else None
 
     def _view_footer(self, width: int) -> list[str | Text]:
         if self._retry is not None:
@@ -1998,12 +2006,9 @@ class StateController:
         return Text("\n").join([*lines, *padding, status])
 
     def breadcrumb(self) -> tuple[str, ...]:
-        """Return the breadcrumb levels above the shown content, none on a tab list without the log over it."""
+        """Return the breadcrumb levels above the shown content: only the log's own level over the whole-app log."""
         with self._lock:
-            crumbs: tuple[str, ...] = self._view_crumbs()
-            if self._log is None:
-                return crumbs
-            return (*(crumbs or (_TABS[self._shown_tab()],)), _LOG_CRUMB)
+            return self._view_crumbs() if self._log is None else (_LOG_CRUMB,)
 
     def _view_crumbs(self) -> tuple[str, ...]:
         if self._tab == _Tab.ANIME and self._anime is not None:
