@@ -154,6 +154,7 @@ def request_stop(state_dir: Path) -> None:
     (state_dir / STOP_FILE_NAME).touch()
     client: ControlClient | None = connect(state_dir)
     if client is not None:
+        logger.info("Resident shutdown requested")
         try:
             client.call("shutdown")
         finally:
