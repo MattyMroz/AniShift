@@ -40,7 +40,7 @@ Odłożone 2026-10-17: glosariusz postaci (wymaga nowej struktury; jeśli wróci
 
 ### 1.5 Gotowe polskie napisy z zewnątrz
 
-- **Polskie napisy zamiast tłumaczenia** — `do zbadania`. Gdy wydanie nie ma polskich napisów, szukać ich w zewnętrznych źródłach (ogłoszenia grup, w tym kanały Discord, dodatki napisów Stremio), a przy późniejszej lepszej wersji opcjonalnie przygotować poprawiony wynik. Otwarte: źródło i uprawnienia, wykrywanie wydań i poprawek, dopasowanie do odcinka i wersji wideo, czy czekać na PL, czy podmieniać później. Zmiana samych napisów nie zmienia nagranego lektora. Wiąże się z kontrolą zawartości (2).
+- **Polskie napisy zamiast tłumaczenia** — `do zbadania`. Gdy wydanie nie ma polskich napisów, szukać ich w zewnętrznych źródłach (ogłoszenia grup, w tym kanały Discord, dodatki napisów Stremio), a przy późniejszej lepszej wersji opcjonalnie przygotować poprawiony wynik. Otwarte: źródło i uprawnienia, wykrywanie wydań i poprawek, dopasowanie do odcinka i wersji wideo, czy czekać na PL, czy podmieniać później. Zmiana samych napisów nie zmienia nagranego lektora. Wiąże się z kontrolą zawartości (2). Wykonalność pobierania wydań polskich grup z Discorda (dobre tłumaczenia, ale około tydzień po emisji) bada [#162](https://github.com/MattyMroz/AniShift/issues/162).
 
 ## 2. Potem: wygoda na PC
 
@@ -49,14 +49,15 @@ Oglądanie tylko lokalnie na PC. Cel: zobaczyć obrazek, poznać tytuł, wybrać
 - **Kontrola zawartości po pobraniu** — `częściowo`. Polskie napisy → bez tłumaczenia; obce → tłumaczenie; brak napisów → jedna zamiana wydania; lektor zawsze. Reguła roli ścieżki i odrzucanie wydania bez napisów dialogowych w subskrypcji weszły w [PR #74](https://github.com/MattyMroz/AniShift/pull/74); zamiana przy pobraniu ręcznym zostaje. Sekcja E4 w [masterplanie](work/08-acquisition/masterplan.md), plan: [17-content-check](work/17-content-check/README.md).
 - **Próg pewności dla automatu** — `kiedyś`. Rozszerzenie reguły `zgodny` progiem pewności dopiero po teście na świeżym zbiorze: [algorithm-spec.md](work/08-acquisition/a1-algorithm/specification.md) §7.
 - **Filmy, dodatki i osobne audio PL w subskrypcji** — `kiedyś`. Warunki powrotu: [spec.md](work/08-acquisition/specification.md) §11.
-- **Brakujące tytuły odcinków z TVmaze** — `potem`. Issue [#58](https://github.com/MattyMroz/AniShift/issues/58).
+- **Brakujące tytuły odcinków z TVmaze** — `zrobione`. [PR #141](https://github.com/MattyMroz/AniShift/pull/141), issue [#58](https://github.com/MattyMroz/AniShift/issues/58) zamknięte.
 - **Zbiorczy cel produktu** — epic [#49](https://github.com/MattyMroz/AniShift/issues/49).
 
 ## 3. Razem z API i grafiką
 
-- **Synchronizacja z listą anime (MAL lub AniList)** — `kiedyś`. AniShift ma wiedzieć, co obejrzane i co dalej. MAL, AniList czy obie: do ustalenia.
+- **Synchronizacja z MAL i AniList** — `potem`. Pełna wersja: import wszystkiego z MAL, synchronizacja z AniList, także listy mang i manhw, oba konta w Ustawieniach. Po drobnych naprawach, najpierw osobne ustalenia z właścicielem: [#160](https://github.com/MattyMroz/AniShift/issues/160).
 - **Lista obejrzanych i statystyki** — `kiedyś`. Własna lista w stylu MAL ze źródłem prawdy we własnej bazie.
 - **Agregator** — `kiedyś`. Harmonogram emisji, banery i newsy z wielu stron, z którego od razu zakłada się subskrypcję. AnimeSchedule odłożone, bo wymaga tokenu i atrybucji ([spec.md](work/08-acquisition/specification.md) §11).
+- **Spis sezonu** — `kiedyś`. Wszystkie anime jednego sezonu (zima, wiosna, lato, jesień) jak strona Seasonal na MAL: karty z okładką, tytułem i dniem emisji, przełączanie sezonów, z karty od razu subskrypcja albo pobranie. Wyszukiwarka już pyta AniList o typ `ANIME` (`anishift/application/acquisition.py`); zapytanie po sezonie i roku trzeba potwierdzić próbą na AniList. Bliski agregatorowi wyżej. [#161](https://github.com/MattyMroz/AniShift/issues/161).
 - **API, agent, MCP** — `kiedyś`. Najpierw API, agent dopiero na nim; każda warstwa dokłada złożoności. Teraz bez REST API i strony WWW.
 
 ## 4. Lektor
@@ -69,7 +70,7 @@ Oglądanie tylko lokalnie na PC. Cel: zobaczyć obrazek, poznać tytuł, wybrać
   - Wątpliwości: wydajność, bo każdy odcinek to osobny projekt w aplikacji.
   - **Ryzyko do sprawdzenia przed jakąkolwiek implementacją:** zgodność z regulaminem ElevenReader i ElevenLabs. Automatyzacja aplikacji konsumenckiej i użycie jej audio poza nią mogą naruszać warunki i grozić utratą konta.
 - **Gemini 3.8 Live jako lektor albo tłumacz** — `do zbadania`. Klucz Gemini właściciela ma ten model (Live API) bez limitu zapytań dziennie i na minutę, z limitem 65K tokenów na minutę. Live API to model rozmowy głosowej w czasie rzeczywistym; trzeba sprawdzić jakość polskiego głosu, kontrolę tempa i czy da się z niego zrobić silnik TTS albo tłumaczenia.
-- **Wiele głosów (głos per postać)** — `kiedyś`. Pole `Actor` lub styl ASS mapowany na głos TTS. Zależy od jakości klasyfikacji i pól `Actor` w fansubach; mnoży koszt płatnych silników.
+- **Wiele głosów (głos per postać)** — `kiedyś`. Pole `Actor` lub styl ASS mapowany na głos TTS. Zależy od jakości klasyfikacji i pól `Actor` w fansubach; mnoży koszt płatnych silników. ElevenReader ma eksperymentalne „Character Voices” (beta), które samo przydziela głosy postaciom; może się przydać do audiobooków, na razie bez wdrożenia.
 
 ## 5. Utrzymanie i technika
 
@@ -97,7 +98,7 @@ Oglądanie tylko lokalnie na PC. Cel: zobaczyć obrazek, poznać tytuł, wybrać
 - **Zdalny worker** — `kiedyś`. Wcześniejsza próba (PR #54, #55) zamknięta bez scalenia.
 - **Stremio** — `kiedyś`. Wykorzystanie Stremio i import pliku: [import-and-stremio.md](work/05-automation/research/import-and-stremio.md).
 - **Lektor od razu w odtwarzaczu** — `kiedyś`. Skrypt Lua dla mpv, który sam podpina lektora leżącego obok MKV, albo flaga domyślnej ścieżki dla lektora. Dziś dołożone ścieżki mają polski język i nazwę, ale flagę domyślną `no` (`anishift/services/composition/commands.py:171-176`).
-- **Manga i inne treści** — `kiedyś`. Manga ze wspólnymi heurystykami MangaShift, może filmy i inne treści.
+- **Manga i inne treści** — `kiedyś`. Manga ze wspólnymi heurystykami MangaShift, może filmy i inne treści. Ta sama wyszukiwarka może szukać mangi i manhwy (AniList zna typ `MANGA` i kraj pochodzenia), np. jako wejście do MangaShift; zapytanie trzeba potwierdzić próbą na AniList. Wizja właściciela (2026-11-30): zwykła pobierarka mang z przypiętych stron i dysków; lista mang i manhw przychodzi razem z MAL i AniList ([#160](https://github.com/MattyMroz/AniShift/issues/160)).
 - **Demo terminala w README** — `kiedyś`. Issue [#48](https://github.com/MattyMroz/AniShift/issues/48).
 
 ## 7. Zrealizowane albo odrzucone

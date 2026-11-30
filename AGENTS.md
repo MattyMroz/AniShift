@@ -50,7 +50,7 @@ Zawsze na `anishift/ tests/`, nigdy na podkatalogu — na podkatalogu ruff sypie
 
 ## Python
 
-Python 3.14+. Standard pracy: `.agents/skills/coding/SKILL.md`; standard Pythona: `.agents/skills/coding/references/python.md`. Przed pisaniem lub przeglądem kodu przeczytaj pasujące referencje tego skilla, w tym `comments-docstrings.md` i `testing.md` dla zmienianych komentarzy i testów. Poniżej tylko rzeczy, których lint NIE wymusza (resztę łapie ruff/mypy — patrz Twarde strażniki).
+Python 3.15+. Standard pracy: `.agents/skills/coding/SKILL.md`; standard Pythona: `.agents/skills/coding/references/python.md`. Przed pisaniem lub przeglądem kodu przeczytaj pasujące referencje tego skilla, w tym `comments-docstrings.md` i `testing.md` dla zmienianych komentarzy i testów. Poniżej tylko rzeczy, których lint NIE wymusza (resztę łapie ruff/mypy — patrz Twarde strażniki).
 
 Reguły bez lintera (agent je łamie, nic ich nie łapie):
 

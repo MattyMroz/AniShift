@@ -20,7 +20,7 @@ from portable_utils.rich_console import console
 from portable_utils.timer import Timer
 
 assert not any(name == sys.argv[2] or name.startswith(sys.argv[2] + '.') for name in sys.modules)
-assert _portable.MIN_PYTHON == '3.14'
+assert _portable.MIN_PYTHON == '3.15'
 assert 'tenacity' in _portable.MODULE_DEPS['_retry']
 attempts = 0
 async def flaky():

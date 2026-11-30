@@ -29,7 +29,7 @@ from anishift.application import (
     TranslationModelOption,
 )
 from anishift.cli.interactive.menu import with_footer
-from anishift.cli.interactive.pointer import mark_inert, mark_row
+from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_row
 from anishift.cli.interactive.settings_editors import format_voice_input, parse_setting_input, parse_voice_input
 from anishift.cli.interactive.text_input import TextInput, is_edit_key
 from anishift.cli.resident import ResidentSession
@@ -50,9 +50,6 @@ from anishift.errors import AniShiftError
 __all__ = ["SettingsController", "SettingsResult"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
-
-_POINTER: Final[str] = "\u276f"
-"""Marker placed before the active interactive row."""
 
 _MENU_HINT: Final[str] = "Enter otwórz · Esc wróć"
 """Keyboard hint used by settings menus on a category, reset or back row."""
@@ -1903,7 +1900,7 @@ class SettingsController:
             available: int = max(columns - left - 2, 1)
             current: str = _truncate_right(item.current, max(available // 2, 1)) if item.current else ""
             label_width: int = max(available - len(current) - (3 if current else 0), 1)
-            label: Text = Text(f"{_POINTER} " if index == self._selected else "  ", style="brand_accent")
+            label: Text = Text(f"{POINTER} " if index == self._selected else "  ", style="brand_accent")
             label.append(
                 _truncate_right(item.label, label_width),
                 style="brand_accent" if index == self._selected else "white_bold",
@@ -1920,7 +1917,7 @@ class SettingsController:
         if back is not None:
             selected_back: bool = self._selected == len(self._items) - 1
             content.append(" " * left)
-            back_label: Text = Text(f"{_POINTER} " if selected_back else "  ", style="brand_accent")
+            back_label: Text = Text(f"{POINTER} " if selected_back else "  ", style="brand_accent")
             back_label.append(
                 _truncate_right(back.label, max(columns - left - 2, 1)),
                 style="brand_accent" if selected_back else "white_bold",
@@ -1965,7 +1962,7 @@ class SettingsController:
             content.append(" " * left + "↑ więcej\n", style="gray")
         for index, (product, label) in enumerate(_PRODUCTS[start : min(end, reset_index)], start=start):
             content.append(" " * left)
-            content.append(f"{_POINTER} " if index == self._selected else "  ", style="brand_accent")
+            content.append(f"{POINTER} " if index == self._selected else "  ", style="brand_accent")
             content.append("● " if product in self._output_products else "○ ", style="brand_accent")
             content.append(
                 _truncate_right(label, max(columns - left - 4, 1)),
@@ -1980,7 +1977,7 @@ class SettingsController:
             visible_actions = ((reset_index, _RESET_LABEL), *visible_actions)
         for index, label in visible_actions:
             content.append(" " * left)
-            content.append(f"{_POINTER} " if self._selected == index else "  ", style="brand_accent")
+            content.append(f"{POINTER} " if self._selected == index else "  ", style="brand_accent")
             content.append(
                 _truncate_right(label, max(columns - left - 2, 1)),
                 style="brand_accent" if self._selected == index else "white_bold",
@@ -2022,7 +2019,7 @@ class SettingsController:
                     content.append(f"{_truncate_right(option.group, max(columns - left, 1))}\n", style="gray")
                     previous_group = option.group
                 content.append(" " * left)
-                content.append(f"{_POINTER} " if index == editor.selected else "  ", style="brand_accent")
+                content.append(f"{POINTER} " if index == editor.selected else "  ", style="brand_accent")
                 content.append(f"{_option_marker(editor, option, index)} ", style="brand_accent")
                 option_width: int = max(columns - left - 4, 1)
                 content.append(
@@ -2384,7 +2381,7 @@ def _stepped_value(spec: SettingSpec, current: SettingValue, direction: int) -> 
 
 def _append_editor_buffer(content: Text, editor: _Editor, columns: int, left: int) -> None:
     content.append(" " * left)
-    content.append_text(mark_inert(Text(f"{_POINTER} ", style="brand_accent")))
+    content.append_text(mark_inert(Text(f"{POINTER} ", style="brand_accent")))
     content.append_text(editor.input.render(max(columns - left - 4, 1), masked=editor.kind is _EditorKind.PASSWORD))
     content.append("\n")
 

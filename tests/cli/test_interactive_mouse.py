@@ -30,6 +30,7 @@ from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
     DOUBLE_CLICK_SECONDS,
+    POINTER,
     SELECTION_GAP_STYLE,
     SELECTION_STYLE,
     Click,
@@ -1379,7 +1380,7 @@ def test_a_click_in_the_manual_path_field_reaches_the_scrolled_character(
     value: str = "0123456789" * 8
     controller.handle_key(f"text:{value}")
     frame: Text = application._render_frame(50, 20)
-    line: str = next(line for line in frame.plain.split("\n") if line.startswith("> "))
+    line: str = next(line for line in frame.plain.split("\n") if line.startswith(f"{POINTER} "))
 
     _click(application, Point(2, frame.plain.split("\n").index(line)))
 

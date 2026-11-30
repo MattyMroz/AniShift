@@ -17,8 +17,8 @@ from anishift.application.intents import (
     SubtitleSourcePolicy,
     TranslationAction,
 )
+from anishift.cli.interactive.pointer import POINTER
 from anishift.cli.interactive.settings import (
-    _POINTER,
     _PRODUCTS,
     _ROOT_RESET_PARTIAL,
     SettingsController,
@@ -561,7 +561,7 @@ def test_every_auto_row_fits_a_narrow_short_terminal_with_a_fixed_back_row(
         assert len(lines) <= rows
         assert max(cell_len(line) for line in lines) <= 40
         assert "Cofnij" in frame
-        assert _POINTER in frame
+        assert POINTER in frame
 
 
 def test_a_burn_choice_needs_mp4_and_is_dropped_with_it(panel: SettingsController, service: FakeAutoService) -> None:

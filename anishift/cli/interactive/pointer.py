@@ -81,8 +81,8 @@ HOVER_STYLE: Final[Style] = Style(color=hex_color(MASCOT_AZURE), bold=True)
 _STYLES: Final[Console] = Console(file=StringIO(), theme=Theme({**RICH_THEME.styles, **BRAND_THEME.styles}))
 """Console resolving the panel's themed style names into colors."""
 
-_CURSOR_POINTER: Final[str] = "\u276f"
-"""Pointer glyph of the one cursor row, which the hover leaves as it is."""
+POINTER: Final[str] = "\u276f"
+"""Glyph before the cursor row of every list and before every text field."""
 
 _PLAIN_COLORS: Final[frozenset[Color | None]] = frozenset(
     {None, _STYLES.get_style("white_bold").color, _STYLES.get_style("gray").color}
@@ -393,7 +393,7 @@ def hovered(frame: Text, point: TextPoint | None) -> tuple[tuple[int, int, int],
 def light_targets(frame: Text, bands: Sequence[tuple[int, int, int]]) -> Text:
     """Paint the white and gray letters of each band in HOVER_STYLE; the cursor row and other colors stay."""
     lines: list[Text] = list(frame.split("\n", allow_blank=True))
-    if not bands or any(_CURSOR_POINTER in lines[row].plain for row, _left, _right in bands):
+    if not bands or any(POINTER in lines[row].plain and _line_row(lines[row]) for row, _left, _right in bands):
         return frame
     for row, left, right in bands:
         line: Text = lines[row]
