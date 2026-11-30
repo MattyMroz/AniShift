@@ -3979,7 +3979,7 @@ class AutomationOwner:
         self._service.set_background_admission(False)
         self._service.drain()
         logger.info(
-            "The resident is shutting down",
+            "The resident is shutting down: {reason}",
             reason=reason,
             command_id=command_id,
             active_runs=len(self._service.active_run_ids()),

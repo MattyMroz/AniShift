@@ -6965,9 +6965,9 @@ def test_every_resident_shutdown_logs_its_reason(
         owner._queue = cast("SimpleQueue[Any]", _InterruptedQueue())
     shutdowns: list[Mapping[str, object]] = []
     handler_id: int = loguru_logger.add(
-        lambda message: shutdowns.append(message.record["extra"]),
+        lambda message: shutdowns.append({**message.record["extra"], "message": message.record["message"]}),
         level="INFO",
-        filter=lambda record: record["message"] == "The resident is shutting down",
+        filter=lambda record: str(record["message"]).startswith("The resident is shutting down: "),
     )
     try:
         thread: threading.Thread = _serving(owner)
@@ -6979,6 +6979,7 @@ def test_every_resident_shutdown_logs_its_reason(
     assert not thread.is_alive()
     assert len(shutdowns) == 1
     assert shutdowns[0]["reason"] == reason
+    assert shutdowns[0]["message"] == f"The resident is shutting down: {reason}"
     logged: object = shutdowns[0]["command_id"]
     assert logged is None if command_id is None else str(logged).startswith(command_id)
 
@@ -6992,9 +6993,9 @@ def test_a_replayed_shutdown_command_logs_the_control_reason(tmp_path: Path) -> 
     second: AutomationOwner = _owner(service, store)
     shutdowns: list[Mapping[str, object]] = []
     handler_id: int = loguru_logger.add(
-        lambda message: shutdowns.append(message.record["extra"]),
+        lambda message: shutdowns.append({**message.record["extra"], "message": message.record["message"]}),
         level="INFO",
-        filter=lambda record: record["message"] == "The resident is shutting down",
+        filter=lambda record: str(record["message"]).startswith("The resident is shutting down: "),
     )
     try:
         thread: threading.Thread = _serving(second)
