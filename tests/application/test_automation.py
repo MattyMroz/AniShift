@@ -2785,6 +2785,92 @@ def test_a_rate_limited_voice_resumes_on_the_engine_chosen_after_it_without_tran
     assert [kind for kind, _ in voice.calls].count(TaskKind.TRANSLATE_SUBTITLES) == 1
 
 
+class _FailingStep(_MadeStep):
+    def __init__(self, run_root: Path, kind: TaskKind, code: ErrorCode) -> None:
+        super().__init__(run_root, [])
+        self.kind: TaskKind = kind
+        self.code: ErrorCode = code
+
+    def execute(
+        self,
+        task: PlanTask,
+        artifacts: ArtifactSnapshot,
+        settings: RunSettingsSnapshot,
+        cancel: CancellationToken,
+        progress: TaskProgressSink,
+    ) -> TaskResult:
+        if task.kind is self.kind:
+            raise ExecutionError(context=ErrorContext(code=self.code, message="The step refused its input"))
+        return super().execute(task, artifacts, settings, cancel, progress)
+
+
+def _failed_status_row(owner: AutomationOwner) -> dict[str, object]:
+    deadline: float = time.monotonic() + _TIMEOUT_S
+    while time.monotonic() < deadline:
+        response: ControlResponse = owner.handle(_request("status"))
+        materials: list[dict[str, object]] = cast("list[dict[str, object]]", response.result["materials"])
+        row: dict[str, object] | None = next(
+            (item for item in materials if item.get("reason") == "processing_failed"), None
+        )
+        if row is not None:
+            return row
+        time.sleep(0.01)
+    pytest.fail("The failed row did not appear")
+
+
+@pytest.mark.parametrize(
+    ("kind", "code", "settings", "directory"),
+    [
+        (TaskKind.SYNTHESIZE_SPEECH, ErrorCode.TTS_INPUT_INVALID, UserSettings(), AUDIOBOOK_DIRECTORY),
+        (
+            TaskKind.TRANSLATE_SUBTITLES,
+            ErrorCode.LLM_QUOTA_EXHAUSTED,
+            UserSettings(translation_engine="llm", llm_provider="gemini", llm_provider_model_id="flash"),
+            TRANSLATE_DIRECTORY,
+        ),
+    ],
+)
+def test_a_failed_row_names_its_failed_step_and_code_and_keeps_the_step_after_a_restart(
+    tmp_path: Path, kind: TaskKind, code: ErrorCode, settings: UserSettings, directory: str
+) -> None:
+    source: Path = tmp_path / directory / "Episode.txt"
+    source.parent.mkdir(exist_ok=True)
+    write_text_source(source, "Zdanie do przeczytania.")
+    service: AppService = _real_service(
+        tmp_path, handler_factory=lambda run_root, plan, groups: _FailingStep(run_root, kind, code)
+    )
+    service.save_settings(settings)
+    store: WatchStateStore = WatchStateStore(tmp_path / WATCH_STATE_FILE_NAME)
+    owner: AutomationOwner = _owner(service, store)
+    thread: threading.Thread = _serving(owner)
+    try:
+        preview: ControlResponse = owner.handle(
+            _request("preview", {"client_id": _CLIENT, "preset_id": service.default_preset_id()})
+        )
+        assert preview.ok, preview.message
+        started: ControlResponse = owner.handle(
+            _request("start", {"client_id": _CLIENT, "preview_id": preview.result["preview_id"]}, command_id="s-1")
+        )
+        assert started.ok, started.message
+        assert _await(lambda: [item.state for item in owner.state.requests] == [RequestState.FAILED])
+        owner.files_changed(DirectoryChange(paths=(source,)))
+        row: dict[str, object] = _failed_status_row(owner)
+        assert (row["failed_step"], row["failure_code"]) == (kind.value, code.value)
+    finally:
+        owner.request_shutdown()
+        thread.join(timeout=_TIMEOUT_S)
+    restarted: AutomationOwner = _owner(service, store)
+    thread = _serving(restarted)
+    try:
+        restarted.files_changed(DirectoryChange(paths=(source,)))
+        row = _failed_status_row(restarted)
+        assert (row["failed_step"], row["failure_code"]) == (kind.value, None)
+    finally:
+        restarted.request_shutdown()
+        thread.join(timeout=_TIMEOUT_S)
+        service.close()
+
+
 def test_a_changed_audio_profile_pauses_every_active_run_for_a_new_plan(tmp_path: Path) -> None:
     service, store, group_id = _library(tmp_path)
     owner: AutomationOwner = _owner(service, store)
