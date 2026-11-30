@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 import tempfile
 import time
@@ -73,6 +74,9 @@ logger = get_logger(__name__)
 
 _BRACKETS: Final[dict[int, str]] = str.maketrans({"[": "(", "]": ")"})
 """Square brackets, which ElevenReader reads as audio tags, mapped to round ones."""
+
+_SUSPENDED_HYPHEN: Final[re.Pattern[str]] = re.compile(r"(?<=[^\W\d_])-(?= [^\W\d_])")
+"""Hyphen between a letter and a space before a letter, as in "dwu- albo"; ElevenReader glues both words into one."""
 
 PART_GLUE: Final[str] = f"\n\n{LINE_SEPARATOR}\n\n"
 """Text between parts: a separator paragraph, so the server pauses and marks breaks around it."""
@@ -461,7 +465,7 @@ def document_text(parts: tuple[DocumentPart, ...], *, tags: bool = False) -> str
 
 
 def _neutralize(text: str, *, tags: bool = False) -> str:
-    return " ".join((text if tags else text.translate(_BRACKETS)).split())
+    return _SUSPENDED_HYPHEN.sub("", " ".join((text if tags else text.translate(_BRACKETS)).split()))
 
 
 def _read(take: Take, texts: Sequence[str], *, offset: int) -> Reading:
