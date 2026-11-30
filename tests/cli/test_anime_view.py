@@ -23,7 +23,7 @@ from anishift.cli.interactive.anime_state import (
 )
 from anishift.cli.interactive.anime_view import AnimeFrame, _notice_lines, render_anime
 from anishift.cli.interactive.palette import BRAND_THEME
-from anishift.cli.interactive.pointer import SELECTION_GAP_STYLE, SELECTION_STYLE, TextCell, TextPoint
+from anishift.cli.interactive.pointer import POINTER, SELECTION_GAP_STYLE, SELECTION_STYLE, TextCell, TextPoint
 from anishift.cli.interactive.prompts import _WheelControl
 from anishift.cli.interactive.text_input import TextInput
 
@@ -114,7 +114,7 @@ def test_query_keeps_the_classic_heading_and_prompt_box_without_a_context_line(w
     assert not "".join(lines[: row - 2]).strip()
     assert not lines[row - 1].strip()
     left: int = max((width - min(max(len(query) + 3, 32), width)) // 2, 0)
-    assert lines[row][left : left + 2] == "> "
+    assert lines[row][left : left + 2] == f"{POINTER} "
     assert not lines[row][:left].strip()
     field: Text = state.query.render(width - left - 3, focused=True)
     cells: tuple[TextCell, ...] = tuple(cell for cell in frame.cells if cell.point.row == row)

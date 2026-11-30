@@ -57,6 +57,7 @@ from anishift.cli.interactive.anime_panel import AnimePanel
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeViewState
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
+    POINTER,
     Click,
     ClickKind,
     FrameSelection,
@@ -1346,7 +1347,7 @@ def test_a_drag_over_the_search_text_selects_it_in_the_field_so_backspace_clears
         probe.panel.handle_key(key)
     frame: Text = probe.panel.render(80, 24)
     lines: list[str] = frame.plain.split("\n")
-    row: int = next(index for index, line in enumerate(lines) if "> slime" in line)
+    row: int = next(index for index, line in enumerate(lines) if f"{POINTER} slime" in line)
     start: int = lines[row].index("slime")
     click: Click | None = None
     for kind, column in (
@@ -2081,7 +2082,7 @@ def _field(probe: _Probe) -> TextInput:
 @pytest.mark.parametrize(
     ("name", "keys", "shown"),
     [
-        ("query", ("text:/", "text:slime", "escape"), ("> ", "slime")),
+        ("query", ("text:/", "text:slime", "escape"), (f"{POINTER} ", "slime")),
         ("episodes", ("text:z", "text:1-3"), ("Zakres: ", "1-3")),
         ("history", ("text:/", "text:abc"), ("", "abc ")),
     ],
@@ -2379,53 +2380,51 @@ def test_a_crumb_level_counts_parts_even_when_a_title_contains_the_separator(
     assert not probe.panel._history_open
 
 
-_POINTER: Final[str] = chr(0x276F)
-
 _INTERFACE: Final[tuple[str, ...]] = ("PANEL", *state_module._TABS, "Esc wróć", "Automat", "v0.")
 
 
 @pytest.mark.parametrize(
     ("name", "title", "content", "interface"),
     [
-        ("subscriptions", "", "Alpha  1/4      0       Termin nieznany", ("Tytuł", "Odcinki", "W wstrzymaj", _POINTER)),
-        ("library", "", "Nie rozpoznano  ", ("Tytuł", "Odcinki", "/ szukaj", _POINTER)),
+        ("subscriptions", "", "Alpha  1/4      0       Termin nieznany", ("Tytuł", "Odcinki", "W wstrzymaj", POINTER)),
+        ("library", "", "Nie rozpoznano  ", ("Tytuł", "Odcinki", "/ szukaj", POINTER)),
         (
             "library_episodes",
             f"Biblioteka{CRUMB_SEPARATOR}Nie rozpoznano",
             "—   Slime",
-            ("Nr", "Emisja", "[ ]", "F folder", _POINTER),
+            ("Nr", "Emisja", "[ ]", "F folder", POINTER),
         ),
-        ("processing_download", "", "Pobieranie      one.mkv", ("H historia", _POINTER)),
+        ("processing_download", "", "Pobieranie      one.mkv", ("H historia", POINTER)),
         (
             "episodes",
             f"Anime{CRUMB_SEPARATOR}Slime (2018)",
             "1   Episode 1  —       Już zlecone?\n2   Episode 2",
-            ("Nr", "Emisja", "[ ]", "D pobierz", _POINTER),
+            ("Nr", "Emisja", "[ ]", "D pobierz", POINTER),
         ),
         (
             "candidates",
             f"Anime{CRUMB_SEPARATOR}Slime (2018)",
             "[Group] Slime - 04",
-            ("Wydanie", "Pewność", "*", "[ ]", _POINTER),
+            ("Wydanie", "Pewność", "*", "[ ]", POINTER),
         ),
         (
             "draft",
             f"Nowa subskrypcja{CRUMB_SEPARATOR}Slime",
             "E3  Episode 3",
-            ("[x]", "Już wyemitowane", "Dodaj subskrypcję", "Anuluj", _POINTER),
+            ("[x]", "Już wyemitowane", "Dodaj subskrypcję", "Anuluj", POINTER),
         ),
-        ("history", "", "2026-10-09 20:15:00 · Slime · ukończono", ("Historia", "P ponów", _POINTER)),
-        ("library_details", "", "ready/Slime.pl.mkv · MKV", ("F folder", _POINTER)),
+        ("history", "", "2026-10-09 20:15:00 · Slime · ukończono", ("Historia", "P ponów", POINTER)),
+        ("library_details", "", "ready/Slime.pl.mkv · MKV", ("F folder", POINTER)),
         (
             "u08",
             f"Subskrypcje{CRUMB_SEPARATOR}Alpha",
             "Sprawdzono E3: brak wydań w źródle",
-            ("Tytuł", "[ ]", "W wstrzymaj", _POINTER),
+            ("Tytuł", "[ ]", "W wstrzymaj", POINTER),
         ),
         ("problem", f"Anime{CRUMB_SEPARATOR}Slime (2018)", "Źródło wydań nie odpowiada", ()),
         ("subscriptions_empty", "", "", ("Brak subskrypcji",)),
         ("busy", f"Anime{CRUMB_SEPARATOR}Slime (2018)", "", ("Wczytuję",)),
-        ("query", "", "", ("ANIME", ">")),
+        ("query", "", "", ("ANIME", POINTER)),
     ],
 )
 def test_a_drag_over_the_whole_panel_copies_its_title_and_content_but_none_of_the_interface(  # noqa: PLR0913

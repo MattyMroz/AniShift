@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from rich.console import Console
 from rich.text import Text
 
-from anishift.cli.interactive.pointer import mark_inert, mark_keys, mark_row
+from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_keys, mark_row
 
 
 def header(title: str, columns: int, rows: int, content_rows: int) -> Text:
@@ -27,7 +27,7 @@ def append_row(  # noqa: PLR0913
 ) -> None:
     """Append one selectable row using the shared pointer and palette, tagged with its list ``index``."""
     content.append(" " * left)
-    pointer: Text = Text("\u276f " if active else "  ", style="brand_accent" if active else "white_bold")
+    pointer: Text = Text(f"{POINTER} " if active else "  ", style="brand_accent" if active else "white_bold")
     content.append_text(mark_inert(pointer.append(marker)))
     if isinstance(label, Text):
         content.append_text(label)

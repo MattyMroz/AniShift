@@ -34,7 +34,7 @@ from anishift.cli.interactive.anime import AnimeController, AnimeResult, _Screen
 from anishift.cli.interactive.anime_panel import AnimePanel
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeViewState
 from anishift.cli.interactive.anime_view import AnimeFrame
-from anishift.cli.interactive.pointer import FrameSelection
+from anishift.cli.interactive.pointer import POINTER, FrameSelection
 from anishift.cli.interactive.state import StateController, _Tab
 from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError, ErrorCode, ErrorContext
@@ -161,7 +161,7 @@ def test_query_and_its_search_show_the_classic_heading_without_a_context_line(wi
     controller: AnimeController = _controller(owner)
     controller.handle_key("text:slime")
     lines: list[str] = controller.render(width, 24).plain.splitlines()
-    field: int = next(index for index, line in enumerate(lines) if "> slime" in line)
+    field: int = next(index for index, line in enumerate(lines) if f"{POINTER} slime" in line)
     assert lines[field - 2].strip() == "ANIME"
     assert not "".join(lines[: field - 2]).strip()
     assert not lines[field - 1].strip()
@@ -174,7 +174,7 @@ def test_query_and_its_search_show_the_classic_heading_without_a_context_line(wi
     assert searching[field - 2].strip() == "ANIME"
     assert searching[field].strip() == "Szukam tytułu…"
     assert not "".join(searching[: field - 2]).strip()
-    assert "> " not in "".join(searching)
+    assert f"{POINTER} " not in "".join(searching)
     owner.release.set()
     _settle(controller)
 
@@ -725,7 +725,7 @@ def _block_caret(frame: Text) -> tuple[int, int] | None:
 
 
 def _query_row(frame: Text) -> int:
-    return next(row for row, line in enumerate(frame.plain.split("\n")) if line.strip().startswith(">"))
+    return next(row for row, line in enumerate(frame.plain.split("\n")) if line.strip().startswith(POINTER))
 
 
 @pytest.mark.parametrize("column", ["prompt", "margin"])
@@ -736,7 +736,7 @@ def test_a_click_on_the_line_of_the_empty_search_field_focuses_it_and_shows_the_
     try:
         frame: Text = panel.render(80, 24)
         row: int = _query_row(frame)
-        prompt: int = frame.plain.split("\n")[row].index(">")
+        prompt: int = frame.plain.split("\n")[row].index(POINTER)
         idle: tuple[int, int] | None = _block_caret(frame)
 
         _click_at(application, Point(prompt if column == "prompt" else 1, row))

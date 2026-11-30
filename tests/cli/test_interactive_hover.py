@@ -25,6 +25,7 @@ from anishift.cli.interactive.menu import append_wrapped_row
 from anishift.cli.interactive.palette import BRAND_THEME
 from anishift.cli.interactive.pointer import (
     HOVER_STYLE,
+    POINTER,
     Click,
     ClickKind,
     FrameSelection,
@@ -527,11 +528,11 @@ def test_hover_leaves_the_episode_cursor_row_with_its_gray_box_as_it_is(
 
 
 def test_hover_keeps_the_field_caret_in_its_own_color() -> None:
-    frame: Text = Text("  > slime")
+    frame: Text = Text(f"  {POINTER} slime")
     mark_target(frame, 4, 9, Click(ClickKind.FIELD, 0))
     frame.stylize("white_bold", 4, 9)
     frame.stylize("reverse", 6, 7)
 
     lit: Text = light_targets(frame.copy(), hovered(frame, TextPoint(0, 5)))
 
-    assert _lit(lit) == ["> sl", "me"]
+    assert _lit(lit) == [f"{POINTER} sl", "me"]

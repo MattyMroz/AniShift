@@ -35,6 +35,7 @@ from anishift.cli.interactive.mascot_native import MASCOT_REST_TOP_ROWS
 from anishift.cli.interactive.menu import with_footer
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import (
+    POINTER,
     Click,
     ClickKind,
     FrameSelection,
@@ -84,9 +85,6 @@ _HOME_HINT: Final[str] = "Enter wybierz"
 
 _HOME_FOOTER_ROWS: Final[int] = 2
 """Rows reserved for the keyboard hint and application status."""
-
-_HOME_POINTER: Final[str] = "\u276f"
-"""Pointer glyph shown beside the active Home choice."""
 
 _QUEUE_SCROLL_KEYS: Final[frozenset[str]] = frozenset({"up", "down", "pageup", "pagedown", "home", "end"})
 """Keys that move the Auto queue instead of leaving the view."""
@@ -1115,7 +1113,7 @@ def _home_content(  # noqa: PLR0913
     for index, (label, _action) in enumerate(choices):
         content.append(" " * geometry.left_padding)
         if index == selected:
-            content.append(f"{_HOME_POINTER} ", style="brand_accent")
+            content.append(f"{POINTER} ", style="brand_accent")
             content.append(label, style="brand_accent")
         else:
             content.append(f"  {label}", style="white_bold")
@@ -1133,7 +1131,7 @@ def _small_home_content(
     content = Text()
     for index in range(start, min(start + visible, len(choices))):
         label: str = choices[index][0]
-        pointer: str = _HOME_POINTER if index == selected else " "
+        pointer: str = POINTER if index == selected else " "
         content.append(f"{pointer} {label}", style="brand_accent" if index == selected else "white_bold")
         mark_row(content, index)
         content.append("\n")
