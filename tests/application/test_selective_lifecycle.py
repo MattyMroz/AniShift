@@ -459,6 +459,34 @@ def test_a_failed_episode_without_its_video_or_after_a_success_has_no_retry_grou
         assert (done.state, done.retry_group) == ("ready", None)
 
 
+@pytest.mark.parametrize(
+    ("size_shift", "time_shift", "expected"),
+    [(0, 0, "ready"), (1, 0, "processing_failed"), (0, 1, "processing_failed")],
+)
+@pytest.mark.parametrize("state", [RequestState.FAILED, RequestState.PARTIAL, RequestState.CANCELLED])
+def test_a_failed_episode_is_ready_when_another_group_processed_the_same_video(
+    setup: _Setup, state: RequestState, size_shift: int, time_shift: int, expected: str
+) -> None:
+    with _running(setup) as owner:
+        group: InspectedSourceGroup = _published_group(setup, owner)
+        failed: ProcessingRequest = _failed_request(group, state)
+        manual: str = "group-manual"
+        renamed: tuple[tuple[str, int, int], ...] = tuple(
+            (f"renamed{Path(name).suffix}", size + size_shift, modified + time_shift)
+            for name, size, modified in failed.fingerprints[group.group_id]
+        )
+        succeeded: ProcessingRequest = replace(
+            failed,
+            request_id="manual",
+            group_ids=(manual,),
+            fingerprints={manual: renamed},
+            state=RequestState.SUCCEEDED,
+        )
+        assert owner._on_owner(lambda: owner._save(replace(owner.state, requests=(succeeded, failed))))
+        status: EpisodeStatus = _episode_status(owner, "states-elsewhere")
+        assert (status.state, status.set_id) == (expected, manual if expected == "ready" else None)
+
+
 def test_explicit_resume_preserves_confirmed_content_start_without_starting_twice(setup: _Setup) -> None:
     with _running(setup) as owner:
         assert owner.admit_episode("admit", _choice(3)).ok
