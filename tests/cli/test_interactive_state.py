@@ -481,6 +481,108 @@ def test_processing_labels_predecessor_wait_without_attention_warning(monkeypatc
         controller._thread.join(5)
 
 
+def _failed_row(group_id: str, **fields: object) -> dict[str, object]:
+    return {
+        "material_id": group_id,
+        "group_id": group_id,
+        "name": f"{group_id}.mkv",
+        "stage": "waiting",
+        "state": "failed",
+        "reason": "processing_failed",
+        "run_id": "run",
+        "active": False,
+        "attention": True,
+        **fields,
+    }
+
+
+def _failure_panel(monkeypatch: pytest.MonkeyPatch, failed: dict[str, object]) -> StateController:
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
+    controller.show_processing()
+    controller._connected = True
+    controller._snapshot = {
+        "auto_enabled": True,
+        "materials": [
+            failed,
+            {
+                "material_id": "Other",
+                "group_id": "Other",
+                "name": "Other.mkv",
+                "stage": "waiting",
+                "reason": "subtitle_source_missing",
+                "active": False,
+                "attention": True,
+            },
+        ],
+    }
+    return controller
+
+
+@pytest.mark.parametrize(
+    ("fields", "line"),
+    [
+        (
+            {"failed_step": "synthesize_speech", "failure_code": "TTS_INPUT_INVALID"},
+            "Błąd w kroku Nagrywanie · lektor odrzucił tekst do przeczytania · P sam nie pomoże",
+        ),
+        (
+            {"failed_step": "translate_subtitles", "failure_code": "LLM_QUOTA_EXHAUSTED"},
+            "Błąd w kroku Tłumaczenie · wyczerpany limit modelu · P pomoże po odnowieniu limitu",
+        ),
+        (
+            {"failed_step": "translate_subtitles", "failure_code": "LLM_PROVIDER_UNAVAILABLE"},
+            "Błąd w kroku Tłumaczenie · usługa modelu niedostępna · P może pomóc",
+        ),
+        (
+            {"failed_step": "compose_mkv", "failure_code": "UNEXPECTED"},
+            "Błąd w kroku Składanie · nieoczekiwany błąd, szczegóły w logu (L) · P może pomóc",
+        ),
+        ({"failed_step": "synthesize_speech", "failure_code": None}, "Błąd w kroku Nagrywanie · powód w logu (L)"),
+        ({}, "Błąd · powód w logu (L)"),
+        (
+            {"state": "cancelled", "failed_step": "mix_narration", "failure_code": None},
+            "Anulowano w kroku Miksowanie · P dokończy pracę",
+        ),
+    ],
+)
+def test_processing_names_the_failed_step_and_reason_under_the_cursor(
+    monkeypatch: pytest.MonkeyPatch, fields: dict[str, object], line: str
+) -> None:
+    controller: StateController = _failure_panel(monkeypatch, _failed_row("Alpha", **fields))
+    try:
+        frame: list[str] = [row.strip() for row in controller.render(100, 24).plain.splitlines()]
+        assert line in frame
+        assert any("Alpha.mkv" in row and "Błąd przetwarzania" in row for row in frame)
+        controller.handle_key("down")
+        moved: str = controller.render(100, 24).plain
+        assert line not in moved
+        assert "Błąd w kroku" not in moved
+    finally:
+        controller.close()
+        controller._thread.join(5)
+
+
+def test_processing_names_the_failed_step_of_the_row_under_the_mouse(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed: dict[str, object] = _failed_row("Alpha", failed_step="synthesize_speech", failure_code="TTS_INPUT_INVALID")
+    controller: StateController = _failure_panel(monkeypatch, failed)
+    line: str = "Błąd w kroku Nagrywanie · lektor odrzucił tekst do przeczytania · P sam nie pomoże"
+    try:
+        controller.handle_key("down")
+        elsewhere: list[str] = controller.render(100, 24).plain.splitlines()
+        assert line not in "\n".join(elsewhere)
+        hovered: list[str] = controller.render(100, 24, hovered=0).plain.splitlines()
+        assert line in "\n".join(hovered)
+        assert [index for index, row in enumerate(hovered) if "Alpha.mkv" in row] == [
+            index for index, row in enumerate(elsewhere) if "Alpha.mkv" in row
+        ]
+        controller.handle_key("up")
+        assert line not in controller.render(100, 24, hovered=1).plain
+    finally:
+        controller.close()
+        controller._thread.join(5)
+
+
 def test_download_handoff_keeps_selection_until_real_task_start_and_removes_finished_material(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
