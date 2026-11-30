@@ -22,6 +22,7 @@ from anishift.cli.interactive.menu import append_wrapped_row
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
+    POINTER,
     Click,
     ClickKind,
     TextCell,
@@ -346,7 +347,8 @@ def _query(canvas: _Canvas, snapshot: AnimeSnapshot) -> None:
         canvas.center(canvas.top, Text(snapshot.busy, "brand_accent"))
         return
     left: int = query_left(canvas.width, snapshot.field)
-    canvas.write(canvas.top, left, Text("> ", "brand_accent" if snapshot.query_focused else "gray"), selectable=False)
+    prompt: Text = Text(f"{POINTER} ", "brand_accent" if snapshot.query_focused else "gray")
+    canvas.write(canvas.top, left, prompt, selectable=False)
     canvas.write(canvas.top, left + 2, (snapshot.rendered_field or Text(snapshot.field)).copy(), selectable=True)
 
 

@@ -57,6 +57,7 @@ Oglądanie tylko lokalnie na PC. Cel: zobaczyć obrazek, poznać tytuł, wybrać
 - **Synchronizacja z listą anime (MAL lub AniList)** — `kiedyś`. AniShift ma wiedzieć, co obejrzane i co dalej. MAL, AniList czy obie: do ustalenia.
 - **Lista obejrzanych i statystyki** — `kiedyś`. Własna lista w stylu MAL ze źródłem prawdy we własnej bazie.
 - **Agregator** — `kiedyś`. Harmonogram emisji, banery i newsy z wielu stron, z którego od razu zakłada się subskrypcję. AnimeSchedule odłożone, bo wymaga tokenu i atrybucji ([spec.md](work/08-acquisition/specification.md) §11).
+- **Spis sezonu** — `kiedyś`. Wszystkie anime jednego sezonu (zima, wiosna, lato, jesień) jak strona Seasonal na MAL: karty z okładką, tytułem i dniem emisji, przełączanie sezonów, z karty od razu subskrypcja albo pobranie. Wyszukiwarka już pyta AniList o typ `ANIME` (`anishift/application/acquisition.py`); zapytanie po sezonie i roku trzeba potwierdzić próbą na AniList. Bliski agregatorowi wyżej.
 - **API, agent, MCP** — `kiedyś`. Najpierw API, agent dopiero na nim; każda warstwa dokłada złożoności. Teraz bez REST API i strony WWW.
 
 ## 4. Lektor
@@ -97,7 +98,7 @@ Oglądanie tylko lokalnie na PC. Cel: zobaczyć obrazek, poznać tytuł, wybrać
 - **Zdalny worker** — `kiedyś`. Wcześniejsza próba (PR #54, #55) zamknięta bez scalenia.
 - **Stremio** — `kiedyś`. Wykorzystanie Stremio i import pliku: [import-and-stremio.md](work/05-automation/research/import-and-stremio.md).
 - **Lektor od razu w odtwarzaczu** — `kiedyś`. Skrypt Lua dla mpv, który sam podpina lektora leżącego obok MKV, albo flaga domyślnej ścieżki dla lektora. Dziś dołożone ścieżki mają polski język i nazwę, ale flagę domyślną `no` (`anishift/services/composition/commands.py:171-176`).
-- **Manga i inne treści** — `kiedyś`. Manga ze wspólnymi heurystykami MangaShift, może filmy i inne treści.
+- **Manga i inne treści** — `kiedyś`. Manga ze wspólnymi heurystykami MangaShift, może filmy i inne treści. Ta sama wyszukiwarka może szukać mangi i manhwy (AniList zna typ `MANGA` i kraj pochodzenia), np. jako wejście do MangaShift; zapytanie trzeba potwierdzić próbą na AniList.
 - **Demo terminala w README** — `kiedyś`. Issue [#48](https://github.com/MattyMroz/AniShift/issues/48).
 
 ## 7. Zrealizowane albo odrzucone
