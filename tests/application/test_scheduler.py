@@ -527,18 +527,28 @@ def test_strict_natural_holds_later_result_and_group_event(tmp_path: Path) -> No
         _TaskSpec("group-2", "fast-next", ("fast",)),
     )
     plan: ExecutionPlan = _plan(tmp_path, specs)
-
-    result, handler, sink = _run(
-        tmp_path,
-        plan,
-        lambda run_root: _FakeHandler(run_root, delays={"slow": 0.08, "fast": 0.01}),
-        settings=_settings(ProcessingOrderPolicy.STRICT_NATURAL),
-    )
+    run_root: Path = tmp_path / "tmp" / "run-1"
+    sink: _CollectingSink = _CollectingSink()
+    hold: threading.Barrier = threading.Barrier(2)
+    with RunSession(run_root) as session:
+        handler = _FakeHandler(run_root, barriers={"slow": hold})
+        scheduler = GraphScheduler(
+            handler, settings=_settings(ProcessingOrderPolicy.STRICT_NATURAL), run_id="run-1", session=session
+        )
+        captured: list[RunResult] = []
+        thread = threading.Thread(
+            target=lambda: captured.append(scheduler.run(plan, cancel=NeverCancelledToken(), events=sink))
+        )
+        thread.start()
+        assert handler.wait_finished("fast", 5.0)
+        hold.wait(timeout=5)
+        thread.join(timeout=5.0)
+        assert thread.is_alive() is False
 
     group_events: tuple[str | None, ...] = tuple(
         event.group_id for event in sink.events if event.kind is RunEventKind.GROUP_FINISHED
     )
-    assert result.succeeded is True
+    assert captured[0].succeeded is True
     assert handler.finished["fast"] < handler.finished["slow"]
     assert handler.started["fast-next"] >= handler.finished["slow"]
     assert group_events == ("group-1", "group-2")
