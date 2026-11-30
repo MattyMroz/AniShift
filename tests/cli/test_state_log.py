@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from rich.cells import cell_len
 from rich.text import Text
 from test_panel_keys import _FIXTURES, _Probe
 
@@ -170,19 +171,28 @@ def test_log_lines_look_like_the_logger_console_and_errors_take_the_error_color(
     build: Callable[[str], _Probe], log: Path
 ) -> None:
     with log.open("ab") as file:
-        file.write(_line("Library graph lookup completed") + _line("Library covers failed", "ERROR"))
+        file.write(
+            _line("Library graph lookup completed")
+            + _line("Library covers slow", "WARNING")
+            + _line("Library covers failed", "ERROR")
+            + _line("Library covers read", "DEBUG")
+        )
     probe: _Probe = build("subscriptions")
-    _opened(probe, text="Library covers failed")
+    _opened(probe, text="Library covers read")
 
     frame: Text = probe.panel.render(_COLUMNS, 30)
     lines: list[Text] = [line for line in frame.split("\n") if "Library" in line.plain]
-    error: Text = lines[1]
+    error: Text = lines[2]
     start: int = error.plain.index("ERROR")
 
     assert [line.plain.strip() for line in lines] == [
-        "17:38:44.824 | ℹ️  INFO     | anishift.services.catalog.anilist | Library graph lookup completed",
+        "17:38:44.824 | ℹ  INFO     | anishift.services.catalog.anilist | Library graph lookup completed",
+        "17:38:44.824 | ⚠  WARNING  | anishift.services.catalog.anilist | Library covers slow",
         "17:38:44.824 | ❌ ERROR    | anishift.services.catalog.anilist | Library covers failed",
+        "17:38:44.824 | 🔍 DEBUG    | anishift.services.catalog.anilist | Library covers read",
     ]
+    assert all(chr(0xFE0F) not in line.plain for line in lines)
+    assert len({cell_len(line.plain[: line.plain.index("| anishift")]) for line in lines}) == 1
     assert any(span.start <= start < span.end and str(span.style) == "bright_red bold" for span in error.spans)
 
 

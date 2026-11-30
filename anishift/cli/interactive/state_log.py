@@ -34,6 +34,9 @@ _POLL_S: Final[float] = 0.5
 _RETRY: Final[int] = -1
 """Size remembered after a failed read, which no file has, so the next check reads again."""
 
+_EMOJI_PRESENTATION: Final[str] = chr(0xFE0F)
+"""Selector that makes the terminal draw an icon two cells wide while the panel counts one."""
+
 LOG_EMPTY: Final[str] = "Log jest pusty"
 """Only line of the log view when the file is missing or has no readable entry."""
 
@@ -58,9 +61,17 @@ def _entry(line: bytes) -> Text | None:
     if console is None:
         return None
     try:
-        return _build_message(console)
+        return _text_icons(_build_message(console))
     except MarkupError:
-        return _literal(console)
+        return _text_icons(_literal(console))
+
+
+def _text_icons(line: Text) -> Text:
+    index: int = line.plain.find(_EMOJI_PRESENTATION)
+    while index >= 0:
+        line = line[:index] + line[index + 1 :]
+        index = line.plain.find(_EMOJI_PRESENTATION)
+    return line
 
 
 def _literal(console: dict[str, Any]) -> Text:
