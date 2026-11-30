@@ -7,7 +7,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, BinaryIO, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from rich.errors import MarkupError
 
@@ -31,6 +31,9 @@ _TAIL_ENTRIES: Final[int] = 500
 _POLL_S: Final[float] = 0.5
 """Pause between two checks of the log size."""
 
+_RETRY: Final[int] = -1
+"""Size remembered after a failed read, which no file has, so the next check reads again."""
+
 LOG_EMPTY: Final[str] = "Log jest pusty"
 """Only line of the log view when the file is missing or has no readable entry."""
 
@@ -40,10 +43,8 @@ LOG_UNREADABLE: Final[str] = "Nie mogę odczytać logu"
 # ── Entries ───────────────────────────────────────────────────────────────────
 
 
-def _tail_entries(file: BinaryIO, size: int) -> tuple[Text, ...]:
-    start: int = max(size - _TAIL_BYTES, 0)
-    file.seek(start)
-    lines: list[bytes] = [line for line in file.read(size - start).split(b"\n")[1 if start else 0 :] if line.strip()]
+def _tail_entries(data: bytes, *, cut: bool) -> tuple[Text, ...]:
+    lines: list[bytes] = [line for line in data.split(b"\n")[1 if cut else 0 :] if line.strip()]
     return tuple(entry for line in lines[-_TAIL_ENTRIES:] if (entry := _entry(line)) is not None)
 
 
@@ -127,12 +128,15 @@ class LogTail:
             seen = (self._path.stat().st_size, "")
             if self._seen is not None and seen[0] == self._seen[0]:
                 return
+            start: int = max(seen[0] - _TAIL_BYTES, 0)
             with self._path.open("rb") as file:
-                entries = _tail_entries(file, seen[0])
+                file.seek(start)
+                data: bytes = file.read(seen[0] - start)
+            entries = _tail_entries(data, cut=start > 0)
         except FileNotFoundError:
             seen = (0, "")
         except Exception:  # noqa: BLE001 - any failed read shows LOG_UNREADABLE and the thread keeps following
-            seen = (seen[0], LOG_UNREADABLE)
+            seen = (_RETRY, LOG_UNREADABLE)
         if seen == self._seen or self._stop.is_set():
             return
         with self._lock:

@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, BinaryIO, Final
+from typing import Any, Final
 
 import pytest
 from rich.text import Text
@@ -285,27 +285,42 @@ def test_log_tail_opens_the_file_only_when_its_size_changes(log: Path, monkeypat
     assert len(opened) > reads
 
 
-def test_a_failed_read_says_so_and_the_log_keeps_following(
+def test_a_failing_read_says_so_in_the_log_view(
     build: Callable[[str], _Probe], log: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real: Callable[[BinaryIO, int], tuple[Text, ...]] = state_log._tail_entries
-    failures: list[int] = []
+    def failing(data: bytes, *, cut: bool) -> tuple[Text, ...]:
+        raise RuntimeError("broken read")
 
-    def failing_once(file: BinaryIO, size: int) -> tuple[Text, ...]:
-        if not failures:
-            failures.append(size)
-            raise RuntimeError("broken read")
-        return real(file, size)
-
-    monkeypatch.setattr(state_log, "_tail_entries", failing_once)
+    monkeypatch.setattr(state_log, "_tail_entries", failing)
     _append(log, "First entry")
     probe: _Probe = build("library")
 
     frame: str = _opened(probe)
-    _append(log, "Second entry")
 
     assert "Nie mogę odczytać logu" in frame
-    _until(lambda: "Second entry" in probe.panel.render(_COLUMNS, 30).plain)
+
+
+def test_a_failed_read_is_retried_without_a_size_change(log: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real: Callable[..., tuple[Text, ...]] = state_log._tail_entries
+    failures: list[int] = []
+
+    def failing_once(data: bytes, *, cut: bool) -> tuple[Text, ...]:
+        if not failures:
+            failures.append(len(data))
+            raise RuntimeError("broken read")
+        return real(data, cut=cut)
+
+    monkeypatch.setattr(state_log, "_tail_entries", failing_once)
+    _append(log, "First entry")
+    size: int = log.stat().st_size
+    tail: LogTail = LogTail(log, lambda: None)
+
+    _until(lambda: "First entry" in "".join(entry.plain for entry in tail.entries() or ()))
+    tail.close()
+
+    assert failures == [size]
+    assert log.stat().st_size == size
+    assert tail.problem() == ""
 
 
 def test_new_entries_appear_in_the_open_log_by_themselves(build: Callable[[str], _Probe], log: Path) -> None:
