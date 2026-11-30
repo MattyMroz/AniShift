@@ -1227,6 +1227,28 @@ def test_document_text_single_part_returns_one_paragraph() -> None:
     assert document_text((DocumentPart(request_id="a", text="Tylko."),)) == "Tylko.\n"
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("wzrosły dwu- albo trzykrotnie.", "wzrosły dwu albo trzykrotnie."),
+        ("dwu-\nalbo", "dwu albo"),
+        ("biało-czerwony", "biało-czerwony"),
+        ("Tak - nie", "Tak - nie"),
+        ("- Idź.", "- Idź."),
+    ],
+)
+def test_document_text_suspended_hyphen_becomes_space_and_inner_hyphen_stays(text: str, expected: str) -> None:
+    assert document_text((DocumentPart(request_id="a", text=text),)) == expected + "\n"
+
+
+@pytest.mark.parametrize("tags", [False, True])
+def test_document_text_suspended_hyphen_glued_by_server_reads_without_difference(*, tags: bool) -> None:
+    parts: tuple[DocumentPart, ...] = _parts("moje obowiązki strażnika wzrosły dwu- albo trzykrotnie.")
+    streamed: str = document_text(parts, tags=tags).replace("- ", "")
+
+    assert read_parts(streamed, [part.text for part in parts]).differences == ()
+
+
 def _chunk(text: str, *, offset_ms: float = 0.0, step_ms: float = 10.0, silent: bool = False) -> AlignmentChunk:
     return AlignmentChunk(
         offset_ms=offset_ms,
