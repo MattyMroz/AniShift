@@ -1243,8 +1243,8 @@ def test_document_text_suspended_hyphen_becomes_space_and_inner_hyphen_stays(tex
 
 @pytest.mark.parametrize("tags", [False, True])
 def test_document_text_suspended_hyphen_glued_by_server_reads_without_difference(*, tags: bool) -> None:
-    parts = _parts("moje obowiązki strażnika wzrosły dwu- albo trzykrotnie.")
-    streamed = document_text(parts, tags=tags).replace("- ", "")
+    parts: tuple[DocumentPart, ...] = _parts("moje obowiązki strażnika wzrosły dwu- albo trzykrotnie.")
+    streamed: str = document_text(parts, tags=tags).replace("- ", "")
 
     assert read_parts(streamed, [part.text for part in parts]).differences == ()
 
