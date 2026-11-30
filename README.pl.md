@@ -44,8 +44,8 @@ pozostałe terminale dostają wersję tekstową. Cały interfejs rysuje jeden re
 Prompt Toolkit.
 
 W Panelu zakładki przełączasz strzałkami w lewo i w prawo, Tab/Shift+Tab albo kliknięciem.
-**O** włącza i wyłącza automat z każdej zakładki, **?** pokazuje klawisze bieżącego ekranu,
-a **Esc** cofa. Panel otwiera się na Subskrypcjach.
+**O** włącza i wyłącza automat z każdej zakładki, **L** pokazuje na żywo ostatnie wpisy logu,
+**?** pokazuje klawisze bieżącego ekranu, a **Esc** cofa. Panel otwiera się na Subskrypcjach.
 
 ### Anime: wyszukiwanie i pobieranie
 
