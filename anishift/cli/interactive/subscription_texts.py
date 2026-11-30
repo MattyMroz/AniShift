@@ -177,9 +177,9 @@ def _due_state(label: str, due: datetime, row: Mapping[str, object], now: dateti
     reason: object = row.get("due_reason")
     word: str = episode_state(state, None if reason is None else str(reason)) if isinstance(state, str) else ""
     unordered: str = state_word(EpisodeReason.RESULT_MISSING if due <= now else EpisodeReason.EPISODE_NOT_AIRED)
-    text: str = f"{label} · {word or unordered}"
     if reason == EpisodeReason.SUBSCRIPTION_AWAITING_AIRING and due > now:
-        return _plain(f"{text} · {_when(due, now)}")
+        return _plain(f"{label} · {_when(due, now)}")
+    text: str = f"{label} · {word or unordered}"
     if reason == EpisodeReason.SUBSCRIPTION_EXHAUSTED:
         return SubscriptionState(text, f"{text} · pobierz ręcznie w szczegółach")
     if (

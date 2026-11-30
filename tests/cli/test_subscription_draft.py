@@ -376,11 +376,11 @@ def _waiting(reason: str) -> dict[str, object]:
                 "due_number": 8,
                 **_waiting("subscription_awaiting_airing"),
             },
-            _plain(f"E8 · Czeka na emisję · dziś {clock_time((_NOW + timedelta(minutes=30)).isoformat())}"),
+            _plain(f"E8 · dziś {clock_time((_NOW + timedelta(minutes=30)).isoformat())}"),
         ),
         (
             {"due_at": (_NOW + timedelta(days=2)).isoformat(), **_waiting("subscription_awaiting_airing")},
-            _plain(f"Odcinek · Czeka na emisję · {(_NOW + timedelta(days=2)).astimezone():%d.%m %H:%M}"),
+            _plain(f"Odcinek · {(_NOW + timedelta(days=2)).astimezone():%d.%m %H:%M}"),
         ),
         (
             {
@@ -885,12 +885,12 @@ def test_the_list_drops_the_airing_time_once_the_renderer_clock_passes_it(
     panel._subscriptions = [
         _row("a", "Alpha", due_at=due.isoformat(), due_number=8, **_waiting("subscription_awaiting_airing"))
     ]
-    assert f"E8 · Czeka na emisję · dziś {clock_time(due.isoformat())}" in _frame(panel)
+    assert f"E8 · dziś {clock_time(due.isoformat())}" in _frame(panel)
 
     clock.now += timedelta(minutes=2)
 
     assert "E8 · Czeka na emisję" in _frame(panel)
-    assert "E8 · Czeka na emisję · dziś" not in _frame(panel)
+    assert "dziś" not in _frame(panel)
 
 
 def test_f_shows_the_check_result_in_the_row_for_ten_seconds(

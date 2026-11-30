@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -1114,7 +1115,11 @@ def test_the_list_and_the_episode_view_name_every_target_phase_with_one_word(
     items: list[object] = cast("list[object]", states["items"])
     status: EpisodeStatus = decode_view(EpisodeStatus, items[0])
 
-    assert _listed_word(row_state(rows[0], _NOW).text) == word
+    shown: str = _listed_word(row_state(rows[0], _NOW).text)
+    if word == "Czeka na emisję":
+        assert re.fullmatch(r"(dziś|jutro|\d\d\.\d\d) \d\d:\d\d", shown)
+    else:
+        assert shown == word
     assert episode_state(status.state, status.reason) == word
 
 
