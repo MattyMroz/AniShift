@@ -481,6 +481,18 @@ def test_terminal_states_label_and_freeze_every_row() -> None:
     assert {"error", "warning"} <= _styles(progress)
 
 
+@pytest.mark.parametrize("columns", [80, 140])
+def test_a_failed_row_keeps_every_filename_in_one_column(columns: int) -> None:
+    prepared: PreparedAutoRun = _prepared((("group-1", "Odcinek 01"), ("group-2", "Odcinek 02")), ())
+
+    with RichRunProgress(prepared, lambda: None) as progress:
+        progress.emit(_event(1, RunEventKind.GROUP_FINISHED, state=TaskState.FAILED))
+        lines: list[str] = _lines(progress, columns)
+        window: list[str] = progress.render(columns, offset=1, limit=1).plain.split("\n")
+
+    assert lines[0].index("Odcinek 01") == lines[1].index("Odcinek 02") == window[0].index("Odcinek 02")
+
+
 def test_a_failed_run_marks_an_unstarted_row_not_processed() -> None:
     prepared: PreparedAutoRun = _prepared((("group-1", "Odcinek 01"),), ())
 
