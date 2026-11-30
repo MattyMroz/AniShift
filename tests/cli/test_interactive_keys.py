@@ -85,6 +85,22 @@ def test_each_key_arrives_as_its_own_name(
     assert seen == [expected]
 
 
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        (Keys.ShiftUp, "pageup"),
+        (Keys.ControlUp, "pageup"),
+        (Keys.ShiftDown, "pagedown"),
+        (Keys.ControlDown, "pagedown"),
+    ],
+)
+def test_shift_or_ctrl_with_an_arrow_turns_a_whole_page(
+    renderer: TerminalRenderer, seen: list[str], key: Keys, expected: str
+) -> None:
+    _press(renderer, key)
+    assert seen == [expected]
+
+
 def test_normalised_names_are_all_distinct() -> None:
     names = [name for _key, name in _EXPECTED_KEYS]
     assert len(names) == len(set(names))
