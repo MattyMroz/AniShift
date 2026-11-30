@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Final
+from typing import Any, BinaryIO, Final
 
 import pytest
 from rich.text import Text
@@ -229,6 +229,83 @@ def test_log_tail_skips_broken_and_unfinished_lines(log: Path) -> None:
     tail.close()
 
     assert [entry.plain.rsplit("| ", 1)[-1] for entry in tail.entries() or ()] == ["Kept"]
+
+
+def test_unpaired_markup_shows_literally_and_the_log_keeps_following(build: Callable[[str], _Probe], log: Path) -> None:
+    with log.open("ab") as file:
+        file.write(_line("Before") + _line("[/x]") + _line("[red]x[/blue]", "ERROR"))
+    probe: _Probe = build("subscriptions")
+    _opened(probe, text="[red]x[/blue]")
+
+    _append(log, "After")
+    _until(lambda: "After" in probe.panel.render(_COLUMNS, 30).plain)
+
+    frame: Text = probe.panel.render(_COLUMNS, 30)
+    shown: list[Text] = [line for line in frame.split("\n") if "anishift.services.catalog.anilist" in line.plain]
+    error: Text = shown[2]
+    start: int = error.plain.index("[red]")
+    assert [line.plain.rsplit("| ", 1)[-1] for line in shown] == ["Before", "[/x]", "[red]x[/blue]", "After"]
+    assert "ERROR" in error.plain
+    assert any(span.start <= start < span.end and str(span.style) == "bold italic bright_red" for span in error.spans)
+
+
+def test_log_tail_opens_the_file_only_when_its_size_changes(log: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[Path] = []
+    checked: list[Path] = []
+    path_type: type[Path] = type(log)
+    real_open: Callable[..., object] = path_type.open
+    real_stat: Callable[..., object] = path_type.stat
+
+    def counted_open(self: Path, *args: Any, **kwargs: Any) -> object:
+        if self == log and args[:1] == ("rb",):
+            opened.append(self)
+        return real_open(self, *args, **kwargs)
+
+    def counted_stat(self: Path, *args: Any, **kwargs: Any) -> object:
+        if self == log:
+            checked.append(self)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(path_type, "open", counted_open)
+    monkeypatch.setattr(path_type, "stat", counted_stat)
+    _append(log, "First entry")
+    tail: LogTail = LogTail(log, lambda: None)
+    _until(lambda: tail.entries() is not None)
+    reads: int = len(opened)
+    checks: int = len(checked)
+
+    _until(lambda: len(checked) >= checks + 5)
+    unchanged: int = len(opened)
+    _append(log, "Second entry")
+    _until(lambda: "Second entry" in "".join(entry.plain for entry in tail.entries() or ()))
+    tail.close()
+
+    assert reads == 1
+    assert unchanged == reads
+    assert len(opened) > reads
+
+
+def test_a_failed_read_says_so_and_the_log_keeps_following(
+    build: Callable[[str], _Probe], log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real: Callable[[BinaryIO, int], tuple[Text, ...]] = state_log._tail_entries
+    failures: list[int] = []
+
+    def failing_once(file: BinaryIO, size: int) -> tuple[Text, ...]:
+        if not failures:
+            failures.append(size)
+            raise RuntimeError("broken read")
+        return real(file, size)
+
+    monkeypatch.setattr(state_log, "_tail_entries", failing_once)
+    _append(log, "First entry")
+    probe: _Probe = build("library")
+
+    frame: str = _opened(probe)
+    _append(log, "Second entry")
+
+    assert "Nie mogę odczytać logu" in frame
+    _until(lambda: "Second entry" in probe.panel.render(_COLUMNS, 30).plain)
 
 
 def test_new_entries_appear_in_the_open_log_by_themselves(build: Callable[[str], _Probe], log: Path) -> None:

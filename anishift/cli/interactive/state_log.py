@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 from collections.abc import Callable
 from datetime import datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
-from anishift.utils.logger.handlers.console import _build_message
+from rich.errors import MarkupError
+
+from anishift.utils.logger.handlers.console import _LEVEL_COLOR, _build_message
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -53,7 +54,18 @@ def _entry(line: bytes) -> Text | None:
         return None
     record: object = payload.get("record") if isinstance(payload, dict) else None
     console: dict[str, Any] | None = _console_record(record) if isinstance(record, dict) else None
-    return None if console is None else _build_message(console)
+    if console is None:
+        return None
+    try:
+        return _build_message(console)
+    except MarkupError:
+        return _literal(console)
+
+
+def _literal(console: dict[str, Any]) -> Text:
+    line: Text = _build_message({**console, "message": ""})
+    line.append(console["message"], style=f"bold italic {_LEVEL_COLOR.get(console['level'].name, 'dodger_blue2')}")
+    return line
 
 
 def _console_record(record: dict[str, Any]) -> dict[str, Any] | None:
@@ -78,7 +90,7 @@ def _console_record(record: dict[str, Any]) -> dict[str, Any] | None:
 
 
 class LogTail:
-    """Reread the end of the log on its own thread whenever its size changes, and ask the panel to repaint."""
+    """Reread the end of the log on its own thread when its size changes, open only for that read."""
 
     def __init__(self, path: Path, changed: Callable[[], None]) -> None:
         self._path: Path = path
@@ -112,14 +124,15 @@ class LogTail:
         seen: tuple[int, str] = (0, "")
         entries: tuple[Text, ...] = ()
         try:
+            seen = (self._path.stat().st_size, "")
+            if self._seen is not None and seen[0] == self._seen[0]:
+                return
             with self._path.open("rb") as file:
-                seen = (file.seek(0, os.SEEK_END), "")
-                if seen != self._seen:
-                    entries = _tail_entries(file, seen[0])
+                entries = _tail_entries(file, seen[0])
         except FileNotFoundError:
             seen = (0, "")
-        except OSError:
-            seen = (0, LOG_UNREADABLE)
+        except Exception:  # noqa: BLE001 - any failed read shows LOG_UNREADABLE and the thread keeps following
+            seen = (seen[0], LOG_UNREADABLE)
         if seen == self._seen or self._stop.is_set():
             return
         with self._lock:
