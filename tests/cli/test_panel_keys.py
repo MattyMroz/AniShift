@@ -86,7 +86,7 @@ _KEYS: Final[tuple[str, ...]] = (
     "text:?",
 )
 
-_EVERYWHERE: Final[frozenset[str]] = frozenset({"text:o", "text:k", "text:?"})
+_EVERYWHERE: Final[frozenset[str]] = frozenset({"text:o", "text:k", "text:l", "text:?"})
 
 _PANEL: Final[tuple[Action, ...]] = (("M", "ręczny"), ("U", "ustawienia"))
 
@@ -706,8 +706,9 @@ _DETAIL_SCREENS: Final[tuple[str, ...]] = (
 
 
 @pytest.fixture
-def build(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], _Probe]]:
+def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[[str], _Probe]]:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    monkeypatch.setattr(state_module, "log_path", lambda: tmp_path / "anishift.log.jsonl")
     built: list[StateController] = []
 
     def make(name: str) -> _Probe:
@@ -771,6 +772,7 @@ def _state(probe: _Probe) -> tuple[object, ...]:
         frozenset(panel._library_marks),
         panel._library_confirm,
         panel._help,
+        panel._log is not None,
         panel._history_open,
         panel._history_input is not None,
         frozenset(panel._cancelled),
@@ -1479,6 +1481,7 @@ def test_the_help_is_a_table_of_keys_and_what_they_do() -> None:
         "  ←→ Tab  zakładki   Przełącza zakładki panelu",
         "  O       automat    Włącza albo wyłącza cały automat",
         "  K       okładki    Pokazuje albo chowa okładki we wszystkich widokach",
+        "  L       log        Pokazuje na żywo ostatnie wpisy logu AniShift",
         "  Esc     wróć       Wraca poziom wyżej",
     )
 
