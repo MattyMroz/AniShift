@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -688,6 +688,15 @@ type Broadcast = Callable[[Mapping[str, object], bool], None]
 """Hands one event and its terminality to every subscriber of the control channel."""
 
 
+class _ShutdownReason(StrEnum):
+    """Source of the request that ends the resident, named in its shutdown log entry."""
+
+    CONTROL = "control"
+    TRAY = "tray"
+    SIGNAL = "signal"
+    INTERRUPT = "interrupt"
+
+
 class _ActionRecord(Enum):
     """Outcome of the write that must precede handing one transfer action to the client."""
 
@@ -766,6 +775,11 @@ class _Completion:
 @dataclass(frozen=True, slots=True)
 class _Disconnected:
     session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ShutdownRequested:
+    reason: _ShutdownReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -926,7 +940,13 @@ class AutomationOwner:
         else:
             logger.info("Abandoned run staging cleaned", removed=len(removed), retained=len(retained))
         self._queue: SimpleQueue[
-            _Command | _Completion | _Disconnected | _FilesChanged | _Inspected | Callable[[], None] | None
+            _Command
+            | _Completion
+            | _Disconnected
+            | _ShutdownRequested
+            | _FilesChanged
+            | _Inspected
+            | Callable[[], None]
         ] = SimpleQueue()
         self._pool: ThreadPoolExecutor = ThreadPoolExecutor(
             max_workers=IO_WORKERS,
@@ -1105,8 +1125,8 @@ class AutomationOwner:
         return answered if answered is not None else ControlResponse.refused(ControlErrorCode.INTERNAL, _NO_ANSWER)
 
     def request_shutdown(self) -> None:
-        """Ask the owner to stop admitting work and end once the interrupted requests are paused."""
-        self._queue.put(None)
+        """Stop admitting work on a termination signal and end once the interrupted requests are paused."""
+        self._queue.put(_ShutdownRequested(_ShutdownReason.SIGNAL))
 
     def disconnect(self, session_id: str) -> None:
         """Release the editing state owned by a closed control connection."""
@@ -1129,14 +1149,11 @@ class AutomationOwner:
             return
         if action not in {"pause", "resume", "shutdown"}:
             return
-        paused: bool = action in {"pause", "resume"}
-        self._perform(
-            ControlRequest(
-                command_id=f"tray-{token_hex(_ID_BYTES)}",
-                kind="set_auto" if paused else "shutdown",
-                payload={"enabled": action == "resume"} if paused else {},
-            )
-        )
+        command_id: str = f"tray-{token_hex(_ID_BYTES)}"
+        if action == "shutdown":
+            self._shutdown(ControlRequest(command_id=command_id, kind="shutdown", payload={}), _ShutdownReason.TRAY)
+            return
+        self._perform(ControlRequest(command_id=command_id, kind="set_auto", payload={"enabled": action == "resume"}))
 
     def _show_panel(self, navigation: dict[str, object] | None = None) -> None:
         payload: dict[str, object] = navigation or {}
@@ -1267,9 +1284,9 @@ class AutomationOwner:
                 self._poll_recognition()
                 continue
             except KeyboardInterrupt:
-                item = None
-            if item is None:
-                self._begin_shutdown()
+                item = _ShutdownRequested(_ShutdownReason.INTERRUPT)
+            if isinstance(item, _ShutdownRequested):
+                self._begin_shutdown(item.reason)
             elif isinstance(item, _Completion):
                 self._record_completion(item)
                 self._refresh_automatic()
@@ -1656,7 +1673,7 @@ class AutomationOwner:
                 )
                 return
             if request.kind == "shutdown":
-                self._begin_shutdown()
+                self._begin_shutdown(_ShutdownReason.CONTROL, request.command_id)
             command.answer(ControlResponse.succeeded(dict(receipt.outcome)))
             return
         if request.kind in _INSTANCE_CHECKED_KINDS and request.instance_id not in {None, self._instance_id}:
@@ -1853,7 +1870,7 @@ class AutomationOwner:
             case "recipe_update":
                 return self._update_recipe(request)
             case "shutdown":
-                return self._shutdown(request)
+                return self._shutdown(request, _ShutdownReason.CONTROL)
             case "acquisition":
                 return self._acquisition_command(request)
             case "download":
@@ -3971,15 +3988,15 @@ class AutomationOwner:
             logger.info("Active runs pause to be planned again under the changed settings", runs=len(active))
         return ControlResponse.succeeded({"reloaded": True})
 
-    def _shutdown(self, request: ControlRequest) -> ControlResponse:
+    def _shutdown(self, request: ControlRequest, reason: _ShutdownReason) -> ControlResponse:
         outcome: dict[str, str | int | bool | None] = {"shutting_down": True}
         refusal: ControlResponse | None = self._commit(request, self._state, outcome)
         if refusal is not None:
             return refusal
-        self._begin_shutdown()
+        self._begin_shutdown(reason, request.command_id)
         return ControlResponse.succeeded(outcome)
 
-    def _begin_shutdown(self) -> None:
+    def _begin_shutdown(self, reason: _ShutdownReason, command_id: str | None = None) -> None:
         if self._shutting_down:
             return
         self._shutting_down = True
@@ -3990,7 +4007,12 @@ class AutomationOwner:
         self._subscriptions_at = None
         self._service.set_background_admission(False)
         self._service.drain()
-        logger.info("The resident is shutting down", active_runs=len(self._service.active_run_ids()))
+        logger.info(
+            "The resident is shutting down: {reason}",
+            reason=reason,
+            command_id=command_id,
+            active_runs=len(self._service.active_run_ids()),
+        )
         self._publish_state()
 
     def _subscription_command(self, request: ControlRequest) -> ControlResponse:

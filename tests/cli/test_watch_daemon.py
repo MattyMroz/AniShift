@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, Final, cast
 
 import pytest
+from loguru import logger as loguru_logger
 
 from anishift.application import AppService
 from anishift.cli import watch as cli_watch
@@ -26,6 +27,7 @@ from anishift.cli.watch import (
     watch_status,
 )
 from anishift.errors import ExecutionError
+from anishift.platform import local_control
 from anishift.platform.process_lock import ProcessLock
 
 _SCAN_INTERVAL: Final[float] = 5.0
@@ -329,6 +331,34 @@ def test_request_stop_creates_the_flag_under_a_missing_directory(tmp_path: Path)
     request_stop(state_dir)
 
     assert (state_dir / STOP_FILE_NAME).is_file()
+
+
+class _Resident:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.closed: bool = False
+
+    def call(self, kind: str) -> dict[str, object]:
+        self.calls.append(kind)
+        return {"shutting_down": True}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_request_stop_logs_the_shutdown_it_sends(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    resident: _Resident = _Resident()
+    monkeypatch.setattr(local_control, "connect", lambda state_dir: resident)
+    messages: list[str] = []
+    handler_id: int = loguru_logger.add(lambda message: messages.append(message.record["message"]), level="INFO")
+    try:
+        request_stop(tmp_path / "watch")
+    finally:
+        loguru_logger.remove(handler_id)
+
+    assert resident.calls == ["shutdown"]
+    assert resident.closed
+    assert "Resident shutdown requested" in messages
 
 
 def test_watch_state_dir_sits_beside_the_panel_preferences() -> None:
