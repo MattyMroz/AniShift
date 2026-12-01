@@ -64,4 +64,4 @@ identyfikatorów (D-10–D-13, `synced`, `list_restore`) nie było. Plik stanu l
 | N13 | drobne | zapis próbny AniList bez warunku D-02 A; N = 0 w skrypcie D-03; brak eksportu AniList przed lustrem | przyjęte: etap 0 działanie 4, etap 3 działanie 2, etap 4 warunek wejścia |
 | N14 | drobne | wpisy `al:` w trybie lustra; przeniesienie kolejki przy połączeniu `al:` → `mal:`; spadek postępu wstrzymany czy wysłany | przyjęte: znane wpisy `al:` nie są rozbieżnością (tryb lustra, krok 4), połączenie w jednym zapisie z kolejką i receipt (krok 9), spadek postępu wysłany z komunikatem (W-32b) |
 
-Trzeciej rundy nie było; poprawki N1–N14 nie przeszły jeszcze niezależnego przeglądu.
+Poprawki N1–N14 sprawdziła runda 3 ([round-3.md](round-3.md)), a jej poprawki runda 4 ([round-4.md](round-4.md)).
