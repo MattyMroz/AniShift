@@ -271,6 +271,10 @@ kod oparłby się na założeniach.
 15. Czy istnieją eksport listy MAL (XML), eksport listy AniList i import XML z MAL na AniList.
 16. Czy odpowiedzi zapisu (`PATCH` MAL zwraca `my_list_status`, `SaveMediaListEntry` zwraca `MediaList`) niosą
     wartości faktycznie zapisane, łącznie z automatyczną zmianą statusu i zaokrągleniem oceny.
+17. Odczyt jednego wpisu listy przed zmianą: kształt odpowiedzi MAL `GET /anime|manga/{id}?fields=my_list_status` i
+    AniList `MediaList(userId, mediaId)` dla tytułu na liście i dla tytułu spoza listy (brak pola `my_list_status`,
+    `null` albo błąd „Not Found” w `errors`, kod HTTP), czy niosą `updated_at` w tej samej postaci co odczyt listy, i
+    koszt zapytania AniList w limicie.
 
 ## Źródła
 

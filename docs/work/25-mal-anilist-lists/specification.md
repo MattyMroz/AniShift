@@ -104,15 +104,30 @@ Pojęcia, które obowiązują w całym przedsięwzięciu. Nazwy techniczne są w
   odczytem a stanem znanym w tym samym serwisie.
 - **Kopia robocza**: lokalny zapis stanu znanego w obu serwisach, danych wiersza i kolejki. Służy do pracy bez sieci i
   do wykrywania zmian. Nie jest źródłem prawdy (D-01).
-- **Kolejka zmian**: zmiany właściciela czekające na wysłanie, osobno dla każdego serwisu; zmiany jednego wpisu
-  scalają się w jedną pozycję z czasem ostatniej zmiany.
+- **Kolejka zmian**: zmiany czekające na wysłanie, osobno dla każdego serwisu; zmiany jednego wpisu scalają się w
+  jedną pozycję z czasem ostatniej zmiany. Wszystkie czekające pozycje jednego wpisu mają tę samą wartość: każda zmiana
+  wpisu nadpisuje je wszystkie.
+- **Wartość wpisu**: to, co pokazuje Lista i od czego liczy się zmiana właściciela: wartość czekających pozycji
+  kolejki wpisu, a bez nich stan znany w MAL, a bez niego stan znany w AniList.
 - **Serwis aktywny**: włączony, zalogowany na to samo konto co kopia robocza. Brak sieci, przerwa po limicie i wygasły
   token tylko go wstrzymują: zmiany dalej trafiają do jego kolejki. Serwis wyłączony, wylogowany albo z innym kontem
   nie dostaje zmian; po powrocie przechodzi przez plan z W-11a. Źródłem zmian bywa tylko serwis aktywny odczytany w
-  tym odświeżeniu w całości.
+  tym odświeżeniu w całości albo odczytem jednego wpisu przed zmianą (W-22a).
+- **Serwisy wpisu**: serwisy aktywne, w których wpis ma identyfikator i których właściciel nie wykluczył akcją
+  „zostaw tylko w <serwis>” (W-35). Tylko one dostają zmiany wpisu.
 - **Odpowiednik**: para identyfikatorów MAL i AniList jednego tytułu. Źródło: pole `idMal` w AniList; ręczne
   przypisanie właściciela ma pierwszeństwo.
-- **Rozbieżność**: różnica między serwisami, której AniShift nie rozstrzyga sam (D-05) albo wpis bez odpowiednika.
+- **Brak wpisu w serwisie** nie jest wartością: nie wygrywa i nie przegrywa w regule D-04 i nigdy nie powoduje
+  ponownego dodania wpisu, który serwis znał (D-05).
+- **Rozbieżność**: wpis, którego AniShift nie wyrównuje sam: usunięty w serwisie poza AniShift (D-05), bez
+  odpowiednika (W-35), nowszy na AniList albo tylko na AniList w planie z W-10, odrzucony przez serwis (W-36), z różnymi
+  wartościami w serwisach bez czekającej zmiany (W-32c). Wpis w rozbieżności nie dostaje automatycznych zapisów, a
+  zmiana właściciela nie dodaje go do serwisu, w którym go nie ma.
+  Wychodzi z niej akcją właściciela w filtrze rozbieżności albo gdy serwisy znów mają tę samą wartość; rozbieżność
+  wartości (nowsze na AniList, odrzucenie, różne wartości) zamyka też zmiana właściciela w AniShift, która idzie do
+  serwisów wpisu. Zmiana właściciela na wpisie usuniętym poza AniShift czeka w rozbieżności na „przywróć” albo „usuń
+  też z <drugi>” i nie odtwarza wpisu sama. Filtr rozbieżności pokazuje też do końca sesji zmniejszenia postępu
+  (W-32b); one nie wstrzymują zapisu.
 
 ## Wymagania funkcjonalne
 
@@ -146,9 +161,16 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
   „weź AniList”, także zbiorczo.
 - W-11 (M). Import nie tworzy subskrypcji, nie pobiera odcinków i nie zmienia Biblioteki (I-3).
 - W-11a (M). Ten sam plan i ten sam kierunek obowiązują po włączeniu wyłączonej synchronizacji AniList, po ponownym
-  zalogowaniu po wylogowaniu i po zmianie konta. Wstrzymanie (brak sieci, limit, wygasły token) go nie uruchamia: po
-  ponownym zalogowaniu na to samo konto kolejka wychodzi zwykłą synchronizacją. Przerwany plan wznawia się jako
-  ten sam plan przy następnym odświeżeniu.
+  zalogowaniu po wylogowaniu i po zmianie konta, dla każdego z dwóch serwisów. Wstrzymanie (brak sieci, limit, wygasły
+  token) go nie uruchamia: po ponownym zalogowaniu na to samo konto kolejka wychodzi zwykłą synchronizacją. Po
+  powrocie MAL plan też idzie w kierunku MAL → AniList: zmiany zrobione w czasie jego nieobecności tylko na AniList (w
+  AniShift albo poza nim) są tam nowsze i trafiają do rozbieżności „nowsze na AniList”, a na MAL nic się nie zapisuje
+  bez akcji właściciela.
+- W-11b (M). Przerwany plan wznawia się przy następnym odświeżeniu dla tych samych wpisów, z wartościami policzonymi
+  od nowa ze świeżych odczytów. Wpis wychodzi z planu, gdy AniList przyjmie zapis, gdy zapis nie jest już potrzebny,
+  gdy wpis staje się rozbieżnością (także po trwałym odrzuceniu zapisu, W-36) i gdy właściciel zmieni go w AniShift
+  (dalej zwykła synchronizacja). Plan kończy się, gdy nie zostanie w nim żaden wpis; wyłączenie AniList, wylogowanie
+  albo zmiana konta go kasują.
 
 ### Zakładka Lista
 
@@ -172,9 +194,15 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
 
 ### Edycja wpisu
 
-- W-22 (M). „+” i „−” zmieniają postęp o 1 względem aktualnej wartości w serwisach, nie względem starego widoku: gdy
-  ostatni odczyt jest starszy niż 5 minut, AniShift najpierw czyta ten jeden wpis (mysz: kliknięcie „+” w wierszu).
-  Postęp nie spada poniżej 0 ani nie rośnie ponad znaną liczbę odcinków.
+- W-22 (M). „+” i „−” zmieniają postęp o 1 według W-22a (mysz: kliknięcie „+” w wierszu). Postęp nie spada poniżej 0
+  ani nie rośnie ponad znaną liczbę odcinków.
+- W-22a (M). Każda zmiana wpisu w AniShift (W-22–W-26, W-38, W-39) zmienia tylko pola, które właściciel zmienił, i
+  liczy się od wartości wpisu, nie od starego widoku: od czekającej zmiany z kolejki, a bez niej od świeżej wartości z
+  serwisów wpisu. Gdy dane wpisu w serwisie mają ponad 5 minut, AniShift najpierw czyta ten jeden wpis; zmiana
+  odczytana w ten sposób (także z telefonu) przechodzi przez W-32 jak przy odświeżeniu, a brak wpisu w tym odczycie
+  jest usunięciem poza AniShift (D-05). Gdy odczyt się nie uda (brak sieci, limit, wygasły token), zmiana liczy się od
+  wartości z kopii roboczej, a D-04 rozstrzyga ją przy najbliższym odświeżeniu. Widok zmienia się od razu (W-29); gdy
+  świeża wartość różni się od widoku, wiersz pokazuje wynik policzony od niej i komunikat mówi, od jakiej wartości.
 - W-23 (M). Postęp równy liczbie odcinków przy statusie „oglądam” zmienia status na „obejrzane” w tej samej zmianie
   i mówi o tym komunikatem.
 - W-24 (M). Klawisz statusu ustawia jeden z pięciu statusów; znacznik powtórki ma osobny przełącznik.
@@ -183,8 +211,10 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
 - W-26 (M). Formularz edycji (Enter albo klawisz edycji) zmienia naraz status, ocenę, postęp (i tomy dla mangi) oraz
   liczbę powtórek.
 - W-27 (M). Usunięcie z listy pyta o potwierdzenie; wiersz znika od razu (także po odświeżeniu), ale usunięcie
-  czeka w kolejce do zamknięcia sesji interaktywnej, w której powstało. Ctrl+Z w tej sesji albo ponowne dodanie tego
-  tytułu anuluje je bez żadnego zapytania do serwisów. Pytanie mówi wprost, że po
+  czeka w kolejce do zamknięcia sesji interaktywnej, w której powstało, a potem wychodzi jak każda pozycja kolejki w
+  najbliższej sesji interaktywnej (I-6). Ctrl+Z w tej sesji albo ponowne dodanie tego tytułu anuluje je bez żadnego
+  zapytania do serwisów; wpis wraca z wartościami sprzed usunięcia. Czekające usunięcie podlega D-04 jak każda zmiana:
+  zmiana wpisu w serwisie nowsza niż usunięcie anuluje je, a wiersz wraca z komunikatem. Pytanie mówi wprost, że po
   wysłaniu usunięcia notatki, tagi i daty wpisu w serwisach przepadną.
 - W-28 (M). Dodanie do listy jest dostępne z wyszukiwania w Liście (anime, manga i manhwa, wyszukiwarka MAL), z
   wyników wyszukiwania i spisu sezonu w zakładce Anime oraz ze szczegółów tytułu; domyślny status: planowane. Tytułu
@@ -195,16 +225,20 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
 
 ### Synchronizacja
 
-- W-30 (M). Każda zmiana właściciela idzie do obu serwisów; nieudana wysyłka do jednego nie zatrzymuje drugiego.
+- W-30 (M). Każda zmiana właściciela idzie do każdego serwisu wpisu; nieudana wysyłka do jednego nie zatrzymuje
+  drugiego.
 - W-31 (M). Zmiany w kolejce przetrwają zamknięcie panelu, zamknięcie AniShift i restart komputera.
-- W-32 (M). Przy odświeżeniu AniShift najpierw czyta oba serwisy, potem porównuje każdy serwis aktywny z jego
-  własnym stanem znanym:
-  - wpis zmieniony tylko w jednym serwisie: zmiana idzie do drugiego;
-  - wpis zmieniony w obu serwisach różnie: reguła D-04;
-  - wpis nowy w jednym serwisie: dodanie w drugim, jeśli ma odpowiednik;
-  - wpis usunięty w jednym serwisie poza AniShift: reguła D-05;
-  - pozycja kolejki dla wpisu, który serwis zmienił od stanu znanego: reguła D-04 między czasem zmiany w kolejce a
-    czasem zmiany w serwisie; bez takiej zmiany pozycja idzie do wysłania.
+- W-32 (M). Przy odświeżeniu AniShift najpierw czyta w całości każdy serwis aktywny, potem rozstrzyga każdy wpis
+  osobno, dla całego wpisu naraz (W-32c):
+  - wpis, który serwis znał, a którego pełny odczyt nie zawiera: usunięty poza AniShift, reguła D-05 dla całego wpisu;
+    czekające zmiany tego wpisu (z obu kolejek) czekają w rozbieżności i nie odtwarzają go; czekające usunięcie z
+    AniShift jest w tym serwisie spełnione;
+  - zmiany wpisu to czekające pozycje kolejki (także usunięcie, W-27) i zmiana w każdym serwisie od jego stanu znanego,
+    także wpis nowy w serwisie;
+  - jedna zmiana albo kilka o tej samej wartości: ta wartość wygrywa; kilka różnych: reguła D-04;
+  - wygrana wartość idzie do każdego serwisu wpisu, w którym wpis ma inną wartość albo którego w nim nie ma i ten
+    serwis nigdy go nie znał (dodanie); przegrane zmiany znikają z kolejek z komunikatem;
+  - wpis w rozbieżności nie dostaje automatycznych zapisów.
 - W-32a (M). Odczyt serwisu liczy się tylko w całości: wszystkie strony listy do końca, każdy rodzaj osobno. Odczyt z
   błędem którejkolwiek strony nie zmienia kopii i nie tworzy rozbieżności. Wpis AniList obecny na kilku listach
   własnych liczy się raz.
@@ -212,18 +246,23 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
   właściciela w AniShift, zostaje wysłane, ale ma komunikat z liczbą wpisów i jest widoczne w filtrze rozbieżności do
   końca sesji.
 - W-32c (M). Konflikt rozstrzyga się dla całego wpisu, nie dla każdego serwisu osobno: wygrana wartość trafia do
-  obu serwisów, a przegrane zmiany znikają z kolejek obu serwisów; po synchronizacji oba serwisy mają tę samą wartość
-  wpisu albo wpis jest w rozbieżnościach.
+  serwisów wpisu, a przegrane zmiany znikają z kolejek obu serwisów; po synchronizacji oba serwisy mają tę samą wartość
+  wpisu albo wpis jest w rozbieżnościach. Każde odświeżenie sprawdza to wprost: wpis obecny w obu pełnych odczytach,
+  bez czekających zmian, z różnymi wartościami w serwisach (serwis zapisał inną wartość niż wysłana, sam zmienił
+  status, odrzucił zmianę) trafia do rozbieżności „różne wartości” z akcjami „weź MAL” i „weź AniList”, bez ponownego
+  zapisu.
 - W-33 (M). Zmiana wprowadzona przez AniShift nie wraca jako zmiana z serwisu (brak przepisywania tam i z powrotem).
 - W-34 (M). AniShift zmienia w serwisie tylko pola, które zarządza: status, ocenę, postęp, tomy, znacznik i liczbę
   powtórek. Notatki, tagi, priorytet, prywatność i listy własne AniList zostają nietknięte.
 - W-35 (M). Wpis bez odpowiednika zostaje w jednym serwisie i trafia do rozbieżności z akcją „wskaż odpowiednik”
   (wyszukiwarka tytułów drugiego serwisu) albo „zostaw tylko w <serwis>”. Odpowiednik znaleziony później (nowe `idMal`)
   łączy wpisy jawnie, z komunikatem.
-- W-36 (M). Pozycja kolejki odrzucona przez serwis na stałe (błąd walidacji) zostaje oznaczona z komunikatem i nie
-  blokuje następnych; usunięcie wpisu, którego już nie ma (MAL 404), jest sukcesem.
+- W-36 (M). Pozycja kolejki odrzucona przez serwis na stałe (błąd walidacji) opuszcza kolejkę, a wpis trafia do
+  rozbieżności „<serwis> odrzucił zmianę” z komunikatem błędu; nie blokuje następnych. Usunięcie wpisu, którego już
+  nie ma (MAL 404), jest sukcesem.
 - W-37 (M). Synchronizację AniList można wyłączyć w Ustawieniach; wtedy AniShift pracuje z samym MAL, niczego nie
-  wysyła do AniList i nie traktuje AniList jako źródła zmian. Ponowne włączenie: W-11a.
+  wysyła do AniList i nie traktuje AniList jako źródła zmian. Wyłączenie pyta o potwierdzenie z liczbą pozycji
+  kolejki AniList, które przepadną, potem usuwa tę kolejkę i niedokończony plan z W-10. Ponowne włączenie: W-11a.
 
 ### Obejrzane odcinki
 
@@ -297,11 +336,14 @@ Priorytet: **M** musi być, **P** powinno być, **K** może być.
 - I-2. Zmiana listy nigdy nie zmienia, nie wstrzymuje i nie usuwa subskrypcji ani plików.
 - I-3. Import i synchronizacja nie tworzą subskrypcji ani pobrań; robi to tylko jawna akcja właściciela.
 - I-4. Subskrypcja z listy zaczyna od następnego odcinka do obejrzenia (postęp + 1 przy znaczeniu z modelu danych).
-- I-5. Zmiana zaakceptowana w panelu nie ginie: jest w kolejce, dopóki oba serwisy jej nie przyjmą albo jeden jej
-  nie odrzuci z komunikatem.
-- I-6. Bez sesji interaktywnej (Panel albo Ustawienia połączone z rezydentem) rezydent nie pyta serwisów list.
-  Odświeżenie, wysyłka kolejki i jej ponowienia biegną tylko w sesji interaktywnej; zmiany czekające w kolejce
-  wychodzą przy następnym otwarciu Panelu albo Ustawień.
+- I-5. Zmiana zaakceptowana w panelu nie ginie po cichu: czeka w kolejce, dopóki serwisy wpisu jej nie przyjmą.
+  Inaczej kończy się tylko z komunikatem: przegrywa z nowszą zmianą według D-04, serwis ją odrzuca (rozbieżność,
+  W-36), czeka w rozbieżności po usunięciu wpisu poza AniShift (D-05) albo znika po jawnej akcji właściciela
+  (wylogowanie W-5, zmiana konta W-7, wyłączenie AniList W-37, „usuń też z <drugi>”, Ctrl+Z usunięcia).
+- I-6. Bez sesji interaktywnej rezydent nie pyta serwisów list. Sesja interaktywna to otwarty Panel połączony z
+  rezydentem albo otwarte Ustawienia, które pytają rezydenta o stan kont. Odświeżenie, wysyłka kolejki i jej
+  ponowienia biegną tylko w sesji interaktywnej; zmiany czekające w kolejce wychodzą przy następnym otwarciu Panelu
+  albo Ustawień.
 - I-7. Pola, których AniShift nie zarządza, mają po synchronizacji tę samą wartość co przed nią (W-34).
 
 ## Ograniczenia
@@ -417,8 +459,11 @@ ustalenia techniczne T-1–T-4, przyjęte domyślnie; właściciel może je zmie
   dziś stoją wyszukiwanie, subskrypcje, rozpoznanie Biblioteki i okładki.
   - A: synchronizować AniList jako lustro MAL, z wyłącznikiem w Ustawieniach (W-37). Wiersze, okładki i statystyki
     Listy pochodzą z MAL (poza wpisami, które są tylko na AniList), więc wyłączenie AniList nie psuje Listy. AniShift
-    czyta jednak twoją listę AniList przy każdym odświeżeniu (pełna lista anime i mangi, 2–4 zapytania przy kilkuset
-    wpisach) i zapisuje każdą zmianę (1–2 zapytania na zmianę). Ryzyko przyjęte świadomie.
+    czyta jednak twoją listę AniList przy każdym odświeżeniu (przy wejściu na Listę, gdy kopia ma ponad 5 minut, i na
+    klawisz; pełna lista anime i mangi, co najmniej 3 zapytania, po jednym więcej na każde kolejne 500 wpisów
+    rodzaju), czyta wpis przed zmianą, gdy dane mają ponad 5 minut, i zapisuje każdą zmianę (1–2 zapytania na zmianę).
+    Pierwsza synchronizacja to jeden zapis na każdy wpis do dodania albo zmiany, przy kilkuset wpisach kilkaset
+    zapisów w kilkanaście do kilkudziesięciu minut (T-2). Ryzyko przyjęte świadomie.
   - B: nie synchronizować AniList; lista tylko na MAL; AniList zostaje w katalogu jak dziś.
   - C: zapytać AniList przed pracą (odpowiedź najpewniej brzmi „nie”, a pytanie ujawnia projekt).
   - Rekomendacja: **A, jeśli akceptujesz najgorszy skutek; inaczej B**. Prawdopodobieństwa sankcji nie da się
@@ -443,13 +488,20 @@ ustalenia techniczne T-1–T-4, przyjęte domyślnie; właściciel może je zmie
 - **D-04. Ten sam wpis zmieniony różnie w dwóch miejscach**: w MAL i w AniList poza AniShift albo w serwisie (np. na
   telefonie) i w kolejce AniShift czekającej bez sieci.
   - A: wygrywa nowsza zmiana (pola `updated_at` serwisów i czas zmiany w kolejce), AniShift wyrównuje drugą stronę i
-    mówi o tym komunikatem z liczbą wpisów; zmniejszenie postępu zawsze widać w rozbieżnościach (W-32b).
+    mówi o tym komunikatem z liczbą wpisów; zmniejszenie postępu zawsze widać w rozbieżnościach (W-32b). Reguła
+    obejmuje cały wpis, nie pojedyncze pola: przegrana strona traci wszystkie swoje zmiany tego wpisu. Przykład:
+    zmieniasz ocenę na telefonie, potem bez sieci postęp w AniShift; wygrywa wpis z AniShift i ocena z telefonu
+    przepada (komunikat ją liczy). Przy działającej sieci AniShift najpierw czyta wpis starszy niż 5 minut i zmienia
+    tylko swoje pola (W-22a), więc strata dotyczy zmian bez sieci i zmian z telefonu z ostatnich 5 minut.
   - B: wygrywa zawsze MAL (jeden kierunek, zmiany z aplikacji AniList giną).
   - C: każdy taki wpis czeka na twój wybór w rozbieżnościach.
   - Rekomendacja: **A**. Przypadek jest rzadki (edycja na dwóch serwisach między odświeżeniami), a A nie zatrzymuje
     pracy. C jest bezpieczne, ale przy kilku wpisach staje się ręczną robotą, której chcesz uniknąć.
 - **D-05. Wpis usunięty w jednym serwisie poza AniShift.**
   - A: nie usuwać go w drugim; pokazać rozbieżność „usunięto na <serwis>” z akcjami „usuń też z <drugi>” i „przywróć”.
+    Twoje czekające zmiany tego wpisu czekają w rozbieżności: „przywróć” odtwarza wpis z nimi (bez nich z wartością
+    z drugiego serwisu), „usuń też z <drugi>” je kasuje. Wpis usunięty w obu serwisach bez czekających zmian znika z
+    Listy bez pytania.
   - B: usuwać automatycznie w drugim.
   - Rekomendacja: **A**. Usunięcie jest jedyną zmianą, której nie da się odtworzyć z drugiego serwisu po pomyłce;
     żadne z przeczytanych narzędzi nie propaguje usunięć automatycznie.
