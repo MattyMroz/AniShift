@@ -5,10 +5,13 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from typing import Final
 
-from anishift.application import EpisodeReason, HistoryEvent, RetryProposal
+from rich.text import Text
+
+from anishift.application import EpisodeReason, HistoryEvent, RetryProposal, TaskKind
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions
-from anishift.cli.interactive.progress import RichRunProgress
+from anishift.cli.interactive.progress import RichRunProgress, stage_label
 from anishift.cli.interactive.state_texts import deleting_sets, rows, safe_text, state_word
+from anishift.errors import ErrorCode
 from anishift.text.plural import plural
 
 __all__ = [
@@ -22,6 +25,7 @@ __all__ = [
     "deletable_set",
     "download_progress",
     "failed_group",
+    "failure_reason",
     "held",
     "history_actions",
     "history_entry",
@@ -112,6 +116,71 @@ _TRANSFER_LABELS: Final[dict[str, str]] = {
     "moving": "Przenoszenie",
 }
 """Labels of the remaining torrent client states of a recorded download."""
+
+_RETRY_HELPS: Final[str] = "P może pomóc"
+"""Advice for a failure that may pass on the next attempt."""
+
+_RETRY_LATER: Final[str] = "P pomoże po odnowieniu limitu"
+"""Advice for a failure caused by a spent request or usage limit."""
+
+_RETRY_FUTILE: Final[str] = "P sam nie pomoże"
+"""Advice for a failure that repeats until its input or settings change."""
+
+_FAILURE_REASONS: Final[dict[str, tuple[str, str]]] = {
+    ErrorCode.TIMEOUT: ("przekroczony czas", _RETRY_HELPS),
+    ErrorCode.CANCELLED: ("przerwane", _RETRY_HELPS),
+    ErrorCode.CONFIG_INVALID: ("błędne ustawienia", _RETRY_FUTILE),
+    ErrorCode.CONFIG_MISSING: ("brak ustawienia", _RETRY_FUTILE),
+    ErrorCode.FILE_NOT_FOUND: ("brak pliku", _RETRY_FUTILE),
+    ErrorCode.IO_ERROR: ("błąd odczytu lub zapisu pliku", _RETRY_HELPS),
+    ErrorCode.BINARY_NOT_FOUND: ("brak programu pomocniczego", _RETRY_FUTILE),
+    ErrorCode.BINARY_HASH_MISMATCH: ("uszkodzony program pomocniczy", _RETRY_FUTILE),
+    ErrorCode.EXTRACTION_FAILED: ("nie udało się wyjąć ścieżek z wideo", _RETRY_HELPS),
+    ErrorCode.TRACK_NOT_FOUND: ("brak ścieżki w pliku wideo", _RETRY_FUTILE),
+    ErrorCode.MEDIA_PROBE_FAILED: ("nie da się odczytać pliku wideo", _RETRY_FUTILE),
+    ErrorCode.MEDIA_UNSUPPORTED: ("nieobsługiwany plik", _RETRY_FUTILE),
+    ErrorCode.SUBTITLE_PARSE_FAILED: ("nie da się odczytać napisów", _RETRY_FUTILE),
+    ErrorCode.TRANSLATION_FAILED: ("tłumaczenie się nie powiodło", _RETRY_HELPS),
+    ErrorCode.TRANSLATION_ENGINE_ERROR: ("błąd usługi tłumaczenia", _RETRY_HELPS),
+    ErrorCode.TRANSLATION_RATE_LIMITED: ("limit zapytań tłumacza", _RETRY_LATER),
+    ErrorCode.LLM_AUTH_FAILED: ("model odrzucił klucz API", _RETRY_FUTILE),
+    ErrorCode.LLM_CONFIG_INVALID: ("błędne ustawienia modelu", _RETRY_FUTILE),
+    ErrorCode.LLM_CONTEXT_EXCEEDED: ("za długi tekst dla modelu", _RETRY_FUTILE),
+    ErrorCode.LLM_MODEL_INVALID: ("nieznany model", _RETRY_FUTILE),
+    ErrorCode.LLM_OUTPUT_BLOCKED: ("model zablokował odpowiedź", _RETRY_FUTILE),
+    ErrorCode.LLM_PAYMENT_REQUIRED: ("brak środków na koncie modelu", _RETRY_FUTILE),
+    ErrorCode.LLM_PROVIDER_UNAVAILABLE: ("usługa modelu niedostępna", _RETRY_HELPS),
+    ErrorCode.LLM_QUOTA_EXHAUSTED: ("wyczerpany limit modelu", _RETRY_LATER),
+    ErrorCode.LLM_RATE_LIMITED: ("limit zapytań modelu", _RETRY_LATER),
+    ErrorCode.LLM_REQUEST_FAILED: ("zapytanie do modelu się nie powiodło", _RETRY_HELPS),
+    ErrorCode.TTS_FAILED: ("lektor nie nagrał odcinka", _RETRY_HELPS),
+    ErrorCode.TTS_AUTH_FAILED: ("lektor odrzucił logowanie", _RETRY_FUTILE),
+    ErrorCode.TTS_CONFIG_INVALID: ("błędne ustawienia lektora", _RETRY_FUTILE),
+    ErrorCode.TTS_ENGINE_ERROR: ("błąd usługi lektora", _RETRY_HELPS),
+    ErrorCode.TTS_ENGINE_UNAVAILABLE: ("usługa lektora niedostępna", _RETRY_HELPS),
+    ErrorCode.TTS_INPUT_INVALID: ("lektor odrzucił tekst do przeczytania", _RETRY_FUTILE),
+    ErrorCode.TTS_CLIP_INVALID: ("uszkodzone nagranie linii", _RETRY_HELPS),
+    ErrorCode.TTS_NETWORK_ERROR: ("błąd sieci lektora", _RETRY_HELPS),
+    ErrorCode.TTS_QUOTA_EXHAUSTED: ("wyczerpany limit lektora", _RETRY_LATER),
+    ErrorCode.TTS_RATE_LIMITED: ("limit zapytań lektora", _RETRY_LATER),
+    ErrorCode.TTS_RESUME_CONFLICT: ("niezgodny zapis postępu lektora", _RETRY_HELPS),
+    ErrorCode.TTS_RESUME_ERROR: ("błąd zapisu postępu lektora", _RETRY_HELPS),
+    ErrorCode.TTS_RESUME_SCHEMA: ("nieczytelny zapis postępu lektora", _RETRY_HELPS),
+    ErrorCode.TTS_TIMEOUT: ("lektor nie odpowiedział na czas", _RETRY_HELPS),
+    ErrorCode.TTS_UNSUPPORTED: ("lektor tego nie obsługuje", _RETRY_FUTILE),
+    ErrorCode.TTS_VOICE_INVALID: ("nieznany głos lektora", _RETRY_FUTILE),
+    ErrorCode.AUDIO_FAILED: ("błąd dźwięku", _RETRY_HELPS),
+    ErrorCode.COMPOSITION_FAILED: ("nie udało się złożyć pliku", _RETRY_HELPS),
+    ErrorCode.NETWORK_ERROR: ("błąd sieci", _RETRY_HELPS),
+    ErrorCode.API_ERROR: ("błąd usługi", _RETRY_HELPS),
+}
+"""Short Polish reason and retry advice of each error code a processing task reports."""
+
+_UNEXPECTED_FAILURE: Final[tuple[str, str]] = ("nieoczekiwany błąd, szczegóły w logu (L)", _RETRY_HELPS)
+"""Reason and advice of an error code without its own entry."""
+
+_UNKNOWN_FAILURE: Final[str] = "powód w logu (L)"
+"""Reason of a failure whose error code the owner no longer holds."""
 
 
 def processing_rows(
@@ -232,6 +301,21 @@ def failed_group(item: Mapping[str, object]) -> str | None:
     """Return the group whose failed processing P retries on this row, or None elsewhere."""
     group: object = item.get("group_id")
     return str(group) if item.get("reason") == "processing_failed" and group else None
+
+
+def failure_reason(item: Mapping[str, object]) -> Text | None:
+    """Return the line naming the step a failed row stopped at, why, and whether P helps, or None elsewhere."""
+    if failed_group(item) is None:
+        return None
+    kind: TaskKind | None = next((kind for kind in TaskKind if kind.value == item.get("failed_step")), None)
+    step: str = "" if kind is None else f" w kroku {stage_label(kind)}"
+    if item.get("state") == "cancelled":
+        return Text(f"Anulowano{step} · P dokończy pracę", style="gray")
+    code: object = item.get("failure_code")
+    if not isinstance(code, str):
+        return Text(f"Błąd{step} · {_UNKNOWN_FAILURE}", style="gray")
+    reason, advice = _FAILURE_REASONS.get(code, _UNEXPECTED_FAILURE)
+    return Text(f"Błąd{step} · {reason} · {advice}", style="gray")
 
 
 def deletable_set(item: Mapping[str, object]) -> str | None:

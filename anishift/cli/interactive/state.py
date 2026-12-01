@@ -106,6 +106,7 @@ from anishift.cli.interactive.state_processing import (
     deletable_set,
     download_progress,
     failed_group,
+    failure_reason,
     held,
     history_actions,
     history_entry,
@@ -1682,7 +1683,7 @@ class StateController:
         footer: list[Text] = [
             line
             for hint in self._view_footer(max(columns - 4, 1))
-            if hint
+            if isinstance(hint, Text) or hint
             for line in (
                 hint if isinstance(hint, Text) else mark_keys(Text(hint, style="gray"), only=ACTION_NOTICES)
             ).wrap(console, max(columns - 2, 1))
@@ -1810,8 +1811,23 @@ class StateController:
             result.append(self._notice.rstrip("."))
         if self._tab == _Tab.FILES and self._library_notice:
             result.append(self._library_notice)
+        result.extend(self._failure_lines(width))
         result.extend(_keys(pack_footer(footer_segments(self._actions(), more=self._details is None), width)))
         return result
+
+    def _failure_lines(self, width: int) -> list[Text]:
+        if self._tab != _Tab.PROGRESS:
+            return []
+        materials: list[Mapping[str, object]] = self._processing_rows()
+        console: Console = Console(width=width)
+        reasons: list[list[Text]] = [
+            [] if (reason := failure_reason(item)) is None else list(reason.wrap(console, width)) for item in materials
+        ]
+        hovered: int | None = self._hovered
+        shown: int = hovered if hovered is not None and hovered < len(materials) else self._selected
+        lines: list[Text] = reasons[shown] if shown < len(reasons) else []
+        height: int = max(map(len, reasons), default=0)
+        return [*lines, *(Text() for _ in range(height - len(lines)))]
 
     def _help_body(self, columns: int, rows: int) -> Text:
         width: int = max(columns - 4, 1)
@@ -2079,29 +2095,35 @@ class StateController:
         entries: list[Text] = []
         items: list[Mapping[str, object]] = self._processing_rows()
         names: tuple[str, ...] = tuple(self._material_label(item) for item in items)
-        for item, name in zip(items, names, strict=True):
+        measured: list[tuple[str, float | None]] = [self._processing_phase(item) for item in items]
+        phases: tuple[str, ...] = tuple(phase for phase, _ in measured)
+        for item, name, (phase, fraction) in zip(items, names, measured, strict=True):
             if item.get("stage") == "processing":
-                status: str | None = (
-                    "Brak połączenia"
-                    if not self._connected
-                    else (state_word("paused") if held(self._snapshot, item) else None)
-                )
                 line: Text = self._runs[str(item["run_id"])][1].render_group(
-                    str(item["group_id"]), columns, status=status, label=name, names=names
+                    str(item["group_id"]), columns, status=phase, label=name, names=names, phases=phases
                 )
             else:
-                label, fraction = download_progress(item, self._snapshot, connected=self._connected)
                 timer: ObservedProgressTimer | None = self._download_timers.get(str(item.get("material_id")))
                 line = render_material_progress(
                     name,
-                    label,
+                    phase,
                     fraction if fraction is not None or timer is None else timer.fraction,
                     columns,
                     elapsed_seconds=None if timer is None else timer.elapsed(),
                     names=names,
+                    phases=phases,
                 )
             entries.append(line)
         return entries
+
+    def _processing_phase(self, item: Mapping[str, object]) -> tuple[str, float | None]:
+        if item.get("stage") != "processing":
+            return download_progress(item, self._snapshot, connected=self._connected)
+        if not self._connected:
+            return "Brak połączenia", None
+        if held(self._snapshot, item):
+            return state_word("paused"), None
+        return self._runs[str(item["run_id"])][1].phase(str(item["group_id"])), None
 
     def _material_label(self, item: Mapping[str, object]) -> str:
         named: str | None = episode_name(item, self._episode_info)

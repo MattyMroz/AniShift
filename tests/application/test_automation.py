@@ -12,8 +12,9 @@ from contextlib import closing, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from queue import SimpleQueue
 from types import SimpleNamespace
-from typing import Final, cast
+from typing import Any, Final, cast
 from urllib.parse import parse_qs
 
 import httpx
@@ -2783,6 +2784,92 @@ def test_a_rate_limited_voice_resumes_on_the_engine_chosen_after_it_without_tran
         "elevenreader",
     ]
     assert [kind for kind, _ in voice.calls].count(TaskKind.TRANSLATE_SUBTITLES) == 1
+
+
+class _FailingStep(_MadeStep):
+    def __init__(self, run_root: Path, kind: TaskKind, code: ErrorCode) -> None:
+        super().__init__(run_root, [])
+        self.kind: TaskKind = kind
+        self.code: ErrorCode = code
+
+    def execute(
+        self,
+        task: PlanTask,
+        artifacts: ArtifactSnapshot,
+        settings: RunSettingsSnapshot,
+        cancel: CancellationToken,
+        progress: TaskProgressSink,
+    ) -> TaskResult:
+        if task.kind is self.kind:
+            raise ExecutionError(context=ErrorContext(code=self.code, message="The step refused its input"))
+        return super().execute(task, artifacts, settings, cancel, progress)
+
+
+def _failed_status_row(owner: AutomationOwner) -> dict[str, object]:
+    deadline: float = time.monotonic() + _TIMEOUT_S
+    while time.monotonic() < deadline:
+        response: ControlResponse = owner.handle(_request("status"))
+        materials: list[dict[str, object]] = cast("list[dict[str, object]]", response.result["materials"])
+        row: dict[str, object] | None = next(
+            (item for item in materials if item.get("reason") == "processing_failed"), None
+        )
+        if row is not None:
+            return row
+        time.sleep(0.01)
+    pytest.fail("The failed row did not appear")
+
+
+@pytest.mark.parametrize(
+    ("kind", "code", "settings", "directory"),
+    [
+        (TaskKind.SYNTHESIZE_SPEECH, ErrorCode.TTS_INPUT_INVALID, UserSettings(), AUDIOBOOK_DIRECTORY),
+        (
+            TaskKind.TRANSLATE_SUBTITLES,
+            ErrorCode.LLM_QUOTA_EXHAUSTED,
+            UserSettings(translation_engine="llm", llm_provider="gemini", llm_provider_model_id="flash"),
+            TRANSLATE_DIRECTORY,
+        ),
+    ],
+)
+def test_a_failed_row_names_its_failed_step_and_code_and_keeps_the_step_after_a_restart(
+    tmp_path: Path, kind: TaskKind, code: ErrorCode, settings: UserSettings, directory: str
+) -> None:
+    source: Path = tmp_path / directory / "Episode.txt"
+    source.parent.mkdir(exist_ok=True)
+    write_text_source(source, "Zdanie do przeczytania.")
+    service: AppService = _real_service(
+        tmp_path, handler_factory=lambda run_root, plan, groups: _FailingStep(run_root, kind, code)
+    )
+    service.save_settings(settings)
+    store: WatchStateStore = WatchStateStore(tmp_path / WATCH_STATE_FILE_NAME)
+    owner: AutomationOwner = _owner(service, store)
+    thread: threading.Thread = _serving(owner)
+    try:
+        preview: ControlResponse = owner.handle(
+            _request("preview", {"client_id": _CLIENT, "preset_id": service.default_preset_id()})
+        )
+        assert preview.ok, preview.message
+        started: ControlResponse = owner.handle(
+            _request("start", {"client_id": _CLIENT, "preview_id": preview.result["preview_id"]}, command_id="s-1")
+        )
+        assert started.ok, started.message
+        assert _await(lambda: [item.state for item in owner.state.requests] == [RequestState.FAILED])
+        owner.files_changed(DirectoryChange(paths=(source,)))
+        row: dict[str, object] = _failed_status_row(owner)
+        assert (row["failed_step"], row["failure_code"]) == (kind.value, code.value)
+    finally:
+        owner.request_shutdown()
+        thread.join(timeout=_TIMEOUT_S)
+    restarted: AutomationOwner = _owner(service, store)
+    thread = _serving(restarted)
+    try:
+        restarted.files_changed(DirectoryChange(paths=(source,)))
+        row = _failed_status_row(restarted)
+        assert (row["failed_step"], row["failure_code"]) == (kind.value, None)
+    finally:
+        restarted.request_shutdown()
+        thread.join(timeout=_TIMEOUT_S)
+        service.close()
 
 
 def test_a_changed_audio_profile_pauses_every_active_run_for_a_new_plan(tmp_path: Path) -> None:
@@ -6921,6 +7008,90 @@ def test_a_replayed_shutdown_command_still_ends_the_resident(tmp_path: Path) -> 
     assert not opening.is_alive()
     assert not thread.is_alive()
     assert [receipt.command_id for receipt in store.load().command_receipts] == ["end-1"]
+
+
+class _InterruptedQueue(SimpleQueue[object]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.interrupted: bool = False
+
+    def get(self, block: bool = True, timeout: float | None = None) -> object:
+        if not self.interrupted:
+            self.interrupted = True
+            raise KeyboardInterrupt
+        return super().get(block, timeout)
+
+
+def _end_by_control(owner: AutomationOwner) -> None:
+    assert owner.handle(_request("shutdown", command_id="end-1")).ok
+
+
+def _end_by_interrupt(owner: AutomationOwner) -> None:
+    del owner
+
+
+@pytest.mark.parametrize(
+    ("ending", "reason", "command_id"),
+    [
+        (_end_by_control, "control", "end-1"),
+        (lambda owner: owner.tray_action("shutdown"), "tray", "tray-"),
+        (lambda owner: owner.request_shutdown(), "signal", None),
+        (_end_by_interrupt, "interrupt", None),
+    ],
+)
+def test_every_resident_shutdown_logs_its_reason(
+    tmp_path: Path,
+    ending: Callable[[AutomationOwner], None],
+    reason: str,
+    command_id: str | None,
+) -> None:
+    service, store, _ = _library(tmp_path)
+    owner: AutomationOwner = _owner(service, store)
+    if ending is _end_by_interrupt:
+        owner._queue = cast("SimpleQueue[Any]", _InterruptedQueue())
+    shutdowns: list[Mapping[str, object]] = []
+    handler_id: int = loguru_logger.add(
+        lambda message: shutdowns.append({**message.record["extra"], "message": message.record["message"]}),
+        level="INFO",
+        filter=lambda record: str(record["message"]).startswith("The resident is shutting down: "),
+    )
+    try:
+        thread: threading.Thread = _serving(owner)
+        ending(owner)
+        thread.join(_TIMEOUT_S)
+    finally:
+        loguru_logger.remove(handler_id)
+
+    assert not thread.is_alive()
+    assert len(shutdowns) == 1
+    assert shutdowns[0]["reason"] == reason
+    assert shutdowns[0]["message"] == f"The resident is shutting down: {reason}"
+    logged: object = shutdowns[0]["command_id"]
+    assert logged is None if command_id is None else str(logged).startswith(command_id)
+
+
+def test_a_replayed_shutdown_command_logs_the_control_reason(tmp_path: Path) -> None:
+    service, store, _ = _library(tmp_path)
+    first: AutomationOwner = _owner(service, store)
+    opening: threading.Thread = _serving(first)
+    assert first.handle(_request("shutdown", command_id="end-1")).ok
+    opening.join(_TIMEOUT_S)
+    second: AutomationOwner = _owner(service, store)
+    shutdowns: list[Mapping[str, object]] = []
+    handler_id: int = loguru_logger.add(
+        lambda message: shutdowns.append({**message.record["extra"], "message": message.record["message"]}),
+        level="INFO",
+        filter=lambda record: str(record["message"]).startswith("The resident is shutting down: "),
+    )
+    try:
+        thread: threading.Thread = _serving(second)
+        assert second.handle(_request("shutdown", command_id="end-1")).ok
+        thread.join(_TIMEOUT_S)
+    finally:
+        loguru_logger.remove(handler_id)
+
+    assert not thread.is_alive()
+    assert [(item["reason"], item["command_id"]) for item in shutdowns] == [("control", "end-1")]
 
 
 def test_a_shutdown_refuses_a_global_resume_and_keeps_the_stored_pause(tmp_path: Path) -> None:

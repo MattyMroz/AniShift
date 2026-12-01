@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -183,7 +183,7 @@ from anishift.application.library import (
     unrecorded_set_id,
 )
 from anishift.application.planner import auto_group_products
-from anishift.application.planning import ExecutionPlan, TaskState
+from anishift.application.planning import ExecutionPlan, PlanTask, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
 from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint
@@ -688,6 +688,15 @@ type Broadcast = Callable[[Mapping[str, object], bool], None]
 """Hands one event and its terminality to every subscriber of the control channel."""
 
 
+class _ShutdownReason(StrEnum):
+    """Source of the request that ends the resident, named in its shutdown log entry."""
+
+    CONTROL = "control"
+    TRAY = "tray"
+    SIGNAL = "signal"
+    INTERRUPT = "interrupt"
+
+
 class _ActionRecord(Enum):
     """Outcome of the write that must precede handing one transfer action to the client."""
 
@@ -766,6 +775,11 @@ class _Completion:
 @dataclass(frozen=True, slots=True)
 class _Disconnected:
     session_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ShutdownRequested:
+    reason: _ShutdownReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -926,7 +940,13 @@ class AutomationOwner:
         else:
             logger.info("Abandoned run staging cleaned", removed=len(removed), retained=len(retained))
         self._queue: SimpleQueue[
-            _Command | _Completion | _Disconnected | _FilesChanged | _Inspected | Callable[[], None] | None
+            _Command
+            | _Completion
+            | _Disconnected
+            | _ShutdownRequested
+            | _FilesChanged
+            | _Inspected
+            | Callable[[], None]
         ] = SimpleQueue()
         self._pool: ThreadPoolExecutor = ThreadPoolExecutor(
             max_workers=IO_WORKERS,
@@ -944,9 +964,11 @@ class AutomationOwner:
         self._run_results: dict[str, RunResult] = {}
         self._inspected_journals: dict[str, tuple[ProcessingRequest, RunJournal]] = {}
         self._completed_groups: dict[tuple[str, int, int, RequestState], frozenset[str]] = {}
+        self._stopped_tasks: dict[tuple[str, int, int, RequestState], Mapping[str, PlanTask]] = {}
         self._progress_lock: threading.Lock = threading.Lock()
         self._run_views: dict[str, RunProgressSnapshot] = {}
         self._run_events: dict[str, dict[tuple[str, str | None, str | None], RunEvent]] = {}
+        self._failure_codes: dict[str, dict[str, str]] = {}
         self._run_products: dict[str, dict[str, Artifact]] = {}
         self._shutting_down: bool = False
         self._serving: bool = False
@@ -1103,8 +1125,8 @@ class AutomationOwner:
         return answered if answered is not None else ControlResponse.refused(ControlErrorCode.INTERNAL, _NO_ANSWER)
 
     def request_shutdown(self) -> None:
-        """Ask the owner to stop admitting work and end once the interrupted requests are paused."""
-        self._queue.put(None)
+        """Stop admitting work on a termination signal and end once the interrupted requests are paused."""
+        self._queue.put(_ShutdownRequested(_ShutdownReason.SIGNAL))
 
     def disconnect(self, session_id: str) -> None:
         """Release the editing state owned by a closed control connection."""
@@ -1127,14 +1149,11 @@ class AutomationOwner:
             return
         if action not in {"pause", "resume", "shutdown"}:
             return
-        paused: bool = action in {"pause", "resume"}
-        self._perform(
-            ControlRequest(
-                command_id=f"tray-{token_hex(_ID_BYTES)}",
-                kind="set_auto" if paused else "shutdown",
-                payload={"enabled": action == "resume"} if paused else {},
-            )
-        )
+        command_id: str = f"tray-{token_hex(_ID_BYTES)}"
+        if action == "shutdown":
+            self._shutdown(ControlRequest(command_id=command_id, kind="shutdown", payload={}), _ShutdownReason.TRAY)
+            return
+        self._perform(ControlRequest(command_id=command_id, kind="set_auto", payload={"enabled": action == "resume"}))
 
     def _show_panel(self, navigation: dict[str, object] | None = None) -> None:
         payload: dict[str, object] = navigation or {}
@@ -1265,9 +1284,9 @@ class AutomationOwner:
                 self._poll_recognition()
                 continue
             except KeyboardInterrupt:
-                item = None
-            if item is None:
-                self._begin_shutdown()
+                item = _ShutdownRequested(_ShutdownReason.INTERRUPT)
+            if isinstance(item, _ShutdownRequested):
+                self._begin_shutdown(item.reason)
             elif isinstance(item, _Completion):
                 self._record_completion(item)
                 self._refresh_automatic()
@@ -1654,7 +1673,7 @@ class AutomationOwner:
                 )
                 return
             if request.kind == "shutdown":
-                self._begin_shutdown()
+                self._begin_shutdown(_ShutdownReason.CONTROL, request.command_id)
             command.answer(ControlResponse.succeeded(dict(receipt.outcome)))
             return
         if request.kind in _INSTANCE_CHECKED_KINDS and request.instance_id not in {None, self._instance_id}:
@@ -1851,7 +1870,7 @@ class AutomationOwner:
             case "recipe_update":
                 return self._update_recipe(request)
             case "shutdown":
-                return self._shutdown(request)
+                return self._shutdown(request, _ShutdownReason.CONTROL)
             case "acquisition":
                 return self._acquisition_command(request)
             case "download":
@@ -2099,6 +2118,7 @@ class AutomationOwner:
                 row.update(self._entry_fields(ready[group_id]))
             if group_id in failed:
                 row.update(stage="waiting", reason="processing_failed", attention=True)
+                row.update(self._failure_fields(request, group_id))
                 if self._outside_library(group_id):
                     row["set_id"] = unrecorded_set_id(group_id)
             materials[group_id] = row
@@ -2181,6 +2201,31 @@ class AutomationOwner:
             and not group.task_ids
             and not any(problem.is_blocking for problem in group.problems)
         )
+
+    def _failure_fields(self, request: ProcessingRequest, group_id: str) -> dict[str, object]:
+        task: PlanTask | None = self._stopped_tasks_of(request).get(group_id)
+        if task is None:
+            return {}
+        with self._progress_lock:
+            code: str | None = self._failure_codes.get(request.request_id, {}).get(task.task_id)
+        return {"failed_step": task.kind.value, "failure_code": code}
+
+    def _stopped_tasks_of(self, request: ProcessingRequest) -> Mapping[str, PlanTask]:
+        key: tuple[str, int, int, RequestState] = (
+            request.request_id,
+            request.generation,
+            request.attempts,
+            request.state,
+        )
+        if key not in self._stopped_tasks:
+            try:
+                plan: ExecutionPlan = _journal_plan(self._store.run_path(request.request_id))
+            except AniShiftError, OSError, ValueError, TypeError:
+                return {}
+            with self._progress_lock:
+                codes: Mapping[str, str] = dict(self._failure_codes.get(request.request_id, {}))
+            self._stopped_tasks[key] = _stopped_tasks(plan, codes)
+        return self._stopped_tasks[key]
 
     def _relocation_name(self, group_id: str) -> str | None:
         move: ReadyMove | None = self._ready_moves.get(group_id)
@@ -3695,6 +3740,7 @@ class AutomationOwner:
                 },
             )
             self._run_events[run_id] = {}
+            self._failure_codes[run_id] = {}
         submitted: bool = False
         try:
             handle: RunHandle = self._service.submit_plan(
@@ -3942,15 +3988,15 @@ class AutomationOwner:
             logger.info("Active runs pause to be planned again under the changed settings", runs=len(active))
         return ControlResponse.succeeded({"reloaded": True})
 
-    def _shutdown(self, request: ControlRequest) -> ControlResponse:
+    def _shutdown(self, request: ControlRequest, reason: _ShutdownReason) -> ControlResponse:
         outcome: dict[str, str | int | bool | None] = {"shutting_down": True}
         refusal: ControlResponse | None = self._commit(request, self._state, outcome)
         if refusal is not None:
             return refusal
-        self._begin_shutdown()
+        self._begin_shutdown(reason, request.command_id)
         return ControlResponse.succeeded(outcome)
 
-    def _begin_shutdown(self) -> None:
+    def _begin_shutdown(self, reason: _ShutdownReason, command_id: str | None = None) -> None:
         if self._shutting_down:
             return
         self._shutting_down = True
@@ -3961,7 +4007,12 @@ class AutomationOwner:
         self._subscriptions_at = None
         self._service.set_background_admission(False)
         self._service.drain()
-        logger.info("The resident is shutting down", active_runs=len(self._service.active_run_ids()))
+        logger.info(
+            "The resident is shutting down: {reason}",
+            reason=reason,
+            command_id=command_id,
+            active_runs=len(self._service.active_run_ids()),
+        )
         self._publish_state()
 
     def _subscription_command(self, request: ControlRequest) -> ControlResponse:
@@ -7938,6 +7989,7 @@ class AutomationOwner:
                 completed.add(request.request_id)
         moved: WatchState = move.apply(self._state, frozenset(completed))
         self._completed_groups.clear()
+        self._stopped_tasks.clear()
         self._inspected_journals.clear()
         group: ReadyGroup | None = self._ready_group(move)
         if group is None:
@@ -8710,6 +8762,8 @@ class AutomationOwner:
             events: dict[tuple[str, str | None, str | None], RunEvent] | None = self._run_events.get(event.run_id)
             if events is not None:
                 events[event.kind.value, event.group_id, event.task_id] = event
+            if event.state is TaskState.FAILED and event.task_id is not None and event.error_code is not None:
+                self._failure_codes.setdefault(event.run_id, {})[event.task_id] = event.error_code
         if event.kind is RunEventKind.GROUP_FINISHED:
             self._queue.put(lambda: self._notify_group(event))
         self._publish(
@@ -9973,6 +10027,18 @@ def _journal_plan(path: Path) -> ExecutionPlan:
         msg: str = "The saved run checkpoint has an unsupported version"
         raise ExecutionError(msg)
     return decode_view(ExecutionPlan, document.get("plan"))
+
+
+def _stopped_tasks(plan: ExecutionPlan, codes: Mapping[str, str]) -> dict[str, PlanTask]:
+    """Return, per group, the first remaining task that waits on no other, preferring one with a failure code."""
+    stopped: dict[str, PlanTask] = {}
+    for task in plan.tasks:
+        if task.depends_on:
+            continue
+        current: PlanTask | None = stopped.get(task.group_id)
+        if current is None or (task.task_id in codes and current.task_id not in codes):
+            stopped[task.group_id] = task
+    return stopped
 
 
 def _requested_groups(workspace: InspectedWorkspace, payload: Mapping[str, object]) -> tuple[InspectedSourceGroup, ...]:

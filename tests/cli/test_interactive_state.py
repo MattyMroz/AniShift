@@ -481,6 +481,108 @@ def test_processing_labels_predecessor_wait_without_attention_warning(monkeypatc
         controller._thread.join(5)
 
 
+def _failed_row(group_id: str, **fields: object) -> dict[str, object]:
+    return {
+        "material_id": group_id,
+        "group_id": group_id,
+        "name": f"{group_id}.mkv",
+        "stage": "waiting",
+        "state": "failed",
+        "reason": "processing_failed",
+        "run_id": "run",
+        "active": False,
+        "attention": True,
+        **fields,
+    }
+
+
+def _failure_panel(monkeypatch: pytest.MonkeyPatch, failed: dict[str, object]) -> StateController:
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
+    controller.show_processing()
+    controller._connected = True
+    controller._snapshot = {
+        "auto_enabled": True,
+        "materials": [
+            failed,
+            {
+                "material_id": "Other",
+                "group_id": "Other",
+                "name": "Other.mkv",
+                "stage": "waiting",
+                "reason": "subtitle_source_missing",
+                "active": False,
+                "attention": True,
+            },
+        ],
+    }
+    return controller
+
+
+@pytest.mark.parametrize(
+    ("fields", "line"),
+    [
+        (
+            {"failed_step": "synthesize_speech", "failure_code": "TTS_INPUT_INVALID"},
+            "Błąd w kroku Nagrywanie · lektor odrzucił tekst do przeczytania · P sam nie pomoże",
+        ),
+        (
+            {"failed_step": "translate_subtitles", "failure_code": "LLM_QUOTA_EXHAUSTED"},
+            "Błąd w kroku Tłumaczenie · wyczerpany limit modelu · P pomoże po odnowieniu limitu",
+        ),
+        (
+            {"failed_step": "translate_subtitles", "failure_code": "LLM_PROVIDER_UNAVAILABLE"},
+            "Błąd w kroku Tłumaczenie · usługa modelu niedostępna · P może pomóc",
+        ),
+        (
+            {"failed_step": "compose_mkv", "failure_code": "UNEXPECTED"},
+            "Błąd w kroku Składanie · nieoczekiwany błąd, szczegóły w logu (L) · P może pomóc",
+        ),
+        ({"failed_step": "synthesize_speech", "failure_code": None}, "Błąd w kroku Nagrywanie · powód w logu (L)"),
+        ({}, "Błąd · powód w logu (L)"),
+        (
+            {"state": "cancelled", "failed_step": "mix_narration", "failure_code": None},
+            "Anulowano w kroku Miksowanie · P dokończy pracę",
+        ),
+    ],
+)
+def test_processing_names_the_failed_step_and_reason_under_the_cursor(
+    monkeypatch: pytest.MonkeyPatch, fields: dict[str, object], line: str
+) -> None:
+    controller: StateController = _failure_panel(monkeypatch, _failed_row("Alpha", **fields))
+    try:
+        frame: list[str] = [row.strip() for row in controller.render(100, 24).plain.splitlines()]
+        assert line in frame
+        assert any("Alpha.mkv" in row and "Błąd przetwarzania" in row for row in frame)
+        controller.handle_key("down")
+        moved: str = controller.render(100, 24).plain
+        assert line not in moved
+        assert "Błąd w kroku" not in moved
+    finally:
+        controller.close()
+        controller._thread.join(5)
+
+
+def test_processing_names_the_failed_step_of_the_row_under_the_mouse(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed: dict[str, object] = _failed_row("Alpha", failed_step="synthesize_speech", failure_code="TTS_INPUT_INVALID")
+    controller: StateController = _failure_panel(monkeypatch, failed)
+    line: str = "Błąd w kroku Nagrywanie · lektor odrzucił tekst do przeczytania · P sam nie pomoże"
+    try:
+        controller.handle_key("down")
+        elsewhere: list[str] = controller.render(100, 24).plain.splitlines()
+        assert line not in "\n".join(elsewhere)
+        hovered: list[str] = controller.render(100, 24, hovered=0).plain.splitlines()
+        assert line in "\n".join(hovered)
+        assert [index for index, row in enumerate(hovered) if "Alpha.mkv" in row] == [
+            index for index, row in enumerate(elsewhere) if "Alpha.mkv" in row
+        ]
+        controller.handle_key("up")
+        assert line not in controller.render(100, 24, hovered=1).plain
+    finally:
+        controller.close()
+        controller._thread.join(5)
+
+
 def test_download_handoff_keeps_selection_until_real_task_start_and_removes_finished_material(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2089,6 +2191,44 @@ def _processing_lines(monkeypatch: pytest.MonkeyPatch, columns: int, downloads: 
     finally:
         controller.close()
         controller._thread.join(5)
+
+
+@pytest.mark.parametrize("columns", [80, 120, 200])
+def test_processing_rows_with_different_state_words_start_names_in_one_column(
+    monkeypatch: pytest.MonkeyPatch, columns: int
+) -> None:
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
+    controller.show_processing()
+    controller._connected = True
+    controller._notice = ""
+    view: RunProgressSnapshot = _live_snapshot(
+        "run",
+        {"group": "Live S01E03.mkv"},
+        (RunEvent("run", 1, RunEventKind.TASK_STARTED, group_id="group", task_id="tts-group"),),
+    )
+    controller._runs["run"] = (view.preview.preview_id, RichRunProgress.from_snapshot(view, lambda: None))
+    waiting: dict[str, object] = {"stage": "waiting", "state": "failed", "active": False, "attention": True}
+    controller._snapshot = {
+        "auto_enabled": True,
+        "requests": [{"request_id": "run", "state": "running"}],
+        "materials": [
+            {**waiting, "material_id": "failed", "name": "Failed S01E01.mkv", "reason": "processing_failed"},
+            {**waiting, "material_id": "subs", "name": "Other S01E02.mkv", "reason": "subtitle_source_missing"},
+            _live_material("group"),
+        ],
+    }
+    try:
+        lines: list[str] = [line for line in controller.render(columns, 30).plain.splitlines() if "%" in line]
+    finally:
+        controller.close()
+        controller._thread.join(5)
+
+    words: tuple[str, ...] = ("Błąd przetwarzania", "Brak napisów", "Nagrywanie")
+    rows: dict[str, str] = {word: next(line for line in lines if word in line) for word in words}
+    assert len(lines) == 3
+    assert rows["Błąd przetwarzania"].index("Failed") == rows["Brak napisów"].index("Other")
+    assert rows["Brak napisów"].index("Other") == rows["Nagrywanie"].index("Live")
 
 
 def _margins(lines: list[str], columns: int) -> tuple[int, int]:
