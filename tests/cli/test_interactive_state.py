@@ -2193,6 +2193,44 @@ def _processing_lines(monkeypatch: pytest.MonkeyPatch, columns: int, downloads: 
         controller._thread.join(5)
 
 
+@pytest.mark.parametrize("columns", [80, 120, 200])
+def test_processing_rows_with_different_state_words_start_names_in_one_column(
+    monkeypatch: pytest.MonkeyPatch, columns: int
+) -> None:
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
+    controller.show_processing()
+    controller._connected = True
+    controller._notice = ""
+    view: RunProgressSnapshot = _live_snapshot(
+        "run",
+        {"group": "Live S01E03.mkv"},
+        (RunEvent("run", 1, RunEventKind.TASK_STARTED, group_id="group", task_id="tts-group"),),
+    )
+    controller._runs["run"] = (view.preview.preview_id, RichRunProgress.from_snapshot(view, lambda: None))
+    waiting: dict[str, object] = {"stage": "waiting", "state": "failed", "active": False, "attention": True}
+    controller._snapshot = {
+        "auto_enabled": True,
+        "requests": [{"request_id": "run", "state": "running"}],
+        "materials": [
+            {**waiting, "material_id": "failed", "name": "Failed S01E01.mkv", "reason": "processing_failed"},
+            {**waiting, "material_id": "subs", "name": "Other S01E02.mkv", "reason": "subtitle_source_missing"},
+            _live_material("group"),
+        ],
+    }
+    try:
+        lines: list[str] = [line for line in controller.render(columns, 30).plain.splitlines() if "%" in line]
+    finally:
+        controller.close()
+        controller._thread.join(5)
+
+    words: tuple[str, ...] = ("Błąd przetwarzania", "Brak napisów", "Nagrywanie")
+    rows: dict[str, str] = {word: next(line for line in lines if word in line) for word in words}
+    assert len(lines) == 3
+    assert rows["Błąd przetwarzania"].index("Failed") == rows["Brak napisów"].index("Other")
+    assert rows["Brak napisów"].index("Other") == rows["Nagrywanie"].index("Live")
+
+
 def _margins(lines: list[str], columns: int) -> tuple[int, int]:
     return min(len(line) - len(line.lstrip()) for line in lines), columns - max(Text(line).cell_len for line in lines)
 

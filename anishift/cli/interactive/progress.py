@@ -41,8 +41,8 @@ _COMPLETE: Final[int] = 100
 _MIN_DESCRIPTION_COLUMNS: Final[int] = 5
 """Minimum description space retained beside the full progress fields."""
 
-_PHASE_COLUMNS: Final[int] = 15
-"""Aligned stage column separating the operation from the source filename."""
+_MIN_PHASE_COLUMNS: Final[int] = 15
+"""Narrowest stage column before the filename; a longer stage word in the list widens it for every row."""
 
 _DESCRIPTION_RESERVE_COLUMNS: Final[int] = 35
 """Description budget reserved before growing the bar to its full width."""
@@ -127,7 +127,8 @@ class _FileState:
 class _RenderRow:
     """Carry an immutable row snapshot outside the state lock."""
 
-    description: str
+    phase: str
+    label: str
     completed: int
     style: str | None
     elapsed_seconds: float | None
@@ -304,7 +305,7 @@ class RichRunProgress:
         status: str | None = None,
         names: Sequence[str] = (),
     ) -> Text:
-        """Render one window of the queue sized to its longest name, or to ``names`` when given."""
+        """Render one window of the queue sized to its longest phase and name, or to ``names`` when given."""
         now: float = time.monotonic()
         start: int = min(max(offset, 0), max(len(self._files) - 1, 0))
         end: int = len(self._files) if limit is None else start + max(limit, 0)
@@ -315,9 +316,10 @@ class RichRunProgress:
                 if include_completed or not (state.terminal and state.completed == _COMPLETE)
             )
             labels: Sequence[str] = names or tuple(state.label for state in self._files.values())
-        return _render_rows(rows, columns, labels)
+            phases: tuple[str, ...] = tuple(state.phase if status is None else status for state in self._files.values())
+        return _render_rows(rows, columns, labels, phases)
 
-    def render_group(
+    def render_group(  # noqa: PLR0913
         self,
         group_id: str,
         columns: int,
@@ -325,21 +327,28 @@ class RichRunProgress:
         status: str | None = None,
         label: str | None = None,
         names: Sequence[str] = (),
+        phases: Sequence[str] = (),
     ) -> Text:
-        """Render one durable group through the existing stage bars, named *label* when given."""
+        """Render one durable group through the existing stage bars, named *label* and aligned to ``phases``."""
         with self._lock:
             state: _FileState | None = self._files.get(group_id)
             if state is None:
                 return Text()
             row: _RenderRow = _render_row(state, time.monotonic(), status, label or state.label)
             labels: Sequence[str] = names or tuple(item.label for item in self._files.values())
-        return _render_rows((row,), columns, labels)
+        return _render_rows((row,), columns, labels, phases)
 
     def label(self, group_id: str) -> str:
         """Return the source name shown for one group, or an empty name for an unknown group."""
         with self._lock:
             state: _FileState | None = self._files.get(group_id)
             return "" if state is None else state.label
+
+    def phase(self, group_id: str) -> str:
+        """Return the stage word shown for one group, or an empty word for an unknown group."""
+        with self._lock:
+            state: _FileState | None = self._files.get(group_id)
+            return "" if state is None else state.phase
 
     def observe_activity(self, *, active: bool) -> None:
         """Freeze every started row while the run is not observed and resume it once it is."""
@@ -554,7 +563,8 @@ def _new_file_state(label: str) -> _FileState:
 def _render_row(state: _FileState, now: float, status: str | None, label: str) -> _RenderRow:
     """Snapshot one file under the state lock, its phase replaced by *status* when given."""
     return _RenderRow(
-        _description(label, state.phase if status is None else status),
+        state.phase if status is None else status,
+        label,
         state.completed,
         state.style,
         _elapsed(state, now),
@@ -569,25 +579,29 @@ def render_material_progress(  # noqa: PLR0913
     *,
     elapsed_seconds: float | None = None,
     names: Sequence[str] = (),
+    phases: Sequence[str] = (),
 ) -> Text:
-    """Render a transfer in the processing row geometry shared with ``names`` and measured elapsed time."""
+    """Render a transfer in the processing row geometry shared with ``names``, ``phases`` and measured time."""
     row: _RenderRow = _RenderRow(
-        _description(name, stage),
+        stage,
+        name,
         0 if fraction is None else round(min(max(fraction, 0.0), 1.0) * _COMPLETE),
         None,
         elapsed_seconds,
     )
-    return _render_rows((row,), columns, names)
+    return _render_rows((row,), columns, names, phases)
 
 
-def _render_rows(rows: tuple[_RenderRow, ...], columns: int, names: Sequence[str]) -> Text:
-    """Render all file snapshots into one Rich text block sized to the longest row or name."""
+def _render_rows(rows: tuple[_RenderRow, ...], columns: int, names: Sequence[str], phases: Sequence[str]) -> Text:
+    """Render all file snapshots into one Rich text block sized to the longest phase, row or name."""
     result = Text()
-    descriptions: tuple[str, ...] = (*(row.description for row in rows), *(_description(name, "") for name in names))
-    geometry: _Geometry = _row_geometry(max(columns, 0), descriptions)
-    for index, row in enumerate(rows):
+    phase_width: int = max(_MIN_PHASE_COLUMNS, *map(cell_len, phases), *(cell_len(row.phase) for row in rows))
+    descriptions: tuple[str, ...] = tuple(_description(row.label, row.phase, phase_width) for row in rows)
+    named: tuple[str, ...] = tuple(_description(name, "", phase_width) for name in names)
+    geometry: _Geometry = _row_geometry(max(columns, 0), (*descriptions, *named))
+    for index, (row, description) in enumerate(zip(rows, descriptions, strict=True)):
         details: str = _row_details(row, show_elapsed=geometry.elapsed) if geometry.details else ""
-        _append_row(result, row, geometry.description, geometry.bar, details)
+        _append_row(result, row, description, geometry, details)
         if index < len(rows) - 1:
             result.append("\n")
     return result
@@ -596,7 +610,7 @@ def _render_rows(rows: tuple[_RenderRow, ...], columns: int, names: Sequence[str
 def _row_geometry(columns: int, descriptions: Sequence[str]) -> _Geometry:
     """Return the layout shared by progress rows: the longest description, capped by the terminal width."""
     content: int = max(map(cell_len, descriptions), default=0)
-    sample: _RenderRow = _RenderRow("", _COMPLETE, None, 0.0)
+    sample: _RenderRow = _RenderRow("", "", _COMPLETE, None, 0.0)
     full: int = cell_len(_row_details(sample, show_elapsed=True))
     if columns >= full + _MIN_BAR_COLUMNS + _MIN_DESCRIPTION_COLUMNS + 1:
         reserve: int = min(content, _DESCRIPTION_RESERVE_COLUMNS)
@@ -608,11 +622,11 @@ def _row_geometry(columns: int, descriptions: Sequence[str]) -> _Geometry:
     return _Geometry(description=min(content, columns), bar=0, details=False, elapsed=False)
 
 
-def _append_row(result: Text, row: _RenderRow, description_width: int, bar_width: int, details: str) -> None:
+def _append_row(result: Text, row: _RenderRow, description: str, geometry: _Geometry, details: str) -> None:
     """Append the last verified progress, defaulting to an empty numeric bar."""
     style: str = row.style or "brand_accent"
-    description: str = set_cell_size(_short_filename(row.description, description_width), description_width)
-    result.append(description, style=style)
+    bar_width: int = geometry.bar
+    result.append(set_cell_size(_short_filename(description, geometry.description), geometry.description), style=style)
     if bar_width:
         result.append(" ")
     colors: tuple[str, ...] = _bar_colors(bar_width)
@@ -727,6 +741,6 @@ def _short_filename(filename: str, width: int) -> str:
     return f"{set_cell_size(filename, width - cell_len(ending))}{ending}"
 
 
-def _description(label: str, phase: str) -> str:
-    """Join the compact public phase and complete source filename."""
-    return f"{phase:<{_PHASE_COLUMNS}} {label}"
+def _description(label: str, phase: str, phase_width: int) -> str:
+    """Join the public phase, padded to the shared phase column, and the complete source filename."""
+    return f"{set_cell_size(phase, phase_width)} {label}"
