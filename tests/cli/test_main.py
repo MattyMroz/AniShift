@@ -21,10 +21,10 @@ from anishift.cli import interactive as interactive_package
 from anishift.cli import watch as cli_watch
 from anishift.config.workspace import ENV_WORKSPACE_ROOT, WorkspaceRootNotResolvedError
 from anishift.errors import ConfigError, ErrorCode, ErrorContext
-from anishift.paths import covers_dir
+from anishift.paths import ENV_CONFIG_DIR, covers_dir
 from anishift.platform import autostart, qbittorrent_config
 from anishift.platform.autostart import AutostartStatus, AutostartUnsupportedError
-from anishift.platform.local_control import ControlError
+from anishift.platform.local_control import INSTANCE_FILE_NAME, ControlError
 
 cli_main = importlib.import_module("anishift.cli.main")
 
@@ -65,7 +65,8 @@ codes = [
     runner.invoke(cli_main.app, ["autostart", "status"]).exit_code,
 ]
 prefixes = tuple(json.loads(sys.argv[1]))
-print(json.dumps({"codes": codes, "loaded": sorted(n for n in sys.modules if n.startswith(prefixes))}))
+loaded = sorted(n for n in sys.modules if n.startswith(prefixes))
+print(json.dumps({"codes": codes, "loaded": loaded, "state_dir": str(cli_watch.watch_state_dir())}))
 """
 
 
@@ -175,6 +176,7 @@ def test_the_technical_subcommands_load_no_interactive_toolkit(tmp_path: Path) -
         name: value for name, value in os.environ.items() if not name.startswith("ANISHIFT_")
     }
     environment[ENV_WORKSPACE_ROOT] = str(tmp_path / "workspace")
+    environment[ENV_CONFIG_DIR] = str(tmp_path / "config")
     probe: subprocess.CompletedProcess[str] = subprocess.run(  # noqa: S603 - fixed probe on this interpreter
         [sys.executable, "-c", _TECHNICAL_PROBE, json.dumps(_UI_MODULE_PREFIXES)],
         capture_output=True,
@@ -188,6 +190,8 @@ def test_the_technical_subcommands_load_no_interactive_toolkit(tmp_path: Path) -
     report: dict[str, Any] = json.loads(probe.stdout)
     assert report["loaded"] == []
     assert report["codes"][2:] == [0, 0]
+    assert Path(report["state_dir"]).is_relative_to(tmp_path.resolve())
+    assert not (Path(report["state_dir"]) / INSTANCE_FILE_NAME).exists()
 
 
 def test_doctor_reports_the_watch_and_the_logon_task(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
