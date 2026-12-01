@@ -538,6 +538,7 @@ def finish_failed(task: PlanTask, error: BaseException, runtime: SchedulerRuntim
         task_id=task.task_id,
         state=TaskState.FAILED,
         message=message,
+        error_code=error_code,
     )
     pending: deque[str] = deque(runtime.state.dependants[task.task_id])
     while pending:

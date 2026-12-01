@@ -31,7 +31,7 @@ from anishift.cli.interactive.mascot import MascotController
 from anishift.cli.interactive.palette import hex_color, rim_color
 from anishift.cli.interactive.state_texts import state_word
 
-__all__ = ["ObservedProgressTimer", "RichRunProgress", "render_material_progress"]
+__all__ = ["ObservedProgressTimer", "RichRunProgress", "render_material_progress", "stage_label"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -680,6 +680,11 @@ def _stage_for(kind: TaskKind | None) -> str | None:
 def _active_label(stage: str) -> str:
     """Return the Polish label of an active public stage, or the generic processing label."""
     return _ACTIVE_LABEL.get(stage, _FALLBACK_LABEL)
+
+
+def stage_label(kind: TaskKind) -> str:
+    """Return the Polish stage label a row shows while a task of *kind* runs."""
+    return _active_label(_stage_for(kind) or "")
 
 
 def _index_stage_tasks(plan: ExecutionPlan | PlanPreview) -> dict[tuple[str, str], tuple[str, ...]]:

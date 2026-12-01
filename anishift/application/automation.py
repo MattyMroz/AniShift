@@ -183,7 +183,7 @@ from anishift.application.library import (
     unrecorded_set_id,
 )
 from anishift.application.planner import auto_group_products
-from anishift.application.planning import ExecutionPlan, TaskState
+from anishift.application.planning import ExecutionPlan, PlanTask, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
 from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint
@@ -964,9 +964,11 @@ class AutomationOwner:
         self._run_results: dict[str, RunResult] = {}
         self._inspected_journals: dict[str, tuple[ProcessingRequest, RunJournal]] = {}
         self._completed_groups: dict[tuple[str, int, int, RequestState], frozenset[str]] = {}
+        self._stopped_tasks: dict[tuple[str, int, int, RequestState], Mapping[str, PlanTask]] = {}
         self._progress_lock: threading.Lock = threading.Lock()
         self._run_views: dict[str, RunProgressSnapshot] = {}
         self._run_events: dict[str, dict[tuple[str, str | None, str | None], RunEvent]] = {}
+        self._failure_codes: dict[str, dict[str, str]] = {}
         self._run_products: dict[str, dict[str, Artifact]] = {}
         self._shutting_down: bool = False
         self._serving: bool = False
@@ -2116,6 +2118,7 @@ class AutomationOwner:
                 row.update(self._entry_fields(ready[group_id]))
             if group_id in failed:
                 row.update(stage="waiting", reason="processing_failed", attention=True)
+                row.update(self._failure_fields(request, group_id))
                 if self._outside_library(group_id):
                     row["set_id"] = unrecorded_set_id(group_id)
             materials[group_id] = row
@@ -2198,6 +2201,31 @@ class AutomationOwner:
             and not group.task_ids
             and not any(problem.is_blocking for problem in group.problems)
         )
+
+    def _failure_fields(self, request: ProcessingRequest, group_id: str) -> dict[str, object]:
+        task: PlanTask | None = self._stopped_tasks_of(request).get(group_id)
+        if task is None:
+            return {}
+        with self._progress_lock:
+            code: str | None = self._failure_codes.get(request.request_id, {}).get(task.task_id)
+        return {"failed_step": task.kind.value, "failure_code": code}
+
+    def _stopped_tasks_of(self, request: ProcessingRequest) -> Mapping[str, PlanTask]:
+        key: tuple[str, int, int, RequestState] = (
+            request.request_id,
+            request.generation,
+            request.attempts,
+            request.state,
+        )
+        if key not in self._stopped_tasks:
+            try:
+                plan: ExecutionPlan = _journal_plan(self._store.run_path(request.request_id))
+            except AniShiftError, OSError, ValueError, TypeError:
+                return {}
+            with self._progress_lock:
+                codes: Mapping[str, str] = dict(self._failure_codes.get(request.request_id, {}))
+            self._stopped_tasks[key] = _stopped_tasks(plan, codes)
+        return self._stopped_tasks[key]
 
     def _relocation_name(self, group_id: str) -> str | None:
         move: ReadyMove | None = self._ready_moves.get(group_id)
@@ -3712,6 +3740,7 @@ class AutomationOwner:
                 },
             )
             self._run_events[run_id] = {}
+            self._failure_codes[run_id] = {}
         submitted: bool = False
         try:
             handle: RunHandle = self._service.submit_plan(
@@ -7960,6 +7989,7 @@ class AutomationOwner:
                 completed.add(request.request_id)
         moved: WatchState = move.apply(self._state, frozenset(completed))
         self._completed_groups.clear()
+        self._stopped_tasks.clear()
         self._inspected_journals.clear()
         group: ReadyGroup | None = self._ready_group(move)
         if group is None:
@@ -8732,6 +8762,8 @@ class AutomationOwner:
             events: dict[tuple[str, str | None, str | None], RunEvent] | None = self._run_events.get(event.run_id)
             if events is not None:
                 events[event.kind.value, event.group_id, event.task_id] = event
+            if event.state is TaskState.FAILED and event.task_id is not None and event.error_code is not None:
+                self._failure_codes.setdefault(event.run_id, {})[event.task_id] = event.error_code
         if event.kind is RunEventKind.GROUP_FINISHED:
             self._queue.put(lambda: self._notify_group(event))
         self._publish(
@@ -9995,6 +10027,18 @@ def _journal_plan(path: Path) -> ExecutionPlan:
         msg: str = "The saved run checkpoint has an unsupported version"
         raise ExecutionError(msg)
     return decode_view(ExecutionPlan, document.get("plan"))
+
+
+def _stopped_tasks(plan: ExecutionPlan, codes: Mapping[str, str]) -> dict[str, PlanTask]:
+    """Return, per group, the first remaining task that waits on no other, preferring one with a failure code."""
+    stopped: dict[str, PlanTask] = {}
+    for task in plan.tasks:
+        if task.depends_on:
+            continue
+        current: PlanTask | None = stopped.get(task.group_id)
+        if current is None or (task.task_id in codes and current.task_id not in codes):
+            stopped[task.group_id] = task
+    return stopped
 
 
 def _requested_groups(workspace: InspectedWorkspace, payload: Mapping[str, object]) -> tuple[InspectedSourceGroup, ...]:

@@ -106,6 +106,7 @@ from anishift.cli.interactive.state_processing import (
     deletable_set,
     download_progress,
     failed_group,
+    failure_reason,
     held,
     history_actions,
     history_entry,
@@ -1682,7 +1683,7 @@ class StateController:
         footer: list[Text] = [
             line
             for hint in self._view_footer(max(columns - 4, 1))
-            if hint
+            if isinstance(hint, Text) or hint
             for line in (
                 hint if isinstance(hint, Text) else mark_keys(Text(hint, style="gray"), only=ACTION_NOTICES)
             ).wrap(console, max(columns - 2, 1))
@@ -1810,8 +1811,23 @@ class StateController:
             result.append(self._notice.rstrip("."))
         if self._tab == _Tab.FILES and self._library_notice:
             result.append(self._library_notice)
+        result.extend(self._failure_lines(width))
         result.extend(_keys(pack_footer(footer_segments(self._actions(), more=self._details is None), width)))
         return result
+
+    def _failure_lines(self, width: int) -> list[Text]:
+        if self._tab != _Tab.PROGRESS:
+            return []
+        materials: list[Mapping[str, object]] = self._processing_rows()
+        console: Console = Console(width=width)
+        reasons: list[list[Text]] = [
+            [] if (reason := failure_reason(item)) is None else list(reason.wrap(console, width)) for item in materials
+        ]
+        hovered: int | None = self._hovered
+        shown: int = hovered if hovered is not None and hovered < len(materials) else self._selected
+        lines: list[Text] = reasons[shown] if shown < len(reasons) else []
+        height: int = max(map(len, reasons), default=0)
+        return [*lines, *(Text() for _ in range(height - len(lines)))]
 
     def _help_body(self, columns: int, rows: int) -> Text:
         width: int = max(columns - 4, 1)

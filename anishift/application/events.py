@@ -65,6 +65,7 @@ class RunEvent:
     state: TaskState | None = None
     progress_percent: int | None = None
     message: str | None = None
+    error_code: str | None = None
 
     def __post_init__(self) -> None:
         if not self.run_id.strip() or self.sequence < 1:
@@ -137,6 +138,7 @@ class RunEventEmitter:
         state: TaskState | None = None,
         progress_percent: int | None = None,
         message: str | None = None,
+        error_code: str | None = None,
     ) -> RunEvent:
         """Create the next event and notify the observer without affecting work."""
         with self._lock:
@@ -150,6 +152,7 @@ class RunEventEmitter:
                 state=state,
                 progress_percent=progress_percent,
                 message=message,
+                error_code=error_code,
             )
         try:
             self._sink.emit(event)
