@@ -8,10 +8,20 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Final
 
-from .api_backend import clean_account, load_cleanup, require_signed_in, save_cleanup
+from .api_backend import (
+    app_check_due,
+    clean_account,
+    load_cleanup,
+    renewal_error,
+    require_signed_in,
+    save_app_check_renewal,
+    save_cleanup,
+)
+from .constants import APP_CHECK_WINDOW_S
 from .host import (
     CLEANUP_WARNING,
     NAME,
@@ -43,6 +53,7 @@ __all__ = [
     "cancelled_error",
     "finish_shielded",
     "headless_session",
+    "library_window",
     "timeout_error",
     "unless_cancelled",
     "within_deadline",
@@ -54,6 +65,9 @@ logger = get_logger(__name__)
 
 _THREAD_NAME: Final[str] = f"{NAME}-elevenreader"
 """Name of the thread running the host loop."""
+
+_MS_PER_S: Final[float] = 1000.0
+"""Milliseconds in one second, the unit of App Check issue times."""
 
 _SUSPECT_ERRORS: Final[tuple[type[TtsError], ...]] = (TtsCancelledError, TtsProviderUnavailableError, TtsTimeoutError)
 """Failures after which the browser is restarted once no other recording uses it."""
@@ -86,11 +100,17 @@ class ReaderHub:
     """Owner of the profile's Chrome, tabs, account cleanup and ``session.json``, on its own thread and loop."""
 
     def __init__(
-        self, root: Path, browser_factory: Callable[[Path], ChromeSession], *, after: ReaderHub | None
+        self,
+        root: Path,
+        browser_factory: Callable[[Path], ChromeSession],
+        window: Callable[[Path], Awaitable[None]],
+        *,
+        after: ReaderHub | None,
     ) -> None:
         """Start the host thread; it waits for *after*, the closing host of the same profile, before loading state."""
         self._root: Path = root
         self._browser_factory: Callable[[Path], ChromeSession] = browser_factory
+        self._window: Callable[[Path], Awaitable[None]] = window
         self._after: ReaderHub | None = after
         self._references: int = 0
         self._closing: bool = False
@@ -111,13 +131,15 @@ class ReaderHub:
         self._thread.start()
 
     @classmethod
-    def acquire(cls, root: Path, browser_factory: Callable[[Path], ChromeSession]) -> ReaderHub:
+    def acquire(
+        cls, root: Path, browser_factory: Callable[[Path], ChromeSession], window: Callable[[Path], Awaitable[None]]
+    ) -> ReaderHub:
         """Return the live host of *root*, creating it on first use; every acquire needs one :meth:`release`."""
         with _HUBS_LOCK:
             current: ReaderHub | None = _HUBS.get(root)
             if current is not None and current.retain():
                 return current
-            hub: ReaderHub = cls(root, browser_factory, after=current)
+            hub: ReaderHub = cls(root, browser_factory, window, after=current)
             hub.retain()
             _HUBS[root] = hub
             return hub
@@ -253,13 +275,48 @@ class ReaderHub:
 
     async def _open_page(self, cancel: CancellationToken) -> ReaderPage:
         browser: ChromeSession | None = self._browser
-        if browser is None or not browser.alive or (self._suspect and self._active == 1):
+        unused: bool = browser is None or not browser.alive or self._active == 1
+        renew: bool = unused and app_check_due(self._root)
+        if renew or browser is None or not browser.alive or (self._suspect and self._active == 1):
             await self._close_browser()
-            browser = self._browser_factory(self._root)
-            self._browser = browser
             self._suspect = False
-            await unless_cancelled(browser.start(), cancel)
+            browser = await unless_cancelled(self._start_browser(renew=renew), cancel)
         return await unless_cancelled(browser.new_page(), cancel)
+
+    async def _start_browser(self, *, renew: bool) -> ChromeSession:
+        renewing_since_ms: float = time.time() * _MS_PER_S
+        if renew:
+            await self._forget_app_check()
+            await self._window(self._root)
+        browser: ChromeSession = self._browser_factory(self._root)
+        self._browser = browser
+        await browser.start()
+        if renew:
+            await self._confirm_renewal(browser, renewing_since_ms)
+        return browser
+
+    async def _forget_app_check(self) -> None:
+        clearing: ChromeSession = self._browser_factory(self._root)
+        try:
+            await clearing.start()
+            page: ReaderPage = await clearing.new_page()
+            await page.open_library()
+            await page.forget_app_check()
+        finally:
+            await clearing.close()
+
+    async def _confirm_renewal(self, browser: ChromeSession, since_ms: float) -> None:
+        page: ReaderPage = await browser.new_page()
+        try:
+            await page.open_library()
+            issued_ms: float | None = await page.app_check_issued_ms()
+        finally:
+            await page.close()
+        if issued_ms is None or issued_ms < since_ms:
+            logger.warning("ElevenReader App Check pass was not renewed in the minimized window")
+            raise renewal_error()
+        save_app_check_renewal(self._root, datetime.now(UTC))
+        logger.info("ElevenReader App Check pass renewed")
 
     async def _leave(self, page: ReaderPage | None, uploads: AccountCleanup) -> None:
         if page is not None:
@@ -331,6 +388,13 @@ def headless_session(root: Path) -> ChromeSession:
     from .browser import ChromeSession  # noqa: PLC0415 - keeps Playwright out of the package import
 
     return ChromeSession(root, headless=True)
+
+
+async def library_window(root: Path) -> None:
+    """Show the library in a plain Chrome window minimized without focus for ``APP_CHECK_WINDOW_S``, then close it."""
+    from .browser import minimized_window  # noqa: PLC0415 - keeps Playwright out of the package import
+
+    await minimized_window(root, APP_CHECK_WINDOW_S)
 
 
 async def unless_cancelled[T](work: Awaitable[T], cancel: CancellationToken) -> T:

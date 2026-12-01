@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -52,11 +53,13 @@ from anishift.services.tts.engines.elevenreader import (
 from anishift.services.tts.engines.elevenreader import browser as browser_module
 from anishift.services.tts.engines.elevenreader.api_backend import (
     ReaderPage,
+    app_check_due,
     clean_account,
     document_titles,
     load_cleanup,
     map_http_status,
     map_playwright_error,
+    save_app_check_renewal,
     save_cleanup,
     write_session,
 )
@@ -322,10 +325,11 @@ def test_session_record_round_trips_without_secrets(tmp_path: Path) -> None:
 
     saved: dict[str, object] = json.loads((tmp_path / "session.json").read_text(encoding="utf-8"))
 
-    assert set(saved) == {"checked_at", "documents", "restore", "signed_in"}
+    assert set(saved) == {"app_check_renewed_at", "checked_at", "documents", "restore", "signed_in"}
     assert saved["signed_in"] is True
     assert saved["documents"] == []
     assert saved["restore"] is None
+    assert saved["app_check_renewed_at"] is None
 
 
 @pytest.mark.parametrize(
@@ -826,6 +830,20 @@ def test_reader_page_player_state_reads_slider_or_zero() -> None:
     assert asyncio.run(reader.player_state()) == PlayerState(value=10.0, length=20.5)
     page.player = None
     assert asyncio.run(reader.player_state()) == PlayerState(value=0.0, length=0.0)
+
+
+@pytest.mark.parametrize(
+    ("renewed_ago_s", "due"),
+    [(None, True), (60.0, False), (86_399.0, False), (86_400.0, True), (-3_600.0, True)],
+)
+def test_app_check_due_only_without_renewal_in_the_past_day(
+    tmp_path: Path, renewed_ago_s: float | None, *, due: bool
+) -> None:
+    write_session(tmp_path, signed_in=True)
+    if renewed_ago_s is not None:
+        save_app_check_renewal(tmp_path, datetime.now(UTC) - timedelta(seconds=renewed_ago_s))
+
+    assert app_check_due(tmp_path) is due
 
 
 def test_reader_page_watch_stream_feeds_only_read_stream_until_unwatched() -> None:

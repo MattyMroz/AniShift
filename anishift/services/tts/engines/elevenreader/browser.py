@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import socket
 import subprocess
+import sys
+from ctypes import wintypes
 from typing import TYPE_CHECKING, Final
 
 from playwright.async_api import Error as PlaywrightError
@@ -34,7 +37,7 @@ if TYPE_CHECKING:
 
     from playwright.async_api import Browser, BrowserContext, CDPSession, Page, Playwright
 
-__all__ = ["ChromeBusyError", "ChromeMissingError", "ChromeSession", "open_window"]
+__all__ = ["ChromeBusyError", "ChromeMissingError", "ChromeSession", "minimized_window", "open_window"]
 
 logger = get_logger(__name__)
 
@@ -59,6 +62,15 @@ _HEADLESS_ARGS: Final[tuple[str, ...]] = (
     "--mute-audio",
 )
 """Flags for a recording run: no window, desktop layout, silent playback without a user gesture."""
+
+_SHOW_MINIMIZED_NO_FOCUS: Final[int] = 7
+"""Windows ``SW_SHOWMINNOACTIVE``: the window starts minimized and the focus stays where it is."""
+
+_WM_CLOSE: Final[int] = 0x0010
+"""Windows message that closes a window the way its close button does."""
+
+_GW_OWNER: Final[int] = 4
+"""``GetWindow`` relation of an owned window to its owner; a main window has none."""
 
 
 class ChromeSession:
@@ -184,7 +196,7 @@ def open_window(root: Path) -> None:
     user_data: Path = _prepared_profile(root)
     try:
         subprocess.Popen(  # noqa: S603 - installed Chrome with own argv
-            [str(chrome), f"--user-data-dir={user_data}", *_PROFILE_ARGS, LIBRARY_URL],
+            _window_args(chrome, user_data),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -195,6 +207,23 @@ def open_window(root: Path) -> None:
         reason: str = "Google Chrome could not be started"
         raise unavailable_error(reason) from None
     logger.info("ElevenReader sign-in window opened")
+
+
+async def minimized_window(root: Path, wait_s: float) -> None:
+    """Hold the profile, show the library in a plain undriven Chrome minimized without focus for *wait_s*, close it."""
+    chrome: Path = _chrome()
+    lock: ProcessLock = ProcessLock(lock_file(root))
+    if not claim_profile(lock, root):
+        raise busy_error()
+    try:
+        process: subprocess.Popen[bytes] = _start_minimized(chrome, _prepared_profile(root))
+        logger.info("ElevenReader minimized window opened")
+        try:
+            await asyncio.sleep(wait_s)
+        finally:
+            await asyncio.to_thread(_close_window, process)
+    finally:
+        lock.release()
 
 
 def _chrome() -> Path:
@@ -231,6 +260,68 @@ def _chrome_args(chrome: Path, user_data: Path, port: int, *, headless: bool) ->
     if headless:
         args.extend(_HEADLESS_ARGS)
     return [*args, "about:blank"]
+
+
+def _window_args(chrome: Path, user_data: Path) -> list[str]:
+    return [str(chrome), f"--user-data-dir={user_data}", *_PROFILE_ARGS, LIBRARY_URL]
+
+
+def _start_minimized(chrome: Path, user_data: Path) -> subprocess.Popen[bytes]:
+    try:
+        return subprocess.Popen(  # noqa: S603 - installed Chrome with own argv
+            _window_args(chrome, user_data),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            startupinfo=_minimized_startup(),
+        )
+    except OSError:
+        reason: str = "Google Chrome could not be started"
+        raise unavailable_error(reason) from None
+
+
+if sys.platform == "win32":
+
+    def _minimized_startup() -> subprocess.STARTUPINFO:
+        startup: subprocess.STARTUPINFO = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = _SHOW_MINIMIZED_NO_FOCUS
+        return startup
+
+else:
+
+    def _minimized_startup() -> object | None:
+        return None
+
+
+def _close_window(process: subprocess.Popen[bytes]) -> None:
+    asked: bool = _post_close(process.pid) > 0
+    _stop_process(process, grace_s=_EXIT_TIMEOUT_S if asked else 0.0)
+    logger.info("ElevenReader minimized window closed", asked=asked)
+
+
+def _post_close(pid: int) -> int:
+    if sys.platform != "win32":
+        return 0
+    user32: ctypes.CDLL = ctypes.WinDLL("user32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetWindow.restype = wintypes.HWND
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    windows: list[int] = []
+
+    def collect(window: int, _parameter: int) -> bool:
+        owner: wintypes.DWORD = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(window) and not user32.GetWindow(window, _GW_OWNER):
+            windows.append(window)
+        return True
+
+    user32.EnumWindows(callback_type(collect), 0)
+    return sum(bool(user32.PostMessageW(window, _WM_CLOSE, 0, 0)) for window in windows)
 
 
 def _free_port() -> int:

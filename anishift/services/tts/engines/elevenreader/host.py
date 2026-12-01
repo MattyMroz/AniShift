@@ -87,6 +87,8 @@ __all__ = [
     "QUOTA_HINT",
     "REFUSED_HINT",
     "REFUSED_MESSAGE",
+    "RENEWAL_HINT",
+    "RENEWAL_MESSAGE",
     "SIGN_IN_HINT",
     "UNKNOWN_VOICE_HINT",
     "VOICE_HINT",
@@ -166,6 +168,16 @@ REFUSED_HINT: Final[str] = (
     "wybierz inny silnik lektora."
 )
 """Suggestion after the App Check refusal."""
+
+RENEWAL_MESSAGE: Final[str] = "ElevenReader nie wydał nowej przepustki App Check w zminimalizowanym oknie Chrome"
+"""Message of the failed daily App Check renewal; the panel shows it, so it is Polish."""
+
+RENEWAL_HINT: Final[str] = (
+    "AniShift odnawia przepustkę raz na dobę w zminimalizowanym oknie Chrome i ponowi to przy następnym nagraniu. "
+    "Jeśli błąd wraca, sprawdź połączenie z elevenreader.io i zaloguj się z Ustawienia → Lektor → Zaloguj "
+    f"(otwórz okno Chrome). {FALLBACK_HINT}"
+)
+"""Suggestion after the failed App Check renewal."""
 
 VOICE_HINT: Final[str] = f"Wybierz głos Piotr Fronczewski albo Adam w Ustawienia → Lektor. {FALLBACK_HINT}"
 """Suggestion when the account did not take the voice or reading speed."""
