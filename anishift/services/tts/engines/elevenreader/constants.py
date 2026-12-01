@@ -12,7 +12,12 @@ __all__ = [
     "ACTION_TIMEOUT_S",
     "ADD_ENDPOINT",
     "API_HOST",
+    "APP_CHECK_DATABASE",
+    "APP_CHECK_PASSES_JS",
     "APP_CHECK_REFUSAL",
+    "APP_CHECK_RENEW_S",
+    "APP_CHECK_STORE",
+    "APP_CHECK_WINDOW_S",
     "CHROME_LOCATIONS",
     "CHROME_STEM",
     "CLEANUP_STEP_TIMEOUT_S",
@@ -137,6 +142,53 @@ PLAY_ATTEMPTS: Final[int] = 3
 
 APP_CHECK_REFUSAL: Final[str] = r"AppCheck: \d{3}|appCheck/"
 """Console text of the page once Firebase App Check refused this browser; the page then sends no stream."""
+
+APP_CHECK_RENEW_S: Final[float] = 86_400.0
+"""Age of the last App Check pass renewal after which the next browser start renews it first."""
+
+APP_CHECK_WINDOW_S: Final[float] = 45.0
+"""Time the plain minimized window stays on the library so the site's reCAPTCHA issues a new App Check pass."""
+
+APP_CHECK_DATABASE: Final[str] = "firebase-app-check-database"
+"""IndexedDB database of the site where Firebase App Check keeps its pass."""
+
+APP_CHECK_STORE: Final[str] = "firebase-app-check-store"
+"""Store of ``APP_CHECK_DATABASE`` whose record holds ``token``, ``issuedAtTimeMillis`` and ``expireTimeMillis``."""
+
+APP_CHECK_PASSES_JS: Final[str] = """
+async ({database, store, clear}) => {
+    const known = await indexedDB.databases();
+    if (!known.some((entry) => entry.name === database)) return [];
+    const db = await new Promise((resolve, reject) => {
+        const opening = indexedDB.open(database);
+        opening.onsuccess = () => resolve(opening.result);
+        opening.onerror = () => reject(opening.error);
+    });
+    try {
+        if (!db.objectStoreNames.contains(store)) return [];
+        const rows = await new Promise((resolve, reject) => {
+            const reading = db.transaction(store).objectStore(store).getAll();
+            reading.onsuccess = () => resolve(reading.result);
+            reading.onerror = () => reject(reading.error);
+        });
+        if (clear) {
+            await new Promise((resolve, reject) => {
+                const clearing = db.transaction(store, "readwrite");
+                clearing.objectStore(store).clear();
+                clearing.oncomplete = () => resolve();
+                clearing.onerror = () => reject(clearing.error);
+            });
+        }
+        return rows
+            .map((row) => (row && row.value) || row)
+            .map((pass) => pass && pass.issuedAtTimeMillis)
+            .filter((issued) => typeof issued === "number");
+    } finally {
+        db.close();
+    }
+}
+"""
+"""Return issue times of the stored App Check passes, with ``clear`` delete them; never creates the database."""
 
 STALL_S: Final[float] = 300.0
 """Time without new audio before the end after which the attempt times out."""

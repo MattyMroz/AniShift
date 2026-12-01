@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -13,11 +14,15 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from anishift.services.tts import TtsConfig, TtsProviderUnavailableError
 from anishift.services.tts.engines.elevenreader import ElevenReaderTtsEngine
-from anishift.services.tts.engines.elevenreader.api_backend import document_titles, refused_error
+from anishift.services.tts.engines.elevenreader.api_backend import (
+    document_titles,
+    refused_error,
+    save_app_check_renewal,
+)
 from anishift.services.tts.engines.elevenreader.types import DocumentTrace, LibraryState, PlayerState, UploadedRead
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from anishift.services.tts.engines.elevenreader.browser import ChromeSession
     from anishift.services.tts.engines.elevenreader.recorder import StreamRecorder
@@ -146,6 +151,8 @@ class FakeSite:
     plays: int = 0
     sessions: list[FakeSession] = field(default_factory=list)
     pages: list[FakePage] = field(default_factory=list)
+    app_check_issued_ms: float | None = None
+    window_renews: bool = True
 
     def stream(self) -> list[str]:
         return stream_frames(self.texts) if self.frames is None else self.frames
@@ -220,6 +227,14 @@ class FakePage:
         read_id: str = url.removeprefix(f"{READS_URL}/")
         if read_id in self.site.reads:
             self.site.reads.remove(read_id)
+
+    async def forget_app_check(self) -> None:
+        await self._step("forget_app_check")
+        self.site.app_check_issued_ms = None
+
+    async def app_check_issued_ms(self) -> float | None:
+        await self._step("read_app_check")
+        return self.site.app_check_issued_ms
 
     def raise_if_refused(self) -> None:
         if self.site.refusal is not None:
@@ -305,14 +320,30 @@ class FakeSession:
         self.closed = True
 
 
-def fake_engine(root: Path, site: FakeSite, *, voice_id: str = "fronczewski") -> ElevenReaderTtsEngine:
+def fake_window(root: Path, site: FakeSite) -> Callable[[Path], Awaitable[None]]:
+    async def window(profile_root: Path) -> None:
+        assert profile_root == root
+        site.events.append("window")
+        if site.window_renews:
+            site.app_check_issued_ms = time.time() * 1000
+
+    return window
+
+
+def fake_engine(
+    root: Path, site: FakeSite, *, voice_id: str = "fronczewski", renewed: bool = True
+) -> ElevenReaderTtsEngine:
     def factory(profile_root: Path) -> ChromeSession:
         assert profile_root == root
         session: FakeSession = FakeSession(site)
         site.sessions.append(session)
         return cast("ChromeSession", session)
 
-    return ElevenReaderTtsEngine(tts_config(root, voice_id=voice_id), browser_factory=factory)
+    if renewed:
+        save_app_check_renewal(root, datetime.now(UTC))
+    return ElevenReaderTtsEngine(
+        tts_config(root, voice_id=voice_id), browser_factory=factory, window=fake_window(root, site)
+    )
 
 
 class FakeRequest:

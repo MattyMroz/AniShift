@@ -130,6 +130,13 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   przyszedł dźwięk) i pętla dołączania do CDP to czynności jednej próby; ponowienia próby robi wywołujący.
 - Firebase App Check potrafi odrzucić profil (`APP_CHECK_REFUSAL` w konsoli); `raise_if_refused` kończy próbę trwałym
   `TtsAuthError` przed dźwiękiem, a po dźwięku kończy ją z tym, co przyszło.
+- Przepustkę App Check (IndexedDB `APP_CHECK_DATABASE`/`APP_CHECK_STORE`, ważna 7 dni) SDK odnawia w połowie
+  ważności, a odnowienie w headless Chrome kończy się 403 i blokadą na dobę. Dlatego `ReaderHub._open_page`, gdy
+  `app_check_due` (brak `app_check_renewed_at` w `session.json` albo starszy niż `APP_CHECK_RENEW_S`) i przeglądarki
+  nikt inny nie używa, pod blokadą startu: czyści przepustkę w headless, zamyka go, pokazuje `minimized_window`
+  (zwykłe Chrome bez CDP, zminimalizowane bez fokusu, `APP_CHECK_WINDOW_S`, zamknięcie przez `WM_CLOSE`, zapasem
+  `terminate`/`kill`), startuje headless i sprawdza, że przepustka jest nowsza niż start odnowienia; inaczej trwały
+  `TtsAuthError` (`RENEWAL_MESSAGE`). Okna odnowienia nie wolno sterować przez CDP ani zmieniać UA headless.
 - `request.deadline_s` (`within_deadline`) jest jedynym górnym limitem próby; pętla nagrywania kończy próbę takt
   przed nim (`ReaderAttempt.deadline_at`), więc po dźwięku zostaje to, co przyszło. Bez dźwięku albo gdy limit minie
   w trakcie kroku strony, próba kończy się `TtsTimeoutError` (przejściowy).

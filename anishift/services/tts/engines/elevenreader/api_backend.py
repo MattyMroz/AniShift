@@ -19,7 +19,11 @@ from .constants import (
     ACTION_TIMEOUT_S,
     ADD_ENDPOINT,
     API_HOST,
+    APP_CHECK_DATABASE,
+    APP_CHECK_PASSES_JS,
     APP_CHECK_REFUSAL,
+    APP_CHECK_RENEW_S,
+    APP_CHECK_STORE,
     CLEANUP_STEP_TIMEOUT_S,
     LIBRARY_LOAD_S,
     LIBRARY_URL,
@@ -41,6 +45,8 @@ from .host import (
     QUOTA_HINT,
     REFUSED_HINT,
     REFUSED_MESSAGE,
+    RENEWAL_HINT,
+    RENEWAL_MESSAGE,
     SIGN_IN_HINT,
     VOICE_HINT,
     ErrorCode,
@@ -81,6 +87,7 @@ if TYPE_CHECKING:
 __all__ = [
     "SIGN_IN_HINT",
     "ReaderPage",
+    "app_check_due",
     "auth_error",
     "await_sign_in",
     "claim_profile",
@@ -91,7 +98,9 @@ __all__ = [
     "map_playwright_error",
     "prepare_account",
     "read_session",
+    "renewal_error",
     "require_signed_in",
+    "save_app_check_renewal",
     "save_cleanup",
     "sign_in",
     "sign_out",
@@ -213,6 +222,14 @@ def refused_error(console: str) -> TtsAuthError:
         message=REFUSED_MESSAGE,
         suggestion=REFUSED_HINT,
         details={"console": console},
+    )
+    return TtsAuthError(context=context)
+
+
+def renewal_error() -> TtsAuthError:
+    """Return the permanent error for a plain window that left no App Check pass newer than the renewal start."""
+    context: ErrorContext = ErrorContext(
+        code=ErrorCode.TTS_AUTH_FAILED, message=RENEWAL_MESSAGE, suggestion=RENEWAL_HINT
     )
     return TtsAuthError(context=context)
 
@@ -381,6 +398,14 @@ class ReaderPage:
             if response.status != _NOT_FOUND:
                 _require_ok(response, action=action)
 
+    async def forget_app_check(self) -> None:
+        """Delete the site's stored App Check passes from the profile, so the next library load gets a new one."""
+        await self._app_check_passes(clear=True)
+
+    async def app_check_issued_ms(self) -> float | None:
+        """Return when the newest stored App Check pass was issued, in Unix milliseconds, or None without a pass."""
+        return max(await self._app_check_passes(clear=False), default=None)
+
     def raise_if_refused(self) -> None:
         """Raise TtsAuthError once the page reported that App Check refused this browser."""
         if self._refusal is not None:
@@ -479,6 +504,12 @@ class ReaderPage:
         if self._refusal is None and re.search(APP_CHECK_REFUSAL, message.text):
             self._refusal = message.text
             logger.warning("ElevenReader App Check refused this browser", console=message.text)
+
+    async def _app_check_passes(self, *, clear: bool) -> list[float]:
+        argument: dict[str, object] = {"database": APP_CHECK_DATABASE, "store": APP_CHECK_STORE, "clear": clear}
+        with _browser_action("clear_app_check" if clear else "read_app_check"):
+            issued: object = await self._page.evaluate(APP_CHECK_PASSES_JS, argument)
+        return [_number(moment) for moment in issued] if isinstance(issued, list) else []
 
     def _button(self, name: str) -> Locator:
         return self._page.get_by_role("button", name=name, exact=True).filter(visible=True)
@@ -695,16 +726,25 @@ def read_session(root: Path) -> SessionRecord | None:
     documents: tuple[DocumentTrace, ...] | None = _traces(data.get("documents"))
     if not isinstance(signed_in, bool) or not isinstance(checked_at, str) or documents is None:
         return None
-    try:
-        checked: datetime = datetime.fromisoformat(checked_at)
-    except ValueError:
+    checked: datetime | None = _moment(checked_at)
+    if checked is None:
         return None
     return SessionRecord(
         signed_in=signed_in,
         checked_at=checked,
         restore=_settings(restore) if isinstance(restore, dict) else None,
         documents=documents,
+        app_check_renewed_at=_moment(data.get("app_check_renewed_at")),
     )
+
+
+def _moment(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _traces(value: object) -> tuple[DocumentTrace, ...] | None:
@@ -756,6 +796,23 @@ def save_cleanup(root: Path, cleanup: AccountCleanup) -> bool:
     return _write_record(root, replace(signed, restore=cleanup.restore, documents=tuple(cleanup.documents)))
 
 
+def save_app_check_renewal(root: Path, renewed_at: datetime) -> bool:
+    """Save when the App Check pass was last renewed, keeping the rest of the record; report whether it was saved."""
+    previous: SessionRecord | None = read_session(root)
+    unchecked: SessionRecord = previous or SessionRecord(signed_in=False, checked_at=renewed_at)
+    return _write_record(root, replace(unchecked, app_check_renewed_at=renewed_at))
+
+
+def app_check_due(root: Path) -> bool:
+    """Whether the App Check pass was never renewed or its last renewal is not within the past ``APP_CHECK_RENEW_S``."""
+    record: SessionRecord | None = read_session(root)
+    renewed_at: datetime | None = None if record is None else record.app_check_renewed_at
+    if renewed_at is None:
+        return True
+    age_s: float = (datetime.now(UTC) - renewed_at).total_seconds()
+    return not 0 <= age_s < APP_CHECK_RENEW_S
+
+
 def load_cleanup(root: Path) -> AccountCleanup:
     """Return the cleanup owed by an earlier run: documents by read id, uploads without a reply by window and title."""
     record: SessionRecord | None = read_session(root)
@@ -766,6 +823,7 @@ def load_cleanup(root: Path) -> AccountCleanup:
 
 def _write_record(root: Path, record: SessionRecord) -> bool:
     restore: AccountSettings | None = record.restore
+    renewed_at: datetime | None = record.app_check_renewed_at
     payload: dict[str, object] = {
         "signed_in": record.signed_in,
         "checked_at": record.checked_at.isoformat(),
@@ -779,6 +837,7 @@ def _write_record(root: Path, record: SessionRecord) -> bool:
             }
             for trace in record.documents
         ],
+        "app_check_renewed_at": None if renewed_at is None else renewed_at.isoformat(),
     }
     try:
         atomic_json_snapshot(session_file(root), payload)

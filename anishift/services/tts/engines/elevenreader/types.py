@@ -92,12 +92,13 @@ class DocumentTrace:
 
 @dataclass(frozen=True, slots=True)
 class SessionRecord:
-    """Last observed sign-in state and the account cleanup still owed, without any secret or plain document text."""
+    """Last sign-in state, owed account cleanup and last App Check renewal, without secrets or document text."""
 
     signed_in: bool
     checked_at: datetime
     restore: AccountSettings | None = None
     documents: tuple[DocumentTrace, ...] = ()
+    app_check_renewed_at: datetime | None = None
 
     @property
     def delete_document(self) -> bool:

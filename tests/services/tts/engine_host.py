@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from anishift.services.tts import TtsConfig
@@ -10,6 +11,7 @@ from anishift.services.tts.engines.elevenreader import (
     DocumentSynthesisRequest,
     ElevenReaderTtsEngine,
 )
+from anishift.services.tts.engines.elevenreader.api_backend import save_app_check_renewal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,9 +32,14 @@ def make_engine(root: Path, factory: Callable[[Path], ChromeSession], mode: Redo
         queue_capacity=2,
         elevenreader_profile_root=root,
     )
-    engine: ElevenReaderTtsEngine = ElevenReaderTtsEngine(config, browser_factory=factory)
+    save_app_check_renewal(root, datetime.now(UTC))
+    engine: ElevenReaderTtsEngine = ElevenReaderTtsEngine(config, browser_factory=factory, window=_no_window)
     engine._config = replace(engine._config, redo=mode)
     return engine
+
+
+async def _no_window(root: Path) -> None:
+    raise AssertionError(root)
 
 
 def make_request(texts: tuple[str, ...], recording: Path, deadline_s: float) -> DocumentSynthesisRequest:

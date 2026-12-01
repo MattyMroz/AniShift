@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -62,7 +63,13 @@ from anishift.services.tts.engines.elevenreader import (
 )
 from anishift.services.tts.engines.elevenreader import browser as browser_module
 from anishift.services.tts.engines.elevenreader import config as config_module
-from anishift.services.tts.engines.elevenreader.api_backend import save_cleanup, write_session
+from anishift.services.tts.engines.elevenreader.api_backend import (
+    app_check_due,
+    save_app_check_renewal,
+    save_cleanup,
+    write_session,
+)
+from anishift.services.tts.engines.elevenreader.host import RENEWAL_HINT, RENEWAL_MESSAGE
 from anishift.services.tts.engines.elevenreader.recorder import StreamRecorder
 from anishift.services.tts.engines.elevenreader.redo import read_parts
 from anishift.services.tts.engines.elevenreader.service import document_text
@@ -248,7 +255,12 @@ def test_synthesize_document_default_browser_starts_one_chrome_session_on_the_pr
         site.sessions.append(created)
         return created
 
+    async def window(root: Path, wait_s: float) -> None:
+        raise AssertionError((root, wait_s))
+
     monkeypatch.setattr(browser_module, "ChromeSession", session)
+    monkeypatch.setattr(browser_module, "minimized_window", window)
+    save_app_check_renewal(tmp_path, datetime.now(UTC))
     engine = ElevenReaderTtsEngine(tts_config(tmp_path))
 
     try:
@@ -258,6 +270,86 @@ def test_synthesize_document_default_browser_starts_one_chrome_session_on_the_pr
         _run(engine.close())
 
     assert roots == [tts_config(tmp_path).elevenreader_profile_root]
+
+
+def test_synthesize_document_without_renewal_renews_app_check_before_the_recording_browser(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = fake_engine(tmp_path, site, renewed=False)
+    started_at: datetime = datetime.now(UTC)
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+    finally:
+        _run(engine.close())
+
+    assert site.events[:9] == [
+        "start_browser",
+        "open_library",
+        "forget_app_check",
+        "close_browser",
+        "window",
+        "start_browser",
+        "open_library",
+        "read_app_check",
+        "close_page",
+    ]
+    assert site.events.count("window") == 1
+    assert site.events.index("read_app_check") < site.events.index("upload")
+    assert len(site.sessions) == 2
+    record = read_session(tmp_path)
+    assert record is not None
+    assert record.app_check_renewed_at is not None
+    assert record.app_check_renewed_at >= started_at
+
+
+def test_synthesize_document_renewed_within_a_day_opens_no_window(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS)
+    save_app_check_renewal(tmp_path, datetime.now(UTC) - timedelta(hours=23))
+    engine = fake_engine(tmp_path, site, renewed=False)
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+    finally:
+        _run(engine.close())
+
+    assert "window" not in site.events
+    assert "forget_app_check" not in site.events
+    assert len(site.sessions) == 1
+
+
+def test_synthesize_document_renewed_a_day_ago_restarts_the_lone_browser_to_renew(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = fake_engine(tmp_path, site)
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+        save_app_check_renewal(tmp_path, datetime.now(UTC) - timedelta(days=1))
+        _run(_record(engine, _request(tmp_path, name="second")))
+    finally:
+        _run(engine.close())
+
+    assert site.events.count("window") == 1
+    assert site.sessions[0].closed
+    assert site.sessions[1].closed
+    assert len(site.sessions) == 3
+    assert not app_check_due(tmp_path)
+
+
+def test_synthesize_document_window_without_new_pass_fails_permanently_once(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS, app_check_issued_ms=time.time() * 1000 - 1000, window_renews=False)
+    engine = fake_engine(tmp_path, site, renewed=False)
+
+    try:
+        with pytest.raises(TtsAuthError) as raised:
+            _run(_record(engine, _request(tmp_path)))
+    finally:
+        _run(engine.close())
+
+    assert raised.value.context.message == RENEWAL_MESSAGE
+    assert raised.value.context.suggestion == RENEWAL_HINT
+    assert site.events.count("window") == 1
+    assert "upload" not in site.events
+    assert app_check_due(tmp_path)
 
 
 def test_synthesize_document_unavailable_library_closes_tab_and_next_attempt_restarts_browser(

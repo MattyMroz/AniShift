@@ -45,7 +45,7 @@ from .host import (
     get_logger,
     keeps_tags,
 )
-from .hub import ReaderHub, cancelled_error, headless_session, timeout_error, unless_cancelled
+from .hub import ReaderHub, cancelled_error, headless_session, library_window, timeout_error, unless_cancelled
 from .recorder import StreamRecorder
 from .redo import Reading, Redone, Take, new_file, read_parts, redo_blocks, splice, timings
 
@@ -111,10 +111,13 @@ class ElevenReaderTtsEngine(EngineSurface):
         config: EngineSettings,
         *,
         browser_factory: Callable[[Path], ChromeSession] | None = None,
+        window: Callable[[Path], Awaitable[None]] | None = None,
     ) -> None:
         """Resolve the configuration and join the profile's host without starting a browser."""
         self._config: ElevenReaderConfig = engine_config(config)
-        self._hub: ReaderHub = ReaderHub.acquire(self._config.profile_root, browser_factory or headless_session)
+        self._hub: ReaderHub = ReaderHub.acquire(
+            self._config.profile_root, browser_factory or headless_session, window or library_window
+        )
         self._closed: bool = False
         self._attach_host()
 
