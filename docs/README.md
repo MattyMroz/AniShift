@@ -45,6 +45,7 @@ Praca do zrobienia i zgłoszone błędy są w [issue na GitHubie](https://github
 | [21-playshift/](work/21-playshift/) | PlayShift (nazwa robocza): przenośny odtwarzacz na mpv, research, specyfikacja, masterplan, pomiary etapu 01 | aktywne: dokumenty scalone, pomiary etapu 01 wykonane; czeka ocena właściciela (K1) | [#85](https://github.com/MattyMroz/AniShift/pull/85), [#98](https://github.com/MattyMroz/AniShift/pull/98) |
 | [23-episode-file-names/](work/23-episode-file-names/plan.md) | Wspólne nazwy gotowych odcinków `<seria> - SxxEyy - <tytuł odcinka>` i jednorazowa zmiana nazw w `ready/` | zrobione: jednorazowa zmiana nazw w `ready/` (68 zestawów, 255 plików), nazwy przyjęte przez właściciela | [#143](https://github.com/MattyMroz/AniShift/pull/143) |
 | [24-elevenreader-shared-engine/](work/24-elevenreader-shared-engine/inwentarz-roznic.md) | Jeden silnik ElevenReader w AniShift i ElevenDownloaderPro; pliki identyczne poza `host.py` | zrobione | [#147](https://github.com/MattyMroz/AniShift/pull/147) |
+| [25-mal-anilist-lists/](work/25-mal-anilist-lists/README.md) | Listy MAL i AniList w AniShift: konta, zakładka Lista, synchronizacja, obejrzane z Biblioteki, spis sezonu | niezaczęte: specyfikacja i plan czekają na decyzje właściciela D-01–D-09; runda 4 krytyka FAIL (N-A w trybie lustra, do decyzji D-02); zgłoszenia [#160](https://github.com/MattyMroz/AniShift/issues/160), [#161](https://github.com/MattyMroz/AniShift/issues/161) | — |
 
 ## Dalsza praca i wznowienie
 
