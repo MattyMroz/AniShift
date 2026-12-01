@@ -733,7 +733,8 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             assert (tmp_path / "downloads/two.bin").read_bytes() == data
             first.finish_transfers()
             assert first_child is not None
-            assert first_child.poll() == 0
+            assert processes._process_identity(first_child.pid) is None
+            assert first_child.wait(timeout=_TIMEOUT_S) == 0
             assert first.release_completed(completed_hashes) == completed_hashes
             assert second.preferences()["save_path"] == second_preferences["save_path"]
             assert second_child is not None
