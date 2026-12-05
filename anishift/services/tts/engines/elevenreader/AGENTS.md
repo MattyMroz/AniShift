@@ -91,7 +91,8 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
 - `find_chrome`, `profile_dir`, `session_file` i `lock_file` leżą w `config.py`, żeby diagnostyka nie ładowała
   Playwright.
 - `ChromeSession` startuje Chrome z `--user-data-dir=<root>/chrome-profile` (Chrome 136+ ignoruje CDP dla domyślnego
-  profilu) na wolnym porcie i dołącza `connect_over_cdp`; skrypt prędkości strony tylko przy `headless=True`.
+  profilu) na wolnym porcie i dołącza `connect_over_cdp`; skrypt prędkości strony tylko przy `headless=True`. Każde
+  Chrome profilu (`_PROFILE_ARGS`) dostaje `--no-proxy-server`, bo wykrywanie proxy (WPAD) zabiera ok. 6 s na start.
   `close` najpierw prosi Chrome o wyjście przez CDP (sama prośba ma limit 10 s) i czeka do 10 s; `terminate` i `kill`
   są zapasem. Chrome zapisuje ciasteczka z opóźnieniem do ok. 30 s, więc twarde zabicie zaraz po zalogowaniu gubi
   sesję.

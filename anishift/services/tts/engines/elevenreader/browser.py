@@ -52,8 +52,8 @@ _EXIT_TIMEOUT_S: Final[float] = 10.0
 _BLANK_URLS: Final[frozenset[str]] = frozenset({"about:blank", "chrome://newtab/", "chrome://new-tab-page/"})
 """Empty tabs Chrome opens at start, closed so each attempt works in its own tab."""
 
-_PROFILE_ARGS: Final[tuple[str, ...]] = ("--no-first-run", "--no-default-browser-check")
-"""Flags of every Chrome started on the profile, attached or as a plain window."""
+_PROFILE_ARGS: Final[tuple[str, ...]] = ("--no-first-run", "--no-default-browser-check", "--no-proxy-server")
+"""Flags of every Chrome started on the profile; skipping the proxy lookup saves seconds on each start."""
 
 _HEADLESS_ARGS: Final[tuple[str, ...]] = (
     "--headless=new",

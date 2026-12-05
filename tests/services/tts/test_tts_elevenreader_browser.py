@@ -356,6 +356,7 @@ def test_open_window_starts_plain_detached_chrome_on_library_without_debugging(
         f"--user-data-dir={chrome.root / 'chrome-profile'}",
         "--no-first-run",
         "--no-default-browser-check",
+        "--no-proxy-server",
         "https://elevenreader.io/reader/library",
     ]
     assert flags == [getattr(subprocess, "DETACHED_PROCESS", 0)]
@@ -527,6 +528,7 @@ def test_headless_args_carry_debugging_port_profile_and_silent_headless_flags(tm
     assert f"--user-data-dir={tmp_path / 'profile'}" in args
     assert "--headless=new" in args
     assert "--mute-audio" in args
+    assert "--no-proxy-server" in args
     assert args[-1] == "about:blank"
 
 
