@@ -21,6 +21,7 @@ __all__ = [
     "copy_profile",
     "copy_root",
     "find_chrome",
+    "hub_lock_file",
     "lock_file",
     "profile_dir",
     "remove_profile",
@@ -32,6 +33,9 @@ __all__ = [
 
 _PROFILE_DIR_NAME: Final[str] = "chrome-profile"
 """Chrome user data directory inside the ElevenReader root."""
+
+_HUB_LOCK_FILE_NAME: Final[str] = "hub.lock"
+"""Lock file a recording host holds for its whole life, so another process never touches its documents or copies."""
 
 _COPIES_DIR_NAME: Final[str] = "tmp"
 """Directory inside the ElevenReader root holding one profile copy per extra recording browser."""
@@ -79,6 +83,11 @@ def session_file(root: Path) -> Path:
 def lock_file(root: Path) -> Path:
     """Return the lock file held while this program uses the Chrome profile under *root*."""
     return root / _LOCK_FILE_NAME
+
+
+def hub_lock_file(root: Path) -> Path:
+    """Return the lock file held by the one program process recording on the profile under *root*."""
+    return root / _HUB_LOCK_FILE_NAME
 
 
 def copies_dir(root: Path) -> Path:

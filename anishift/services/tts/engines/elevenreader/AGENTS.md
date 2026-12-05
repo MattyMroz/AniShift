@@ -73,8 +73,8 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   `threading.Lock`, licznik referencji = żywe silniki. Gospodarz ma własny wątek `<NAME>-elevenreader` (daemon) i
   pętlę asyncio; na niej żyją `ChromeSession`, karty, `AccountCleanup` i każdy zapis `session.json`. Silniki z różnych
   pętli zlecają całą próbę przez `record` i nie dotykają Playwright.
-- Nowy gospodarz profilu, którego poprzedni jeszcze się zamyka, czeka w swoim wątku na koniec poprzedniego i dopiero
-  wtedy wczytuje `load_cleanup`; ostatni `release` sprząta konto w nowej karcie żywego Chrome (gdy żadne nie żyje,
+- Nowy gospodarz profilu, którego poprzedni jeszcze się zamyka, czeka w swoim wątku na koniec poprzedniego, a
+  `load_cleanup` wczytuje po zajęciu `hub.lock`; ostatni `release` sprząta konto w nowej karcie żywego Chrome (gdy żadne nie żyje,
   a jest co sprzątać, startuje headless na profilu), zapisuje, ostrzega (`CLEANUP_WARNING`), zamyka Chrome i kończy
   wątek.
 - Próba: bramka głosu (poza terminem, pod anulowaniem; inny głos czeka na koniec aktywnych, kolejka po bilecie bez
@@ -87,6 +87,10 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   podręcznych, `copy_profile`) powstają tuż przed startem Chrome gniazda 0, pod blokadą profilu, dla każdego gniazda
   bez trwającej próby, bo Chrome trzyma `Cookies` zablokowane; Chrome tych gniazd jest wtedy zamykane. Kopia
   dziedziczy logowanie i przepustkę App Check. Ostatni `release` zamyka wszystkie Chrome i usuwa `tmp/`.
+- Gospodarz trzyma `hub.lock` (`hub_lock_file`) od pierwszego otwarcia karty do końca zamknięcia, także gdy żadne
+  jego Chrome nie żyje, bo jego dokumenty w toku i kopie żyją dłużej niż Chrome gniazda 0. Dopiero z nią wczytuje
+  `load_cleanup`, zapisuje `session.json`, kopiuje, sprząta przy zamknięciu i usuwa kopie; bez niej próba dostaje
+  `busy_error()`, a zamknięcie niczego nie rusza.
 - Kopia ma własną blokadę (`claim_profile` na `<root>/tmp/<n>`), bo drugi proces programu na tym samym profilu może
   na niej nagrywać: odświeżenie zajętej kopii to `busy_error()`, a usuwanie ją pomija. Wylogowana kopia to błąd
   przejściowy i nie zapisuje `signed_in` w `session.json`; zapisuje go tylko gniazdo 0.

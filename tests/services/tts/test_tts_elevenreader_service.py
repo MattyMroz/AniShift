@@ -72,7 +72,13 @@ from anishift.services.tts.engines.elevenreader.api_backend import (
     write_session,
 )
 from anishift.services.tts.engines.elevenreader.browser import ChromeBusyError
-from anishift.services.tts.engines.elevenreader.config import copies_dir, copy_root, lock_file, profile_dir
+from anishift.services.tts.engines.elevenreader.config import (
+    copies_dir,
+    copy_root,
+    hub_lock_file,
+    lock_file,
+    profile_dir,
+)
 from anishift.services.tts.engines.elevenreader.host import RENEWAL_HINT, RENEWAL_MESSAGE, ProcessLock
 from anishift.services.tts.engines.elevenreader.recorder import StreamRecorder
 from anishift.services.tts.engines.elevenreader.redo import read_parts
@@ -1029,6 +1035,51 @@ def test_closing_host_keeps_the_profile_copy_another_process_records_on(tmp_path
         holder.release()
 
     assert sorted(path.name for path in copies_dir(tmp_path).iterdir()) == ["1"]
+
+
+def test_host_holds_the_profile_from_its_first_browser_until_close_even_with_no_browser_alive(
+    tmp_path: Path,
+) -> None:
+    site = FakeSite(texts=TEXTS, listening_speed=3.0)
+    engine = fake_engine(tmp_path, site)
+    other = ProcessLock(hub_lock_file(tmp_path))
+
+    try:
+        with pytest.raises(TtsProviderUnavailableError, match="Eleven v2"):
+            _run(_record(engine, _request(tmp_path)))
+        assert all(session.closed for session in site.sessions)
+        assert not other.acquire()
+    finally:
+        _run(engine.close())
+
+    assert other.acquire()
+    other.release()
+
+
+def test_second_host_on_a_held_profile_leaves_the_first_hosts_documents_and_copies(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    trace = document_trace(read_id="u:recording-elsewhere")
+    save_cleanup(tmp_path, AccountCleanup(documents=[trace]))
+    fake_profile(copy_root(tmp_path, 1))
+    site = FakeSite(texts=TEXTS)
+    engine = engine_for(site)
+    first = ProcessLock(hub_lock_file(tmp_path))
+    assert first.acquire()
+
+    try:
+        with pytest.raises(ChromeBusyError):
+            _run(_record(engine, _request(tmp_path)))
+        _run(engine.close())
+    finally:
+        first.release()
+
+    record = read_session(tmp_path)
+    assert record is not None
+    assert [saved.read_id for saved in record.documents] == ["u:recording-elsewhere"]
+    assert (profile_dir(copy_root(tmp_path, 1)) / "Default" / "Cookies").is_file()
+    assert site.sessions == []
+    assert site.deleted == []
 
 
 def test_signed_out_profile_copy_fails_transiently_and_keeps_the_session_signed_in(

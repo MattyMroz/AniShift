@@ -23,7 +23,7 @@ from .api_backend import (
     save_cleanup,
     unavailable_error,
 )
-from .config import copies_dir, copy_profile, copy_root, lock_file, remove_profile
+from .config import copies_dir, copy_profile, copy_root, hub_lock_file, lock_file, remove_profile
 from .constants import APP_CHECK_WINDOW_S, MAX_PARALLEL_DOCUMENTS
 from .host import (
     CLEANUP_WARNING,
@@ -123,6 +123,7 @@ class ReaderHub:
         self._references: int = 0
         self._closing: bool = False
         self._loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
+        self._hub_lock: ProcessLock = ProcessLock(hub_lock_file(root))
         self._browsers: dict[int, ChromeSession] = {}
         self._slots: set[int] = set()
         self._account: AccountCleanup = AccountCleanup()
@@ -191,8 +192,6 @@ class ReaderHub:
         self._after = None
         if after is not None:
             after.wait_closed()
-        self._account = load_cleanup(self._root)
-        self._saved = (self._account.restore, tuple(self._account.documents))
         asyncio.set_event_loop(self._loop)
         try:
             self._loop.run_forever()
@@ -291,7 +290,16 @@ class ReaderHub:
         self._slots.add(slot)
         return slot
 
+    def _hold_profile(self) -> None:
+        if self._hub_lock.held:
+            return
+        if not self._hub_lock.acquire():
+            raise busy_error()
+        self._account = load_cleanup(self._root)
+        self._saved = (self._account.restore, tuple(self._account.documents))
+
     async def _open_page(self, slot: int, cancel: CancellationToken) -> ReaderPage:
+        self._hold_profile()
         browser: ChromeSession | None = self._browsers.get(slot)
         renew: bool = slot == _MAIN_SLOT and app_check_due(self._root)
         if browser is not None and browser.alive and not renew:
@@ -389,6 +397,14 @@ class ReaderHub:
                 await clean_account(page, self._account, restore=True)
 
     async def _shutdown(self) -> None:
+        if not self._hub_lock.held:
+            return
+        try:
+            await self._leave_profile()
+        finally:
+            self._hub_lock.release()
+
+    async def _leave_profile(self) -> None:
         try:
             if self._account.pending:
                 await finish_shielded(self._clean_before_shutdown())
@@ -426,6 +442,8 @@ class ReaderHub:
             await page.close()
 
     def _save(self) -> None:
+        if not self._hub_lock.held:
+            return
         documents: tuple[DocumentTrace, ...] = (
             *self._account.documents,
             *(trace for uploads in self._uploads for trace in uploads.documents),
