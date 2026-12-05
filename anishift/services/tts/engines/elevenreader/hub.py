@@ -280,10 +280,10 @@ class ReaderHub:
         if renew or browser is None or not browser.alive or (self._suspect and self._active == 1):
             await self._close_browser()
             self._suspect = False
-            browser = await unless_cancelled(self._start_browser(renew=renew), cancel)
+            return await unless_cancelled(self._start_browser(renew=renew), cancel)
         return await unless_cancelled(browser.new_page(), cancel)
 
-    async def _start_browser(self, *, renew: bool) -> ChromeSession:
+    async def _start_browser(self, *, renew: bool) -> ReaderPage:
         renewing_since_ms: float = time.time() * _MS_PER_S
         if renew:
             await self._forget_app_check()
@@ -291,9 +291,10 @@ class ReaderHub:
         browser: ChromeSession = self._browser_factory(self._root)
         self._browser = browser
         await browser.start()
+        page: ReaderPage = await browser.new_page()
         if renew:
-            await self._confirm_renewal(browser, renewing_since_ms)
-        return browser
+            await self._confirm_renewal(page, renewing_since_ms)
+        return page
 
     async def _forget_app_check(self) -> None:
         clearing: ChromeSession = self._browser_factory(self._root)
@@ -305,14 +306,15 @@ class ReaderHub:
         finally:
             await clearing.close()
 
-    async def _confirm_renewal(self, browser: ChromeSession, since_ms: float) -> None:
-        page: ReaderPage = await browser.new_page()
+    async def _confirm_renewal(self, page: ReaderPage, since_ms: float) -> None:
         try:
             await page.open_library()
             issued_ms: float | None = await page.app_check_issued_ms()
-        finally:
+        except BaseException:
             await page.close()
+            raise
         if issued_ms is None or issued_ms < since_ms:
+            await page.close()
             logger.warning("ElevenReader App Check pass was not renewed in the hidden window")
             raise renewal_error()
         save_app_check_renewal(self._root, datetime.now(UTC))

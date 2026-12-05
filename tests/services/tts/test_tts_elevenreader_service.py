@@ -291,7 +291,7 @@ def test_synthesize_document_without_renewal_renews_app_check_before_the_recordi
         "start_browser",
         "open_library",
         "read_app_check",
-        "close_page",
+        "open_library",
     ]
     assert site.events.count("window") == 1
     assert site.events.index("read_app_check") < site.events.index("upload")
@@ -300,6 +300,20 @@ def test_synthesize_document_without_renewal_renews_app_check_before_the_recordi
     assert record is not None
     assert record.app_check_renewed_at is not None
     assert record.app_check_renewed_at >= started_at
+
+
+def test_synthesize_document_renewal_in_a_windowed_browser_records_in_the_checked_tab(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS, windowed=True)
+    engine = fake_engine(tmp_path, site, renewed=False)
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+    finally:
+        _run(engine.close())
+
+    assert "browser_exited" not in site.events[: site.events.index("upload")]
+    assert len(site.sessions) == 2
+    assert not app_check_due(tmp_path)
 
 
 def test_synthesize_document_renewed_within_a_day_opens_no_window(tmp_path: Path) -> None:
