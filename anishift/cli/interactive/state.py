@@ -1228,7 +1228,7 @@ class StateController:
         return {target for target in self._cancelled if target in listed}
 
     def _undo_now(self) -> None:
-        if any(not pending.answered for pending in self._restoring.values()):
+        if any(not pending.answered for pending in self._restoring.values()) or "" in self._hidden.values():
             return
         set_ids: tuple[str, ...] = ()
         for target in undo_targets(self._snapshot):

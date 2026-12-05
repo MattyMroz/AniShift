@@ -667,6 +667,19 @@ def test_ctrl_z_in_history_restores_nothing(monkeypatch: pytest.MonkeyPatch) -> 
         _stop(owner, panel)
 
 
+def test_ctrl_z_while_a_delete_is_still_sending_restores_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    panel._snapshot = {"library": list(_SETS[1:]), "deletions": [{**_RECYCLED, "recycled": 1}]}
+    panel._hidden = {"beta": ""}
+    try:
+        panel.handle_key("undo")
+        assert panel._restoring == {}
+        assert owner.undone == []
+    finally:
+        _stop(owner, panel)
+
+
 def test_delete_in_a_panel_text_field_removes_a_character_not_a_set(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner()
     panel: StateController = _deleting_panel(monkeypatch, owner)
