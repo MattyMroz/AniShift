@@ -366,7 +366,7 @@ def test_setting_catalog_elevenreader_offers_engine_voices_and_parallel_episodes
     assert catalog["tts_voice_id"].default == "fronczewski"
     assert catalog["tts_profile.postprocess_tempo"].default == 1.35
     assert catalog["tts_profile.voice_mix_offset_db"].default == 2.5
-    assert catalog["tts_profile.concurrency"].default == 2
+    assert catalog["tts_profile.concurrency"].default == 4
     assert catalog["tts_profile.concurrency"].maximum == MAX_PARALLEL_DOCUMENTS
     assert not setting_is_active(catalog["elevenbytes_vpn_enabled"], UserSettings(tts_engine="elevenreader"))
     assert not any(setting_id.startswith("tts_profile.engine_options.") for setting_id in catalog)

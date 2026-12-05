@@ -1,9 +1,10 @@
-"""Process-wide host of the ElevenReader Chrome: one browser per profile, a tab per recording, one account cleanup."""
+"""Process-wide host of the ElevenReader recordings: one Chrome per recording, one account cleanup per profile."""
 
 from __future__ import annotations
 
 import asyncio
 import itertools
+import shutil
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -14,24 +15,29 @@ from typing import TYPE_CHECKING, Final
 
 from .api_backend import (
     app_check_due,
+    claim_profile,
     clean_account,
     load_cleanup,
     renewal_error,
     require_signed_in,
     save_app_check_renewal,
     save_cleanup,
+    unavailable_error,
 )
-from .constants import APP_CHECK_WINDOW_S
+from .config import copies_dir, copy_profile, copy_root, lock_file
+from .constants import APP_CHECK_WINDOW_S, MAX_PARALLEL_DOCUMENTS
 from .host import (
     CLEANUP_WARNING,
     NAME,
     Cancellation,
     ErrorCode,
     ErrorContext,
+    ProcessLock,
     TtsCancelledError,
     TtsError,
     TtsProviderUnavailableError,
     TtsTimeoutError,
+    busy_error,
     get_logger,
 )
 from .types import AccountCleanup
@@ -70,7 +76,10 @@ _MS_PER_S: Final[float] = 1000.0
 """Milliseconds in one second, the unit of App Check issue times."""
 
 _SUSPECT_ERRORS: Final[tuple[type[TtsError], ...]] = (TtsCancelledError, TtsProviderUnavailableError, TtsTimeoutError)
-"""Failures after which the browser is restarted once no other recording uses it."""
+"""Failures after which the recording's browser is stopped, so its next recording starts a fresh one."""
+
+_MAIN_SLOT: Final[int] = 0
+"""Recording browser on the profile itself; every other slot records on its own copy of the profile."""
 
 _HUBS: Final[dict[Path, ReaderHub]] = {}
 """Live host of every profile in the process."""
@@ -97,7 +106,7 @@ class ReaderAttempt:
 
 
 class ReaderHub:
-    """Owner of the profile's Chrome, tabs, account cleanup and ``session.json``, on its own thread and loop."""
+    """Owner of the profile's recording browsers, account cleanup and ``session.json``, on its own thread and loop."""
 
     def __init__(
         self,
@@ -115,8 +124,8 @@ class ReaderHub:
         self._references: int = 0
         self._closing: bool = False
         self._loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
-        self._browser: ChromeSession | None = None
-        self._suspect: bool = False
+        self._browsers: dict[int, ChromeSession] = {}
+        self._slots: set[int] = set()
         self._account: AccountCleanup = AccountCleanup()
         self._uploads: list[AccountCleanup] = []
         self._saved: _CleanupState = (None, ())
@@ -211,10 +220,13 @@ class ReaderHub:
         entered_at: float = time.monotonic()
         uploads: AccountCleanup = AccountCleanup()
         self._uploads.append(uploads)
+        slot: int | None = None
         page: ReaderPage | None = None
+        suspect: bool = False
         try:
             async with within_deadline(deadline_s), self._starting(cancel) as started:
-                page = await self._open_page(cancel)
+                slot = self._take_slot()
+                page = await self._open_page(slot, cancel)
                 self._tabs += 1
                 await unless_cancelled(require_signed_in(page, self._root), cancel)
                 if self._account.documents:
@@ -226,10 +238,10 @@ class ReaderHub:
                     ),
                 )
         except _SUSPECT_ERRORS:
-            self._suspect = True
+            suspect = True
             raise
         finally:
-            await finish_shielded(self._leave(page, uploads))
+            await finish_shielded(self._leave(slot, page, uploads, suspect=suspect))
 
     async def _enter(self, voice_id: str) -> None:
         ticket: int = next(self._tickets)
@@ -247,6 +259,8 @@ class ReaderHub:
 
     def _may_enter(self, ticket: int, voice_id: str) -> bool:
         if any(voice != voice_id for earlier, voice in self._waiting.items() if earlier < ticket):
+            return False
+        if self._active >= MAX_PARALLEL_DOCUMENTS:
             return False
         return not self._active or self._voice == voice_id
 
@@ -273,28 +287,41 @@ class ReaderHub:
         finally:
             started()
 
-    async def _open_page(self, cancel: CancellationToken) -> ReaderPage:
-        browser: ChromeSession | None = self._browser
-        unused: bool = browser is None or not browser.alive or self._active == 1
-        renew: bool = unused and app_check_due(self._root)
-        if renew or browser is None or not browser.alive or (self._suspect and self._active == 1):
-            await self._close_browser()
-            self._suspect = False
-            return await unless_cancelled(self._start_browser(renew=renew), cancel)
-        return await unless_cancelled(browser.new_page(), cancel)
+    def _take_slot(self) -> int:
+        slot: int = next(slot for slot in itertools.count() if slot not in self._slots)
+        self._slots.add(slot)
+        return slot
 
-    async def _start_browser(self, *, renew: bool) -> ReaderPage:
+    async def _open_page(self, slot: int, cancel: CancellationToken) -> ReaderPage:
+        browser: ChromeSession | None = self._browsers.get(slot)
+        renew: bool = slot == _MAIN_SLOT and app_check_due(self._root)
+        if browser is not None and browser.alive and not renew:
+            return await unless_cancelled(browser.new_page(), cancel)
+        await self._close_browser(slot)
+        return await unless_cancelled(self._start_browser(slot, renew=renew), cancel)
+
+    async def _start_browser(self, slot: int, *, renew: bool) -> ReaderPage:
         renewing_since_ms: float = time.time() * _MS_PER_S
         if renew:
             await self._forget_app_check()
             await self._window(self._root)
-        browser: ChromeSession = self._browser_factory(self._root)
-        self._browser = browser
+        if slot == _MAIN_SLOT:
+            await self._refresh_copies()
+        browser: ChromeSession = self._browser_factory(
+            self._root if slot == _MAIN_SLOT else copy_root(self._root, slot)
+        )
+        self._browsers[slot] = browser
         await browser.start()
         page: ReaderPage = await browser.new_page()
         if renew:
             await self._confirm_renewal(page, renewing_since_ms)
         return page
+
+    async def _refresh_copies(self) -> None:
+        idle: list[int] = [slot for slot in range(1, MAX_PARALLEL_DOCUMENTS) if slot not in self._slots]
+        for slot in idle:
+            await self._close_browser(slot)
+        await asyncio.to_thread(_copy_profiles, self._root, idle)
 
     async def _forget_app_check(self) -> None:
         clearing: ChromeSession = self._browser_factory(self._root)
@@ -320,7 +347,9 @@ class ReaderHub:
         save_app_check_renewal(self._root, datetime.now(UTC))
         logger.info("ElevenReader App Check pass renewed")
 
-    async def _leave(self, page: ReaderPage | None, uploads: AccountCleanup) -> None:
+    async def _leave(
+        self, slot: int | None, page: ReaderPage | None, uploads: AccountCleanup, *, suspect: bool
+    ) -> None:
         if page is not None:
             self._tabs -= 1
         try:
@@ -330,11 +359,18 @@ class ReaderHub:
             self._uploads.remove(uploads)
             self._account.documents.extend(uploads.documents)
             self._save()
-            try:
-                if page is not None:
-                    await page.close()
-            finally:
-                await self._exit()
+            await self._free(slot, page, suspect=suspect)
+
+    async def _free(self, slot: int | None, page: ReaderPage | None, *, suspect: bool) -> None:
+        try:
+            if page is not None:
+                await page.close()
+            if suspect and slot is not None:
+                await self._close_browser(slot)
+        finally:
+            if slot is not None:
+                self._slots.discard(slot)
+            await self._exit()
 
     async def _clean_up(self, page: ReaderPage, uploads: AccountCleanup) -> None:
         page.unwatch_stream()
@@ -346,15 +382,17 @@ class ReaderHub:
                 await clean_account(page, self._account, restore=True)
 
     async def _shutdown(self) -> None:
-        browser: ChromeSession | None = self._browser
+        browser: ChromeSession | None = next((browser for browser in self._browsers.values() if browser.alive), None)
         try:
-            if self._account.pending and browser is not None and browser.alive:
+            if self._account.pending and browser is not None:
                 await finish_shielded(self._clean_in_new_tab(browser))
         finally:
             self._save()
             if self._account.pending:
                 logger.warning(CLEANUP_WARNING, steps=list(self._account.pending))
-            await self._close_browser()
+            for slot in list(self._browsers):
+                await self._close_browser(slot)
+            await asyncio.to_thread(_remove_copies, self._root)
 
     async def _clean_in_new_tab(self, browser: ChromeSession) -> None:
         try:
@@ -378,9 +416,8 @@ class ReaderHub:
         if state != self._saved and save_cleanup(self._root, owed):
             self._saved = state
 
-    async def _close_browser(self) -> None:
-        browser: ChromeSession | None = self._browser
-        self._browser = None
+    async def _close_browser(self, slot: int) -> None:
+        browser: ChromeSession | None = self._browsers.pop(slot, None)
         if browser is not None:
             await browser.close()
 
@@ -454,6 +491,30 @@ def timeout_error(message: str) -> TtsTimeoutError:
     """Return the retryable timeout error with *message*."""
     context: ErrorContext = ErrorContext(code=ErrorCode.TTS_TIMEOUT, message=message)
     return TtsTimeoutError(context=context)
+
+
+def _copy_profiles(root: Path, slots: list[int]) -> None:
+    lock: ProcessLock = ProcessLock(lock_file(root))
+    if not claim_profile(lock, root):
+        raise busy_error()
+    try:
+        for slot in slots:
+            copy_profile(root, copy_root(root, slot))
+    except OSError:
+        reason: str = "ElevenReader browser profile could not be copied"
+        raise unavailable_error(reason) from None
+    finally:
+        lock.release()
+    logger.info("ElevenReader browser profile copied", copies=len(slots))
+
+
+def _remove_copies(root: Path) -> None:
+    try:
+        shutil.rmtree(copies_dir(root))
+    except FileNotFoundError:
+        return
+    except OSError:
+        logger.warning("ElevenReader browser profile copies could not be deleted")
 
 
 async def _take(lock: asyncio.Lock, cancel: CancellationToken) -> None:

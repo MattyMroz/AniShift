@@ -77,8 +77,8 @@ DEFAULT_VOICE_ALIAS: Final[str] = "fronczewski"
 PROVIDER_MODEL_ID: Final[str] = "eleven_v4"
 """Only voice model the engine accepts; ElevenReader streams it at reading speed 1x."""
 
-MAX_PARALLEL_DOCUMENTS: Final[int] = 2
-"""Most documents recorded at once in tabs of the one Chrome; a third stream on the device closes an older one."""
+MAX_PARALLEL_DOCUMENTS: Final[int] = 4
+"""Most documents recorded at once, each in its own Chrome; streams in one Chrome break each other off."""
 
 LINE_SEPARATOR: Final[str] = "…"
 """Paragraph placed between lines so ElevenReader pauses; never spoken and never a line itself."""

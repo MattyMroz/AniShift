@@ -14,7 +14,8 @@ the code:
 - `qbittorrent/` stores the resident's private client profile, process
   receipt and credentials. The executable is in `external/bin/qbittorrent/`;
 - `elevenreader/` stores the ElevenReader browser profile in `chrome-profile/`
-  (the signed-in session, restricted to the current account) and the last
+  (the signed-in session, restricted to the current account), while recording copies of that profile for the
+  extra recording browsers in `tmp/<n>/` (deleted when recording ends), and the last
   session check in `session.json` (`signed_in`, `checked_at` and the account cleanup still owed:
   `restore` with the previous voice and speed, `delete_document`; never a read id or token).
 - `covers/` caches the AniList cover images of Library and subscription titles,

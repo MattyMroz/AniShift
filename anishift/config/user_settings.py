@@ -32,7 +32,12 @@ from anishift.services.tts.engines.elevenbytes.constants import (
     ENDPOINTS,
 )
 from anishift.services.tts.engines.elevenlabs.constants import DEFAULT_MODEL_ID
-from anishift.services.tts.engines.elevenreader.constants import DEFAULT_VOICE_ALIAS, PROVIDER_MODEL_ID, VOICES
+from anishift.services.tts.engines.elevenreader.constants import (
+    DEFAULT_VOICE_ALIAS,
+    MAX_PARALLEL_DOCUMENTS,
+    PROVIDER_MODEL_ID,
+    VOICES,
+)
 from anishift.services.tts.engines.sapi.constants import SAPI_PROFILES
 from anishift.utils.logger import get_logger
 from anishift.utils.safe_fs import safe_replace
@@ -246,9 +251,11 @@ def default_tts_voice_profiles() -> dict[str, TtsVoiceProfileSettings]:
             native_volume=DEFAULT_VOLUME,
         ),
         _FRONCZEWSKI_PROFILE_KEY: TtsVoiceProfileSettings(
-            postprocess_tempo=1.35, voice_mix_offset_db=0.5, concurrency=2
+            postprocess_tempo=1.35, voice_mix_offset_db=0.5, concurrency=MAX_PARALLEL_DOCUMENTS
         ),
-        _ADAM_PROFILE_KEY: TtsVoiceProfileSettings(postprocess_tempo=1.35, voice_mix_offset_db=2.5, concurrency=2),
+        _ADAM_PROFILE_KEY: TtsVoiceProfileSettings(
+            postprocess_tempo=1.35, voice_mix_offset_db=2.5, concurrency=MAX_PARALLEL_DOCUMENTS
+        ),
     }
 
 
