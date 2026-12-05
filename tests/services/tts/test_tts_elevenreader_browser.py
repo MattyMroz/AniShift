@@ -319,7 +319,7 @@ def win32(monkeypatch: pytest.MonkeyPatch) -> tuple[_User32, _Kernel32]:
     return user32, kernel32
 
 
-def test_chrome_session_start_launches_attaches_and_closes_blank_tabs(chrome: _Chrome, tmp_path: Path) -> None:
+def test_chrome_session_start_launches_attaches_and_keeps_blank_tabs(chrome: _Chrome, tmp_path: Path) -> None:
     session = ChromeSession(chrome.root, headless=True)
 
     asyncio.run(session.start())
@@ -333,9 +333,29 @@ def test_chrome_session_start_launches_attaches_and_closes_blank_tabs(chrome: _C
     assert len(chrome.playwright.chromium.urls) == 2
     context: _Context = chrome.browser.contexts[0]
     assert "__readerSpeed" in context.scripts[0]
-    assert [tab.closed for tab in context.pages] == [True, False]
+    assert [tab.closed for tab in context.pages] == [False, False]
     assert not _lock_free(chrome.root)
     asyncio.run(session.close())
+
+
+def test_chrome_session_closes_blank_tabs_once_after_its_first_own_tab(chrome: _Chrome) -> None:
+    session = ChromeSession(chrome.root, headless=False)
+    context: _Context = chrome.browser.contexts[0]
+
+    async def scenario() -> list[list[bool]]:
+        await session.start()
+        try:
+            started: list[bool] = [tab.closed for tab in context.pages]
+            await session.new_page()
+            opened: list[bool] = [tab.closed for tab in context.pages]
+            await session.new_page()
+            return [started, opened]
+        finally:
+            await session.close()
+
+    assert asyncio.run(scenario()) == [[False, False], [True, False]]
+    assert len(context.tabs) == 2
+    assert [tab.closed for tab in context.pages] == [True, False]
 
 
 def test_chrome_session_close_asks_chrome_to_exit_and_releases_lock(chrome: _Chrome) -> None:

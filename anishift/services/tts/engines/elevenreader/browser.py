@@ -52,7 +52,7 @@ _EXIT_TIMEOUT_S: Final[float] = 10.0
 """Wait for Chrome to exit after an exit request or terminate before the next, harder stop."""
 
 _BLANK_URLS: Final[frozenset[str]] = frozenset({"about:blank", "chrome://newtab/", "chrome://new-tab-page/"})
-"""Empty tabs Chrome opens at start, closed so each attempt works in its own tab."""
+"""Empty start tabs, closed only after the first own tab opens, because a windowed Chrome exits with its last tab."""
 
 _PROFILE_ARGS: Final[tuple[str, ...]] = ("--no-first-run", "--no-default-browser-check", "--no-proxy-server")
 """Flags of every Chrome started on the profile; skipping the proxy lookup saves seconds on each start."""
@@ -140,6 +140,7 @@ class ChromeSession:
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
+        self._blank_tabs: list[Page] = []
 
     @property
     def alive(self) -> bool:
@@ -170,7 +171,11 @@ class ChromeSession:
             message: str = "ElevenReader browser is not started"
             raise unavailable_error(message)
         try:
-            return ReaderPage(await self._context.new_page())
+            tab: Page = await self._context.new_page()
+            blank_tabs, self._blank_tabs = self._blank_tabs, []
+            for blank in blank_tabs:
+                await blank.close()
+            return ReaderPage(tab)
         except PlaywrightError:
             reason: str = "ElevenReader browser could not open a tab"
             raise unavailable_error(reason) from None
@@ -198,6 +203,7 @@ class ChromeSession:
         playwright: Playwright | None = self._playwright
         process: subprocess.Popen[bytes] | None = self._process
         self._browser, self._playwright, self._process, self._context = None, None, None, None
+        self._blank_tabs = []
         exiting: bool = False
         try:
             exiting = await _request_exit(browser)
@@ -240,9 +246,7 @@ class ChromeSession:
         self._context = context
         if self._headless:
             await context.add_init_script(speed_script(PAGE_SPEED))
-        for page in context.pages:
-            if page.url in _BLANK_URLS:
-                await page.close()
+        self._blank_tabs = [page for page in context.pages if page.url in _BLANK_URLS]
 
 
 def open_window(root: Path) -> None:
