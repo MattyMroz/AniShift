@@ -116,7 +116,8 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   `busy_error()` z `host.py`; w `sign_in` i `await_sign_in` → `SignInOutcome.BUSY`, w `sign_out` →
   `SignOutOutcome.BUSY`.
 - `sign_in` otwiera przez `open_window` zwykłe, odłączone Chrome na bibliotece, bez CDP i bez czekania.
-  `await_sign_in` otwiera sterowane okno, czeka do `SIGN_IN_TIMEOUT_S` na zalogowanie i sprząta konto. `sign_out`
+  `await_sign_in` zajmuje `hub.lock` (zajęty → `SignInOutcome.BUSY`), otwiera sterowane okno, czeka do
+  `SIGN_IN_TIMEOUT_S` na zalogowanie i sprząta konto. `sign_out`
   usuwa tylko ciasteczka `SITE_COOKIE_DOMAIN` i dane originu `SITE_ORIGIN` (CDP `Storage.clearDataForOrigin` przez
   sesję świeżej karty) i zapisuje `signed_in: false`.
 - `ReaderPage` jest jedynym miejscem z selektorami i wywołaniami Playwright. Każdy błąd Playwright idzie przez
