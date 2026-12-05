@@ -5363,10 +5363,7 @@ class AutomationOwner:
                 (transfer, assignment)
                 for transfer in self._state.acquisitions
                 for assignment in transfer.active_assignments
-                if assignment.admission_id == admission
-                and assignment.mapped
-                and not assignment.files
-                and transfer.state is AcquisitionState.ACCEPTED
+                if assignment.admission_id == admission and _awaits_file(transfer, assignment)
             ),
             None,
         )
@@ -5593,7 +5590,7 @@ class AutomationOwner:
                 reason = EpisodeReason.SUBSCRIPTION_CHECKING
         elif not self._replacement_ready(transfer):
             reason = EpisodeReason.WAITING_PREVIOUS_TRANSFER
-        if assignment.mapped and not assignment.files:
+        if _awaits_file(transfer, assignment):
             reason = EpisodeReason.EPISODE_FILE_UNRESOLVED
         state, reason, _set_id = self._lifecycle_status(transfer, None, downloaded=downloaded, reason=reason)
         return EpisodeStatus(
@@ -9573,6 +9570,16 @@ def _closed_by_subscription(transfer: AcquisitionConfirmation, assignment: Episo
         or assignment.rejected
         or assignment.stopped is not None
         or transfer.state is AcquisitionState.FAILED
+    )
+
+
+def _awaits_file(transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> bool:
+    """Whether the user can choose the video of *assignment* now: its accepted transfer mapped no file to it."""
+    return (
+        not assignment.replaced
+        and assignment.mapped
+        and not assignment.files
+        and transfer.state is AcquisitionState.ACCEPTED
     )
 
 

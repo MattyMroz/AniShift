@@ -1896,6 +1896,34 @@ def test_manual_file_choice_refuses_a_video_assigned_to_another_episode(
         assert owner.state.acquisitions == (transfer,)
 
 
+@pytest.mark.parametrize(
+    ("state", "problem", "expected"),
+    [
+        (AcquisitionState.ACCEPTED, None, ("ordered", EpisodeReason.EPISODE_FILE_UNRESOLVED)),
+        (AcquisitionState.ADMITTED, None, ("ordered", None)),
+        (AcquisitionState.UNCERTAIN, None, ("processing_failed", EpisodeReason.TRANSFER_FAILED)),
+        (AcquisitionState.FAILED, "client_error", ("processing_failed", EpisodeReason.TRANSFER_FAILED)),
+    ],
+)
+def test_an_episode_asks_for_its_file_only_while_the_owner_accepts_the_choice(
+    tmp_path: Path, state: AcquisitionState, problem: str | None, expected: tuple[str, str | None]
+) -> None:
+    transfer: AcquisitionConfirmation
+    transfer, _files = _mapped_transfer()
+    transfer = replace(
+        transfer, state=state, problem=problem, assignments=(replace(transfer.assignments[0], files=()),)
+    )
+    store: WatchStateStore = WatchStateStore(tmp_path / "state.json")
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True), acquisitions=(transfer,)))
+    with _running(_episode_service(tmp_path), store, inspect_transfers=False) as owner:
+        status: EpisodeStatus = _episode_state(owner)
+        files: ControlResponse = owner.handle(
+            _request("episode_files", {"admission_id": transfer.assignments[0].admission_id})
+        )
+    assert (status.state, status.reason) == expected
+    assert (status.reason == EpisodeReason.EPISODE_FILE_UNRESOLVED) == (files.reason != EpisodeReason.EPISODE_CHANGED)
+
+
 @pytest.mark.parametrize("kind", ["episode_files", "episode_file_choose"])
 def test_a_file_command_for_a_cancelled_admission_is_stale_instead_of_invalid(tmp_path: Path, kind: str) -> None:
     transfer: AcquisitionConfirmation
