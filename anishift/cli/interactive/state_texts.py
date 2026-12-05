@@ -20,6 +20,7 @@ __all__ = [
     "LIBRARY_UNRECOGNIZED",
     "STATES",
     "PendingRestore",
+    "batch_deletions",
     "deleted_sets",
     "deleting_sets",
     "refusal_text",
@@ -29,7 +30,7 @@ __all__ = [
     "settled_restores",
     "state_style",
     "state_word",
-    "undo_target",
+    "undo_targets",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -227,14 +228,28 @@ class PendingRestore:
     answered: bool = False
 
 
-def undo_target(snapshot: Mapping[str, object]) -> Mapping[str, object] | None:
-    """Return the deletion Ctrl+Z restores, chosen as the owner chooses it, or None when it would refuse."""
-    for item in reversed(_deletions(snapshot)):
-        if item.get("active"):
-            return None
-        if (item.get("recycled") or item.get("uncertain")) and not item.get("gone"):
-            return item
-    return None
+def undo_targets(snapshot: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """Return the deletions Ctrl+Z restores, chosen as the owner chooses them, or none when it would refuse."""
+    shown: list[Mapping[str, object]] = _deletions(snapshot)
+    newest: Mapping[str, object] | None = next((item for item in reversed(shown) if _restorable(item)), None)
+    if newest is None:
+        return []
+    chosen: list[Mapping[str, object]] = batch_deletions(snapshot, str(newest.get("operation_id")))
+    if any(item.get("active") for item in shown[shown.index(chosen[0]) :]):
+        return []
+    return chosen
+
+
+def batch_deletions(snapshot: Mapping[str, object], operation_id: str) -> list[Mapping[str, object]]:
+    """Return the unrestored deletion *operation_id* with the restorable deletions of the same Del."""
+    shown: list[Mapping[str, object]] = _deletions(snapshot)
+    batch: object = next((item.get("batch") for item in shown if item.get("operation_id") == operation_id), None)
+    return [
+        item
+        for item in shown
+        if item.get("operation_id") == operation_id
+        or (batch is not None and item.get("batch") == batch and _restorable(item))
+    ]
 
 
 def restoring_rows(
@@ -328,3 +343,7 @@ def rows(value: object) -> list[Mapping[str, object]]:
 
 def _deletions(snapshot: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [item for item in rows(snapshot.get("deletions")) if not item.get("restored")]
+
+
+def _restorable(deletion: Mapping[str, object]) -> bool:
+    return bool(deletion.get("recycled") or deletion.get("uncertain")) and not deletion.get("gone")

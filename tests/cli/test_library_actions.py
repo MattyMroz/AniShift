@@ -173,6 +173,7 @@ class _DeletingOwner:
         self.refused: set[str] = set()
         self.release: threading.Event = threading.Event()
         self.deleted: list[str] = []
+        self.batches: list[str] = []
         self.undone: list[str] = []
         self.sessions: int = 0
         self.workers: set[str] = set()
@@ -193,8 +194,9 @@ class _DeletingOwner:
         assert self.release.wait(5)
         return DeletionPreview(f"preview-{set_id}", "instance", set_id, set_id, ())
 
-    def delete_set(self, preview: DeletionPreview) -> str:
+    def delete_set(self, preview: DeletionPreview, batch: str) -> str:
         self.workers.add(threading.current_thread().name)
+        self.batches.append(batch)
         if self.refuse or preview.set_id in self.refused:
             raise ControlError("held", reason="library_source_held", answered=True)
         self.deleted.append(preview.set_id)
@@ -383,7 +385,24 @@ def test_del_on_a_failed_processing_row_deletes_it_like_the_library_and_ctrl_z_b
         _stop(owner, panel)
 
 
-_RECYCLED: dict[str, object] = {"operation_id": "recycle-Alpha", "set_id": "Alpha", "name": "Alpha", "total": 1}
+_RECYCLED: dict[str, object] = {
+    "operation_id": "recycle-Alpha",
+    "batch": "recycle-Alpha",
+    "set_id": "Alpha",
+    "name": "Alpha",
+    "total": 1,
+}
+
+
+def _deleted(set_id: str, batch: str | None = None, **flags: object) -> dict[str, object]:
+    return {
+        "operation_id": f"recycle-{set_id}",
+        "batch": batch or f"recycle-{set_id}",
+        "set_id": set_id,
+        "name": set_id,
+        "total": 1,
+        **flags,
+    }
 
 
 def _answered(panel: StateController) -> bool:
@@ -530,36 +549,40 @@ def test_a_downloaded_again_set_with_an_old_recycled_deletion_is_listed_again() 
 @pytest.mark.parametrize(
     ("deletions", "expected"),
     [
-        ([{**_RECYCLED, "recycled": 1}, {**_RECYCLED, "operation_id": "refused", "set_id": "Beta"}], "Alpha"),
+        ([_deleted("Alpha", recycled=1), _deleted("Beta")], ["Alpha"]),
+        ([_deleted("Alpha", recycled=1), _deleted("Beta", uncertain=True)], ["Beta"]),
+        ([_deleted("Alpha", recycled=1, restored=True)], []),
+        ([_deleted("Alpha", recycled=1), _deleted("Beta", recycled=1, restored=True)], ["Alpha"]),
+        ([_deleted("Alpha", recycled=1), _deleted("Beta", recycled=1, gone=True)], ["Alpha"]),
+        ([_deleted("Alpha", recycled=1), _deleted("Beta", recycled=1, gone=True, active=True)], []),
+        ([_deleted("Alpha", recycled=1, active=True)], []),
+        ([], []),
         (
-            [{**_RECYCLED, "operation_id": "older", "recycled": 1}, {**_RECYCLED, "set_id": "Beta", "uncertain": True}],
-            "Beta",
-        ),
-        ([{**_RECYCLED, "recycled": 1, "restored": True}], None),
-        (
-            [{**_RECYCLED, "recycled": 1}, {**_RECYCLED, "set_id": "Beta", "recycled": 1, "restored": True}],
-            "Alpha",
-        ),
-        (
-            [{**_RECYCLED, "recycled": 1}, {**_RECYCLED, "set_id": "Beta", "recycled": 1, "gone": True}],
-            "Alpha",
+            [
+                _deleted("Alpha", recycled=1),
+                _deleted("Beta", "del", recycled=1),
+                _deleted("Gamma", "del"),
+                _deleted("Delta", "del", uncertain=True),
+                _deleted("Omega", "del", recycled=1, gone=True),
+            ],
+            ["Beta", "Delta"],
         ),
         (
             [
-                {**_RECYCLED, "recycled": 1},
-                {**_RECYCLED, "set_id": "Beta", "recycled": 1, "gone": True, "active": True},
+                _deleted("Beta", "del", recycled=1),
+                _deleted("Alpha", recycled=1),
+                _deleted("Gamma", "del", recycled=1, restored=True),
             ],
-            None,
+            ["Alpha"],
         ),
-        ([{**_RECYCLED, "recycled": 1, "active": True}], None),
-        ([], None),
+        ([_deleted("Beta", "del", recycled=1), _deleted("Gamma", "del", recycled=1, active=True)], []),
     ],
 )
-def test_undo_target_follows_the_owner_latest_restorable_deletion(
-    deletions: list[dict[str, object]], expected: str | None
+def test_undo_targets_follow_the_owner_latest_restorable_batch(
+    deletions: list[dict[str, object]], expected: list[str]
 ) -> None:
-    target: Mapping[str, object] | None = state_texts.undo_target({"deletions": deletions})
-    assert (None if target is None else target["set_id"]) == expected
+    targets: list[Mapping[str, object]] = state_texts.undo_targets({"deletions": deletions})
+    assert [item["set_id"] for item in targets] == expected
 
 
 class _RetryingOwner(_DeletingOwner):
@@ -692,19 +715,14 @@ def test_delete_acts_on_marks_else_on_the_cursor(monkeypatch: pytest.MonkeyPatch
         panel.handle_key("down")
         panel.handle_key("space")
         panel.handle_key("delete")
-        marked: tuple[str, ...] | None = panel._library_confirm
-        panel.handle_key("escape")
-        panel._library_marks.clear()
-        panel.handle_key("delete")
 
-        assert marked == ("Beta", "Gamma")
-        assert panel._library_confirm is None
-        assert list(panel._hidden) == ["Gamma"]
+        assert list(panel._hidden) == ["Beta", "Gamma"]
+        assert panel._library_marks == set()
     finally:
         _stop(owner, panel)
 
 
-def test_title_delete_covers_every_set_of_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_title_delete_hides_every_set_of_the_title_without_asking(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner()
     panel: StateController = _deleting_panel(monkeypatch, owner)
     panel._snapshot = {"library": [*_SETS, {"set_id": "show", "name": "[Grp] Show - 01"}]}
@@ -713,58 +731,41 @@ def test_title_delete_covers_every_set_of_the_title(monkeypatch: pytest.MonkeyPa
         panel.handle_key("down")
         panel.handle_key("delete")
 
-        assert panel._library_confirm == ("Alpha", "Beta", "Gamma")
-        assert "Usunąć 3 odcinków? Enter tak · Esc nie" in " ".join(panel.render(80, 24).plain.split())
+        assert list(panel._hidden) == ["Alpha", "Beta", "Gamma"]
+        assert "Enter tak" not in panel.render(80, 24).plain
     finally:
         _stop(owner, panel)
 
 
-@pytest.mark.parametrize("key", ["escape", "down", "text:a", "delete"])
-def test_deleting_several_asks_first_and_any_other_key_cancels(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+def test_deleting_one_on_the_cursor_hides_it_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner()
     panel: StateController = _deleting_panel(monkeypatch, owner)
     try:
-        panel.handle_key("text:a")
-        panel.handle_key("delete")
-        asked: tuple[str, ...] | None = panel._library_confirm
-        panel.handle_key(key)
-
-        assert asked == ("Alpha", "Beta", "Gamma")
-        assert panel._library_confirm is None
-        assert panel._hidden == {}
-        assert panel._library_marks == {"Alpha", "Beta", "Gamma"}
-        assert _shown(panel) == ["Alpha", "Beta", "Gamma"]
-    finally:
-        _stop(owner, panel)
-
-
-def test_deleting_one_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    owner: _DeletingOwner = _DeletingOwner()
-    panel: StateController = _deleting_panel(monkeypatch, owner)
-    try:
-        panel.handle_key("space")
         panel.handle_key("delete")
 
-        assert panel._library_confirm is None
         assert list(panel._hidden) == ["Alpha"]
     finally:
         _stop(owner, panel)
 
 
-def test_several_deletes_run_in_one_worker_and_one_session(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_several_deletes_run_in_one_worker_one_session_and_one_batch(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner()
     panel: StateController = _deleting_panel(monkeypatch, owner)
     try:
         panel.handle_key("text:a")
         panel.handle_key("delete")
-        panel.handle_key("enter")
         hidden: list[str] = _shown(panel)
         owner.release.set()
         _until(lambda: len(owner.deleted) == 3)
+        panel._hidden.clear()
+        panel.handle_key("delete")
+        _until(lambda: len(owner.deleted) == 4)
 
         assert hidden == []
-        assert owner.deleted == ["Alpha", "Beta", "Gamma"]
-        assert owner.sessions == 1
+        assert owner.deleted == ["Alpha", "Beta", "Gamma", "Alpha"]
+        assert len(set(owner.batches[:3])) == 1
+        assert owner.batches[3] != owner.batches[0]
+        assert owner.sessions == 2
         assert owner.workers == {"anishift-library-delete"}
         assert panel._library_marks == set()
     finally:
@@ -778,31 +779,60 @@ def test_refused_set_returns_while_the_rest_go_on(monkeypatch: pytest.MonkeyPatc
     try:
         panel.handle_key("text:a")
         panel.handle_key("delete")
-        panel.handle_key("enter")
         owner.release.set()
         _until(lambda: "Źródło czeka na zwolnienie przez torrent" in " ".join(panel.render(80, 24).plain.split()))
 
         assert owner.deleted == ["Alpha", "Gamma"]
         assert _shown(panel) == ["Beta"]
-        assert "Usunięto 2 · Ctrl+Z cofa po jednym" in " ".join(panel.render(80, 24).plain.split())
+        assert "Usunięto 2 · Ctrl+Z cofnij" in " ".join(panel.render(80, 24).plain.split())
     finally:
         _stop(owner, panel)
 
 
-def test_several_deleted_notice_says_undo_goes_one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_several_deleted_notice_offers_one_undo(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner()
     panel: StateController = _deleting_panel(monkeypatch, owner)
     panel._snapshot = {"library": [*_SETS, {"set_id": "show", "name": "[Grp] Show - 01"}]}
     try:
         panel.handle_key("text:a")
         panel.handle_key("delete")
-        panel.handle_key("enter")
         owner.release.set()
-        _until(lambda: "Usunięto 3 · Ctrl+Z cofa po jednym" in panel.render(80, 24).plain)
+        _until(lambda: "Usunięto 3 · Ctrl+Z cofnij" in panel.render(80, 24).plain)
         panel.handle_key("undo")
         _until(lambda: owner.undone == ["latest"])
 
         assert panel._library_title is None
         assert owner.undone == ["latest"]
+    finally:
+        _stop(owner, panel)
+
+
+def test_ctrl_z_shows_every_set_of_the_last_del_restoring_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    deletions: list[dict[str, object]] = [
+        _deleted("Gamma", recycled=1),
+        _deleted("Alpha", "del", recycled=1),
+        _deleted("Beta", "del", recycled=1),
+    ]
+    panel._snapshot = {"library": [], "deletions": deletions}
+    owner.answer.clear()
+    try:
+        panel.handle_key("undo")
+        frame: str = panel.render(80, 24).plain
+        asked: dict[str, state_texts.PendingRestore] = dict(panel._restoring)
+        owner.answer.set()
+        _until(lambda: owner.undone == ["latest"] and _answered(panel))
+
+        assert asked == {
+            "Alpha": state_texts.PendingRestore("recycle-Alpha"),
+            "Beta": state_texts.PendingRestore("recycle-Beta"),
+        }
+        assert _shown(panel) == ["Alpha", "Beta"]
+        assert "Gamma" not in frame
+        assert panel._restoring == {
+            "Alpha": state_texts.PendingRestore("recycle-Alpha", answered=True),
+            "Beta": state_texts.PendingRestore("recycle-Beta", answered=True),
+        }
     finally:
         _stop(owner, panel)

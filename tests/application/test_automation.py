@@ -4920,7 +4920,7 @@ def test_library_retry_after_refused_deletion_only_relocates(  # noqa: PLR0915
         _panel_owner(service, tmp_path, ready=True, watch=True, recycler=recycle) as (session, _),
     ):
         preview: DeletionPreview = session.preview_deletion("set-01")
-        session.delete_set(preview)
+        session.delete_set(preview, "del")
         assert _await(lambda: len(recycled) == 1)
         controller: StateController = StateController(session, lambda: None)
         controller.show_processing()

@@ -34,7 +34,6 @@ __all__ = [
     "UNRECOGNIZED_KEY",
     "EpisodeInfo",
     "LibraryTitle",
-    "delete_question",
     "deleted_notice",
     "detail_actions",
     "detail_entries",
@@ -71,14 +70,8 @@ LIBRARY_DELETED: Final[str] = "Usunięto · Ctrl+Z cofnij"
 _MOVED: Final[str] = "Przeniesiono do {title}"
 """Library notice after the sets of the open or selected title move to another title, filled with its name."""
 
-_DELETED_SEVERAL: Final[str] = "Usunięto {count} · Ctrl+Z cofa po jednym"
+_DELETED_SEVERAL: Final[str] = "Usunięto {count} · Ctrl+Z cofnij"
 """Library notice after several sets are deleted at once, filled with the number deleted."""
-
-_DELETE_QUESTION: Final[str] = "Usunąć {count} odcinków? Enter tak"
-"""Question asked before several sets are deleted at once, filled with their number."""
-
-_DELETE_ANSWER: Final[str] = "Esc nie"
-"""Key hint that leaves the deletion question without deleting anything."""
 
 UNRECOGNIZED_KEY: Final[str] = "none"
 """Key of the one Library title gathering the sets whose names carry no title, season or episode."""
@@ -245,11 +238,6 @@ def episodes_actions(*, listed: bool) -> ScreenActions:
         else (),
         ((("A", "wszystkie"),) if listed else ()) + (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS),
     )
-
-
-def delete_question(count: int) -> tuple[str, ...]:
-    """Return the footer asking whether to delete *count* sets at once."""
-    return _DELETE_QUESTION.format(count=count), _DELETE_ANSWER
 
 
 def deleted_notice(deleted: int, total: int, refusal: str) -> str:

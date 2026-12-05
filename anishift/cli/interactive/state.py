@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from pathlib import Path
 from typing import Final
+from uuid import uuid4
 
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
@@ -75,7 +76,6 @@ from anishift.cli.interactive.state_library import (
     EMPTY_LIBRARY,
     NO_MATCHING_TITLES,
     LibraryTitle,
-    delete_question,
     deleted_notice,
     detail_actions,
     detail_entries,
@@ -127,13 +127,14 @@ from anishift.cli.interactive.state_subscriptions import (
 )
 from anishift.cli.interactive.state_texts import (
     PendingRestore,
+    batch_deletions,
     refusal_text,
     restoring_rows,
     rows,
     safe_text,
     settled_restores,
     state_word,
-    undo_target,
+    undo_targets,
 )
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
@@ -270,7 +271,6 @@ class StateController:
         self._library_query: str = ""
         self._library_input: TextInput | None = None
         self._library_marks: set[str] = set()
-        self._library_confirm: tuple[str, ...] | None = None
         self._deletion_notice: bool = False
         self._episode_info: dict[int, dict[int, tuple[str | None, datetime | None]]] = {}
         self._episodes_asked: set[int] = set()
@@ -436,8 +436,6 @@ class StateController:
             if self._library_input is not None:
                 self._library_input_key(key)
                 return StateResult.CONTINUE
-            if self._library_confirm is not None:
-                return self._confirm_key(key)
             if self._retry is not None:
                 return self._retry_key(key)
             if self._tab == _Tab.ANIME and self._anime is not None:
@@ -710,7 +708,6 @@ class StateController:
         self._library_title = None
         self._library_input = None
         self._library_marks.clear()
-        self._library_confirm = None
         self._help = False
         self._close_log()
         self._view_generation += 1
@@ -1004,7 +1001,7 @@ class StateController:
         listed: list[str] = [library_row_id(item) for item in episodes]
         marked: tuple[str, ...] = tuple(item for item in listed if item in self._library_marks)
         if key == "delete":
-            self._delete_targets(marked or (set_id,))
+            self._delete_now(marked or (set_id,))
         elif key == "space":
             self._library_marks.symmetric_difference_update({set_id})
         elif key == "a":
@@ -1129,24 +1126,13 @@ class StateController:
 
     def _delete_title(self) -> None:
         titles: list[LibraryTitle] = self._titles()
-        if self._selected < len(titles):
-            self._delete_targets(
-                tuple(library_row_id(item) for item in titles[self._selected].sets if not item.get("restoring"))
-            )
-
-    def _delete_targets(self, set_ids: tuple[str, ...]) -> None:
-        if len(set_ids) == 1:
+        if self._selected >= len(titles):
+            return
+        set_ids: tuple[str, ...] = tuple(
+            library_row_id(item) for item in titles[self._selected].sets if not item.get("restoring")
+        )
+        if set_ids:
             self._delete_now(set_ids)
-        elif set_ids:
-            self._library_confirm = set_ids
-
-    def _confirm_key(self, key: str) -> StateResult:
-        targets: tuple[str, ...] = self._library_confirm or ()
-        self._library_confirm = None
-        if key == "enter":
-            self._delete_now(targets)
-        self._invalidate()
-        return StateResult.CONTINUE
 
     def _delete_now(self, set_ids: tuple[str, ...]) -> None:
         self._hidden.update(dict.fromkeys(set_ids, ""))
@@ -1163,10 +1149,11 @@ class StateController:
         pending: list[str] = list(set_ids)
         deleted: int = 0
         refusal: str = ""
+        batch: str = uuid4().hex
         try:
             session = self._parent.new_session()
             while pending:
-                operation, problem = _recycle(session, pending[0])
+                operation, problem = _recycle(session, pending[0], batch)
                 self._settle_deletion(pending.pop(0), operation)
                 deleted += bool(operation)
                 refusal = refusal or problem
@@ -1243,14 +1230,14 @@ class StateController:
     def _undo_now(self) -> None:
         if any(not pending.answered for pending in self._restoring.values()):
             return
-        target: Mapping[str, object] | None = undo_target(self._snapshot)
-        set_id: str | None = None if target is None else str(target["set_id"])
-        if target is not None and set_id is not None:
-            self._restoring[set_id] = PendingRestore(str(target["operation_id"]))
+        set_ids: tuple[str, ...] = ()
+        for target in undo_targets(self._snapshot):
+            set_ids = (*set_ids, str(target["set_id"]))
+            self._restoring[str(target["set_id"])] = PendingRestore(str(target["operation_id"]))
         self._notify("")
-        threading.Thread(target=self._undo_shown, args=(set_id,), name="anishift-library-undo", daemon=True).start()
+        threading.Thread(target=self._undo_shown, args=(set_ids,), name="anishift-library-undo", daemon=True).start()
 
-    def _undo_shown(self, set_id: str | None) -> None:
+    def _undo_shown(self, set_ids: tuple[str, ...]) -> None:
         session: ResidentSession | None = None
         operation: str = ""
         notice: str = ""
@@ -1263,14 +1250,10 @@ class StateController:
             if session is not None:
                 session.close()
         with self._lock:
-            if set_id is not None:
+            for set_id in set_ids:
                 self._restoring.pop(set_id, None)
-            owned: Mapping[str, object] | None = next(
-                (item for item in rows(self._snapshot.get("deletions")) if item.get("operation_id") == operation),
-                None,
-            )
-            if operation and owned is not None and not owned.get("restored"):
-                self._restoring[str(owned["set_id"])] = PendingRestore(operation, answered=True)
+            for item in batch_deletions(self._snapshot, operation) if operation else ():
+                self._restoring[str(item["set_id"])] = PendingRestore(str(item["operation_id"]), answered=True)
             if notice and self._tab in {_Tab.FILES, _Tab.PROGRESS} and not self._stop.is_set():
                 self._notify(notice)
                 self._notice_persistent = True
@@ -1801,8 +1784,6 @@ class StateController:
             return [*_keys(pack_footer(footer_segments(self._actions()), width)), self._history_problem, self._notice]
         if self._library_input is not None:
             return [self._library_input.render(width), *_keys(["Enter zastosuj · Esc anuluj"])]
-        if self._library_confirm is not None:
-            return [*_keys([" · ".join(delete_question(len(self._library_confirm)))])]
         return self._footer(width)
 
     def _footer(self, width: int) -> list[str | Text]:
@@ -1953,7 +1934,6 @@ class StateController:
         fill: bool = overflows(screen, len(items), max(rows - 1, 1))
         tight: bool = not fill and rows == MIN_ROWS and columns >= MIN_COLUMNS
         area: int = rows if tight else max(rows - 1, 1)
-        confirm: tuple[str, ...] | None = self._library_confirm
         shown: tuple[int | None, ...] = self._cached_covers(covers)
         snapshot: AnimeSnapshot = AnimeSnapshot(
             screen if items else AnimeScreen.DETAILS,
@@ -1962,14 +1942,14 @@ class StateController:
             cursor=self._selected,
             selected=marked,
             notice=notice,
-            controls=footer_segments(self._actions()) if confirm is None else delete_question(len(confirm)),
+            controls=footer_segments(self._actions()),
             global_status=status,
             fill=fill,
             crumbs=crumbs,
             editing_range=field is not None,
             field_label="Filtr",
             rendered_field=field,
-            cover=None if confirm is not None else self._cover_box(shown),
+            cover=self._cover_box(shown),
         )
         visible: int = shown_rows(snapshot, columns, area)
         if not visible and self._tab == _Tab.FILES:
@@ -2244,9 +2224,9 @@ def _execute_retry(session: ResidentSession, proposal: RetryProposal) -> None:
     session.start(plan)
 
 
-def _recycle(session: ResidentSession, set_id: str) -> tuple[str, str]:
+def _recycle(session: ResidentSession, set_id: str, batch: str) -> tuple[str, str]:
     try:
-        return session.delete_set(session.preview_deletion(set_id)), ""
+        return session.delete_set(session.preview_deletion(set_id), batch), ""
     except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
         return "", refusal_text(error)
 

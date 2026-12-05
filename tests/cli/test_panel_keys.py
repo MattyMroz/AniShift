@@ -770,7 +770,6 @@ def _state(probe: _Probe) -> tuple[object, ...]:
         panel._library_title,
         panel._library_input is not None,
         frozenset(panel._library_marks),
-        panel._library_confirm,
         panel._help,
         panel._log is not None,
         panel._history_open,
