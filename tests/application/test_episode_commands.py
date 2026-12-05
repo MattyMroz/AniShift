@@ -1896,6 +1896,33 @@ def test_manual_file_choice_refuses_a_video_assigned_to_another_episode(
         assert owner.state.acquisitions == (transfer,)
 
 
+@pytest.mark.parametrize("kind", ["episode_files", "episode_file_choose"])
+def test_a_file_command_for_a_cancelled_admission_is_stale_instead_of_invalid(tmp_path: Path, kind: str) -> None:
+    transfer: AcquisitionConfirmation
+    files: tuple[TorrentFile, ...]
+    transfer, files = _mapped_transfer()
+    transfer = replace(
+        transfer,
+        state=AcquisitionState.FAILED,
+        requested_action="cancel",
+        assignments=(replace(transfer.assignments[0], files=()),),
+    )
+    store: WatchStateStore = WatchStateStore(tmp_path / "state.json")
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True), acquisitions=(transfer,)))
+    with _running(_episode_service(tmp_path), store, inspect_transfers=False) as owner:
+        response: ControlResponse = owner.handle(
+            _request(
+                kind,
+                {
+                    "admission_id": transfer.assignments[0].admission_id,
+                    "revision": file_map_revision(files),
+                    "file": {"index": 0, "path": files[0].name, "size": 400},
+                },
+            )
+        )
+    assert (response.code, response.reason) == (ControlErrorCode.STALE_PREVIEW, EpisodeReason.EPISODE_CHANGED)
+
+
 def test_repeat_offer_excludes_the_hash_of_a_known_legacy_transfer(tmp_path: Path) -> None:
     streams: _Streams = _Streams()
     streams.answers = {(41024, 4): (_stream(4), _stream(4, "b"))}
