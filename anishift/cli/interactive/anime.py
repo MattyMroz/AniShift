@@ -2013,7 +2013,8 @@ class AnimeController:
         try:
             files: EpisodeFiles = self._resident.episode_files(admission_id)
         except (AniShiftError, OSError) as problem:
-            self._catalog_failure(generation, problem, _Screen.EPISODES, "")
+            if not self._admission_changed(generation, problem):
+                self._catalog_failure(generation, problem, _Screen.EPISODES, "")
             return
         with self._lock:
             if generation != self._generation:
@@ -2042,9 +2043,25 @@ class AnimeController:
             if isinstance(problem, ControlError) and problem.reason == "file_map_changed":
                 self._load_files(files.admission_id, generation, "Lista plików zmieniła się · wybierz ponownie")
                 return
-            self._catalog_failure(generation, problem, _Screen.EPISODES, "")
+            if not self._admission_changed(generation, problem):
+                self._catalog_failure(generation, problem, _Screen.EPISODES, "")
             return
         self._finish_episode_choice(generation, "Wybrano plik")
+
+    def _admission_changed(self, generation: int, problem: AniShiftError | OSError) -> bool:
+        if not isinstance(problem, ControlError) or problem.reason != EpisodeReason.EPISODE_CHANGED:
+            return False
+        logger.info("Anime catalogue command refused", reason=problem.reason, code=problem.code.value)
+        with self._lock:
+            if generation != self._generation:
+                return True
+            self._files = None
+            self._screen = _Screen.EPISODES
+            self._worker = None
+            self._notice_kind = NoticeKind.WARNING
+        self.refused(stated(problem)[0])
+        self._invalidate()
+        return True
 
     def _finish_episode_choice(self, generation: int, notice: str) -> None:
         with self._lock:
@@ -2113,6 +2130,13 @@ class AnimeController:
     def _catalog_failure(self, generation: int, problem: Exception, back: _Screen, provider: str) -> None:
         if isinstance(problem, ControlError) and problem.code is ControlErrorCode.REFUSED:
             logger.info("Anime catalogue command refused", reason=problem.reason)
+        elif isinstance(problem, ControlError):
+            logger.warning(
+                "Anime catalogue command failed",
+                error_class=type(problem).__name__,
+                code=problem.code.value,
+                reason=problem.reason,
+            )
         else:
             logger.warning("Anime catalogue command failed", error_class=type(problem).__name__)
         if isinstance(problem, (AniShiftError, OSError)):

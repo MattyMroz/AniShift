@@ -1744,7 +1744,15 @@ class AutomationOwner:
 
     def _answer(self, command: _Command) -> None:
         try:
-            command.answer(self._perform(command.request))
+            response: ControlResponse = self._perform(command.request)
+            if response.code is ControlErrorCode.INVALID_PAYLOAD:
+                logger.warning(
+                    "A control command was refused as invalid",
+                    command_kind=command.request.kind,
+                    command_id=command.request.command_id,
+                    message=response.message,
+                )
+            command.answer(response)
         except Exception as problem:  # noqa: BLE001 - the owner must survive any single faulty command
             reason: str = failure_code(problem) or _COMMAND_FAILURE_REASON
             logger.warning(
@@ -5308,23 +5316,33 @@ class AutomationOwner:
             if reason not in _LOOKUP_REFUSALS and reason not in _ADMISSION_RESULTS
         }
 
-    def _episode_files_command(self, request: ControlRequest) -> ControlResponse:
+    def _episode_files_command(self, request: ControlRequest) -> ControlResponse:  # noqa: PLR0911
         receipt: CommandReceipt | None = self._on_owner(lambda: self._receipt(request))
         if receipt is not None:
             if receipt.outcome.get("selection") != _episode_command_signature(request):
                 return ControlResponse.refused(ControlErrorCode.REFUSED, _COMMAND_REUSED, EpisodeReason.COMMAND_REUSED)
             return ControlResponse.succeeded(dict(receipt.outcome))
         admission: str | None = _text(request.payload, "admission_id")
+        acquisition: AcquisitionService | None = self._service.acquisition
+        if admission is None or acquisition is None:
+            return _invalid("An episode file command requires an admission and an acquisition service")
+        selected: EpisodeFile | None = None
+        if request.kind == "episode_file_choose":
+            try:
+                selected = decode_view(EpisodeFile, request.payload.get("file"))
+            except ValueError, TypeError:
+                return _invalid("A file choice requires an index, relative path and size")
         current: tuple[AcquisitionConfirmation, EpisodeAssignment] | None = self._on_owner(
             lambda: self._unresolved_episode(admission)
         )
-        acquisition: AcquisitionService | None = self._service.acquisition
-        if current is None or acquisition is None:
-            return _invalid("An unresolved episode admission is required")
+        if current is None:
+            return ControlResponse.refused(
+                ControlErrorCode.STALE_PREVIEW, "The episode admission changed", EpisodeReason.EPISODE_CHANGED
+            )
         transfer, assignment = current
         files: tuple[TorrentFile, ...] = acquisition.transfer_files(transfer.info_hash)
         revision: str = file_map_revision(files)
-        if request.kind == "episode_files":
+        if selected is None:
             view: EpisodeFiles = EpisodeFiles(
                 assignment.admission_id,
                 revision,
@@ -5335,10 +5353,6 @@ class AutomationOwner:
                 ),
             )
             return ControlResponse.succeeded(encode_view(view))
-        try:
-            selected: EpisodeFile = decode_view(EpisodeFile, request.payload.get("file"))
-        except ValueError, TypeError:
-            return _invalid("A file choice requires an index, relative path and size")
         return self._on_owner(
             partial(self._choose_episode_file, request, transfer, assignment, files, revision, selected)
         )
@@ -5349,10 +5363,7 @@ class AutomationOwner:
                 (transfer, assignment)
                 for transfer in self._state.acquisitions
                 for assignment in transfer.active_assignments
-                if assignment.admission_id == admission
-                and assignment.mapped
-                and not assignment.files
-                and transfer.state is AcquisitionState.ACCEPTED
+                if assignment.admission_id == admission and _awaits_file(transfer, assignment)
             ),
             None,
         )
@@ -5579,7 +5590,7 @@ class AutomationOwner:
                 reason = EpisodeReason.SUBSCRIPTION_CHECKING
         elif not self._replacement_ready(transfer):
             reason = EpisodeReason.WAITING_PREVIOUS_TRANSFER
-        if assignment.mapped and not assignment.files:
+        if _awaits_file(transfer, assignment):
             reason = EpisodeReason.EPISODE_FILE_UNRESOLVED
         state, reason, _set_id = self._lifecycle_status(transfer, None, downloaded=downloaded, reason=reason)
         return EpisodeStatus(
@@ -9559,6 +9570,16 @@ def _closed_by_subscription(transfer: AcquisitionConfirmation, assignment: Episo
         or assignment.rejected
         or assignment.stopped is not None
         or transfer.state is AcquisitionState.FAILED
+    )
+
+
+def _awaits_file(transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> bool:
+    """Whether the user can choose the video of *assignment* now: its accepted transfer mapped no file to it."""
+    return (
+        not assignment.replaced
+        and assignment.mapped
+        and not assignment.files
+        and transfer.state is AcquisitionState.ACCEPTED
     )
 
 

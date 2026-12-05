@@ -2825,6 +2825,48 @@ def test_stale_file_revision_refreshes_list_without_resubmitting() -> None:
     assert owner.file_choices[1][2] != owner.file_choices[0][2]
 
 
+class _EndedAdmissionOwner(_ChoiceOwner):
+    def __init__(self, *, at_choice: bool) -> None:
+        super().__init__()
+        self.at_choice: bool = at_choice
+
+    def _end(self) -> None:
+        self.statuses[2] = EpisodeStatus(EpisodeKey(1, 2), "not_ordered")
+        raise ControlError(
+            "The episode admission changed",
+            code=ControlErrorCode.STALE_PREVIEW,
+            reason="episode_changed",
+            answered=True,
+        )
+
+    def episode_files(self, admission_id: str) -> EpisodeFiles:
+        if not self.at_choice:
+            self._end()
+        return super().episode_files(admission_id)
+
+    def episode_file_choose(
+        self, files: EpisodeFiles, selected: EpisodeFile, *, command_id: str
+    ) -> Mapping[str, object]:
+        self.file_choices.append((files, selected, command_id))
+        self._end()
+        return {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("at_choice", [False, True])
+def test_an_ended_admission_returns_to_the_episodes_with_fresh_states(at_choice: bool) -> None:
+    owner: _EndedAdmissionOwner = _EndedAdmissionOwner(at_choice=at_choice)
+    controller: AnimeController = _owner_controller(owner)
+    keys: tuple[str, ...] = ("down", "enter", "enter") if at_choice else ("down", "enter")
+    for key in keys:
+        _key(controller, key)
+    frame: str = controller.render(50, 24).plain
+    assert _at(controller) is _Screen.EPISODES
+    assert "Wybór lub konflikt zmienił się" in frame
+    assert "Enter wskaż plik" not in frame
+    assert controller._episode_states[EpisodeKey(1, 2)].state == "not_ordered"
+
+
 @pytest.mark.unit
 def test_more_than_one_hundred_marks_refuses_before_ipc_and_preserves_selection() -> None:
     owner: _ChoiceOwner = _ChoiceOwner()
