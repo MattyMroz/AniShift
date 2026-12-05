@@ -35,9 +35,10 @@ def image(tag: object, columns: int, rows: int) -> NativeImage:
 
 
 class VtScreen:
-    def __init__(self, columns: int, rows: int) -> None:
+    def __init__(self, columns: int, rows: int, cell: tuple[float, float] = CELL) -> None:
         self.columns: int = columns
         self.rows: int = rows
+        self.cell: tuple[float, float] = cell
         self.text: list[list[str]] = [[" "] * columns for _ in range(rows)]
         self.pixels: list[list[Pixel]] = [[None] * columns for _ in range(rows)]
         self.cursor: tuple[int, int] = (0, 0)
@@ -150,8 +151,8 @@ class VtScreen:
     def _sixel(self, payload: str) -> None:
         raster: re.Match[str] | None = _RASTER.search(payload)
         assert raster is not None
-        columns: int = math.ceil(int(raster.group(1)) / CELL[0])
-        rows: int = math.ceil(int(raster.group(2)) / CELL[1])
+        columns: int = math.ceil(int(raster.group(1)) / self.cell[0])
+        rows: int = math.ceil(int(raster.group(2)) / self.cell[1])
         top, left = self.cursor
         self.draws += 1
         for row in range(top, min(top + rows, self.rows)):
@@ -179,6 +180,7 @@ class Terminal:
         *,
         nudge: Callable[[NativeImage], int] = lambda _image: 0,
         elapsed: Callable[[], float] = lambda: 0.0,
+        cell: tuple[float, float] = CELL,
     ) -> None:
         self.elapsed: Callable[[], float] = elapsed
         self.frames: Callable[[int, int], Text] = frames
@@ -186,7 +188,7 @@ class Terminal:
         self.nudge: Callable[[NativeImage], int] = nudge
         self.size: Size = Size(rows=SIZE[1], columns=SIZE[0])
         self.stream: StringIO = StringIO()
-        self.screen: VtScreen = VtScreen(*SIZE)
+        self.screen: VtScreen = VtScreen(*SIZE, cell)
         self.frame: Text = Text()
         self.shown: Shown | None = None
         output: Vt100_Output = Vt100_Output(self.stream, lambda: self.size, term="xterm-256color")

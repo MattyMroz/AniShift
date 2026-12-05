@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -18,7 +19,7 @@ from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot, NoticeKind
 from anishift.cli.interactive.anime_view import render_anime, shown_rows
 from anishift.cli.interactive.covers import CoverImages
-from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage
 from anishift.cli.interactive.prompts import TerminalRenderer
 from anishift.cli.interactive.state import StateController
 from anishift.cli.resident import ResidentSession
@@ -26,6 +27,7 @@ from anishift.cli.resident import ResidentSession
 pytestmark = pytest.mark.unit
 
 _BOX: tuple[int, int] = (19, 13)
+_CELL: NativeCell = NativeCell((10, 20), (10, 20))
 _GAP: int = 2
 
 
@@ -626,7 +628,7 @@ def test_every_panel_view_without_covers_equals_its_frame_without_a_slot(
 class _CellRenderer:
     native_mascot_size: tuple[int, int] | None = None
     native_mascot: NativeImage | None = None
-    native_cell: tuple[int, int] | None = (10, 20)
+    native_cell: NativeCell | None = _CELL
     animation_phase: int = 0
 
     def __init__(self, *_arguments: object, **_options: object) -> None:
@@ -767,9 +769,9 @@ def _cover_file(directory: Path, anilist_id: int) -> None:
 
 def _encoded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     encoded: list[tuple[str, int]] = []
-    encode: Callable[[Path, tuple[int, int]], str | None] = covers_module.cover_payload
+    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
 
-    def recorded(path: Path, cell: tuple[int, int]) -> str | None:
+    def recorded(path: Path, cell: NativeCell) -> str | None:
         encoded.append((threading.current_thread().name, int(path.stem)))
         return encode(path, cell)
 
@@ -789,7 +791,7 @@ def test_prepared_covers_encode_off_the_render_thread_and_the_next_start_reads_t
     encoded: list[tuple[str, int]] = _encoded(monkeypatch)
     for anilist_id in (1, 2, 3, 4):
         _cover_file(tmp_path, anilist_id)
-    first: CoverImages = CoverImages(lambda: (10, 20), lambda: tmp_path)
+    first: CoverImages = CoverImages(lambda: _CELL, lambda: tmp_path)
     first.prepare([1, 2, 3, 4])
     _settle(first)
     kept: dict[int, NativeImage | None] = {anilist_id: first.image(anilist_id) for anilist_id in (1, 2, 3, 4)}
@@ -800,7 +802,7 @@ def test_prepared_covers_encode_off_the_render_thread_and_the_next_start_reads_t
     os.utime(tmp_path / "3.jpg", ns=(newer, newer))
     encoded.clear()
 
-    second: CoverImages = CoverImages(lambda: (10, 20), lambda: tmp_path)
+    second: CoverImages = CoverImages(lambda: _CELL, lambda: tmp_path)
     second.prepare([1, 2, 3, 4])
     _settle(second)
 
@@ -818,9 +820,9 @@ def test_a_cover_the_frame_asks_for_comes_before_the_queue_and_redraws_once(
     started: threading.Event = threading.Event()
     release: threading.Event = threading.Event()
     order: list[int] = []
-    encode: Callable[[Path, tuple[int, int]], str | None] = covers_module.cover_payload
+    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
 
-    def held(path: Path, cell: tuple[int, int]) -> str | None:
+    def held(path: Path, cell: NativeCell) -> str | None:
         order.append(int(path.stem))
         started.set()
         release.wait(10)
@@ -830,7 +832,7 @@ def test_a_cover_the_frame_asks_for_comes_before_the_queue_and_redraws_once(
     for anilist_id in range(1, 6):
         _cover_file(tmp_path, anilist_id)
     redraws: list[None] = []
-    images: CoverImages = CoverImages(lambda: (10, 20), lambda: tmp_path, changed=lambda: redraws.append(None))
+    images: CoverImages = CoverImages(lambda: _CELL, lambda: tmp_path, changed=lambda: redraws.append(None))
     images.prepare(range(1, 6))
     assert started.wait(10)
 
@@ -849,7 +851,7 @@ def test_covers_switched_off_leave_the_table_centered_without_a_slot(
 ) -> None:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)
     shown: list[bool] = [False]
-    images: CoverImages = CoverImages(lambda: (10, 20), lambda: tmp_path, shown=lambda: shown[0])
+    images: CoverImages = CoverImages(lambda: _CELL, lambda: tmp_path, shown=lambda: shown[0])
     controller: StateController = StateController(
         cast("ResidentSession", SimpleNamespace()), lambda: None, covers=images
     )
@@ -924,13 +926,35 @@ def test_cover_is_scaled_into_the_fixed_slot_and_a_bad_file_gives_none(tmp_path:
     _cover_file(tmp_path, 21)
     (tmp_path / "22.jpg").write_bytes(b"broken")
 
-    payload: str | None = covers_module.cover_payload(tmp_path / "21.jpg", (10, 20))
+    payload: str | None = covers_module.cover_payload(tmp_path / "21.jpg", _CELL)
 
     assert covers_module.cover_box((10, 20)) == _BOX
     assert payload is not None
     assert payload.startswith('\x1bP9;1;0q"1;1;190;260')
-    assert covers_module.cover_payload(tmp_path / "22.jpg", (10, 20)) is None
-    assert covers_module.cover_payload(tmp_path / "missing.jpg", (10, 20)) is None
+    assert covers_module.cover_payload(tmp_path / "22.jpg", _CELL) is None
+    assert covers_module.cover_payload(tmp_path / "missing.jpg", _CELL) is None
+
+
+@pytest.mark.parametrize(
+    ("pixels", "drawn", "raster"),
+    [
+        ((7.0, 18.0), (7.0, 18.0), (175, 234)),
+        ((7.0, 17.5875), (7.15, 17.6), (175, 228)),
+        ((6.5, 17.5), (6.6, 17.6), (162, 227)),
+    ],
+)
+def test_cover_pixels_end_inside_the_slot_where_the_terminal_draws_cells_smaller_than_it_reports(
+    tmp_path: Path, pixels: tuple[float, float], drawn: tuple[float, float], raster: tuple[int, int]
+) -> None:
+    _cover_file(tmp_path, 21)
+    cell: NativeCell = NativeCell((7, 18), pixels)
+
+    payload: str | None = covers_module.cover_payload(tmp_path / "21.jpg", cell)
+
+    assert payload is not None
+    assert payload.startswith(f'\x1bP9;1;0q"1;1;{raster[0]};{raster[1]}#')
+    assert math.ceil(raster[0] / drawn[0]) <= covers_module.cover_box(cell.size)[0]
+    assert math.ceil(raster[1] / drawn[1]) == covers_module.COVER_ROWS
 
 
 def _striped(size: tuple[int, int]) -> Image.Image:

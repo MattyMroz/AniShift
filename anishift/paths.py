@@ -93,7 +93,7 @@ TASK_DIRECTORIES: Final[tuple[str, ...]] = (
 COVER_PAYLOADS: Final[str] = "sixel"
 """Directory beside the cover images holding their encoded SIXEL payloads."""
 
-COVER_ENCODING: Final[int] = 1
+COVER_ENCODING: Final[int] = 2
 """Version of the cover encoding in every stored payload name; payloads of another version are deleted."""
 
 
@@ -145,9 +145,9 @@ def cover_name(anilist_id: int) -> str:
     return f"{anilist_id}.jpg"
 
 
-def cover_payload_name(anilist_id: int, cell: tuple[int, int]) -> str:
-    """Return the file name of the SIXEL payload of one cover encoded for one terminal cell size."""
-    return f"{anilist_id}-{cell[0]}x{cell[1]}-v{COVER_ENCODING}.six"
+def cover_payload_name(anilist_id: int, pixels: tuple[int, int]) -> str:
+    """Return the file name of the SIXEL payload of one cover encoded at one pixel size."""
+    return f"{anilist_id}-{pixels[0]}x{pixels[1]}-v{COVER_ENCODING}.six"
 
 
 def torrent_profile_dir() -> Path:

@@ -24,7 +24,7 @@ from rich.text import Text
 
 from anishift.cli.interactive.mascot import mascot_art
 from anishift.cli.interactive.mascot_native import load_native_mascot
-from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage, native_cell
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage, native_cell
 from anishift.cli.interactive.palette import BRAND_THEME
 from anishift.cli.interactive.raster import Slot, image_write, raster_frame
 from anishift.utils.rich_console.theme import RICH_THEME
@@ -255,7 +255,7 @@ class TerminalRenderer:
         self._render_width: int = 0
         self._render_stream: StringIO | None = None
         self._rich_console: Console | None = None
-        self._native_cell: tuple[int, int] | None = None
+        self._native_cell: NativeCell | None = None
         self._native_mascot: NativeImage | None = None
         self._native_animation_started_at: float = time.monotonic()
         self._drawn: tuple[Slot, str] | None = None
@@ -304,8 +304,8 @@ class TerminalRenderer:
         return self._native_mascot
 
     @property
-    def native_cell(self) -> tuple[int, int] | None:
-        """Return the pixel size of one cell of a SIXEL terminal, or None without SIXEL."""
+    def native_cell(self) -> NativeCell | None:
+        """Return the reported and the drawable pixel size of one cell of a SIXEL terminal, or None without SIXEL."""
         return self._native_cell
 
     @property
@@ -317,10 +317,10 @@ class TerminalRenderer:
 
     def run(self) -> None:
         """Run the terminal event loop until the user exits."""
-        cell: tuple[int, int] | None = native_cell() if self._use_mascot else None
+        cell: NativeCell | None = native_cell() if self._use_mascot else None
         self._native_cell = cell
         if cell is not None:
-            self._native_mascot = load_native_mascot(cell_size=cell, query_terminal=False)
+            self._native_mascot = load_native_mascot(cell_size=cell.size, query_terminal=False)
         if self._native_mascot is None and self._use_mascot:
             mascot_art(TEXT_MASCOT_SIZE[0], TEXT_MASCOT_SIZE[1] - 2)
         self._native_animation_started_at = time.monotonic()
@@ -345,6 +345,11 @@ class TerminalRenderer:
         size = application.output.get_size()
         columns: int = max(size.columns, 1)
         rows: int = max(size.rows, 1)
+        if (columns, rows) != self._terminal_size:
+            self._drop_raster()
+            if self._terminal_size is not None:
+                self._measure_again()
+        self._terminal_size = (columns, rows)
         frame: Text = self._frame_provider(columns, rows)
         anchor: tuple[int, int] | None = _native_anchor(frame.plain)
         image: NativeImage | None = None
@@ -352,9 +357,6 @@ class TerminalRenderer:
             image = self._current_image()
             frame = frame.copy()
             frame.plain = frame.plain.replace(NATIVE_IMAGE_ANCHOR, " ")
-        if (columns, rows) != self._terminal_size:
-            self._drop_raster()
-        self._terminal_size = (columns, rows)
         drawn: tuple[Slot, str] | None = None
         if anchor is not None and image is not None:
             nudge: int = _MASCOT_NUDGE_COLUMNS if image is self._native_mascot else 0
@@ -377,6 +379,17 @@ class TerminalRenderer:
             return
         if self._idle_handler is not None:
             self._idle_handler()
+
+    def _measure_again(self) -> None:
+        """Probe the cell after a resize, which a font zoom also causes, and encode the mascot again for a new cell."""
+        if self._native_cell is None:
+            return
+        cell: NativeCell | None = native_cell()
+        if cell is None or cell == self._native_cell:
+            return
+        if cell.size != self._native_cell.size:
+            self._native_mascot = load_native_mascot(cell_size=cell.size, query_terminal=False)
+        self._native_cell = cell
 
     def _drop_raster(self) -> None:
         """Clear the screen before Prompt Toolkit redraws all of it, the one erase that removes every image pixel."""
