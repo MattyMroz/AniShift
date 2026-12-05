@@ -213,7 +213,7 @@ def test_tts_config_elevenreader_records_profile_documents_at_once_without_sched
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(("engine", "group_jobs"), [("elevenreader", 2), ("elevenbytes", 1)])
+@pytest.mark.parametrize(("engine", "group_jobs"), [("elevenreader", 4), ("elevenbytes", 1)])
 def test_run_snapshot_document_engine_takes_episode_limit_from_voice_profile(engine: str, group_jobs: int) -> None:
     snapshot: RunSettingsSnapshot = _run_settings_snapshot(UserSettings(tts_engine=engine))
 
