@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 from ctypes import wintypes
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from playwright.async_api import Error as PlaywrightError
@@ -18,6 +19,7 @@ from .config import find_chrome, lock_file, profile_dir
 from .constants import CONNECT_ATTEMPTS, CONNECT_INTERVAL_S, LIBRARY_URL, PAGE_SPEED, SITE_COOKIE_DOMAIN, SITE_ORIGIN
 from .host import (
     CHROME_MISSING_HINT,
+    NAME,
     PROFILE_HINT,
     ChromeBusyError,
     ChromeMissingError,
@@ -37,7 +39,7 @@ if TYPE_CHECKING:
 
     from playwright.async_api import Browser, BrowserContext, CDPSession, Page, Playwright
 
-__all__ = ["ChromeBusyError", "ChromeMissingError", "ChromeSession", "minimized_window", "open_window"]
+__all__ = ["ChromeBusyError", "ChromeMissingError", "ChromeSession", "hidden_window", "open_window"]
 
 logger = get_logger(__name__)
 
@@ -50,10 +52,10 @@ _EXIT_TIMEOUT_S: Final[float] = 10.0
 """Wait for Chrome to exit after an exit request or terminate before the next, harder stop."""
 
 _BLANK_URLS: Final[frozenset[str]] = frozenset({"about:blank", "chrome://newtab/", "chrome://new-tab-page/"})
-"""Empty tabs Chrome opens at start, closed so each attempt works in its own tab."""
+"""Empty start tabs, closed only after the first own tab opens, because a windowed Chrome exits with its last tab."""
 
-_PROFILE_ARGS: Final[tuple[str, ...]] = ("--no-first-run", "--no-default-browser-check")
-"""Flags of every Chrome started on the profile, attached or as a plain window."""
+_PROFILE_ARGS: Final[tuple[str, ...]] = ("--no-first-run", "--no-default-browser-check", "--no-proxy-server")
+"""Flags of every Chrome started on the profile; skipping the proxy lookup saves seconds on each start."""
 
 _HEADLESS_ARGS: Final[tuple[str, ...]] = (
     "--headless=new",
@@ -63,14 +65,67 @@ _HEADLESS_ARGS: Final[tuple[str, ...]] = (
 )
 """Flags for a recording run: no window, desktop layout, silent playback without a user gesture."""
 
-_SHOW_MINIMIZED_NO_FOCUS: Final[int] = 7
-"""Windows ``SW_SHOWMINNOACTIVE``: the window starts minimized and the focus stays where it is."""
+_RENEWAL_DESKTOP: Final[str] = f"{NAME}-renewal"
+"""Windows desktop of the renewal window, never switched to, so nothing shows on the user's screen."""
+
+_GENERIC_ALL: Final[int] = 0x10000000
+"""Full access to the renewal desktop."""
+
+_CLOSE_WAIT_MS: Final[int] = 15000
+"""Wait for the renewal Chrome to exit after ``WM_CLOSE`` before it is terminated."""
+
+_WAIT_OBJECT_0: Final[int] = 0
+"""``WaitForSingleObject`` result of a process that exited."""
 
 _WM_CLOSE: Final[int] = 0x0010
 """Windows message that closes a window the way its close button does."""
 
 _GW_OWNER: Final[int] = 4
 """``GetWindow`` relation of an owned window to its owner; a main window has none."""
+
+
+class _StartupInfo(ctypes.Structure):
+    """Windows ``STARTUPINFOW``."""
+
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.c_void_p),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class _ProcessInformation(ctypes.Structure):
+    """Windows ``PROCESS_INFORMATION``."""
+
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class _HiddenChrome:
+    """Handles of a Chrome started on the renewal desktop."""
+
+    desktop: int
+    process: int
 
 
 class ChromeSession:
@@ -85,6 +140,7 @@ class ChromeSession:
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
         self._context: BrowserContext | None = None
+        self._blank_tabs: list[Page] = []
 
     @property
     def alive(self) -> bool:
@@ -115,7 +171,11 @@ class ChromeSession:
             message: str = "ElevenReader browser is not started"
             raise unavailable_error(message)
         try:
-            return ReaderPage(await self._context.new_page())
+            tab: Page = await self._context.new_page()
+            blank_tabs, self._blank_tabs = self._blank_tabs, []
+            for blank in blank_tabs:
+                await blank.close()
+            return ReaderPage(tab)
         except PlaywrightError:
             reason: str = "ElevenReader browser could not open a tab"
             raise unavailable_error(reason) from None
@@ -143,6 +203,7 @@ class ChromeSession:
         playwright: Playwright | None = self._playwright
         process: subprocess.Popen[bytes] | None = self._process
         self._browser, self._playwright, self._process, self._context = None, None, None, None
+        self._blank_tabs = []
         exiting: bool = False
         try:
             exiting = await _request_exit(browser)
@@ -185,9 +246,7 @@ class ChromeSession:
         self._context = context
         if self._headless:
             await context.add_init_script(speed_script(PAGE_SPEED))
-        for page in context.pages:
-            if page.url in _BLANK_URLS:
-                await page.close()
+        self._blank_tabs = [page for page in context.pages if page.url in _BLANK_URLS]
 
 
 def open_window(root: Path) -> None:
@@ -209,19 +268,19 @@ def open_window(root: Path) -> None:
     logger.info("ElevenReader sign-in window opened")
 
 
-async def minimized_window(root: Path, wait_s: float) -> None:
-    """Hold the profile, show the library in a plain undriven Chrome minimized without focus for *wait_s*, close it."""
+async def hidden_window(root: Path, wait_s: float) -> None:
+    """Hold the profile, show the library in a plain undriven Chrome on a hidden desktop for *wait_s*, close it."""
     chrome: Path = _chrome()
     lock: ProcessLock = ProcessLock(lock_file(root))
     if not claim_profile(lock, root):
         raise busy_error()
     try:
-        process: subprocess.Popen[bytes] = _start_minimized(chrome, _prepared_profile(root))
-        logger.info("ElevenReader minimized window opened")
+        hidden: _HiddenChrome = _start_hidden(_window_args(chrome, _prepared_profile(root)))
+        logger.info("ElevenReader hidden window opened")
         try:
             await asyncio.sleep(wait_s)
         finally:
-            await asyncio.to_thread(_close_window, process)
+            await asyncio.to_thread(_close_hidden, hidden)
     finally:
         lock.release()
 
@@ -266,62 +325,92 @@ def _window_args(chrome: Path, user_data: Path) -> list[str]:
     return [str(chrome), f"--user-data-dir={user_data}", *_PROFILE_ARGS, LIBRARY_URL]
 
 
-def _start_minimized(chrome: Path, user_data: Path) -> subprocess.Popen[bytes]:
+def _start_hidden(args: list[str]) -> _HiddenChrome:
+    user32, kernel32 = _win32()
+    desktop: int | None = user32.CreateDesktopW(_RENEWAL_DESKTOP, None, None, 0, _GENERIC_ALL, None)
+    if not desktop:
+        reason: str = "ElevenReader could not create a hidden desktop"
+        raise unavailable_error(reason)
+    startup: _StartupInfo = _StartupInfo()
+    startup.cb = ctypes.sizeof(_StartupInfo)
+    startup.lpDesktop = f"winsta0\\{_RENEWAL_DESKTOP}"
+    started: _ProcessInformation = _ProcessInformation()
+    command: ctypes.Array[ctypes.c_wchar] = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
+    if not kernel32.CreateProcessW(None, command, None, None, False, 0, None, None, startup, started):
+        user32.CloseDesktop(desktop)
+        reason = "Google Chrome could not be started"
+        raise unavailable_error(reason)
+    kernel32.CloseHandle(started.hThread)
+    return _HiddenChrome(desktop=desktop, process=started.hProcess)
+
+
+def _close_hidden(hidden: _HiddenChrome) -> None:
+    user32, kernel32 = _win32()
     try:
-        return subprocess.Popen(  # noqa: S603 - installed Chrome with own argv
-            _window_args(chrome, user_data),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            startupinfo=_minimized_startup(),
-        )
-    except OSError:
-        reason: str = "Google Chrome could not be started"
-        raise unavailable_error(reason) from None
+        asked: bool = _post_close(user32, hidden.desktop) > 0
+        if kernel32.WaitForSingleObject(hidden.process, _CLOSE_WAIT_MS if asked else 0) != _WAIT_OBJECT_0:
+            logger.warning("ElevenReader hidden window ignored the close request and is stopped by force")
+            kernel32.TerminateProcess(hidden.process, 1)
+            kernel32.WaitForSingleObject(hidden.process, _CLOSE_WAIT_MS)
+    finally:
+        kernel32.CloseHandle(hidden.process)
+        user32.CloseDesktop(hidden.desktop)
+    logger.info("ElevenReader hidden window closed", asked=asked)
 
 
-if sys.platform == "win32":
-
-    def _minimized_startup() -> subprocess.STARTUPINFO:
-        startup: subprocess.STARTUPINFO = subprocess.STARTUPINFO()
-        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startup.wShowWindow = _SHOW_MINIMIZED_NO_FOCUS
-        return startup
-
-else:
-
-    def _minimized_startup() -> object | None:
-        return None
-
-
-def _close_window(process: subprocess.Popen[bytes]) -> None:
-    asked: bool = _post_close(process.pid) > 0
-    _stop_process(process, grace_s=_EXIT_TIMEOUT_S if asked else 0.0)
-    logger.info("ElevenReader minimized window closed", asked=asked)
-
-
-def _post_close(pid: int) -> int:
+def _post_close(user32: ctypes.CDLL, desktop: int) -> int:
     if sys.platform != "win32":
         return 0
-    user32: ctypes.CDLL = ctypes.WinDLL("user32", use_last_error=True)
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user32.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    windows: list[int] = []
+
+    def collect(window: int, _parameter: int) -> bool:
+        if user32.IsWindowVisible(window) and not user32.GetWindow(window, _GW_OWNER):
+            windows.append(window)
+        return True
+
+    user32.EnumDesktopWindows(desktop, callback_type(collect), 0)
+    return sum(bool(user32.PostMessageW(window, _WM_CLOSE, 0, 0)) for window in windows)
+
+
+def _win32() -> tuple[ctypes.CDLL, ctypes.CDLL]:
+    if sys.platform != "win32":
+        reason: str = "ElevenReader needs Windows for the hidden window"
+        raise unavailable_error(reason)
+    user32: ctypes.CDLL = ctypes.WinDLL("user32", use_last_error=True)
+    user32.CreateDesktopW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    ]
+    user32.CreateDesktopW.restype = wintypes.HANDLE
+    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    user32.EnumDesktopWindows.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.LPARAM]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetWindow.restype = wintypes.HWND
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    windows: list[int] = []
-
-    def collect(window: int, _parameter: int) -> bool:
-        owner: wintypes.DWORD = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(window) and not user32.GetWindow(window, _GW_OWNER):
-            windows.append(window)
-        return True
-
-    user32.EnumWindows(callback_type(collect), 0)
-    return sum(bool(user32.PostMessageW(window, _WM_CLOSE, 0, 0)) for window in windows)
+    kernel32: ctypes.CDLL = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateProcessW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_StartupInfo),
+        ctypes.POINTER(_ProcessInformation),
+    ]
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return user32, kernel32
 
 
 def _free_port() -> int:

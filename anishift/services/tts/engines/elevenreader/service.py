@@ -104,7 +104,7 @@ _STREAM_SUFFIX: Final[str] = ".stream.txt"
 
 
 class ElevenReaderTtsEngine(EngineSurface):
-    """Engine recording ElevenReader documents in tabs of the profile's shared Chrome, redoing parts left unread."""
+    """Engine recording each ElevenReader document in its own Chrome on the profile, redoing parts left unread."""
 
     def __init__(
         self,

@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Final
 
-from .config import lock_file, profile_dir, session_file
+from .config import hub_lock_file, lock_file, profile_dir, session_file
 from .constants import (
     ACTION_TIMEOUT_S,
     ADD_ENDPOINT,
@@ -919,6 +919,16 @@ async def sign_out(root: Path) -> SignOutOutcome:
 
 async def await_sign_in(root: Path, *, timeout_s: float = SIGN_IN_TIMEOUT_S) -> SignInOutcome:
     """Open a driven Chrome window on the library, wait for the owner to sign in or close it, then clean the account."""
+    host: ProcessLock = ProcessLock(hub_lock_file(root))
+    if not host.acquire():
+        return SignInOutcome.BUSY
+    try:
+        return await _sign_in_and_clean(root, timeout_s)
+    finally:
+        host.release()
+
+
+async def _sign_in_and_clean(root: Path, timeout_s: float) -> SignInOutcome:
     from .browser import ChromeBusyError, ChromeMissingError, ChromeSession  # noqa: PLC0415 - keeps Playwright lazy
 
     session: ChromeSession = ChromeSession(root, headless=False)

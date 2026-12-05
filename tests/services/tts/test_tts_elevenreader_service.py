@@ -26,6 +26,7 @@ from elevenreader_fakes import (
     audio_frame,
     document_trace,
     fake_engine,
+    fake_profile,
     mp3_frames,
     read_id_of,
     read_url,
@@ -55,6 +56,7 @@ from anishift.services.tts import (
 )
 from anishift.services.tts.engines.elevenreader import (
     CLEANUP_WARNING,
+    MAX_PARALLEL_DOCUMENTS,
     ElevenReaderTtsEngine,
     host,
     hub,
@@ -69,7 +71,15 @@ from anishift.services.tts.engines.elevenreader.api_backend import (
     save_cleanup,
     write_session,
 )
-from anishift.services.tts.engines.elevenreader.host import RENEWAL_HINT, RENEWAL_MESSAGE
+from anishift.services.tts.engines.elevenreader.browser import ChromeBusyError
+from anishift.services.tts.engines.elevenreader.config import (
+    copies_dir,
+    copy_root,
+    hub_lock_file,
+    lock_file,
+    profile_dir,
+)
+from anishift.services.tts.engines.elevenreader.host import RENEWAL_HINT, RENEWAL_MESSAGE, ProcessLock
 from anishift.services.tts.engines.elevenreader.recorder import StreamRecorder
 from anishift.services.tts.engines.elevenreader.redo import read_parts
 from anishift.services.tts.engines.elevenreader.service import document_text
@@ -259,7 +269,8 @@ def test_synthesize_document_default_browser_starts_one_chrome_session_on_the_pr
         raise AssertionError((root, wait_s))
 
     monkeypatch.setattr(browser_module, "ChromeSession", session)
-    monkeypatch.setattr(browser_module, "minimized_window", window)
+    monkeypatch.setattr(browser_module, "hidden_window", window)
+    fake_profile(tmp_path)
     save_app_check_renewal(tmp_path, datetime.now(UTC))
     engine = ElevenReaderTtsEngine(tts_config(tmp_path))
 
@@ -291,7 +302,7 @@ def test_synthesize_document_without_renewal_renews_app_check_before_the_recordi
         "start_browser",
         "open_library",
         "read_app_check",
-        "close_page",
+        "open_library",
     ]
     assert site.events.count("window") == 1
     assert site.events.index("read_app_check") < site.events.index("upload")
@@ -300,6 +311,20 @@ def test_synthesize_document_without_renewal_renews_app_check_before_the_recordi
     assert record is not None
     assert record.app_check_renewed_at is not None
     assert record.app_check_renewed_at >= started_at
+
+
+def test_synthesize_document_renewal_in_a_windowed_browser_records_in_the_checked_tab(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS, windowed=True)
+    engine = fake_engine(tmp_path, site, renewed=False)
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+    finally:
+        _run(engine.close())
+
+    assert "browser_exited" not in site.events[: site.events.index("upload")]
+    assert len(site.sessions) == 2
+    assert not app_check_due(tmp_path)
 
 
 def test_synthesize_document_renewed_within_a_day_opens_no_window(tmp_path: Path) -> None:
@@ -352,7 +377,7 @@ def test_synthesize_document_window_without_new_pass_fails_permanently_once(tmp_
     assert app_check_due(tmp_path)
 
 
-def test_synthesize_document_unavailable_library_closes_tab_and_next_attempt_restarts_browser(
+def test_synthesize_document_unavailable_library_stops_its_browser_and_next_attempt_starts_one(
     tmp_path: Path, engine_for: EngineFor
 ) -> None:
     site = FakeSite(texts=TEXTS, library=LibraryState.UNAVAILABLE)
@@ -363,7 +388,7 @@ def test_synthesize_document_unavailable_library_closes_tab_and_next_attempt_res
 
     assert error.value.retry_after_s == 60.0
     assert site.pages[0].closed
-    assert site.sessions[0].alive
+    assert site.sessions[0].closed
     site.library = LibraryState.READY
 
     _run(_record(engine, _request(tmp_path)))
@@ -393,7 +418,7 @@ def test_synthesize_document_stream_without_voice_raises_voice_error(tmp_path: P
     _assert_cleaned(site)
 
 
-def test_synthesize_document_v2_stream_raises_transient_error_and_closes_only_its_tab(
+def test_synthesize_document_v2_stream_raises_transient_error_and_stops_its_browser(
     tmp_path: Path, engine_for: EngineFor
 ) -> None:
     site = FakeSite(texts=TEXTS, listening_speed=3.0)
@@ -403,7 +428,7 @@ def test_synthesize_document_v2_stream_raises_transient_error_and_closes_only_it
 
     _assert_cleaned(site)
     assert site.pages[0].closed
-    assert site.sessions[0].alive
+    assert site.sessions[0].closed
 
 
 def test_synthesize_document_other_length_than_uploaded_only_warns(tmp_path: Path, engine_for: EngineFor) -> None:
@@ -888,7 +913,7 @@ def test_synthesize_document_cleanup_breaking_unexpectedly_still_closes_tab(
             _run(_record(engine, _request(tmp_path)))
 
     assert site.pages[0].closed
-    assert site.sessions[0].alive
+    assert site.sessions[0].closed
 
 
 def test_logs_never_contain_token_read_id_or_stream_address(tmp_path: Path) -> None:
@@ -916,7 +941,7 @@ def test_logs_never_contain_token_read_id_or_stream_address(tmp_path: Path) -> N
     assert str(tmp_path) not in text
 
 
-def test_two_engines_on_two_threads_record_together_in_tabs_of_one_browser(
+def test_two_engines_on_two_threads_record_together_in_browsers_of_the_profile_and_its_copy(
     tmp_path: Path, engine_for: EngineFor
 ) -> None:
     site = FakeSite(texts=TEXTS, held={0, 1})
@@ -931,7 +956,7 @@ def test_two_engines_on_two_threads_record_together_in_tabs_of_one_browser(
         site.held.clear()
         results = [recording.result(timeout=5.0) for recording in recordings]
 
-    assert len(site.sessions) == 1
+    assert [session.root for session in site.sessions] == [tmp_path, copy_root(tmp_path, 1)]
     assert len(site.pages) == 2
     assert all([timing.request_id for timing in result.parts] == ["line-0", "line-1"] for result in results)
     uploads: list[int] = [index for index, event in enumerate(site.events) if event == "upload"]
@@ -939,6 +964,188 @@ def test_two_engines_on_two_threads_record_together_in_tabs_of_one_browser(
     assert streams[0] < uploads[1]
     assert sorted(site.deleted) == sorted([read_url(0), read_url(1)])
     assert site.events.count("restore_account") == 1
+
+
+def test_profile_browser_start_copies_the_profile_without_caches_and_last_close_deletes_the_copies(
+    tmp_path: Path,
+) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = fake_engine(tmp_path, site)
+    copies: list[Path] = [profile_dir(copy_root(tmp_path, slot)) for slot in range(1, MAX_PARALLEL_DOCUMENTS)]
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+
+        assert [(copy / "Default" / "Cookies").read_text(encoding="utf-8") for copy in copies] == ["signed-in"] * len(
+            copies
+        )
+        assert all((copy / "Local State").is_file() for copy in copies)
+        assert not any((copy / "Default" / "Cache").exists() for copy in copies)
+    finally:
+        _run(engine.close())
+
+    assert len(copies) == MAX_PARALLEL_DOCUMENTS - 1
+    assert not copies_dir(tmp_path).exists()
+
+
+def test_profile_held_by_another_browser_refuses_the_copy_as_busy(tmp_path: Path, engine_for: EngineFor) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = engine_for(site)
+    holder = ProcessLock(lock_file(tmp_path))
+    assert holder.acquire()
+
+    try:
+        with pytest.raises(ChromeBusyError):
+            _run(_record(engine, _request(tmp_path)))
+    finally:
+        holder.release()
+
+    assert site.sessions == []
+
+
+def test_profile_copy_held_by_another_process_refuses_the_refresh_as_busy(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = engine_for(site)
+    holder = ProcessLock(lock_file(copy_root(tmp_path, 1)))
+    assert holder.acquire()
+
+    try:
+        with pytest.raises(ChromeBusyError):
+            _run(_record(engine, _request(tmp_path)))
+    finally:
+        holder.release()
+
+    assert site.sessions == []
+
+
+def test_closing_host_keeps_the_profile_copy_another_process_records_on(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = fake_engine(tmp_path, site)
+    held: Path = copy_root(tmp_path, 1)
+    holder = ProcessLock(lock_file(held))
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+        assert holder.acquire()
+        _run(engine.close())
+        assert (profile_dir(held) / "Default" / "Cookies").read_text(encoding="utf-8") == "signed-in"
+    finally:
+        holder.release()
+
+    assert sorted(path.name for path in copies_dir(tmp_path).iterdir()) == ["1"]
+
+
+def test_host_holds_the_profile_from_its_first_browser_until_close_even_with_no_browser_alive(
+    tmp_path: Path,
+) -> None:
+    site = FakeSite(texts=TEXTS, listening_speed=3.0)
+    engine = fake_engine(tmp_path, site)
+    other = ProcessLock(hub_lock_file(tmp_path))
+
+    try:
+        with pytest.raises(TtsProviderUnavailableError, match="Eleven v2"):
+            _run(_record(engine, _request(tmp_path)))
+        assert all(session.closed for session in site.sessions)
+        assert not other.acquire()
+    finally:
+        _run(engine.close())
+
+    assert other.acquire()
+    other.release()
+
+
+def test_second_host_on_a_held_profile_leaves_the_first_hosts_documents_and_copies(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    trace = document_trace(read_id="u:recording-elsewhere")
+    save_cleanup(tmp_path, AccountCleanup(documents=[trace]))
+    fake_profile(copy_root(tmp_path, 1))
+    site = FakeSite(texts=TEXTS)
+    engine = engine_for(site)
+    first = ProcessLock(hub_lock_file(tmp_path))
+    assert first.acquire()
+
+    try:
+        with pytest.raises(ChromeBusyError):
+            _run(_record(engine, _request(tmp_path)))
+        _run(engine.close())
+    finally:
+        first.release()
+
+    record = read_session(tmp_path)
+    assert record is not None
+    assert [saved.read_id for saved in record.documents] == ["u:recording-elsewhere"]
+    assert (profile_dir(copy_root(tmp_path, 1)) / "Default" / "Cookies").is_file()
+    assert site.sessions == []
+    assert site.deleted == []
+
+
+def test_signed_out_profile_copy_fails_transiently_and_keeps_the_session_signed_in(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    class SignedOutCopyPage(FakePage):
+        async def open_library(self) -> LibraryState:
+            state: LibraryState = await super().open_library()
+            assert self.session is not None
+            return state if self.session.root == tmp_path else LibraryState.SIGNED_OUT
+
+    site = FakeSite(texts=TEXTS, held={0}, page_type=SignedOutCopyPage)
+    first, second = engine_for(site), engine_for(site)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        kept = _in_thread(pool, first, _request(tmp_path, name="first"))
+        _wait_until(lambda: site.streams == 1)
+        refused = _in_thread(pool, second, _request(tmp_path, name="second"))
+        with pytest.raises(TtsProviderUnavailableError, match="copy is not signed in"):
+            refused.result(timeout=5.0)
+        site.held.clear()
+        kept.result(timeout=5.0)
+
+    record = read_session(tmp_path)
+    assert record is not None
+    assert record.signed_in
+
+
+def test_close_after_a_failed_delete_in_a_stopped_browser_cleans_in_a_new_browser(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    site = FakeSite(texts=TEXTS, listening_speed=3.0, failing={"delete_read"})
+    engine = engine_for(site)
+
+    with pytest.raises(TtsProviderUnavailableError, match="Eleven v2"):
+        _run(_record(engine, _request(tmp_path)))
+    assert site.sessions[0].closed
+    site.failing.clear()
+    _run(engine.close())
+
+    assert site.deleted == [read_url(0)]
+    assert len(site.sessions) == 2
+    assert site.sessions[1].closed
+    record = read_session(tmp_path)
+    assert record is not None
+    assert not record.cleanup_pending
+
+
+def test_recording_beyond_the_document_limit_waits_for_a_free_browser(tmp_path: Path, engine_for: EngineFor) -> None:
+    site = FakeSite(texts=TEXTS, held=set(range(MAX_PARALLEL_DOCUMENTS + 1)))
+    engines: list[ElevenReaderTtsEngine] = [engine_for(site) for _ in range(MAX_PARALLEL_DOCUMENTS + 1)]
+
+    with ThreadPoolExecutor(max_workers=len(engines)) as pool:
+        recordings = [
+            _in_thread(pool, engine, _request(tmp_path, name=f"episode-{index}"))
+            for index, engine in enumerate(engines)
+        ]
+        _wait_until(lambda: site.streams == MAX_PARALLEL_DOCUMENTS)
+        time.sleep(0.2)
+        assert site.streams == MAX_PARALLEL_DOCUMENTS
+        site.held.clear()
+        for recording in recordings:
+            recording.result(timeout=5.0)
+
+    assert site.streams == MAX_PARALLEL_DOCUMENTS + 1
+    assert len({session.root for session in site.sessions}) == MAX_PARALLEL_DOCUMENTS
 
 
 def test_first_recording_ending_deletes_only_its_document_and_last_one_restores_account(
@@ -1063,7 +1270,7 @@ def test_recording_in_another_voice_waits_until_active_recordings_finish(tmp_pat
     assert site.account["default_voice_id"] == "previous-voice"
 
 
-def test_cancelling_one_recording_closes_only_its_tab_and_keeps_the_other(
+def test_cancelling_one_recording_stops_only_its_browser_and_keeps_the_other(
     tmp_path: Path, engine_for: EngineFor
 ) -> None:
     site = FakeSite(texts=TEXTS, held={0, 1})
@@ -1080,40 +1287,17 @@ def test_cancelling_one_recording_closes_only_its_tab_and_keeps_the_other(
             cancelled.result(timeout=5.0)
         assert site.deleted == [read_url(0)]
         assert [page.closed for page in site.pages] == [True, False]
-        assert site.sessions[0].alive
+        assert [session.alive for session in site.sessions] == [False, True]
         assert site.account["default_voice_id"] == FRONCZEWSKI_ID
-        site.held.clear()
-        kept.result(timeout=5.0)
-
-    assert len(site.sessions) == 1
-    assert site.deleted == [read_url(0), read_url(1)]
-    assert site.account["default_voice_id"] == "previous-voice"
-
-
-def test_cancelled_recording_keeps_shared_browser_until_the_others_finish(
-    tmp_path: Path, engine_for: EngineFor
-) -> None:
-    site = FakeSite(texts=TEXTS, held={0, 1})
-    first, second = engine_for(site), engine_for(site)
-    stop = TtsCancellation()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        cancelled = _in_thread(pool, first, _request(tmp_path, name="first"), stop)
-        _wait_until(lambda: site.streams == 1)
-        kept = _in_thread(pool, second, _request(tmp_path, name="second"))
-        _wait_until(lambda: site.streams == 2)
-        stop.cancel()
-        with pytest.raises(TtsCancelledError):
-            cancelled.result(timeout=5.0)
-        assert site.sessions[0].alive
         site.held.clear()
         kept.result(timeout=5.0)
 
     _run(_record(first, _request(tmp_path, name="third")))
 
-    assert len(site.sessions) == 2
-    assert site.sessions[0].closed
-    assert site.sessions[1].alive
+    assert [session.root for session in site.sessions] == [tmp_path, copy_root(tmp_path, 1), tmp_path]
+    assert [session.alive for session in site.sessions] == [False, False, True]
+    assert site.deleted == [read_url(0), read_url(1), read_url(2)]
+    assert site.account["default_voice_id"] == "previous-voice"
 
 
 def test_mono_pcm_runs_ffmpeg_without_a_console_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1132,9 +1316,7 @@ def test_mono_pcm_runs_ffmpeg_without_a_console_window(tmp_path: Path, monkeypat
     assert [call["creationflags"] for call in calls] == [getattr(subprocess, "CREATE_NO_WINDOW", 0)]
 
 
-def test_recording_timed_out_before_speech_keeps_shared_browser_until_the_others_finish(
-    tmp_path: Path, engine_for: EngineFor
-) -> None:
+def test_recording_timed_out_before_speech_stops_only_its_browser(tmp_path: Path, engine_for: EngineFor) -> None:
     site = FakeSite(texts=TEXTS, held={0}, silent={1})
     first, second = engine_for(site), engine_for(site)
 
@@ -1144,15 +1326,14 @@ def test_recording_timed_out_before_speech_keeps_shared_browser_until_the_others
         expiring = _in_thread(pool, first, _request(tmp_path, name="first"))
         with pytest.raises(TtsTimeoutError, match="no audio"):
             expiring.result(timeout=5.0)
-        assert site.sessions[0].alive
+        assert [session.alive for session in site.sessions] == [True, False]
         site.held.clear()
         kept.result(timeout=5.0)
 
     _run(_record(first, _request(tmp_path, name="third")))
 
     assert len(site.sessions) == 2
-    assert site.sessions[0].closed
-    assert site.sessions[1].alive
+    assert site.sessions[0].alive
 
 
 def test_recording_reaching_its_deadline_after_speech_ends_with_what_came(

@@ -20,9 +20,9 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   Playwright: `ReaderPage`, konto, sesja, logowanie, wylogowanie, mapowanie błędów dostawcy).
 - `redo.py`: porównanie słów (`read_parts`), czasy części (`timings`), bloki dogrywania
   (`redo_blocks`) i sklejanie (`splice`).
-- `browser.py` (proces Chrome i CDP: `ChromeSession(root, headless=…)`, `open_window`), `hub.py` (`ReaderHub`: jedna
-  przeglądarka profilu w procesie, karta na nagranie, wspólne sprzątanie konta), `recorder.py` (czyste ramki WebSocket
-  → MP3 i czasy znaków, testowane bez przeglądarki).
+- `browser.py` (proces Chrome i CDP: `ChromeSession(root, headless=…)`, `open_window`), `hub.py` (`ReaderHub`: własne
+  Chrome dla każdego nagrania, wspólne sprzątanie konta profilu), `recorder.py` (czyste ramki WebSocket → MP3 i czasy
+  znaków, testowane bez przeglądarki).
 
 ## Wykrywanie i dogrywanie
 
@@ -73,14 +73,27 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   `threading.Lock`, licznik referencji = żywe silniki. Gospodarz ma własny wątek `<NAME>-elevenreader` (daemon) i
   pętlę asyncio; na niej żyją `ChromeSession`, karty, `AccountCleanup` i każdy zapis `session.json`. Silniki z różnych
   pętli zlecają całą próbę przez `record` i nie dotykają Playwright.
-- Nowy gospodarz profilu, którego poprzedni jeszcze się zamyka, czeka w swoim wątku na koniec poprzedniego i dopiero
-  wtedy wczytuje `load_cleanup`; ostatni `release` sprząta konto w nowej karcie, zapisuje, ostrzega
-  (`CLEANUP_WARNING`), zamyka Chrome i kończy wątek.
+- Nowy gospodarz profilu, którego poprzedni jeszcze się zamyka, czeka w swoim wątku na koniec poprzedniego, a
+  `load_cleanup` wczytuje po zajęciu `hub.lock`; ostatni `release` sprząta konto w nowej karcie żywego Chrome (gdy żadne nie żyje,
+  a jest co sprzątać, startuje headless na profilu), zapisuje, ostrzega (`CLEANUP_WARNING`), zamyka Chrome i kończy
+  wątek.
 - Próba: bramka głosu (poza terminem, pod anulowaniem; inny głos czeka na koniec aktywnych, kolejka po bilecie bez
-  głodzenia) → termin `deadline_s` → blokada startu: Chrome (start albo restart podejrzanego, gdy nikt inny nie
-  nagrywa), karta, `require_signed_in`, zaległe dokumenty, upload, `prepare_account`, Play; blokadę zwalnia
-  `attempt.started()` po pierwszym adresie strumienia albo po `START_TIMEOUT_S` → nagrywanie równolegle → `_leave`.
-  Każde dogranie to osobna próba.
+  głodzenia; najwyżej `MAX_PARALLEL_DOCUMENTS` prób naraz) → termin `deadline_s` → blokada startu: najniższe wolne
+  gniazdo, jego Chrome (start, gdy nie żyje), karta, `require_signed_in`, zaległe dokumenty, upload,
+  `prepare_account`, Play; blokadę zwalnia `attempt.started()` po pierwszym adresie strumienia albo po
+  `START_TIMEOUT_S` → nagrywanie równolegle → `_leave`. Każde dogranie to osobna próba.
+- Gniazdo to jeden proces Chrome, bo w jednym Chrome nowe Play urywa grający strumień. Gniazdo 0 działa na profilu,
+  gniazda 1 i dalej na kopiach w `<root>/tmp/<n>` (`copy_root`). Kopie (`Local State` i `Default` bez pamięci
+  podręcznych, `copy_profile`) powstają tuż przed startem Chrome gniazda 0, pod blokadą profilu, dla każdego gniazda
+  bez trwającej próby, bo Chrome trzyma `Cookies` zablokowane; Chrome tych gniazd jest wtedy zamykane. Kopia
+  dziedziczy logowanie i przepustkę App Check. Ostatni `release` zamyka wszystkie Chrome i usuwa `tmp/`.
+- Gospodarz trzyma `hub.lock` (`hub_lock_file`) od pierwszego otwarcia karty do końca zamknięcia, także gdy żadne
+  jego Chrome nie żyje, bo jego dokumenty w toku i kopie żyją dłużej niż Chrome gniazda 0. Dopiero z nią wczytuje
+  `load_cleanup`, zapisuje `session.json`, kopiuje, sprząta przy zamknięciu i usuwa kopie; bez niej próba dostaje
+  `busy_error()`, a zamknięcie niczego nie rusza.
+- Kopia ma własną blokadę (`claim_profile` na `<root>/tmp/<n>`), bo drugi proces programu na tym samym profilu może
+  na niej nagrywać: odświeżenie zajętej kopii to `busy_error()`, a usuwanie ją pomija. Wylogowana kopia to błąd
+  przejściowy i nie zapisuje `signed_in` w `session.json`; zapisuje go tylko gniazdo 0.
 - Anulowanie wywołującego i anulowanie zadania silnika przechodzą przez osobne anulowanie próby (`_until_done`);
   silnik wraca dopiero po końcu `_leave` tej próby. Postęp dokumentu wraca na pętlę silnika (`_reported_here`).
 
@@ -91,7 +104,10 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
 - `find_chrome`, `profile_dir`, `session_file` i `lock_file` leżą w `config.py`, żeby diagnostyka nie ładowała
   Playwright.
 - `ChromeSession` startuje Chrome z `--user-data-dir=<root>/chrome-profile` (Chrome 136+ ignoruje CDP dla domyślnego
-  profilu) na wolnym porcie i dołącza `connect_over_cdp`; skrypt prędkości strony tylko przy `headless=True`.
+  profilu) na wolnym porcie i dołącza `connect_over_cdp`; skrypt prędkości strony tylko przy `headless=True`. Każde
+  Chrome profilu (`_PROFILE_ARGS`) dostaje `--no-proxy-server`, bo wykrywanie proxy (WPAD) zabiera ok. 6 s na start.
+  Chrome z oknem kończy pracę z ostatnią kartą, więc puste karty startu `new_page` zamyka dopiero po otwarciu
+  pierwszej własnej karty.
   `close` najpierw prosi Chrome o wyjście przez CDP (sama prośba ma limit 10 s) i czeka do 10 s; `terminate` i `kill`
   są zapasem. Chrome zapisuje ciasteczka z opóźnieniem do ok. 30 s, więc twarde zabicie zaraz po zalogowaniu gubi
   sesję.
@@ -100,7 +116,8 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   `busy_error()` z `host.py`; w `sign_in` i `await_sign_in` → `SignInOutcome.BUSY`, w `sign_out` →
   `SignOutOutcome.BUSY`.
 - `sign_in` otwiera przez `open_window` zwykłe, odłączone Chrome na bibliotece, bez CDP i bez czekania.
-  `await_sign_in` otwiera sterowane okno, czeka do `SIGN_IN_TIMEOUT_S` na zalogowanie i sprząta konto. `sign_out`
+  `await_sign_in` zajmuje `hub.lock` (zajęty → `SignInOutcome.BUSY`), otwiera sterowane okno, czeka do
+  `SIGN_IN_TIMEOUT_S` na zalogowanie i sprząta konto. `sign_out`
   usuwa tylko ciasteczka `SITE_COOKIE_DOMAIN` i dane originu `SITE_ORIGIN` (CDP `Storage.clearDataForOrigin` przez
   sesję świeżej karty) i zapisuje `signed_in: false`.
 - `ReaderPage` jest jedynym miejscem z selektorami i wywołaniami Playwright. Każdy błąd Playwright idzie przez
@@ -119,24 +136,26 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
 - `upload` zapisuje `DocumentTrace` (czasy zegarowe, skróty SHA-256 możliwych tytułów) przed „Upload”, a `read_id`
   przed walidacją `char_count`/tokenu. Upload bez `read_id` szuka się w pierwszej stronie `GET reads`
   (`from_user_import`, `text/plain`, okno czasu ±300 s, skrót tytułu); jeden kandydat → `DELETE`, kilku → nic.
-- Błąd próby zamyka tylko jej kartę. Anulowanie, timeout i niedostępność oznaczają przeglądarkę jako podejrzaną;
-  restart następuje przy otwieraniu karty, gdy żadne inne nagranie nie trwa.
+- Błąd próby zamyka jej kartę. Po anulowaniu, timeoucie i niedostępności `_leave` zamyka też Chrome jej gniazda, a
+  następna próba w tym gnieździe startuje nowe.
 
 ## Pułapki
 
-- Konto trzyma na urządzeniu najwyżej 2 strumienie naraz: przy 3 nowy strumień zamyka starszy. Dlatego
-  `MAX_PARALLEL_DOCUMENTS` = 2.
+- Karty albo okna jednego Chrome grają naraz jeden strumień: Play w drugiej urywa pierwszy („stream broke off”).
+  Osobne procesy Chrome na kopiach profilu nagrały 3 i 4 dokumenty naraz bez urwań (start razem i co 10 s), stąd
+  `MAX_PARALLEL_DOCUMENTS` = 4; więcej nie sprawdzono.
 - Brak retry w transporcie. Ponowne otwarcie dokumentu z Play (do `PLAY_ATTEMPTS`, gdy przez `START_TIMEOUT_S` nie
   przyszedł dźwięk) i pętla dołączania do CDP to czynności jednej próby; ponowienia próby robi wywołujący.
 - Firebase App Check potrafi odrzucić profil (`APP_CHECK_REFUSAL` w konsoli); `raise_if_refused` kończy próbę trwałym
   `TtsAuthError` przed dźwiękiem, a po dźwięku kończy ją z tym, co przyszło.
 - Przepustkę App Check (IndexedDB `APP_CHECK_DATABASE`/`APP_CHECK_STORE`, ważna 7 dni) SDK odnawia w połowie
-  ważności, a odnowienie w headless Chrome kończy się 403 i blokadą na dobę. Dlatego `ReaderHub._open_page`, gdy
-  `app_check_due` (brak `app_check_renewed_at` w `session.json` albo starszy niż `APP_CHECK_RENEW_S`) i przeglądarki
-  nikt inny nie używa, pod blokadą startu: czyści przepustkę w headless, zamyka go, pokazuje `minimized_window`
-  (zwykłe Chrome bez CDP, zminimalizowane bez fokusu, `APP_CHECK_WINDOW_S`, zamknięcie przez `WM_CLOSE`, zapasem
-  `terminate`/`kill`), startuje headless i sprawdza, że przepustka jest nowsza niż start odnowienia; inaczej trwały
-  `TtsAuthError` (`RENEWAL_MESSAGE`). Okna odnowienia nie wolno sterować przez CDP ani zmieniać UA headless.
+  ważności, a odnowienie w headless Chrome kończy się 403 i blokadą na dobę. Dlatego `ReaderHub._open_page` w
+  gnieździe 0, gdy `app_check_due` (brak `app_check_renewed_at` w `session.json` albo starszy niż
+  `APP_CHECK_RENEW_S`), pod blokadą startu: zamyka Chrome gniazda 0, czyści przepustkę w headless, zamyka go, pokazuje `hidden_window`
+  (zwykłe Chrome bez CDP na osobnym pulpicie Windows `<NAME>-renewal`, którego użytkownik nie widzi;
+  `APP_CHECK_WINDOW_S`, zamknięcie przez `WM_CLOSE` do okien tego pulpitu, zapasem `TerminateProcess`), startuje headless
+  i sprawdza, że przepustka jest nowsza niż start odnowienia; inaczej trwały `TtsAuthError` (`RENEWAL_MESSAGE`).
+  Kartę sprawdzenia dostaje próba, bo zamknięcie ostatniej karty kończy Chrome z oknem (EDP). Okna odnowienia nie wolno sterować przez CDP ani zmieniać UA headless.
 - `request.deadline_s` (`within_deadline`) jest jedynym górnym limitem próby; pętla nagrywania kończy próbę takt
   przed nim (`ReaderAttempt.deadline_at`), więc po dźwięku zostaje to, co przyszło. Bez dźwięku albo gdy limit minie
   w trakcie kroku strony, próba kończy się `TtsTimeoutError` (przejściowy).

@@ -1387,7 +1387,7 @@ def _tts_model_values(context: SettingCatalogContext) -> tuple[tuple[SettingValu
 
 def _tts_concurrency_description(context: SettingCatalogContext) -> str:
     if context.tts_engine == "elevenreader":
-        return "Limit episodes recorded at once, each in its own tab of the one ElevenReader browser."
+        return "Limit episodes recorded at once, each in its own ElevenReader browser."
     return "Limit simultaneous synthesis requests within one file for the active engine and voice."
 
 

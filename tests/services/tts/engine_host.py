@@ -4,6 +4,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from elevenreader_fakes import fake_profile
+
 from anishift.services.tts import TtsConfig
 from anishift.services.tts.engines.elevenreader import (
     DocumentPart,
@@ -32,6 +34,7 @@ def make_engine(root: Path, factory: Callable[[Path], ChromeSession], mode: Redo
         queue_capacity=2,
         elevenreader_profile_root=root,
     )
+    fake_profile(root)
     save_app_check_renewal(root, datetime.now(UTC))
     engine: ElevenReaderTtsEngine = ElevenReaderTtsEngine(config, browser_factory=factory, window=_no_window)
     engine._config = replace(engine._config, redo=mode)

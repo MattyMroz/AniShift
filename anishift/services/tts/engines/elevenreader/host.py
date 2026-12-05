@@ -169,11 +169,11 @@ REFUSED_HINT: Final[str] = (
 )
 """Suggestion after the App Check refusal."""
 
-RENEWAL_MESSAGE: Final[str] = "ElevenReader nie wydał nowej przepustki App Check w zminimalizowanym oknie Chrome"
+RENEWAL_MESSAGE: Final[str] = "ElevenReader nie wydał nowej przepustki App Check w ukrytym oknie Chrome"
 """Message of the failed daily App Check renewal; the panel shows it, so it is Polish."""
 
 RENEWAL_HINT: Final[str] = (
-    "AniShift odnawia przepustkę raz na dobę w zminimalizowanym oknie Chrome i ponowi to przy następnym nagraniu. "
+    "AniShift odnawia przepustkę raz na dobę w ukrytym oknie Chrome i ponowi to przy następnym nagraniu. "
     "Jeśli błąd wraca, sprawdź połączenie z elevenreader.io i zaloguj się z Ustawienia → Lektor → Zaloguj "
     f"(otwórz okno Chrome). {FALLBACK_HINT}"
 )

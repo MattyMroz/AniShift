@@ -46,6 +46,7 @@ from anishift.services.tts import (
 from anishift.services.tts.engines.elevenreader import (
     SignInOutcome,
     SignOutOutcome,
+    await_sign_in,
     read_session,
     sign_in,
     sign_out,
@@ -64,6 +65,7 @@ from anishift.services.tts.engines.elevenreader.api_backend import (
     write_session,
 )
 from anishift.services.tts.engines.elevenreader.browser import ChromeBusyError, ChromeMissingError
+from anishift.services.tts.engines.elevenreader.config import hub_lock_file
 from anishift.services.tts.engines.elevenreader.recorder import StreamRecorder
 from anishift.services.tts.engines.elevenreader.types import (
     AccountCleanup,
@@ -211,6 +213,26 @@ def test_sign_in_profile_held_by_anishift_returns_busy_and_opens_nothing(tmp_pat
 
     assert outcome is SignInOutcome.BUSY
     assert window.opened == []
+
+
+def test_await_sign_in_on_a_profile_a_recording_host_holds_returns_busy_and_keeps_its_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_chrome(root: Path, *, headless: bool) -> None:
+        raise AssertionError((root, headless))
+
+    monkeypatch.setattr(browser_module, "ChromeSession", no_chrome)
+    save_cleanup(tmp_path, AccountCleanup(documents=[document_trace(read_id="u:recording-elsewhere")]))
+    holder: ProcessLock = ProcessLock(hub_lock_file(tmp_path))
+    assert holder.acquire()
+
+    try:
+        outcome: SignInOutcome = asyncio.run(await_sign_in(tmp_path))
+    finally:
+        holder.release()
+
+    assert outcome is SignInOutcome.BUSY
+    assert [trace.read_id for trace in load_cleanup(tmp_path).documents] == ["u:recording-elsewhere"]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Chrome holds its profile lockfile only on Windows")

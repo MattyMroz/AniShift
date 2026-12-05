@@ -19,6 +19,7 @@ from anishift.services.tts.engines.elevenreader.api_backend import (
     refused_error,
     save_app_check_renewal,
 )
+from anishift.services.tts.engines.elevenreader.config import copies_dir, profile_dir
 from anishift.services.tts.engines.elevenreader.types import DocumentTrace, LibraryState, PlayerState, UploadedRead
 
 if TYPE_CHECKING:
@@ -153,6 +154,7 @@ class FakeSite:
     pages: list[FakePage] = field(default_factory=list)
     app_check_issued_ms: float | None = None
     window_renews: bool = True
+    windowed: bool = False
 
     def stream(self) -> list[str]:
         return stream_frames(self.texts) if self.frames is None else self.frames
@@ -177,6 +179,7 @@ class FakePage:
         self.closed: bool = False
         self.watching: bool = False
         self.upload_index: int | None = None
+        self.session: FakeSession | None = None
         self._token: str | None = None
         self._recorder: StreamRecorder | None = None
         self._on_url: Callable[[str], None] | None = None
@@ -284,6 +287,8 @@ class FakePage:
     async def close(self) -> None:
         self.site.events.append("close_page")
         self.closed = True
+        if self.session is not None:
+            self.session.tab_closed()
 
     async def _step(self, action: str) -> None:
         self.site.events.append(action)
@@ -297,8 +302,9 @@ class FakePage:
 
 
 class FakeSession:
-    def __init__(self, site: FakeSite) -> None:
+    def __init__(self, site: FakeSite, root: Path | None = None) -> None:
         self.site: FakeSite = site
+        self.root: Path | None = root
         self.started: bool = False
         self.closed: bool = False
 
@@ -311,9 +317,19 @@ class FakeSession:
         self.started = True
 
     async def new_page(self) -> FakePage:
+        if not self.alive:
+            message: str = "ElevenReader browser could not open a tab"
+            raise TtsProviderUnavailableError(message)
         page: FakePage = self.site.page_type(self.site)
+        page.session = self
         self.site.pages.append(page)
         return page
+
+    def tab_closed(self) -> None:
+        open_tabs: list[FakePage] = [page for page in self.site.pages if page.session is self and not page.closed]
+        if self.site.windowed and not open_tabs:
+            self.site.events.append("browser_exited")
+            self.closed = True
 
     async def close(self) -> None:
         self.site.events.append("close_browser")
@@ -330,15 +346,23 @@ def fake_window(root: Path, site: FakeSite) -> Callable[[Path], Awaitable[None]]
     return window
 
 
+def fake_profile(root: Path) -> None:
+    profile: Path = profile_dir(root)
+    (profile / "Default" / "Cache").mkdir(parents=True, exist_ok=True)
+    (profile / "Local State").write_text("{}", encoding="utf-8")
+    (profile / "Default" / "Cookies").write_text("signed-in", encoding="utf-8")
+
+
 def fake_engine(
     root: Path, site: FakeSite, *, voice_id: str = "fronczewski", renewed: bool = True
 ) -> ElevenReaderTtsEngine:
     def factory(profile_root: Path) -> ChromeSession:
-        assert profile_root == root
-        session: FakeSession = FakeSession(site)
+        assert profile_root == root or profile_root.parent == copies_dir(root)
+        session: FakeSession = FakeSession(site, profile_root)
         site.sessions.append(session)
         return cast("ChromeSession", session)
 
+    fake_profile(root)
     if renewed:
         save_app_check_renewal(root, datetime.now(UTC))
     return ElevenReaderTtsEngine(

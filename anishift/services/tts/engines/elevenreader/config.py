@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -14,12 +15,41 @@ if TYPE_CHECKING:
 
     from .types import Redo
 
-__all__ = ["ElevenReaderConfig", "find_chrome", "lock_file", "profile_dir", "resolve_voice", "session_file"]
+__all__ = [
+    "ElevenReaderConfig",
+    "copies_dir",
+    "copy_profile",
+    "copy_root",
+    "find_chrome",
+    "hub_lock_file",
+    "lock_file",
+    "profile_dir",
+    "remove_profile",
+    "resolve_voice",
+    "session_file",
+]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _PROFILE_DIR_NAME: Final[str] = "chrome-profile"
 """Chrome user data directory inside the ElevenReader root."""
+
+_HUB_LOCK_FILE_NAME: Final[str] = "hub.lock"
+"""Lock file a recording host holds for its whole life, so another process never touches its documents or copies."""
+
+_COPIES_DIR_NAME: Final[str] = "tmp"
+"""Directory inside the ElevenReader root holding one profile copy per extra recording browser."""
+
+_LOCAL_STATE_NAME: Final[str] = "Local State"
+"""Chrome file with the key that decrypts the profile's cookies; a copy needs it to stay signed in."""
+
+_PROFILE_NAME: Final[str] = "Default"
+"""Chrome profile directory with the site's cookies and storage."""
+
+_SKIPPED_IN_COPY: Final[frozenset[str]] = frozenset(
+    {"Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache"}
+)
+"""Caches left out of a profile copy; Chrome rebuilds them."""
 
 _SESSION_FILE_NAME: Final[str] = "session.json"
 """Last session check result inside the ElevenReader root."""
@@ -53,6 +83,43 @@ def session_file(root: Path) -> Path:
 def lock_file(root: Path) -> Path:
     """Return the lock file held while this program uses the Chrome profile under *root*."""
     return root / _LOCK_FILE_NAME
+
+
+def hub_lock_file(root: Path) -> Path:
+    """Return the lock file held by the one program process recording on the profile under *root*."""
+    return root / _HUB_LOCK_FILE_NAME
+
+
+def copies_dir(root: Path) -> Path:
+    """Return the directory of the profile copies under the ElevenReader *root*."""
+    return root / _COPIES_DIR_NAME
+
+
+def copy_root(root: Path, slot: int) -> Path:
+    """Return the root of the profile copy used by recording browser *slot* (1 and up) under *root*."""
+    return copies_dir(root) / str(slot)
+
+
+def copy_profile(root: Path, target: Path) -> None:
+    """Replace the profile under *target* with a copy of the signed-in profile under *root*, without caches."""
+    source: Path = profile_dir(root)
+    copy: Path = profile_dir(target)
+    remove_profile(target)
+    copy.mkdir(parents=True)
+    shutil.copy2(source / _LOCAL_STATE_NAME, copy / _LOCAL_STATE_NAME)
+    shutil.copytree(source / _PROFILE_NAME, copy / _PROFILE_NAME, ignore=_skipped_in_copy)
+
+
+def remove_profile(root: Path) -> None:
+    """Delete the Chrome profile under *root*, keeping the root and its lock file."""
+    try:
+        shutil.rmtree(profile_dir(root))
+    except FileNotFoundError:
+        return
+
+
+def _skipped_in_copy(_folder: str, names: list[str]) -> set[str]:
+    return {name for name in names if name in _SKIPPED_IN_COPY}
 
 
 def find_chrome() -> Path | None:

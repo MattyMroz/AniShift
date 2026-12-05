@@ -77,8 +77,8 @@ DEFAULT_VOICE_ALIAS: Final[str] = "fronczewski"
 PROVIDER_MODEL_ID: Final[str] = "eleven_v4"
 """Only voice model the engine accepts; ElevenReader streams it at reading speed 1x."""
 
-MAX_PARALLEL_DOCUMENTS: Final[int] = 2
-"""Most documents recorded at once in tabs of the one Chrome; a third stream on the device closes an older one."""
+MAX_PARALLEL_DOCUMENTS: Final[int] = 4
+"""Most documents recorded at once, each in its own Chrome; streams in one Chrome break each other off."""
 
 LINE_SEPARATOR: Final[str] = "…"
 """Paragraph placed between lines so ElevenReader pauses; never spoken and never a line itself."""
@@ -147,7 +147,7 @@ APP_CHECK_RENEW_S: Final[float] = 86_400.0
 """Age of the last App Check pass renewal after which the next browser start renews it first."""
 
 APP_CHECK_WINDOW_S: Final[float] = 45.0
-"""Time the plain minimized window stays on the library so the site's reCAPTCHA issues a new App Check pass."""
+"""Time the plain hidden window stays on the library so the site's reCAPTCHA issues a new App Check pass."""
 
 APP_CHECK_DATABASE: Final[str] = "firebase-app-check-database"
 """IndexedDB database of the site where Firebase App Check keeps its pass."""
