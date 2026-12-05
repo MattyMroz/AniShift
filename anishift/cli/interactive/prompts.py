@@ -24,7 +24,7 @@ from rich.text import Text
 
 from anishift.cli.interactive.mascot import mascot_art
 from anishift.cli.interactive.mascot_native import load_native_mascot
-from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage, native_cell
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage, native_cell
 from anishift.cli.interactive.palette import BRAND_THEME
 from anishift.cli.interactive.raster import Slot, image_write, raster_frame
 from anishift.utils.rich_console.theme import RICH_THEME
@@ -255,7 +255,7 @@ class TerminalRenderer:
         self._render_width: int = 0
         self._render_stream: StringIO | None = None
         self._rich_console: Console | None = None
-        self._native_cell: tuple[int, int] | None = None
+        self._native_cell: NativeCell | None = None
         self._native_mascot: NativeImage | None = None
         self._native_animation_started_at: float = time.monotonic()
         self._drawn: tuple[Slot, str] | None = None
@@ -304,8 +304,8 @@ class TerminalRenderer:
         return self._native_mascot
 
     @property
-    def native_cell(self) -> tuple[int, int] | None:
-        """Return the pixel size of one cell of a SIXEL terminal, or None without SIXEL."""
+    def native_cell(self) -> NativeCell | None:
+        """Return the reported and the drawable pixel size of one cell of a SIXEL terminal, or None without SIXEL."""
         return self._native_cell
 
     @property
@@ -317,10 +317,10 @@ class TerminalRenderer:
 
     def run(self) -> None:
         """Run the terminal event loop until the user exits."""
-        cell: tuple[int, int] | None = native_cell() if self._use_mascot else None
+        cell: NativeCell | None = native_cell() if self._use_mascot else None
         self._native_cell = cell
         if cell is not None:
-            self._native_mascot = load_native_mascot(cell_size=cell, query_terminal=False)
+            self._native_mascot = load_native_mascot(cell_size=cell.size, query_terminal=False)
         if self._native_mascot is None and self._use_mascot:
             mascot_art(TEXT_MASCOT_SIZE[0], TEXT_MASCOT_SIZE[1] - 2)
         self._native_animation_started_at = time.monotonic()

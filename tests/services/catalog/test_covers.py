@@ -68,12 +68,12 @@ def test_prune_deletes_payloads_without_a_cover_or_of_another_encoding(tmp_path:
     payloads: Path = tmp_path / "sixel"
     payloads.mkdir()
     for name in (
-        "1-10x20-v1.six",
-        "1-8x16-v1.six",
-        "1-10x20-v0.six",
-        "1-10x20-v1.six.42.tmp",
-        "2-10x20-v1.six",
-        "2-10x20-v1.six.42.tmp",
+        "1-190x260-v2.six",
+        "1-152x208-v2.six",
+        "1-190x260-v1.six",
+        "1-190x260-v2.six.42.tmp",
+        "2-190x260-v2.six",
+        "2-190x260-v2.six.42.tmp",
         "readme.txt",
     ):
         (payloads / name).write_bytes(b"x")
@@ -83,9 +83,9 @@ def test_prune_deletes_payloads_without_a_cover_or_of_another_encoding(tmp_path:
     assert pruned == (frozenset(), 0)
     assert _files(tmp_path) == [
         "1.jpg",
-        "sixel/1-10x20-v1.six",
-        "sixel/1-10x20-v1.six.42.tmp",
-        "sixel/1-8x16-v1.six",
+        "sixel/1-152x208-v2.six",
+        "sixel/1-190x260-v2.six",
+        "sixel/1-190x260-v2.six.42.tmp",
         "sixel/readme.txt",
     ]
 

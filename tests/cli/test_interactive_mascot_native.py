@@ -26,7 +26,7 @@ from anishift.cli.interactive import app as interactive_app
 from anishift.cli.interactive.app import _auto_content, _home_content, _message_content, _QueueView
 from anishift.cli.interactive.home import brand_for_geometry
 from anishift.cli.interactive.mascot import MascotController, MascotState
-from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage
 from anishift.cli.interactive.pointer import FrameSelection
 from anishift.cli.interactive.progress import RichRunProgress
 from anishift.cli.interactive.prompts import (
@@ -306,16 +306,24 @@ def test_terminal_renderer_captures_normal_mouse_selection(monkeypatch: pytest.M
     [
         ("", None),
         ("\x1b[?1;2c", None),
-        ("\x1b[6;20;10t\x1b[?1;4;22c", (10, 20)),
-        ("\x1b[?4c", (8, 17)),
+        ("\x1b[6;20;10t\x1b[?1;4;22c", NativeCell((10, 20), (10, 20))),
+        ("\x1b[6;20;10t\x1b[4;800;1000t\x1b[?1;4;22c", NativeCell((10, 20), (10, 20))),
+        ("\x1b[6;20;10t\x1b[4;812;1012t\x1b[?1;4;22c", NativeCell((10, 20), (10, 20))),
+        ("\x1b[6;18;7t\x1b[4;704;715t\x1b[?1;4;22c", NativeCell((7, 18), (7, 17.5875))),
+        ("\x1b[6;18;7t\x1b[4;400;500t\x1b[?1;4;22c", NativeCell((7, 18), (6.5, 17.5))),
+        ("\x1b[?4c", NativeCell((8, 17), (8, 17))),
     ],
 )
-def test_native_mascot_requires_explicit_sixel_support(
+def test_native_cell_requires_explicit_sixel_support_and_never_draws_past_the_text_area(
     monkeypatch: pytest.MonkeyPatch,
     report: str,
-    expected: tuple[int, int] | None,
+    expected: NativeCell | None,
 ) -> None:
     monkeypatch.setattr(image_module, "_query_terminal", lambda _query: report)
+    monkeypatch.setattr(
+        "anishift.cli.interactive.native_image.shutil.get_terminal_size",
+        lambda fallback: SimpleNamespace(columns=100, lines=40),
+    )
 
     assert image_module.native_cell() == expected
 

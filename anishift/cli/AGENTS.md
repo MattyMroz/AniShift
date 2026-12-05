@@ -205,7 +205,7 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   `_place_cover`.
   `StateController.cover()` zwraca obraz tego wiersza. Każdy snapshot ownera i każdy render wołają
   `CoverImages.prepare`; jedyny wątek `anishift-cover` najpierw wczytuje zapisane ładunki SIXEL
-  (`config/covers/sixel/<id>-<komórka>-v<wersja>.six`, zapis atomowy; wpis nieczytelny albo starszy niż jpg = brak),
+  (`config/covers/sixel/<id>-<piksele>-v<wersja>.six`, zapis atomowy; wpis nieczytelny albo starszy niż jpg = brak),
   dopiero potem koduje brakujące i zapisuje je na dysk. `CoverImages.image` bierze okładkę tylko z pamięci: gdy jej
   nie ma, zwraca `None`, a okładka dostaje pierwszeństwo w kolejce i po przygotowaniu woła `changed`
   (`invalidate`); slot zostaje zarezerwowany, więc układ nie skacze. Potwierdzenie Del (`_library_confirm`) nie ma slotu. Bez SIXEL,
@@ -230,7 +230,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - Maskotkę animuje `TerminalRenderer.before_render`; konstruktor nie koduje obrazu, `run()` sprawdza SIXEL i metryki
   przed pętlą wejścia, bez placeholdera. Rozmiar w WIERSZACH (`MASCOT_FRAME_ROWS` × wysokość komórki), nie w
   pikselach. `native_image.native_cell()` pyta terminal tylko przy `isatty`, przywraca `ConsoleMode`, ma 250 ms; nie czytaj
-  raportów terminala z workera ani przy klawiszach. Rezerwacja i kasowanie: `cell_rows`/`cell_columns`, wordmark:
+  raportów terminala z workera ani przy klawiszach. `NativeCell.size` to komórka z raportu `16t` (układ, sloty);
+  xterm.js (VS Code) zaokrągla ją do piksela, a obraz zajmuje `ceil(piksele / prawdziwa komórka)` wierszy, więc
+  piksele okładki liczy `NativeCell.pixels` z obszaru tekstu `14t` (nigdy ponad raport), żeby obraz nie wszedł w
+  wiersz pod slotem, którego nic nie kasuje. Rezerwacja i kasowanie: `cell_rows`/`cell_columns`, wordmark:
   `layout_rows`. Przesunięcie w prawo wspólne dla animacji (`_shared_right_shift`). `MascotController` nie ma
   workera ani zapisu do terminala. VS Code wymaga śledzonego `terminal.integrated.enableImages=true`.
 - Renderer ma jeden slot obrazu (`NATIVE_IMAGE_ANCHOR`, kolumna liczona w komórkach); obraz klatki daje

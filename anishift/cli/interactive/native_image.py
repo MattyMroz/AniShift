@@ -16,6 +16,7 @@ __all__ = [
     "ALPHA_THRESHOLD",
     "ASSUMED_CELL",
     "NATIVE_IMAGE_ANCHOR",
+    "NativeCell",
     "NativeImage",
     "encode_sixel",
     "native_cell",
@@ -63,6 +64,9 @@ _CELL_SIZE_REPORT: Final[re.Pattern[str]] = re.compile(r"\x1b\[6;(\d+);(\d+)t")
 _TEXT_AREA_REPORT: Final[re.Pattern[str]] = re.compile(r"\x1b\[4;(\d+);(\d+)t")
 """Terminal reply carrying the text area height and width in pixels."""
 
+_REPORT_ROUNDING: Final[float] = 0.5
+"""Largest error of a pixel size the terminal reports rounded to a whole pixel."""
+
 _ATTRIBUTES_QUERY: Final[str] = "\x1b[c"
 """Universally answered request sent last to close every metric reply."""
 
@@ -108,6 +112,14 @@ class NativeImage:
 
 
 @dataclass(frozen=True, slots=True)
+class NativeCell:
+    """Cell size the terminal reports in whole pixels and the largest pixel size an image may give one cell."""
+
+    size: tuple[int, int]
+    pixels: tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
 class _IndexedImage:
     """Hold indexed pixels and opacity for SIXEL encoding."""
 
@@ -117,17 +129,37 @@ class _IndexedImage:
     height: int
 
 
-def native_cell() -> tuple[int, int] | None:
+def native_cell() -> NativeCell | None:
     """Probe SIXEL support and cell metrics before the input loop starts."""
-    report: str = _query_terminal(_CELL_SIZE_QUERY)
+    report: str = _query_terminal(f"{_CELL_SIZE_QUERY}{_TEXT_AREA_QUERY}")
     attributes: re.Match[str] | None = re.search(r"\x1b\[\?([\d;]+)c", report)
     if attributes is None or "4" not in attributes.group(1).split(";"):
         return None
+    assumed: NativeCell = NativeCell(ASSUMED_CELL, ASSUMED_CELL)
     match: re.Match[str] | None = _CELL_SIZE_REPORT.search(report)
     if match is None:
-        return ASSUMED_CELL
-    cell: tuple[int, int] = (int(match.group(2)), int(match.group(1)))
-    return cell if min(cell) > 0 else ASSUMED_CELL
+        return assumed
+    size: tuple[int, int] = (int(match.group(2)), int(match.group(1)))
+    if min(size) < 1:
+        return assumed
+    area: re.Match[str] | None = _TEXT_AREA_REPORT.search(report)
+    grid: os.terminal_size = shutil.get_terminal_size(fallback=(0, 0))
+    if area is None or grid.columns < 1 or grid.lines < 1:
+        return NativeCell(size, size)
+    return NativeCell(
+        size,
+        (
+            _cell_pixels(size[0], int(area.group(2)), grid.columns),
+            _cell_pixels(size[1], int(area.group(1)), grid.lines),
+        ),
+    )
+
+
+def _cell_pixels(reported: int, area: int, cells: int) -> float:
+    """Return the cell side an image may fill here: the text area side per cell, never past the reported side."""
+    if area == reported * cells:
+        return reported
+    return min(max((area - _REPORT_ROUNDING) / cells, reported - _REPORT_ROUNDING), reported)
 
 
 def terminal_cell_size() -> tuple[int, int] | None:
