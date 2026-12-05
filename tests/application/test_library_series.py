@@ -991,7 +991,7 @@ def _stored_cover_files(covers: Path) -> None:
     (covers / "sixel").mkdir(parents=True)
     for anilist_id in (_S1, _SLIME_OAD, 999):
         (covers / f"{anilist_id}.jpg").write_bytes(_png())
-        (covers / "sixel" / f"{anilist_id}-10x20-v1.six").write_bytes(b"x")
+        (covers / "sixel" / f"{anilist_id}-190x260-v2.six").write_bytes(b"x")
     (covers / "notes.txt").write_bytes(b"x")
 
 
@@ -1021,7 +1021,7 @@ def test_owner_prunes_covers_of_titles_gone_from_library_and_subscriptions(tmp_p
         owner.request_shutdown()
         thread.join(_TIMEOUT_S)
     assert (first, second) == ([_S1, _SLIME_OAD], [_S1])
-    assert _cover_names(covers) == [f"{_S1}.jpg", "notes.txt", f"sixel/{_S1}-10x20-v1.six"]
+    assert _cover_names(covers) == [f"{_S1}.jpg", "notes.txt", f"sixel/{_S1}-190x260-v2.six"]
     assert titles.downloads == []
 
 

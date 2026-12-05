@@ -26,7 +26,7 @@ from anishift.cli.interactive.anime_view import render_anime
 from anishift.cli.interactive.app import _auto_content, _home_content, _QueueView
 from anishift.cli.interactive.covers import CoverImages, cover_box
 from anishift.cli.interactive.mascot import MascotState
-from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage
 from anishift.cli.interactive.progress import RichRunProgress
 from anishift.cli.interactive.prompts import TerminalRenderer
 from anishift.cli.interactive.state import StateController
@@ -69,10 +69,12 @@ def panel(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[StateController, _C
         controller._thread.join(5)
 
 
-def _terminal(controller: StateController, hover: list[int | None] | None = None) -> model.Terminal:
+def _terminal(
+    controller: StateController, hover: list[int | None] | None = None, cell: tuple[float, float] = model.CELL
+) -> model.Terminal:
     pointed: list[int | None] = hover if hover is not None else [None]
     terminal: model.Terminal = model.Terminal(
-        lambda columns, rows: controller.render(columns, rows, hovered=pointed[0]), controller.cover
+        lambda columns, rows: controller.render(columns, rows, hovered=pointed[0]), controller.cover, cell=cell
     )
     terminal.paint()
     return terminal
@@ -294,16 +296,16 @@ def test_a_cover_not_ready_keeps_its_slot_and_appears_in_the_first_frame_after_t
         Image.new("RGB", (460, 636), (anilist_id, 30, 30)).save(tmp_path / f"{anilist_id}.jpg", "JPEG")
     threads: set[str] = set()
     release: threading.Event = threading.Event()
-    encode: Callable[[Path, tuple[int, int]], str | None] = covers_module.cover_payload
+    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
 
-    def held(path: Path, cell: tuple[int, int]) -> str | None:
+    def held(path: Path, cell: NativeCell) -> str | None:
         threads.add(threading.current_thread().name)
         release.wait(10)
         return encode(path, cell)
 
     monkeypatch.setattr(covers_module, "cover_payload", held)
     ready: threading.Event = threading.Event()
-    controller._covers = CoverImages(lambda: model.CELL, lambda: tmp_path, changed=ready.set)
+    controller._covers = CoverImages(lambda: NativeCell(model.CELL, model.CELL), lambda: tmp_path, changed=ready.set)
     layouts._subscriptions(controller, 30)
     terminal: model.Terminal = _terminal(controller)
     waiting: model.Shown | None = terminal.shown
@@ -319,6 +321,68 @@ def test_a_cover_not_ready_keeps_its_slot_and_appears_in_the_first_frame_after_t
     assert terminal.shown is not None
     assert (terminal.shown.image.cell_columns, terminal.shown.image.cell_rows) == cover_box(model.CELL)
     assert threads == {"anishift-cover"}
+
+
+def test_covers_where_the_terminal_draws_cells_smaller_than_it_reports_leave_no_pixel_below_their_slot(
+    panel: tuple[StateController, _Covers], tmp_path: Path
+) -> None:
+    controller, _covers = panel
+    for anilist_id in range(100, 130):
+        Image.new("RGB", (460, 636), (anilist_id, 30, 30)).save(tmp_path / f"{anilist_id}.jpg", "JPEG")
+    drawn: tuple[float, float] = (10.0, 19.6)
+    cell: NativeCell = NativeCell(model.CELL, (10.0, (model.SIZE[1] * drawn[1] - 0.5) / model.SIZE[1]))
+    images: CoverImages = CoverImages(lambda: cell, lambda: tmp_path)
+    images.prepare(range(100, 130))
+    worker: threading.Thread | None = images._worker
+    if worker is not None:
+        worker.join(10)
+    controller._covers = images
+    layouts._subscriptions(controller, 30)
+    terminal: model.Terminal = _terminal(controller, cell=drawn)
+
+    _walk(terminal, controller, ["down"] * 12 + ["end"] + ["up"] * 14)
+
+
+def test_a_zoom_while_the_panel_runs_measures_the_cell_again_and_leaves_no_pixel_of_the_old_size(
+    panel: tuple[StateController, _Covers], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, _covers = panel
+    for anilist_id in range(100, 130):
+        Image.new("RGB", (460, 636), (anilist_id, 30, 30)).save(tmp_path / f"{anilist_id}.jpg", "JPEG")
+    zoomed: NativeCell = NativeCell((8, 17), (8.0, 16.6))
+    probes: list[None] = []
+
+    def probe() -> NativeCell:
+        probes.append(None)
+        return zoomed
+
+    monkeypatch.setattr(prompts_module, "native_cell", probe)
+    monkeypatch.setattr(prompts_module, "load_native_mascot", lambda **_options: None)
+    layouts._subscriptions(controller, 30)
+    terminal: model.Terminal = _terminal(controller)
+    terminal.renderer._native_cell = NativeCell(model.CELL, model.CELL)
+    images: CoverImages = CoverImages(lambda: terminal.renderer.native_cell, lambda: tmp_path)
+    controller._covers = images
+
+    def settled() -> None:
+        terminal.paint()
+        worker: threading.Thread | None = images._worker
+        if worker is not None:
+            worker.join(10)
+        terminal.paint()
+
+    settled()
+    before: model.Shown | None = terminal.shown
+    terminal.screen.cell = (8.0, 16.6)
+    terminal.resize(model.SIZE[0] + 35, model.SIZE[1] + 8)
+    settled()
+    _walk(terminal, controller, ["down"] * 12 + ["end"] + ["up"] * 14)
+
+    assert before is not None
+    assert (before.image.cell_columns, before.image.cell_rows) == cover_box(model.CELL)
+    assert terminal.shown is not None
+    assert (terminal.shown.image.cell_columns, terminal.shown.image.cell_rows) == cover_box(zoomed.size)
+    assert len(probes) == 1
 
 
 def test_exit_leaves_no_image_pixel_on_the_alternate_screen() -> None:
