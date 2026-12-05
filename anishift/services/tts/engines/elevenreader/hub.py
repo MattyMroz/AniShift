@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import shutil
 import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -24,7 +23,7 @@ from .api_backend import (
     save_cleanup,
     unavailable_error,
 )
-from .config import copies_dir, copy_profile, copy_root, lock_file
+from .config import copies_dir, copy_profile, copy_root, lock_file, remove_profile
 from .constants import APP_CHECK_WINDOW_S, MAX_PARALLEL_DOCUMENTS
 from .host import (
     CLEANUP_WARNING,
@@ -40,7 +39,7 @@ from .host import (
     busy_error,
     get_logger,
 )
-from .types import AccountCleanup
+from .types import AccountCleanup, LibraryState
 
 if TYPE_CHECKING:
     import concurrent.futures
@@ -228,7 +227,7 @@ class ReaderHub:
                 slot = self._take_slot()
                 page = await self._open_page(slot, cancel)
                 self._tabs += 1
-                await unless_cancelled(require_signed_in(page, self._root), cancel)
+                await unless_cancelled(self._require_signed_in(slot, page), cancel)
                 if self._account.documents:
                     await finish_shielded(clean_account(page, self._account, restore=False))
                     self._save()
@@ -317,6 +316,14 @@ class ReaderHub:
             await self._confirm_renewal(page, renewing_since_ms)
         return page
 
+    async def _require_signed_in(self, slot: int, page: ReaderPage) -> None:
+        if slot == _MAIN_SLOT:
+            await require_signed_in(page, self._root)
+            return
+        if await page.open_library() is not LibraryState.READY:
+            reason: str = "ElevenReader profile copy is not signed in"
+            raise unavailable_error(reason)
+
     async def _refresh_copies(self) -> None:
         idle: list[int] = [slot for slot in range(1, MAX_PARALLEL_DOCUMENTS) if slot not in self._slots]
         for slot in idle:
@@ -382,10 +389,9 @@ class ReaderHub:
                 await clean_account(page, self._account, restore=True)
 
     async def _shutdown(self) -> None:
-        browser: ChromeSession | None = next((browser for browser in self._browsers.values() if browser.alive), None)
         try:
-            if self._account.pending and browser is not None:
-                await finish_shielded(self._clean_in_new_tab(browser))
+            if self._account.pending:
+                await finish_shielded(self._clean_before_shutdown())
         finally:
             self._save()
             if self._account.pending:
@@ -393,6 +399,19 @@ class ReaderHub:
             for slot in list(self._browsers):
                 await self._close_browser(slot)
             await asyncio.to_thread(_remove_copies, self._root)
+
+    async def _clean_before_shutdown(self) -> None:
+        browser: ChromeSession | None = next((browser for browser in self._browsers.values() if browser.alive), None)
+        if browser is None:
+            await self._close_browser(_MAIN_SLOT)
+            browser = self._browser_factory(self._root)
+            self._browsers[_MAIN_SLOT] = browser
+            try:
+                await browser.start()
+            except TtsError as error:
+                logger.warning("ElevenReader cleanup browser could not start", code=error.context.code.value)
+                return
+        await self._clean_in_new_tab(browser)
 
     async def _clean_in_new_tab(self, browser: ChromeSession) -> None:
         try:
@@ -499,7 +518,7 @@ def _copy_profiles(root: Path, slots: list[int]) -> None:
         raise busy_error()
     try:
         for slot in slots:
-            copy_profile(root, copy_root(root, slot))
+            _copy_into(root, copy_root(root, slot))
     except OSError:
         reason: str = "ElevenReader browser profile could not be copied"
         raise unavailable_error(reason) from None
@@ -508,13 +527,37 @@ def _copy_profiles(root: Path, slots: list[int]) -> None:
     logger.info("ElevenReader browser profile copied", copies=len(slots))
 
 
-def _remove_copies(root: Path) -> None:
+def _copy_into(root: Path, copy: Path) -> None:
+    lock: ProcessLock = ProcessLock(lock_file(copy))
+    if not claim_profile(lock, copy):
+        raise busy_error()
     try:
-        shutil.rmtree(copies_dir(root))
-    except FileNotFoundError:
-        return
+        copy_profile(root, copy)
+    finally:
+        lock.release()
+
+
+def _remove_copies(root: Path) -> None:
+    copies: Path = copies_dir(root)
+    for copy in sorted(copies.glob("*")):
+        _remove_copy(copy)
+    with suppress(OSError):
+        copies.rmdir()
+
+
+def _remove_copy(copy: Path) -> None:
+    lock: ProcessLock = ProcessLock(lock_file(copy))
+    try:
+        if not claim_profile(lock, copy):
+            return
+        try:
+            remove_profile(copy)
+        finally:
+            lock.release()
+        lock_file(copy).unlink()
+        copy.rmdir()
     except OSError:
-        logger.warning("ElevenReader browser profile copies could not be deleted")
+        logger.warning("ElevenReader browser profile copy could not be deleted")
 
 
 async def _take(lock: asyncio.Lock, cancel: CancellationToken) -> None:

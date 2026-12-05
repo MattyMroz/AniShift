@@ -997,6 +997,86 @@ def test_profile_held_by_another_browser_refuses_the_copy_as_busy(tmp_path: Path
     assert site.sessions == []
 
 
+def test_profile_copy_held_by_another_process_refuses_the_refresh_as_busy(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = engine_for(site)
+    holder = ProcessLock(lock_file(copy_root(tmp_path, 1)))
+    assert holder.acquire()
+
+    try:
+        with pytest.raises(ChromeBusyError):
+            _run(_record(engine, _request(tmp_path)))
+    finally:
+        holder.release()
+
+    assert site.sessions == []
+
+
+def test_closing_host_keeps_the_profile_copy_another_process_records_on(tmp_path: Path) -> None:
+    site = FakeSite(texts=TEXTS)
+    engine = fake_engine(tmp_path, site)
+    held: Path = copy_root(tmp_path, 1)
+    holder = ProcessLock(lock_file(held))
+
+    try:
+        _run(_record(engine, _request(tmp_path)))
+        assert holder.acquire()
+        _run(engine.close())
+        assert (profile_dir(held) / "Default" / "Cookies").read_text(encoding="utf-8") == "signed-in"
+    finally:
+        holder.release()
+
+    assert sorted(path.name for path in copies_dir(tmp_path).iterdir()) == ["1"]
+
+
+def test_signed_out_profile_copy_fails_transiently_and_keeps_the_session_signed_in(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    class SignedOutCopyPage(FakePage):
+        async def open_library(self) -> LibraryState:
+            state: LibraryState = await super().open_library()
+            assert self.session is not None
+            return state if self.session.root == tmp_path else LibraryState.SIGNED_OUT
+
+    site = FakeSite(texts=TEXTS, held={0}, page_type=SignedOutCopyPage)
+    first, second = engine_for(site), engine_for(site)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        kept = _in_thread(pool, first, _request(tmp_path, name="first"))
+        _wait_until(lambda: site.streams == 1)
+        refused = _in_thread(pool, second, _request(tmp_path, name="second"))
+        with pytest.raises(TtsProviderUnavailableError, match="copy is not signed in"):
+            refused.result(timeout=5.0)
+        site.held.clear()
+        kept.result(timeout=5.0)
+
+    record = read_session(tmp_path)
+    assert record is not None
+    assert record.signed_in
+
+
+def test_close_after_a_failed_delete_in_a_stopped_browser_cleans_in_a_new_browser(
+    tmp_path: Path, engine_for: EngineFor
+) -> None:
+    site = FakeSite(texts=TEXTS, listening_speed=3.0, failing={"delete_read"})
+    engine = engine_for(site)
+
+    with pytest.raises(TtsProviderUnavailableError, match="Eleven v2"):
+        _run(_record(engine, _request(tmp_path)))
+    assert site.sessions[0].closed
+    site.failing.clear()
+    _run(engine.close())
+
+    assert site.deleted == [read_url(0)]
+    assert len(site.sessions) == 2
+    assert site.sessions[1].closed
+    record = read_session(tmp_path)
+    assert record is not None
+    assert not record.cleanup_pending
+
+
 def test_recording_beyond_the_document_limit_waits_for_a_free_browser(tmp_path: Path, engine_for: EngineFor) -> None:
     site = FakeSite(texts=TEXTS, held=set(range(MAX_PARALLEL_DOCUMENTS + 1)))
     engines: list[ElevenReaderTtsEngine] = [engine_for(site) for _ in range(MAX_PARALLEL_DOCUMENTS + 1)]

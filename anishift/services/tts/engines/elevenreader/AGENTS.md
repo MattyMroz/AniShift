@@ -74,8 +74,9 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   pętlę asyncio; na niej żyją `ChromeSession`, karty, `AccountCleanup` i każdy zapis `session.json`. Silniki z różnych
   pętli zlecają całą próbę przez `record` i nie dotykają Playwright.
 - Nowy gospodarz profilu, którego poprzedni jeszcze się zamyka, czeka w swoim wątku na koniec poprzedniego i dopiero
-  wtedy wczytuje `load_cleanup`; ostatni `release` sprząta konto w nowej karcie, zapisuje, ostrzega
-  (`CLEANUP_WARNING`), zamyka Chrome i kończy wątek.
+  wtedy wczytuje `load_cleanup`; ostatni `release` sprząta konto w nowej karcie żywego Chrome (gdy żadne nie żyje,
+  a jest co sprzątać, startuje headless na profilu), zapisuje, ostrzega (`CLEANUP_WARNING`), zamyka Chrome i kończy
+  wątek.
 - Próba: bramka głosu (poza terminem, pod anulowaniem; inny głos czeka na koniec aktywnych, kolejka po bilecie bez
   głodzenia; najwyżej `MAX_PARALLEL_DOCUMENTS` prób naraz) → termin `deadline_s` → blokada startu: najniższe wolne
   gniazdo, jego Chrome (start, gdy nie żyje), karta, `require_signed_in`, zaległe dokumenty, upload,
@@ -86,6 +87,9 @@ niczego spoza katalogu poza biblioteką standardową i Playwright; zmiana w nich
   podręcznych, `copy_profile`) powstają tuż przed startem Chrome gniazda 0, pod blokadą profilu, dla każdego gniazda
   bez trwającej próby, bo Chrome trzyma `Cookies` zablokowane; Chrome tych gniazd jest wtedy zamykane. Kopia
   dziedziczy logowanie i przepustkę App Check. Ostatni `release` zamyka wszystkie Chrome i usuwa `tmp/`.
+- Kopia ma własną blokadę (`claim_profile` na `<root>/tmp/<n>`), bo drugi proces programu na tym samym profilu może
+  na niej nagrywać: odświeżenie zajętej kopii to `busy_error()`, a usuwanie ją pomija. Wylogowana kopia to błąd
+  przejściowy i nie zapisuje `signed_in` w `session.json`; zapisuje go tylko gniazdo 0.
 - Anulowanie wywołującego i anulowanie zadania silnika przechodzą przez osobne anulowanie próby (`_until_done`);
   silnik wraca dopiero po końcu `_leave` tej próby. Postęp dokumentu wraca na pętlę silnika (`_reported_here`).
 

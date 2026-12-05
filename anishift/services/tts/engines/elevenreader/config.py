@@ -23,6 +23,7 @@ __all__ = [
     "find_chrome",
     "lock_file",
     "profile_dir",
+    "remove_profile",
     "resolve_voice",
     "session_file",
 ]
@@ -94,10 +95,18 @@ def copy_profile(root: Path, target: Path) -> None:
     """Replace the profile under *target* with a copy of the signed-in profile under *root*, without caches."""
     source: Path = profile_dir(root)
     copy: Path = profile_dir(target)
-    shutil.rmtree(target, ignore_errors=True)
+    remove_profile(target)
     copy.mkdir(parents=True)
     shutil.copy2(source / _LOCAL_STATE_NAME, copy / _LOCAL_STATE_NAME)
     shutil.copytree(source / _PROFILE_NAME, copy / _PROFILE_NAME, ignore=_skipped_in_copy)
+
+
+def remove_profile(root: Path) -> None:
+    """Delete the Chrome profile under *root*, keeping the root and its lock file."""
+    try:
+        shutil.rmtree(profile_dir(root))
+    except FileNotFoundError:
+        return
 
 
 def _skipped_in_copy(_folder: str, names: list[str]) -> set[str]:
