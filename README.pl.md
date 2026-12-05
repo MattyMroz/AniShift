@@ -120,9 +120,9 @@ a wszystkie produkty odcinka mają tę samą nazwę; film ma sam tytuł serii. P
 `workspace/` ręcznie zachowują swoje nazwy.
 
 W **Bibliotece** Enter otwiera wynik, **F** pokazuje go w Eksploratorze, a **Del** przenosi
-cały zestaw do Kosza bez pytania. **Ctrl+Z** przywraca ostatnio usunięty zestaw, także po
-restarcie rezydenta; każde kolejne Ctrl+Z przywraca wcześniejsze usunięcie z czasu działania
-rezydenta. Usunięcie, którego plików nie ma już w Koszu, jest pomijane. Nigdy nie nadpisuje
+do Kosza bez pytania cały zestaw, cały tytuł albo zaznaczone odcinki. **Ctrl+Z** przywraca
+wszystko, co usunęło ostatnie Del, także po restarcie rezydenta; każde kolejne Ctrl+Z
+przywraca wcześniejsze Del z czasu działania rezydenta. Usunięcie, którego plików nie ma już w Koszu, jest pomijane. Nigdy nie nadpisuje
 zajętego miejsca.
 
 Stan rezydenta w `config/watch/state.json` ma wersję (schemat 5). Nowsza wersja AniShift

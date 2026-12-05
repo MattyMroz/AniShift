@@ -120,9 +120,9 @@ series, and every product of the episode shares that name; a film keeps the seri
 Files put into `workspace/` by hand keep their own names.
 
 In **Biblioteka**, Enter opens the result, **F** shows it in Explorer and **Del** moves the
-whole set to the Recycle Bin without confirmation. **Ctrl+Z** restores the last deleted set,
-also after a resident restart; each further Ctrl+Z restores the previous deletion made while
-the resident runs. A deletion whose files are no longer in the Recycle Bin is skipped. It never
+whole set, a whole title or the marked episodes to the Recycle Bin without confirmation.
+**Ctrl+Z** restores everything the last Del removed, also after a resident restart; each
+further Ctrl+Z restores the previous Del made while the resident runs. A deletion whose files are no longer in the Recycle Bin is skipped. It never
 overwrites an occupied destination.
 
 The resident state in `config/watch/state.json` is versioned (schema 5). A build reads
