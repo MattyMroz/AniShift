@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -21,7 +23,10 @@ from anishift.services.tts.engines.elevenreader.browser import (
     ChromeMissingError,
     ChromeSession,
     _chrome_args,
+    _ProcessInformation,
+    _StartupInfo,
     _stop_process,
+    hidden_window,
     open_window,
 )
 
@@ -229,6 +234,91 @@ def _lock_free(root: Path) -> bool:
     return acquired
 
 
+class _User32:
+    def __init__(self, windows: dict[int, tuple[bool, int]]) -> None:
+        self.windows: dict[int, tuple[bool, int]] = windows
+        self.created: list[tuple[object, ...]] = []
+        self.enumerated: list[int] = []
+        self.posted: list[tuple[int, int]] = []
+        self.closed: list[int] = []
+
+    def CreateDesktopW(self, *args: object) -> int:  # noqa: N802
+        self.created.append(args)
+        return 5
+
+    def CloseDesktop(self, desktop: int) -> bool:  # noqa: N802
+        self.closed.append(desktop)
+        return True
+
+    def EnumDesktopWindows(self, desktop: int, callback: Callable[[int, int], bool], parameter: int) -> bool:  # noqa: N802
+        self.enumerated.append(desktop)
+        for window in self.windows:
+            callback(window, parameter)
+        return True
+
+    def IsWindowVisible(self, window: int) -> bool:  # noqa: N802
+        return self.windows[window][0]
+
+    def GetWindow(self, window: int, relation: int) -> int:  # noqa: N802
+        assert relation == 4
+        return self.windows[window][1]
+
+    def PostMessageW(self, window: int, message: int, wparam: int, lparam: int) -> bool:  # noqa: N802
+        self.posted.append((window, message))
+        return True
+
+
+class _Kernel32:
+    def __init__(self, *, starts: bool = True, exits: bool = True) -> None:
+        self.starts: bool = starts
+        self.exits: bool = exits
+        self.command: str = ""
+        self.desktop: str | None = None
+        self.calls: list[tuple[str, int, int]] = []
+        self.closed: list[int] = []
+
+    def CreateProcessW(  # noqa: N802, PLR0913
+        self,
+        application: None,
+        command: ctypes.Array[ctypes.c_wchar],
+        process_security: None,
+        thread_security: None,
+        inherit: bool,
+        flags: int,
+        environment: None,
+        directory: None,
+        startup: _StartupInfo,
+        started: _ProcessInformation,
+    ) -> bool:
+        assert startup.cb == ctypes.sizeof(_StartupInfo)
+        assert not inherit
+        self.command = command.value
+        self.desktop = startup.lpDesktop
+        started.hProcess, started.hThread = 11, 12
+        return self.starts
+
+    def WaitForSingleObject(self, handle: int, milliseconds: int) -> int:  # noqa: N802
+        self.calls.append(("wait", handle, milliseconds))
+        return 0 if self.exits else 0x102
+
+    def TerminateProcess(self, handle: int, code: int) -> bool:  # noqa: N802
+        self.calls.append(("terminate", handle, code))
+        self.exits = True
+        return True
+
+    def CloseHandle(self, handle: int) -> bool:  # noqa: N802
+        self.closed.append(handle)
+        return True
+
+
+@pytest.fixture
+def win32(monkeypatch: pytest.MonkeyPatch) -> tuple[_User32, _Kernel32]:
+    user32: _User32 = _User32({21: (True, 0), 22: (True, 21), 23: (False, 0)})
+    kernel32: _Kernel32 = _Kernel32()
+    monkeypatch.setattr(browser_module, "_win32", lambda: (user32, kernel32))
+    return user32, kernel32
+
+
 def test_chrome_session_start_launches_attaches_and_closes_blank_tabs(chrome: _Chrome, tmp_path: Path) -> None:
     session = ChromeSession(chrome.root, headless=True)
 
@@ -372,6 +462,110 @@ def test_open_window_without_chrome_raises_missing(chrome: _Chrome, monkeypatch:
         open_window(chrome.root)
 
     assert chrome.argv == []
+
+
+def test_hidden_window_runs_plain_chrome_on_hidden_desktop_and_closes_its_main_window(
+    chrome: _Chrome, win32: tuple[_User32, _Kernel32], tmp_path: Path
+) -> None:
+    user32, kernel32 = win32
+
+    asyncio.run(hidden_window(chrome.root, 0.0))
+
+    assert user32.created == [("anishift-renewal", None, None, 0, 0x10000000, None)]
+    assert kernel32.desktop == "winsta0\\anishift-renewal"
+    assert kernel32.command == subprocess.list2cmdline(
+        [
+            str(tmp_path / "chrome.exe"),
+            f"--user-data-dir={chrome.root / 'chrome-profile'}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--no-proxy-server",
+            "https://elevenreader.io/reader/library",
+        ]
+    )
+    assert user32.enumerated == [5]
+    assert user32.posted == [(21, 0x0010)]
+    assert kernel32.calls == [("wait", 11, 15000)]
+    assert sorted(kernel32.closed) == [11, 12]
+    assert user32.closed == [5]
+    assert chrome.argv == []
+    assert _lock_free(chrome.root)
+
+
+@pytest.mark.parametrize(
+    ("windows", "calls"),
+    [
+        ({21: (True, 0)}, [("wait", 11, 15000), ("terminate", 11, 1), ("wait", 11, 15000)]),
+        ({}, [("wait", 11, 0), ("terminate", 11, 1), ("wait", 11, 15000)]),
+    ],
+)
+def test_hidden_window_chrome_not_exiting_is_terminated_and_its_handles_closed(
+    chrome: _Chrome,
+    win32: tuple[_User32, _Kernel32],
+    windows: dict[int, tuple[bool, int]],
+    calls: list[tuple[str, int, int]],
+) -> None:
+    user32, kernel32 = win32
+    user32.windows = windows
+    kernel32.exits = False
+
+    asyncio.run(hidden_window(chrome.root, 0.0))
+
+    assert kernel32.calls == calls
+    assert sorted(kernel32.closed) == [11, 12]
+    assert user32.closed == [5]
+    assert _lock_free(chrome.root)
+
+
+def test_hidden_window_cancelled_still_closes_chrome_and_desktop(
+    chrome: _Chrome, win32: tuple[_User32, _Kernel32]
+) -> None:
+    user32, kernel32 = win32
+
+    async def cancel() -> None:
+        task: asyncio.Task[None] = asyncio.create_task(hidden_window(chrome.root, 60.0))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel())
+
+    assert user32.posted == [(21, 0x0010)]
+    assert sorted(kernel32.closed) == [11, 12]
+    assert user32.closed == [5]
+    assert _lock_free(chrome.root)
+
+
+def test_hidden_window_chrome_failing_to_start_raises_unavailable_and_closes_desktop(
+    chrome: _Chrome, win32: tuple[_User32, _Kernel32]
+) -> None:
+    user32, kernel32 = win32
+    kernel32.starts = False
+
+    with pytest.raises(TtsProviderUnavailableError, match="could not be started"):
+        asyncio.run(hidden_window(chrome.root, 0.0))
+
+    assert user32.closed == [5]
+    assert kernel32.closed == []
+    assert _lock_free(chrome.root)
+
+
+def test_hidden_window_with_profile_locked_raises_busy_and_creates_no_desktop(
+    chrome: _Chrome, win32: tuple[_User32, _Kernel32]
+) -> None:
+    user32, _ = win32
+    chrome.root.mkdir(parents=True)
+    holder: ProcessLock = ProcessLock(chrome.root / "chrome.lock")
+    assert holder.acquire()
+
+    try:
+        with pytest.raises(ChromeBusyError):
+            asyncio.run(hidden_window(chrome.root, 0.0))
+    finally:
+        holder.release()
+
+    assert user32.created == []
 
 
 def test_chrome_session_close_browser_breaking_still_stops_chrome_and_releases_lock(chrome: _Chrome) -> None:

@@ -147,7 +147,7 @@ APP_CHECK_RENEW_S: Final[float] = 86_400.0
 """Age of the last App Check pass renewal after which the next browser start renews it first."""
 
 APP_CHECK_WINDOW_S: Final[float] = 45.0
-"""Time the plain minimized window stays on the library so the site's reCAPTCHA issues a new App Check pass."""
+"""Time the plain hidden window stays on the library so the site's reCAPTCHA issues a new App Check pass."""
 
 APP_CHECK_DATABASE: Final[str] = "firebase-app-check-database"
 """IndexedDB database of the site where Firebase App Check keeps its pass."""

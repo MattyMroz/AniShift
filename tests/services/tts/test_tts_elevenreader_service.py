@@ -259,7 +259,7 @@ def test_synthesize_document_default_browser_starts_one_chrome_session_on_the_pr
         raise AssertionError((root, wait_s))
 
     monkeypatch.setattr(browser_module, "ChromeSession", session)
-    monkeypatch.setattr(browser_module, "minimized_window", window)
+    monkeypatch.setattr(browser_module, "hidden_window", window)
     save_app_check_renewal(tmp_path, datetime.now(UTC))
     engine = ElevenReaderTtsEngine(tts_config(tmp_path))
 

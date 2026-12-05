@@ -313,7 +313,7 @@ class ReaderHub:
         finally:
             await page.close()
         if issued_ms is None or issued_ms < since_ms:
-            logger.warning("ElevenReader App Check pass was not renewed in the minimized window")
+            logger.warning("ElevenReader App Check pass was not renewed in the hidden window")
             raise renewal_error()
         save_app_check_renewal(self._root, datetime.now(UTC))
         logger.info("ElevenReader App Check pass renewed")
@@ -391,10 +391,10 @@ def headless_session(root: Path) -> ChromeSession:
 
 
 async def library_window(root: Path) -> None:
-    """Show the library in a plain Chrome window minimized without focus for ``APP_CHECK_WINDOW_S``, then close it."""
-    from .browser import minimized_window  # noqa: PLC0415 - keeps Playwright out of the package import
+    """Show the library in a plain Chrome window on a hidden desktop for ``APP_CHECK_WINDOW_S``, then close it."""
+    from .browser import hidden_window  # noqa: PLC0415 - keeps Playwright out of the package import
 
-    await minimized_window(root, APP_CHECK_WINDOW_S)
+    await hidden_window(root, APP_CHECK_WINDOW_S)
 
 
 async def unless_cancelled[T](work: Awaitable[T], cancel: CancellationToken) -> T:
