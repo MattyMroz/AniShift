@@ -26,6 +26,7 @@ from anishift.application.acquisition import AcquisitionService, TorrentClient, 
 from anishift.application.artifacts import create_group_id
 from anishift.application.automation import AutomationOwner
 from anishift.application.control import (
+    DELETION_BATCH,
     AcquisitionConfirmation,
     AcquisitionState,
     DeletionOutcome,
@@ -37,7 +38,7 @@ from anishift.application.control import (
     RequestState,
     RestoreOutcome,
     WatchState,
-    latest_deletion,
+    latest_deletions,
 )
 from anishift.application.control_views import DeletionPreview, LibraryFileIdentity, decode_view, encode_view
 from anishift.application.discovery import discover_groups
@@ -111,7 +112,7 @@ def test_latest_undo_uses_append_order_and_keeps_uncertain_barrier(tmp_path: Pat
     )
     store.save(replace(original, pending_deletions=(recycled, uncertain, refused)))
     owner: AutomationOwner = _owner(service, store)
-    assert latest_deletion(owner.state) == uncertain
+    assert latest_deletions(owner.state) == (uncertain,)
     service.close()
 
 
@@ -409,7 +410,7 @@ def test_saved_state_keeps_one_resident_run_of_deletions_while_undo_and_retry_ke
     )
     thread: threading.Thread = _serving(owner)
     try:
-        assert latest_deletion(owner.state) == carried
+        assert latest_deletions(owner.state) == (carried,)
         _delete(owner, "set-01", "delete-1")
         assert _await(lambda: len(calls) == 1 and not owner._deleting)
         refused: PendingDeletion = owner.state.pending_deletions[-1]
@@ -445,7 +446,7 @@ def test_saved_state_keeps_one_resident_run_of_deletions_while_undo_and_retry_ke
         assert restored is not None
         assert restored.completed
         assert (tmp_path / "ready/01.txt").is_file()
-        assert latest_deletion(saved) == unsure
+        assert latest_deletions(saved) == (unsure,)
         assert owner.handle(_request("deletion_undo", command_id="undo-2")).result == {"operation_id": "unsure"}
         assert _await(lambda: not owner._deleting)
     finally:
@@ -500,7 +501,7 @@ def test_an_earlier_runs_deletion_ctrl_z_could_not_restore_stays_for_another_ctr
         assert owner.handle(_request("deletion_undo", command_id="undo-2")).ok
         assert _await(lambda: not owner._deleting and owner.state.pending_deletions[0].restore != interrupted.restore)
         assert owner._save(owner.state)
-        assert latest_deletion(store.load()) == owner.state.pending_deletions[0]
+        assert latest_deletions(store.load()) == (owner.state.pending_deletions[0],)
         blocked.clear()
         assert owner.handle(_request("deletion_undo", command_id="undo-3")).ok
         assert _await(lambda: (tmp_path / older.files[1][0]).is_file() and not owner._deleting)
@@ -582,9 +583,7 @@ def test_a_newer_deletion_the_bin_refuses_leaves_ctrl_z_restoring_the_previous_o
         _delete(owner, "set-01", "delete-1")
         assert _await(lambda: any(name.startswith("01") for name in calls) and not owner._deleting)
         assert [item.set_id for item in store.load().pending_deletions] == ["set-02", "set-01"]
-        latest: PendingDeletion | None = latest_deletion(owner.state)
-        assert latest is not None
-        assert latest.set_id == "set-02"
+        assert [item.set_id for item in latest_deletions(owner.state)] == ["set-02"]
         assert owner.handle(_request("deletion_undo", command_id="undo-1")).ok
         assert _await(lambda: (tmp_path / "ready/02.txt").is_file() and not owner._deleting)
     finally:
@@ -962,20 +961,152 @@ def _restore_parked(request: RestoreRequest, check_only: bool) -> RecycleResult:
     return RecycleResult("restored", "restore_completed")
 
 
-def _delete(owner: AutomationOwner, set_id: str, command_id: str) -> DeletionPreview:
+def _delete(owner: AutomationOwner, set_id: str, command_id: str, batch: str | None = None) -> DeletionPreview:
     preview: DeletionPreview = decode_view(
         DeletionPreview, owner.handle(_request("deletion_preview", {"set_id": set_id})).result
     )
     started: ControlResponse = owner.handle(
         _request(
             "deletion_start",
-            {"set_id": set_id, "preview_id": preview.preview_id},
+            {"set_id": set_id, "preview_id": preview.preview_id} | ({} if batch is None else {DELETION_BATCH: batch}),
             command_id=command_id,
             instance_id="first",
         )
     )
     assert started.ok
     return preview
+
+
+def _delete_all(owner: AutomationOwner, root: Path, stems: tuple[str, ...], batch: str | None) -> None:
+    for stem in stems:
+        _delete(owner, f"set-{stem}", f"delete-{stem}", batch)
+        gone: Path = root / f"ready/{stem}.txt"
+        assert _await(lambda: not owner._deleting and not gone.exists())  # noqa: B023
+
+
+def _present(root: Path) -> list[str]:
+    return sorted(path.name for path in (root / "ready").glob("*.txt") if ".pl." not in path.name)
+
+
+def test_one_ctrl_z_restores_every_set_of_the_last_del_and_the_next_one_the_del_before(tmp_path: Path) -> None:
+    service, store, _original = _completed_library(tmp_path, ("01", "02", "03"))
+    recycle: Callable[[Path, tuple[int, int, int, int]], RecycleResult] = _parking(tmp_path / ".bin", [])
+    owner: AutomationOwner = AutomationOwner(
+        service,
+        store,
+        instance_id="first",
+        recycler=lambda: nullcontext(recycle),
+        restorer=lambda: nullcontext(_restore_parked),
+    )
+    thread: threading.Thread = _serving(owner)
+    try:
+        _delete_all(owner, tmp_path, ("01",), None)
+        _delete_all(owner, tmp_path, ("02", "03"), "season")
+        last: str = owner.state.pending_deletions[-1].operation_id
+        status: list[dict[str, object]] = cast(
+            "list[dict[str, object]]", owner.handle(_request("status")).result["deletions"]
+        )
+        assert [item["batch"] for item in status] == [status[0]["operation_id"], "season", "season"]
+        assert owner.handle(_request("deletion_undo", command_id="undo-1")).result == {"operation_id": last}
+        assert _await(lambda: _present(tmp_path) == ["02.txt", "03.txt"] and not owner._deleting)
+        assert owner.handle(_request("deletion_undo", command_id="undo-2")).ok
+        assert _await(lambda: _present(tmp_path) == ["01.txt", "02.txt", "03.txt"] and not owner._deleting)
+        assert owner.handle(_request("deletion_undo", command_id="undo-3")).reason == "restore_nothing"
+    finally:
+        owner.request_shutdown()
+        thread.join(5)
+        service.close()
+
+
+def test_ctrl_z_restores_what_a_partly_failed_del_sent_out_and_retries_only_its_unrestored_set(
+    tmp_path: Path,
+) -> None:
+    service, store, _original = _completed_library(tmp_path, ("01", "02", "03"))
+    parking: Callable[[Path, tuple[int, int, int, int]], RecycleResult] = _parking(tmp_path / ".bin", [])
+    blocked: list[str] = ["ready/03.txt"]
+
+    def recycle(path: Path, identity: tuple[int, int, int, int]) -> RecycleResult:
+        if path.name.startswith("02"):
+            return RecycleResult("refused", "recycle_refused")
+        return parking(path, identity)
+
+    def restore(request: RestoreRequest, check_only: bool) -> RecycleResult:
+        if request.path in blocked:
+            return RecycleResult("refused", "restore_destination_occupied")
+        return _restore_parked(request, check_only)
+
+    owner: AutomationOwner = AutomationOwner(
+        service,
+        store,
+        instance_id="first",
+        recycler=lambda: nullcontext(recycle),
+        restorer=lambda: nullcontext(restore),
+    )
+    thread: threading.Thread = _serving(owner)
+    try:
+        _delete(owner, "set-02", "delete-02", "season")
+        assert _await(lambda: not owner._deleting and bool(owner.state.pending_deletions[-1].outcomes))
+        _delete_all(owner, tmp_path, ("01", "03"), "season")
+        assert _present(tmp_path) == ["02.txt"]
+        assert owner.handle(_request("deletion_undo", command_id="undo-1")).ok
+        assert _await(lambda: _present(tmp_path) == ["01.txt", "02.txt"] and not owner._deleting)
+        blocked.clear()
+        assert owner.handle(_request("deletion_undo", command_id="undo-2")).ok
+        assert _await(lambda: _present(tmp_path) == ["01.txt", "02.txt", "03.txt"] and not owner._deleting)
+        assert owner.handle(_request("deletion_undo", command_id="undo-3")).reason == "restore_nothing"
+    finally:
+        owner.request_shutdown()
+        thread.join(5)
+        service.close()
+
+
+def test_after_a_restart_one_ctrl_z_restores_the_whole_last_del_and_nothing_older(tmp_path: Path) -> None:
+    service, store, _original = _completed_library(tmp_path, ("01", "02", "03"))
+    recycle: Callable[[Path, tuple[int, int, int, int]], RecycleResult] = _parking(tmp_path / ".bin", [])
+    owner: AutomationOwner = AutomationOwner(service, store, instance_id="first", recycler=lambda: nullcontext(recycle))
+    thread: threading.Thread = _serving(owner)
+    try:
+        _delete_all(owner, tmp_path, ("01",), None)
+        _delete_all(owner, tmp_path, ("02", "03"), "season")
+    finally:
+        owner.request_shutdown()
+        thread.join(5)
+    owner = AutomationOwner(service, store, instance_id="second", restorer=lambda: nullcontext(_restore_parked))
+    thread = _serving(owner)
+    try:
+        assert owner.handle(_request("deletion_undo", command_id="undo-1")).ok
+        assert _await(lambda: _present(tmp_path) == ["02.txt", "03.txt"] and not owner._deleting)
+        assert [item.set_id for item in store.load().pending_deletions] == ["set-02", "set-03"]
+        assert owner.handle(_request("deletion_undo", command_id="undo-2")).reason == "restore_nothing"
+    finally:
+        owner.request_shutdown()
+        thread.join(5)
+        service.close()
+
+
+def test_a_deletion_batch_must_be_text(tmp_path: Path) -> None:
+    service, store, _original = _completed_library(tmp_path)
+    owner: AutomationOwner = AutomationOwner(
+        service, store, instance_id="first", recycler=lambda: nullcontext(_parking(tmp_path / ".bin", []))
+    )
+    thread: threading.Thread = _serving(owner)
+    try:
+        preview: DeletionPreview = decode_view(
+            DeletionPreview, owner.handle(_request("deletion_preview", {"set_id": "set-01"})).result
+        )
+        refused: ControlResponse = owner.handle(
+            _request(
+                "deletion_start",
+                {"set_id": "set-01", "preview_id": preview.preview_id, DELETION_BATCH: ""},
+                instance_id="first",
+            )
+        )
+        assert not refused.ok
+        assert owner.state.pending_deletions == ()
+    finally:
+        owner.request_shutdown()
+        thread.join(5)
+        service.close()
 
 
 def test_a_failed_workspace_episode_is_recycled_and_restored_like_a_library_set(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from anishift.application.control import (
+    DELETION_BATCH,
     AcquisitionConfirmation,
     AcquisitionState,
     AudiobookRecipe,
@@ -31,7 +32,8 @@ from anishift.application.control import (
     TranslateRecipe,
     WatchState,
     auto_admissible,
-    latest_deletion,
+    deletion_batches,
+    latest_deletions,
     mark_manual_handled,
     preflight,
     record_command,
@@ -539,22 +541,58 @@ def _refused_restore(operation_id: str, reason: str) -> PendingDeletion:
     )
 
 
-def test_latest_deletion_skips_restored_deletions_so_each_undo_reaches_an_older_one() -> None:
+def test_latest_deletions_skip_restored_deletions_so_each_undo_reaches_an_older_one() -> None:
     state: WatchState = WatchState(pending_deletions=(_sent("older"), _restored("newer")))
 
-    assert latest_deletion(state) == _sent("older")
-    assert latest_deletion(WatchState(pending_deletions=(_restored("only"),))) is None
+    assert latest_deletions(state) == (_sent("older"),)
+    assert latest_deletions(WatchState(pending_deletions=(_restored("only"),))) == ()
+
+
+def _started(operation_id: str, batch: str | None) -> CommandReceipt:
+    outcome: dict[str, str] = {"operation_id": operation_id} | ({} if batch is None else {DELETION_BATCH: batch})
+    return CommandReceipt(f"command-{operation_id}", "now", outcome)
+
+
+def test_latest_deletions_take_every_restorable_deletion_of_the_newest_del() -> None:
+    deletions: tuple[PendingDeletion, ...] = (
+        _sent("first"),
+        _sent("second"),
+        _sent("lone"),
+        _sent("third"),
+        _sent("refused", DeletionStatus.REFUSED),
+        _restored("fourth"),
+    )
+    receipts: tuple[CommandReceipt, ...] = (
+        _started("first", "del"),
+        _started("second", "del"),
+        _started("lone", None),
+        _started("third", "del"),
+        _started("refused", "del"),
+        _started("fourth", "del"),
+        CommandReceipt("undo", "now", {"operation_id": "first"}),
+    )
+    state: WatchState = WatchState(pending_deletions=deletions, command_receipts=receipts)
+
+    assert deletion_batches(state) == {
+        "first": "del",
+        "second": "del",
+        "third": "del",
+        "refused": "del",
+        "fourth": "del",
+    }
+    assert latest_deletions(state) == (_sent("first"), _sent("second"), _sent("third"))
+    assert latest_deletions(replace(state, pending_deletions=deletions[:3])) == (_sent("lone"),)
 
 
 @pytest.mark.parametrize(
     ("reason", "gone"), [("restore_receipt_missing", True), ("restore_destination_occupied", False)]
 )
-def test_latest_deletion_skips_only_a_deletion_whose_file_is_gone_from_the_bin(reason: str, gone: bool) -> None:
+def test_latest_deletions_skip_only_a_deletion_whose_file_is_gone_from_the_bin(reason: str, gone: bool) -> None:
     newer: PendingDeletion = _refused_restore("newer", reason)
     state: WatchState = WatchState(pending_deletions=(_sent("older"), newer))
 
     assert restore_gone(newer) is gone
-    assert latest_deletion(state) == (_sent("older") if gone else newer)
+    assert latest_deletions(state) == ((_sent("older"),) if gone else (newer,))
 
 
 @pytest.mark.parametrize(
@@ -585,7 +623,7 @@ def test_retain_deletions_keeps_every_deletion_of_this_run_and_drops_settled_ear
     retained: WatchState = retain_deletions(state, "now", frozenset())
 
     assert retained.pending_deletions == (*run, restored, refused)
-    assert latest_deletion(retained) == latest_deletion(state) == run[-1]
+    assert latest_deletions(retained) == latest_deletions(state) == (run[-1],)
 
 
 def test_retain_deletions_keeps_the_deletion_carried_over_from_the_previous_run() -> None:
