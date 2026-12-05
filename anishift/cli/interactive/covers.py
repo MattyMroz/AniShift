@@ -106,6 +106,7 @@ class CoverImages:
         self._unencoded: dict[int, None] = {}
         self._wanted: int | None = None
         self._worker: threading.Thread | None = None
+        self._held: NativeCell | None = None
 
     def box(self) -> tuple[int, int] | None:
         """Return the columns and rows of the cover slot, or None with covers off or without SIXEL."""
@@ -114,9 +115,11 @@ class CoverImages:
 
     def image(self, anilist_id: int) -> NativeImage | None:
         """Return the cover held in memory, else None and prepare it before any other, calling *changed* when ready."""
-        if self._cell() is None:
+        cell: NativeCell | None = self._cell()
+        if cell is None:
             return None
         with self._lock:
+            self._hold(cell)
             if anilist_id in self._ready:
                 return self._ready[anilist_id]
             self._wanted = anilist_id
@@ -125,14 +128,24 @@ class CoverImages:
 
     def prepare(self, anilist_ids: Iterable[int]) -> None:
         """Queue covers for the thread anishift-cover, which reads every stored payload before it encodes any."""
-        if self.box() is None:
+        cell: NativeCell | None = self._cell()
+        if cell is None or not self._shown():
             return
         with self._lock:
+            self._hold(cell)
             for anilist_id in anilist_ids:
                 if anilist_id not in self._ready and anilist_id not in self._unencoded:
                     self._unread[anilist_id] = None
             if self._unread:
                 self._start()
+
+    def _hold(self, cell: NativeCell) -> None:
+        if cell == self._held:
+            return
+        self._held = cell
+        self._ready.clear()
+        self._unread.clear()
+        self._unencoded.clear()
 
     def _start(self) -> None:
         if self._worker is None:
@@ -149,14 +162,17 @@ class CoverImages:
             payload: str | None = self._read(anilist_id, cell) if read else None
             if payload is None and not encode:
                 with self._lock:
-                    self._unencoded[anilist_id] = None
+                    if cell == self._held:
+                        self._unencoded[anilist_id] = None
                 continue
             if payload is None:
                 payload = self._encode(anilist_id, cell)
             image: NativeImage | None = None if payload is None else _static(payload, cell.size)
             with self._lock:
-                self._ready.setdefault(anilist_id, image)
-                wanted: bool = anilist_id == self._wanted
+                held: bool = cell == self._held
+                if held:
+                    self._ready.setdefault(anilist_id, image)
+                wanted: bool = held and anilist_id == self._wanted
             if wanted:
                 self._changed()
 

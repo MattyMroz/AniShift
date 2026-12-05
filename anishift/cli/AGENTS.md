@@ -233,7 +233,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   raportów terminala z workera ani przy klawiszach. `NativeCell.size` to komórka z raportu `16t` (układ, sloty);
   xterm.js (VS Code) zaokrągla ją do piksela, a obraz zajmuje `ceil(piksele / prawdziwa komórka)` wierszy, więc
   piksele okładki liczy `NativeCell.pixels` z obszaru tekstu `14t` (nigdy ponad raport), żeby obraz nie wszedł w
-  wiersz pod slotem, którego nic nie kasuje. Rezerwacja i kasowanie: `cell_rows`/`cell_columns`, wordmark:
+  wiersz pod slotem, którego nic nie kasuje. Powiększenie zmienia komórkę i rozmiar terminala, a xterm.js sam
+  niczego nie zgłasza (brak trybu `?2048`): zmiana rozmiaru w `_before_render` sonduje ponownie (`_measure_again`,
+  jedyny odczyt raportu w pętli, przed budową klatki), nowa komórka koduje maskotkę od nowa, a `CoverImages` przy
+  innej `NativeCell` porzuca obrazy z pamięci i wyniki wątku dla starej. Rezerwacja i kasowanie: `cell_rows`/`cell_columns`, wordmark:
   `layout_rows`. Przesunięcie w prawo wspólne dla animacji (`_shared_right_shift`). `MascotController` nie ma
   workera ani zapisu do terminala. VS Code wymaga śledzonego `terminal.integrated.enableImages=true`.
 - Renderer ma jeden slot obrazu (`NATIVE_IMAGE_ANCHOR`, kolumna liczona w komórkach); obraz klatki daje

@@ -345,6 +345,11 @@ class TerminalRenderer:
         size = application.output.get_size()
         columns: int = max(size.columns, 1)
         rows: int = max(size.rows, 1)
+        if (columns, rows) != self._terminal_size:
+            self._drop_raster()
+            if self._terminal_size is not None:
+                self._measure_again()
+        self._terminal_size = (columns, rows)
         frame: Text = self._frame_provider(columns, rows)
         anchor: tuple[int, int] | None = _native_anchor(frame.plain)
         image: NativeImage | None = None
@@ -352,9 +357,6 @@ class TerminalRenderer:
             image = self._current_image()
             frame = frame.copy()
             frame.plain = frame.plain.replace(NATIVE_IMAGE_ANCHOR, " ")
-        if (columns, rows) != self._terminal_size:
-            self._drop_raster()
-        self._terminal_size = (columns, rows)
         drawn: tuple[Slot, str] | None = None
         if anchor is not None and image is not None:
             nudge: int = _MASCOT_NUDGE_COLUMNS if image is self._native_mascot else 0
@@ -377,6 +379,17 @@ class TerminalRenderer:
             return
         if self._idle_handler is not None:
             self._idle_handler()
+
+    def _measure_again(self) -> None:
+        """Probe the cell after a resize, which a font zoom also causes, and encode the mascot again for a new cell."""
+        if self._native_cell is None:
+            return
+        cell: NativeCell | None = native_cell()
+        if cell is None or cell == self._native_cell:
+            return
+        if cell.size != self._native_cell.size:
+            self._native_mascot = load_native_mascot(cell_size=cell.size, query_terminal=False)
+        self._native_cell = cell
 
     def _drop_raster(self) -> None:
         """Clear the screen before Prompt Toolkit redraws all of it, the one erase that removes every image pixel."""

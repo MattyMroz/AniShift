@@ -343,6 +343,48 @@ def test_covers_where_the_terminal_draws_cells_smaller_than_it_reports_leave_no_
     _walk(terminal, controller, ["down"] * 12 + ["end"] + ["up"] * 14)
 
 
+def test_a_zoom_while_the_panel_runs_measures_the_cell_again_and_leaves_no_pixel_of_the_old_size(
+    panel: tuple[StateController, _Covers], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller, _covers = panel
+    for anilist_id in range(100, 130):
+        Image.new("RGB", (460, 636), (anilist_id, 30, 30)).save(tmp_path / f"{anilist_id}.jpg", "JPEG")
+    zoomed: NativeCell = NativeCell((8, 17), (8.0, 16.6))
+    probes: list[None] = []
+
+    def probe() -> NativeCell:
+        probes.append(None)
+        return zoomed
+
+    monkeypatch.setattr(prompts_module, "native_cell", probe)
+    monkeypatch.setattr(prompts_module, "load_native_mascot", lambda **_options: None)
+    layouts._subscriptions(controller, 30)
+    terminal: model.Terminal = _terminal(controller)
+    terminal.renderer._native_cell = NativeCell(model.CELL, model.CELL)
+    images: CoverImages = CoverImages(lambda: terminal.renderer.native_cell, lambda: tmp_path)
+    controller._covers = images
+
+    def settled() -> None:
+        terminal.paint()
+        worker: threading.Thread | None = images._worker
+        if worker is not None:
+            worker.join(10)
+        terminal.paint()
+
+    settled()
+    before: model.Shown | None = terminal.shown
+    terminal.screen.cell = (8.0, 16.6)
+    terminal.resize(model.SIZE[0] + 35, model.SIZE[1] + 8)
+    settled()
+    _walk(terminal, controller, ["down"] * 12 + ["end"] + ["up"] * 14)
+
+    assert before is not None
+    assert (before.image.cell_columns, before.image.cell_rows) == cover_box(model.CELL)
+    assert terminal.shown is not None
+    assert (terminal.shown.image.cell_columns, terminal.shown.image.cell_rows) == cover_box(zoomed.size)
+    assert len(probes) == 1
+
+
 def test_exit_leaves_no_image_pixel_on_the_alternate_screen() -> None:
     stream: StringIO = StringIO()
     output: Vt100_Output = Vt100_Output(stream, lambda: Size(rows=model.SIZE[1], columns=model.SIZE[0]), term="xterm")
