@@ -153,7 +153,7 @@ _SUBSCRIPTION_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         "nothing_to_restore": "Brak usuniętej subskrypcji do przywrócenia",
         "subscription_exists": "Ten sezon jest już subskrybowany",
         "subscription_limit": "Osiągnięto limit subskrypcji; usuń jedną, aby dodać lub przywrócić",
-        "subscription_not_airing": "Ten wpis nie ma przyszłych odcinków",
+        "subscription_not_airing": "Nie można zasubskrybować · seria już wyszła w całości",
         "subscription_cut_unknown": "Nie wiadomo, ile odcinków już wyemitowano · spróbuj później",
         "source_failed": "Nie udało się odczytać katalogu · spróbuj ponownie",
         "target_not_waiting": "Ten odcinek już nie czeka na polskie napisy",
