@@ -1143,7 +1143,7 @@ def test_the_production_speech_handler_refuses_a_voice_its_own_engine_never_offe
 @pytest.mark.integration
 @pytest.mark.parametrize(
     ("profile", "joins"),
-    [(("elevenreader", "eleven_v4", "fronczewski"), True), (("elevenbytes", "run6", "dallin"), False)],
+    [(("elevenreader", "eleven_v4", "fronczewski"), True), (("elevenbytes", "run5", "dallin"), False)],
 )
 @requires_binaries(Binary.FFMPEG, Binary.FFPROBE)
 def test_production_tts_handler_document_engine_reads_document(

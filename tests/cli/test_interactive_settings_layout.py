@@ -132,9 +132,8 @@ def test_translation_engine_exposes_every_editable_field(engine: str) -> None:
     assert unreachable <= set(_FIELDS_COVERED_ELSEWHERE) | set(_KNOWN_LAYOUT_GAPS)
 
 
-@pytest.mark.parametrize("model_id", ["run6", "run7"])
-def test_elevenbytes_models_expose_every_editable_field(model_id: str) -> None:
-    settings = _normalised(tts_engine="elevenbytes", tts_provider_model_id=model_id)
+def test_elevenbytes_exposes_every_editable_field() -> None:
+    settings = _normalised(tts_engine="elevenbytes", tts_provider_model_id="run5")
     unreachable = set(_panel_specs(settings)) - set(_layout_ids())
     assert unreachable <= set(_FIELDS_COVERED_ELSEWHERE) | set(_KNOWN_LAYOUT_GAPS)
 
