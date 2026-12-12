@@ -292,7 +292,7 @@ class UserSettings:
     palantir_enrollment_base_url: str = ""
     palantir_fallback_enrollment_base_url: str = field(default="", repr=False)
     tts_engine: str = "elevenbytes"
-    tts_provider_model_id: str = "run6"
+    tts_provider_model_id: str = "run5"
     tts_voice_id: str = DALLIN_ALIAS
     tts_max_retries: int = 3
     elevenbytes_vpn_enabled: bool = False
@@ -474,7 +474,7 @@ class UserSettings:
             self.tts_engine = "elevenbytes"
         if self.tts_engine == "elevenbytes":
             if self.tts_provider_model_id not in ENDPOINTS:
-                self.tts_provider_model_id = "run6"
+                self.tts_provider_model_id = "run5"
             custom: bool = any(
                 item.alias.casefold() == self.tts_voice_id.casefold() for item in self.elevenbytes_custom_voices
             )
@@ -520,9 +520,7 @@ class UserSettings:
         )
         if profile is None:
             return
-        if self.tts_engine in {"edge", "elevenreader", "sapi"} or (
-            self.tts_engine == "elevenbytes" and self.tts_provider_model_id == "run6"
-        ):
+        if self.tts_engine in {"edge", "elevenbytes", "elevenreader", "sapi"}:
             profile.engine_options = {}
 
 

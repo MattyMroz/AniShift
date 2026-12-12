@@ -233,7 +233,7 @@ class SettingCatalogContext:
     run_mode: RunMode = RunMode.AUTO
     llm_provider: str = "gemini"
     tts_engine: str = "elevenbytes"
-    tts_provider_model_id: str = "run6"
+    tts_provider_model_id: str = "run5"
     tts_voice_id: str = DALLIN_ALIAS
     elevenbytes_vpn_enabled: bool = False
     elevenbytes_custom_voice_aliases: tuple[str, ...] = ()
@@ -1062,8 +1062,6 @@ def _engine_profile_specs(
 ) -> tuple[SettingSpec, ...]:
     if context.tts_engine == "edge":
         return _edge_profile_specs(profile)
-    if context.tts_engine == "elevenbytes" and context.tts_provider_model_id == "run7":
-        return _elevenbytes_run7_specs()
     if context.tts_engine == "elevenlabs":
         return _elevenlabs_profile_specs()
     if context.tts_engine == "sapi":
@@ -1108,14 +1106,6 @@ def _edge_profile_specs(profile: TtsVoiceProfileSettings) -> tuple[SettingSpec, 
             invalidates=_TTS_INVALIDATES,
         ),
     )
-
-
-def _elevenbytes_run7_specs() -> tuple[SettingSpec, ...]:
-    condition = (
-        SettingCondition("tts_engine", ("elevenbytes",)),
-        SettingCondition("tts_provider_model_id", ("run7",)),
-    )
-    return _voice_option_specs(condition, include_speed=False, include_output=False)
 
 
 def _elevenlabs_profile_specs() -> tuple[SettingSpec, ...]:
@@ -1374,7 +1364,7 @@ def _tts_model_values(context: SettingCatalogContext) -> tuple[tuple[SettingValu
     if context.tts_engine == "edge":
         return (EDGE_PROVIDER_MODEL_ID,), EDGE_PROVIDER_MODEL_ID
     if context.tts_engine == "elevenbytes":
-        return tuple(ENDPOINTS), "run6"
+        return tuple(ENDPOINTS), "run5"
     if context.tts_engine == "elevenlabs":
         return tuple(POLISH_TTS_MODEL_IDS), DEFAULT_MODEL_ID
     if context.tts_engine == "elevenreader":

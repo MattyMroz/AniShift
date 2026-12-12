@@ -40,7 +40,6 @@ from anishift.services.tts.engines.elevenbytes.constants import DALLIN_ALIAS, DA
 def _engine_selections() -> tuple[UserSettings, ...]:
     return (
         UserSettings(),
-        UserSettings(tts_engine="elevenbytes", tts_provider_model_id="run7"),
         UserSettings(tts_engine="edge", tts_voice_id=MAREK_VOICE_ID),
         UserSettings(tts_engine="sapi", tts_voice_id="agnieszka"),
         UserSettings(tts_engine="sapi", tts_voice_id="zosia"),
@@ -163,16 +162,16 @@ def test_unknown_voice_profile_field_is_rejected() -> None:
 
 
 def test_profile_fields_and_engine_options_follow_the_active_voice() -> None:
-    settings: UserSettings = UserSettings(tts_engine="elevenbytes", tts_provider_model_id="run7")
+    settings: UserSettings = UserSettings(tts_engine="elevenlabs", tts_voice_id="provider-voice")
     tempo_spec: SettingSpec = _spec(settings, "tts_profile.postprocess_tempo")
     stability_spec: SettingSpec = _spec(settings, "tts_profile.engine_options.stability")
 
     assign_setting_value(settings, tempo_spec, 1.75)
     assign_setting_value(settings, stability_spec, 0.25)
-    dallin_key: str = tts_profile_key("elevenbytes", DALLIN_VOICE_ID)
+    voice_key: str = tts_profile_key("elevenlabs", "provider-voice")
 
-    assert settings.tts_voice_profiles[dallin_key].postprocess_tempo == 1.75
-    assert settings.tts_voice_profiles[dallin_key].engine_options == {"stability": 0.25}
+    assert settings.tts_voice_profiles[voice_key].postprocess_tempo == 1.75
+    assert settings.tts_voice_profiles[voice_key].engine_options["stability"] == 0.25
     assert read_setting_value(settings, tempo_spec) == 1.75
     assert read_setting_value(settings, stability_spec) == 0.25
 

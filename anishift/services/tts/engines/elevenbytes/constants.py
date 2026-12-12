@@ -21,8 +21,7 @@ PUBLIC_PROXY_TOKEN: Final[str] = "wqpwgoGhADAwIdb1JRNTAEBgg="  # noqa: S105
 
 ENDPOINTS: Final[MappingProxyType[str, str]] = MappingProxyType(
     {
-        "run6": "https://teamsp.org/xi/run6.php",
-        "run7": "https://teamsp.org/xi/run7.php",
+        "run5": "https://teamsp.org/xi/run5.php",
     },
 )
 """Exact ElevenBytes endpoints keyed by stable endpoint variant."""
@@ -32,7 +31,7 @@ REQUEST_HEADERS: Final[MappingProxyType[str, str]] = MappingProxyType(
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9,pl;q=0.8",
         "Origin": "https://teamsp.org",
-        "Referer": "https://teamsp.org/xi/tts.html",
+        "Referer": "https://teamsp.org/xi/line5.html",
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -51,7 +50,7 @@ DALLIN_LABEL: Final[str] = "Dallin — Storyteller"
 DALLIN_VOICE_ID: Final[str] = "alFofuDn3cOwyoz1i44T"
 """Provider identifier of the built-in ElevenBytes voice."""
 
-MAX_TEXT_CHARS: Final[int] = 5000
+MAX_TEXT_CHARS: Final[int] = 2500
 """Maximum number of characters accepted by one proxy request."""
 
 MIN_AUDIO_BYTES: Final[int] = 1024

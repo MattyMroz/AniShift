@@ -228,12 +228,11 @@ def test_edge_catalog_uses_static_models_voices_and_native_controls() -> None:
         catalog["tts_profile.native_rate"].validate_value("101%")
 
 
-@pytest.mark.parametrize("endpoint", ["run6", "run7"])
-def test_elevenbytes_catalog_switches_run7_options(endpoint: str) -> None:
+def test_elevenbytes_catalog_has_no_voice_options() -> None:
     catalog = _catalog(
         SettingCatalogContext(
             tts_engine="elevenbytes",
-            tts_provider_model_id=endpoint,
+            tts_provider_model_id="run5",
             tts_voice_id=DALLIN_ALIAS,
             elevenbytes_custom_voice_aliases=("custom",),
         )
@@ -247,7 +246,7 @@ def test_elevenbytes_catalog_switches_run7_options(endpoint: str) -> None:
 
     assert catalog["tts_provider_model_id"].allowed_values == tuple(ENDPOINTS)
     assert catalog["tts_voice_id"].allowed_values == (DALLIN_ALIAS, "custom")
-    assert option_ids <= set(catalog) if endpoint == "run7" else option_ids.isdisjoint(catalog)
+    assert option_ids.isdisjoint(catalog)
     assert catalog["tts_profile.concurrency"].maximum == VPN_MAX_CONCURRENCY
 
 

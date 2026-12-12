@@ -8,14 +8,15 @@ Adapter publicznego proxy ElevenBytes; różnice względem wspólnej domeny TTS.
   klienta webowego z `constants.py`; nie przenoś go do `.env`.
 - Transport HTTP ma `retries=0`. Retry, circuit i limity należą wyłącznie do
   wspólnego `TtsService`. `api_backend.py`
-- `run6` odrzuca wszystkie engine options. Eksperymentalny `run7` przyjmuje
-  wyłącznie cztery jawne opcje z `config.py`.
-- Opcje numeryczne `run7` muszą być rzeczywistym `int`/`float`, ale nie `bool`;
-  `use_speaker_boost` musi być rzeczywistym `bool`. Nie koercuj tekstu.
+- Jedyny endpoint `run5` (strona `line5.html`) przyjmuje tylko `text`, `voice`
+  i `key`; adapter odrzuca wszystkie engine options. Tekst ma najwyżej 2500
+  znaków. `config.py`
+- Odmowę proxy zwraca jako HTTP 200 z JSON-em `{"status":false,...}`; łapie ją
+  walidacja sygnatury MP3. `api_backend.py`
 - Alias `dallin` jest case-insensitive; każdy inny niepusty identyfikator jest
   traktowany jako custom provider voice ID. `config.py`
-- Opcje requestu mogą być puste albo dokładnie równe konfiguracji silnika. Nie
-  wolno nadpisywać profilu per request. `service.py`
+- Opcje requestu muszą być puste; niepuste kończą się `TtsUnsupportedError`.
+  `service.py`
 
 ## Pułapki
 
@@ -30,8 +31,6 @@ Adapter publicznego proxy ElevenBytes; różnice względem wspólnej domeny TTS.
   bajty pozostają błędem. `api_backend.py`
 - Engine zapisuje bajty bezpośrednio do przekazanej ścieżki. Przekazuj wyłącznie
   prywatny destination przygotowany przez warstwę TTS. `service.py`
-- Ustawienia `run7` są częścią `SynthesisProfile`; ich zmiana musi unieważniać
-  resume fingerprint. `service.py`
 - Każda pula VPN dostaje ten sam, zbudowany raz `ssl.SSLContext` — jako
   `proxy=httpx.Proxy(ssl_context=...)` ORAZ `verify=`. Bez tego httpcore tworzy
   kontekst i parsuje cały CA bundle dla KAŻDEGO połączenia, synchronicznie na
