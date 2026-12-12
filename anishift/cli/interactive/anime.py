@@ -127,8 +127,8 @@ _MAYBE_ORDERED: Final[str] = "E{number} może być już zlecony · naciśnij P, 
 _ADDING: Final[str] = "Dodaję subskrypcję…"
 """Sentence shown while the owner reads the season and saves a new subscription."""
 
-_NOT_AIRING: Final[str] = "Ten wpis nie ma przyszłych odcinków"
-"""Notice for S on an entry that cannot be subscribed."""
+_NOT_AIRING: Final[str] = "Nie można zasubskrybować · seria już wyszła w całości"
+"""Notice for S on a finished entry, whose episode list it marks whole instead."""
 
 _ANNOUNCED: Final[str] = "Zapowiedź · odcinków jeszcze nie ma · S subskrybuj"
 """Notice for Enter on an announced entry, which opens nothing."""
@@ -564,6 +564,8 @@ class AnimeController:
             if draft is None:
                 self._notice = _NOT_AIRING
                 self._notice_kind = NoticeKind.WARNING
+                if self._screen is _Screen.EPISODES:
+                    self._episode_marks = {int(item.key) for item in self._episode_rows() if item.eligible}
                 return
             self._draft = draft
         else:
