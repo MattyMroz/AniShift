@@ -99,7 +99,7 @@ class _RecordingLlmService:
 
 def test_the_run_snapshot_becomes_the_speech_configuration() -> None:
     snapshot: RunSettingsSnapshot = _snapshot(
-        tts_model_id="run7",
+        tts_model_id="run5",
         tts_voice_id="dallin",
         tts_request_concurrency=100,
         tts_native_rate="+10%",
@@ -111,7 +111,7 @@ def test_the_run_snapshot_becomes_the_speech_configuration() -> None:
     config = _tts_config(Settings(_env_file=None, elevenlabs_api_key="unused-by-elevenbytes"), snapshot)
 
     assert config.engine_id == "elevenbytes"
-    assert config.provider_model_id == "run7"
+    assert config.provider_model_id == "run5"
     assert config.voice_id == "dallin"
     assert config.max_concurrency == 100
     assert config.queue_capacity == 200

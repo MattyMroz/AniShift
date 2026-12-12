@@ -27,7 +27,7 @@ Leniwy rejestr adapterów providerów TTS.
 ## Adaptery
 
 - `edge/` — Microsoft Edge TTS z kontrolowanym patchem jakości zależności.
-- `elevenbytes/` — publiczne proxy ElevenBytes, domyślnie stabilny endpoint run6.
+- `elevenbytes/` — publiczne proxy ElevenBytes, jeden endpoint run5.
 - `elevenlabs/` — oficjalne, potencjalnie płatne API ElevenLabs.
 - `elevenreader/` — ElevenReader (Eleven v4) przez prawdziwy Chrome z zalogowanym profilem;
   silnik dokumentowy. Wszystko, co zależy od AniShift, jest w `elevenreader/host.py`: polskie teksty dla panelu

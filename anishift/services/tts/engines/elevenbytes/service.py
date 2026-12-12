@@ -49,7 +49,7 @@ class ElevenBytesTtsEngine:
         supports_native_rate=False,
         supports_native_volume=False,
         supports_pitch=False,
-        supports_voice_settings=True,
+        supports_voice_settings=False,
         requires_api_key=False,
         min_text_chars=1,
         max_text_chars=MAX_TEXT_CHARS,
@@ -74,7 +74,7 @@ class ElevenBytesTtsEngine:
             provider_output_id="mp3",
             provider_source_format=AudioFormat.MP3,
             adapter_version="elevenbytes-v1",
-            voice_settings=self._request_options,
+            voice_settings={},
         )
         self._availability: EngineAvailability = self._build_availability(
             AvailabilityStatus.READY,
@@ -125,7 +125,6 @@ class ElevenBytesTtsEngine:
                 label=DALLIN_LABEL,
                 engine_id=self.engine_id,
                 language="pl",
-                experimental=self._config.is_experimental,
             ),
         )
 
@@ -187,21 +186,9 @@ class ElevenBytesTtsEngine:
         if any(value is not None for value in (request.native_rate, request.native_volume, request.native_pitch)):
             message: str = "ElevenBytes does not support native rate, volume, or pitch"
             raise TtsUnsupportedError(message)
-        if request.options and dict(request.options) != self._request_options:
-            message = "ElevenBytes request options differ from engine configuration"
+        if request.options:
+            message = "ElevenBytes does not accept voice settings"
             raise TtsUnsupportedError(message)
-
-    @property
-    def _request_options(self) -> dict[str, str | float | bool]:
-        if self._config.run7_settings is None:
-            return {}
-        settings = self._config.run7_settings
-        return {
-            "similarity_boost": settings.similarity_boost,
-            "stability": settings.stability,
-            "style": settings.style,
-            "use_speaker_boost": settings.use_speaker_boost,
-        }
 
     def _build_availability(
         self,
@@ -221,7 +208,6 @@ class ElevenBytesTtsEngine:
                     label=DALLIN_LABEL,
                     engine_id=self.engine_id,
                     language="pl",
-                    experimental=self._config.is_experimental,
                 ),
             ),
         )
