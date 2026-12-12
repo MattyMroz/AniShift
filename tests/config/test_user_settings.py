@@ -175,7 +175,7 @@ def test_defaults_include_all_panel_fields() -> None:
     assert s.translation_engine == "google"
     assert s.schema_version == 3
     assert s.tts_engine == "elevenbytes"
-    assert s.tts_provider_model_id == "run6"
+    assert s.tts_provider_model_id == "run5"
     assert s.tts_voice_id == "dallin"
     assert s.tts_max_retries == 3
     assert not s.elevenbytes_vpn_enabled
@@ -665,8 +665,16 @@ def test_user_settings_switch_from_elevenreader_to_elevenbytes_selects_dallin_an
     settings.tts_engine = "elevenbytes"
     settings.__post_init__()
 
-    assert (settings.tts_provider_model_id, settings.tts_voice_id) == ("run6", "dallin")
+    assert (settings.tts_provider_model_id, settings.tts_voice_id) == ("run5", "dallin")
     assert settings.tts_voice_profiles[f"elevenreader:{VOICES['adam'].voice_id}"].postprocess_tempo == 1.3
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("saved_endpoint", ["run6", "run7"])
+def test_saved_removed_elevenbytes_endpoint_becomes_run5(saved_endpoint: str) -> None:
+    settings = UserSettings(tts_engine="elevenbytes", tts_provider_model_id=saved_endpoint)
+
+    assert settings.tts_provider_model_id == "run5"
 
 
 @pytest.mark.unit

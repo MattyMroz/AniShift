@@ -156,15 +156,13 @@ class ElevenBytesApiBackend:
         await self._client.aclose()
         self._closed = True
 
-    def _build_payload(self, text: str, voice_id: str) -> dict[str, str]:
-        payload: dict[str, str] = {
+    @staticmethod
+    def _build_payload(text: str, voice_id: str) -> dict[str, str]:
+        return {
             "key": PUBLIC_PROXY_TOKEN,
             "text": text,
             "voice": voice_id,
         }
-        if self._config.run7_settings is not None:
-            payload.update(self._config.run7_settings.as_form())
-        return payload
 
     @staticmethod
     def _raise_for_status(response: httpx.Response) -> None:

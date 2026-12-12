@@ -176,18 +176,16 @@ def test_update_setting_keeps_memory_and_disk_intact_when_saving_fails(
     assert service.settings_snapshot().translation_concurrency == 1
 
 
-def test_changing_the_endpoint_drops_options_the_profile_no_longer_accepts(tmp_path: Path) -> None:
-    initial: UserSettings = UserSettings(tts_engine="elevenbytes", tts_provider_model_id="run7")
+def test_elevenbytes_profile_drops_saved_voice_options(tmp_path: Path) -> None:
+    initial: UserSettings = UserSettings(tts_engine="elevenbytes")
+    initial.active_tts_profile.engine_options = {"stability": 0.9}
     saved: list[UserSettings] = []
     service: AppService = _service(tmp_path, initial, saved.append)
 
-    with_option: UserSettings = service.update_setting("tts_profile.engine_options.stability", 0.9)
-    assert with_option.active_tts_profile.engine_options == {"stability": 0.9}
+    updated: UserSettings = service.update_setting("tts_profile.postprocess_tempo", 1.2)
 
-    switched: UserSettings = service.update_setting("tts_provider_model_id", "run6")
-
-    assert switched.tts_provider_model_id == "run6"
-    assert switched.active_tts_profile.engine_options == {}
+    assert updated.tts_provider_model_id == "run5"
+    assert updated.active_tts_profile.engine_options == {}
     assert saved[-1].active_tts_profile.engine_options == {}
 
 

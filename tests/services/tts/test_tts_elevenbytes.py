@@ -16,6 +16,7 @@ from anishift.services.tts import (
     TtsCancelledError,
     TtsClipValidationError,
     TtsConfig,
+    TtsConfigError,
     TtsEngine,
     TtsProviderUnavailableError,
     TtsRateLimitError,
@@ -54,7 +55,7 @@ def _mp3_bytes() -> bytes:
 
 def _config(
     *,
-    variant: str = "run6",
+    variant: str = "run5",
     voice_id: str = "dallin",
     options: dict[str, str | int | float | bool | None] | None = None,
     vpn_enabled: bool = True,
@@ -73,7 +74,7 @@ def _config(
 def _request(
     destination: Path,
     *,
-    variant: str = "run6",
+    variant: str = "run5",
     voice_id: str = "dallin",
     options: dict[str, str | int | float | bool | None] | None = None,
 ) -> SynthesisRequest:
@@ -101,7 +102,7 @@ def _engine(
     return ElevenBytesTtsEngine(config, backend=backend)
 
 
-def test_run6_sends_exact_contract_without_v3_fields(tmp_path: Path) -> None:
+def test_run5_sends_exact_contract(tmp_path: Path) -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -116,7 +117,7 @@ def test_run6_sends_exact_contract_without_v3_fields(tmp_path: Path) -> None:
 
     assert len(requests) == 1
     assert isinstance(engine, TtsEngine)
-    assert str(requests[0].url) == "https://teamsp.org/xi/run6.php"
+    assert str(requests[0].url) == "https://teamsp.org/xi/run5.php"
     assert parse_qs(requests[0].content.decode()) == {
         "key": [PUBLIC_PROXY_TOKEN],
         "text": ["Zażółć gęślą jaźń"],
@@ -125,45 +126,8 @@ def test_run6_sends_exact_contract_without_v3_fields(tmp_path: Path) -> None:
     assert all(requests[0].headers[name] == value for name, value in REQUEST_HEADERS.items())
     assert destination.read_bytes() == _mp3_bytes()
     assert result.format is AudioFormat.MP3
-    assert result.provider_model_id == "run6"
+    assert result.provider_model_id == "run5"
     assert result.voice_id == DALLIN_VOICE_ID
-
-
-def test_run7_uses_separate_endpoint_and_exact_voice_settings(tmp_path: Path) -> None:
-    requests: list[httpx.Request] = []
-    options: dict[str, str | int | float | bool | None] = {
-        "stability": 0.25,
-        "similarity_boost": 0.8,
-        "style": 0.1,
-        "use_speaker_boost": False,
-    }
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(200, content=_mp3_bytes(), headers={"Content-Type": "audio/mpeg"})
-
-    engine = _engine(_config(variant="run7", options=options), httpx.MockTransport(handler))
-
-    _run(
-        engine.synthesize(
-            _request(tmp_path / "clip.mp3", variant="run7", options=options),
-            cancel=FakeCancellation(),
-        ),
-    )
-    voices = _run(engine.list_voices())
-    _run(engine.close())
-
-    assert str(requests[0].url) == "https://teamsp.org/xi/run7.php"
-    assert parse_qs(requests[0].content.decode()) == {
-        "key": [PUBLIC_PROXY_TOKEN],
-        "similarity_boost": ["0.8"],
-        "stability": ["0.25"],
-        "style": ["0.1"],
-        "text": ["Zażółć gęślą jaźń"],
-        "use_speaker_boost": ["false"],
-        "voice": [DALLIN_VOICE_ID],
-    }
-    assert voices[0].experimental
 
 
 def test_custom_voice_id_is_preserved(tmp_path: Path) -> None:
@@ -187,16 +151,30 @@ def test_custom_voice_id_is_preserved(tmp_path: Path) -> None:
     assert result.voice_id == "custom-provider-id"
 
 
-def test_run6_rejects_run7_options_before_network() -> None:
-    with pytest.raises(TtsUnsupportedError, match="run6"):
+def test_voice_options_are_rejected_before_network() -> None:
+    with pytest.raises(TtsUnsupportedError, match="stability"):
         ElevenBytesConfig.from_tts_config(_config(options={"stability": 0.5}))
 
 
-def test_run7_rejects_out_of_range_voice_setting() -> None:
-    with pytest.raises(TtsUnsupportedError, match="between 0 and 1"):
-        ElevenBytesConfig.from_tts_config(
-            _config(variant="run7", options={"stability": 1.5}),
+@pytest.mark.parametrize("variant", ["run6", "run7"])
+def test_removed_endpoints_are_rejected(variant: str) -> None:
+    with pytest.raises(TtsConfigError, match="endpoint variant"):
+        ElevenBytesConfig.from_tts_config(_config(variant=variant))
+
+
+def test_proxy_refusal_with_status_200_is_not_audio(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b'{"status":false,"result":"Task creation failed"}',
+            headers={"Content-Type": "text/html; charset=UTF-8"},
         )
+
+    engine = _engine(_config(), httpx.MockTransport(handler))
+
+    with pytest.raises(TtsClipValidationError):
+        _run(engine.synthesize(_request(tmp_path / "clip.mp3"), cancel=FakeCancellation()))
+    _run(engine.close())
 
 
 @pytest.mark.parametrize(
@@ -427,7 +405,7 @@ def test_vpn_transport_moves_transport_failure_to_another_route(
     async def send_request() -> None:
         transport = elevenbytes_vpn.VpnTransport()
         async with httpx.AsyncClient(transport=transport) as client:
-            await client.post("https://teamsp.org/xi/run6.php", content=b"text=test")
+            await client.post("https://teamsp.org/xi/run5.php", content=b"text=test")
 
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", route_transport)
 
@@ -458,7 +436,7 @@ def test_vpn_transport_tries_every_route_before_failing(
     async def send_request() -> None:
         transport = elevenbytes_vpn.VpnTransport()
         async with httpx.AsyncClient(transport=transport) as client:
-            await client.post("https://teamsp.org/xi/run6.php", content=b"text=test")
+            await client.post("https://teamsp.org/xi/run5.php", content=b"text=test")
 
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", route_transport)
 
@@ -486,7 +464,7 @@ def test_vpn_transport_returns_http_failure_without_internal_retry(
     async def send_request() -> int:
         transport = elevenbytes_vpn.VpnTransport()
         async with httpx.AsyncClient(transport=transport) as client:
-            response: httpx.Response = await client.get("https://teamsp.org/xi/run6.php")
+            response: httpx.Response = await client.get("https://teamsp.org/xi/run5.php")
         return response.status_code
 
     monkeypatch.setattr(httpx, "AsyncHTTPTransport", route_transport)
