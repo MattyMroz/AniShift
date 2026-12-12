@@ -137,11 +137,17 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   (`_operation_files`), które zgłasza je ponownie. Koniec usuwania i przywracania rzutuje Bibliotekę z
   `library_inventory()` przed publikacją, więc wiersz znika i wraca w tej samej klatce. Test liczby zapisów:
   `test_library_undo.py`.
-- Ctrl+Z jest wielopoziomowe: `latest_deletion` pomija usunięcia już przywrócone (`restore.completed`) i te, których
-  plik zniknął z Kosza (`restore_gone`: odmowa `restore_receipt_missing`, `RestoreOutcome.gone`; taki plik nie trzyma
-  `unsettled`, bo worker odmawia przed jakimkolwiek skutkiem), więc kolejne `deletion_undo` cofają kolejne usunięcia.
+- Ctrl+Z jest wielopoziomowe i cofa całe Del naraz: `latest_deletions` bierze najnowsze usunięcie do przywrócenia i
+  każde inne do przywrócenia z tej samej partii. Partię (`DELETION_BATCH`) panel wysyła z każdym `deletion_start`
+  jednego Del, a owner zapisuje ją w wyniku receipt tego polecenia (`deletion_batches`), nie w `PendingDeletion`, więc
+  `state.json` nie zmienia schematu; usunięcie bez partii jest partią jednoelementową. Jedno `deletion_undo` zapisuje
+  zamiar przywrócenia wszystkich usunięć partii jednym zapisem i odmawia w całości, gdy któreś ma konflikt; każde
+  przywraca osobny proces pomocniczy. Pomijane są usunięcia już przywrócone (`restore.completed`), niewysłane do Kosza
+  i te, których plik zniknął z Kosza (`restore_gone`: odmowa `restore_receipt_missing`, `RestoreOutcome.gone`; taki plik nie trzyma
+  `unsettled`, bo worker odmawia przed jakimkolwiek skutkiem), więc nieprzywrócona reszta partii wraca przy następnym
+  Ctrl+Z, a potem kolejne `deletion_undo` cofają poprzednie partie.
   Historia obejmuje jedno uruchomienie rezydenta: start ownera i każdy `_save` przycinają `control.retain_deletions`
-  do usunięć tej instancji (`instance_id`), przejętych (`_adopted_deletions`: to, które Ctrl+Z cofnąłby tuż przed
+  do usunięć tej instancji (`instance_id`), przejętych (`_adopted_deletions`: cała partia, którą Ctrl+Z cofnąłby tuż przed
   startem, i każde, którego przywracanie ta instancja zaczęła) oraz nierozliczonych: wykonywanych, przywracanych lub
   ponawialnych, ze skutkiem `inflight`/`uncertain` albo z nierozstrzygniętym przywracaniem. Innych sekcji nie
   przycinaj: zlecenia wskazują potwierdzenia produktów i blokady Auto, pobrania chronią deduplikację, receipt niosą

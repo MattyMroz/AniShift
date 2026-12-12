@@ -51,6 +51,7 @@ from anishift.application.artifacts import ArtifactKind, ArtifactLifetime, Artif
 from anishift.application.cancellation import EventCancellationToken, NeverCancelledToken
 from anishift.application.control import (
     ASSIGNMENT_STOPS,
+    DELETION_BATCH,
     REMOVED_FROM_CLIENT,
     VERIFICATION_REJECT,
     VERIFICATION_SKIPPED,
@@ -85,8 +86,9 @@ from anishift.application.control import (
     auto_admissible,
     choice_traits,
     compact_acquisition,
+    deletion_batches,
     episode_conflict,
-    latest_deletion,
+    latest_deletions,
     legacy_conflict,
     legacy_number,
     mark_manual_handled,
@@ -897,8 +899,7 @@ class AutomationOwner:
         self._panels: set[str] = set()
         self._panel_opening_at: float = 0.0
         loaded: WatchState = store.load()
-        carried: PendingDeletion | None = latest_deletion(loaded)
-        self._adopted_deletions: set[str] = set() if carried is None else {carried.operation_id}
+        self._adopted_deletions: set[str] = {item.operation_id for item in latest_deletions(loaded)}
         self._state: WatchState = retain_deletions(loaded, instance_id, frozenset(self._adopted_deletions))
         self._restart_requests: tuple[ProcessingRequest, ...] = self._state.requests
         self._run_groups: dict[str, tuple[InspectedSourceGroup, ...]] = {}
@@ -1911,6 +1912,7 @@ class AutomationOwner:
         incomplete: bool = not pausing and self._pause_incomplete()
         materials: list[dict[str, object]] = self._processing_materials()
         library: tuple[LibrarySet, ...] = self._named(self._ready_library)
+        batches: dict[str, str] = deletion_batches(self._state)
         return {
             "instance_id": self._instance_id,
             "notification_problem": self._notification_problem,
@@ -2033,6 +2035,7 @@ class AutomationOwner:
             "deletions": [
                 {
                     "operation_id": item.operation_id,
+                    "batch": batches.get(item.operation_id, item.operation_id),
                     "set_id": item.set_id,
                     "name": next(
                         (group.stem for group in self._state.ready_groups if group.set_id == item.set_id),
@@ -2636,6 +2639,9 @@ class AutomationOwner:
     ) -> ControlResponse:
         if self._recycler is None:
             return self._library_refusal("recycle_unsupported")
+        batch: str | None = _text(request.payload, DELETION_BATCH)
+        if DELETION_BATCH in request.payload and batch is None:
+            return _invalid("A deletion batch must be a non-empty text")
         operation: PendingDeletion = PendingDeletion(
             f"recycle-{token_hex(_ID_BYTES)}",
             group.set_id,
@@ -2644,7 +2650,9 @@ class AutomationOwner:
             identities=tuple((item.path, item.device, item.inode) for item in files),
             instance_id=self._instance_id,
         )
-        outcome: CommandOutcome = {"operation_id": operation.operation_id}
+        outcome: CommandOutcome = {"operation_id": operation.operation_id} | (
+            {} if batch is None else {DELETION_BATCH: batch}
+        )
         refusal: ControlResponse | None = self._commit(
             request, replace(self._state, pending_deletions=(*self._state.pending_deletions, operation)), outcome
         )
@@ -2667,48 +2675,48 @@ class AutomationOwner:
         receipt: CommandReceipt | None = self._receipt(request)
         if receipt is not None:
             return ControlResponse.succeeded(dict(receipt.outcome))
-        operation: PendingDeletion | None = latest_deletion(self._state)
-        if operation is None:
+        operations: tuple[PendingDeletion, ...] = latest_deletions(self._state)
+        if not operations:
             return self._library_refusal("restore_nothing")
         if self._restorer is None:
             return self._library_refusal("recycle_unsupported")
-        group: LibrarySet | None = self._deletion_set(operation)
-        if group is None or not operation.identities:
-            return self._library_refusal("library_ownership_unknown")
-        refusal: ControlResponse | None = self._restore_conflict(group, operation, released)
-        if refusal is not None:
-            return refusal
-        if request.session_id in self._closed_sessions:
-            return _refuse(RefusalReason.SESSION_CLOSED)
-        restore: DeletionRestore = operation.restore or DeletionRestore(
-            f"restore-{token_hex(_ID_BYTES)}",
-            tuple(
-                RestoreOutcome(name, f"{RESTORE_STAGING_PREFIX}{token_hex(_ID_BYTES)}/{index}")
-                for index, (name, _size, _stamp) in enumerate(operation.files)
-            ),
-        )
-        updated: PendingDeletion = replace(operation, restore=restore)
-        outcome: CommandOutcome = {"operation_id": operation.operation_id}
-        self._adopted_deletions.add(operation.operation_id)
-        refusal = self._commit(request, self._replace_deletion(updated), outcome)
-        if refusal is not None:
-            return refusal
-        self._deletion_retries.pop(operation.operation_id, None)
-        self._deleting[operation.operation_id] = operation.set_id
-        self._restoring.add(operation.operation_id)
-        self._active_io += 1
-        self._pool.submit(self._restore_set, updated)
-        self._publish_state()
-        return ControlResponse.succeeded(outcome)
-
-    def _restore_conflict(
-        self, group: LibrarySet, operation: PendingDeletion, released: frozenset[str]
-    ) -> ControlResponse | None:
         newer: tuple[PendingDeletion, ...] = self._state.pending_deletions[
-            self._state.pending_deletions.index(operation) :
+            self._state.pending_deletions.index(operations[0]) :
         ]
         if any(item.operation_id in self._deleting for item in newer):
             return self._library_refusal("library_deleting")
+        for operation in operations:
+            refusal: ControlResponse | None = self._restore_conflict(operation, released)
+            if refusal is not None:
+                return refusal
+        if request.session_id in self._closed_sessions:
+            return _refuse(RefusalReason.SESSION_CLOSED)
+        updated: dict[str, PendingDeletion] = {
+            operation.operation_id: replace(operation, restore=operation.restore or _restore_intent(operation))
+            for operation in operations
+        }
+        outcome: CommandOutcome = {"operation_id": operations[-1].operation_id}
+        self._adopted_deletions.update(updated)
+        candidate: WatchState = replace(
+            self._state,
+            pending_deletions=tuple(updated.get(item.operation_id, item) for item in self._state.pending_deletions),
+        )
+        refusal = self._commit(request, candidate, outcome)
+        if refusal is not None:
+            return refusal
+        for operation in updated.values():
+            self._deletion_retries.pop(operation.operation_id, None)
+            self._deleting[operation.operation_id] = operation.set_id
+            self._restoring.add(operation.operation_id)
+            self._active_io += 1
+            self._pool.submit(self._restore_set, operation)
+        self._publish_state()
+        return ControlResponse.succeeded(outcome)
+
+    def _restore_conflict(self, operation: PendingDeletion, released: frozenset[str]) -> ControlResponse | None:
+        group: LibrarySet | None = self._deletion_set(operation)
+        if group is None or not operation.identities:
+            return self._library_refusal("library_ownership_unknown")
         if self._shutting_down:
             return self._library_refusal("library_ownership_unknown")
         problem: str | None = self._ownership_problem(group, released)
@@ -9991,6 +9999,16 @@ def _with_deletion_outcome(operation: PendingDeletion, outcome: DeletionOutcome)
         recycled=(*(path for path in operation.recycled if path != outcome.path), outcome.path)
         if outcome.status is DeletionStatus.RECYCLED
         else operation.recycled,
+    )
+
+
+def _restore_intent(operation: PendingDeletion) -> DeletionRestore:
+    return DeletionRestore(
+        f"restore-{token_hex(_ID_BYTES)}",
+        tuple(
+            RestoreOutcome(name, f"{RESTORE_STAGING_PREFIX}{token_hex(_ID_BYTES)}/{index}")
+            for index, (name, _size, _stamp) in enumerate(operation.files)
+        ),
     )
 
 

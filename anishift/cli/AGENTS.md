@@ -175,9 +175,11 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   Ręcznego z rewalidacją, zdalna dostaje jawne powtórzenie przez `_execute_retry`. Pauza nie blokuje P; `Wstrzymane` i zamrożone liczniki tylko dla wierszy z `automatic` (brak pola =
   automatyczny).
 - Historia (50 ostatnich materiałów): Enter waliduje przez `library_result`, F daje `playback=False`; błędy zostają.
-- Biblioteka wysyła dokładne `LibraryFileIdentity` do walidacji ownera. Del ukrywa wiersz w tej klatce i usuwa na
-  własnym wątku; wiersz wraca z odmową, jeśli snapshot nie potwierdzi operacji. Ctrl+Z deleguje Undo do ownera,
-  a symetrycznie do Del od razu pokazuje wiersz „Przywracam…” (`_restoring`, `undo_target`, `settled_restores` w
+- Biblioteka wysyła dokładne `LibraryFileIdentity` do walidacji ownera. Del nigdy nie pyta, także przy całym tytule i
+  kilku zaznaczonych: ukrywa wiersze w tej klatce, a jeden wątek i jedna sesja usuwają zestaw po zestawie z jedną
+  partią (`delete_set(preview, batch)`); odmowa jednego zestawu wraca sama. Ctrl+Z deleguje Undo do ownera, który
+  przywraca całe ostatnie Del, a symetrycznie do Del od razu pokazuje wiersz „Przywracam…” przy każdym zestawie tej
+  partii (`_restoring`, `undo_targets`, `batch_deletions`, `settled_restores` w
   `state_texts.py`; zestaw `unrecorded` w Przetwarzaniu jako „Przywracanie”); odmowa lub błąd przywracania usuwa go z komunikatem.
   Etykiety z `library_label` fasady i pól `series/season/episode` (`state_library._series_label`), inaczej z pliku.
   Brak akcji P i wiersza relokacji — owner sam ponawia relokacje. Odmowy przeżywają obce snapshoty, nie zmianę
@@ -188,8 +190,7 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   zaznaczenia, pole `/` i pytanie, filtr zostaje. `/` dopasowuje tytuł wiersza, `series`, tytuł z nazwy i `name`
   zestawów. Gdy zestawy otwartego albo zaznaczonego tytułu przechodzą pod inny klucz (rozpoznanie `name:` →
   `entry:<id>`), `_follow_title` idzie za nimi i pokazuje „Przeniesiono do <tytuł>”. Tytuły i daty odcinków czyta wątek `anishift-library-episodes`
-  własną sesją; wynik innego tytułu ginie. Del więcej niż jednego zestawu pyta (`_library_confirm`), potem jeden wątek
-  i jedna sesja usuwają zestaw po zestawie; odmowa jednego wraca sama. Testy: `test_library_titles.py`.
+  własną sesją; wynik innego tytułu ginie. Testy: `test_library_titles.py`.
 - Okładka: slot stałego rozmiaru stoi po lewej, okładka i tabela są wyśrodkowane jako blok z odstępem
   `_COVER_GAP`, a margines od krawędzi nie spada poniżej odstępu; przy braku miejsca najpierw skraca się tytuł,
   potem znika okładka (`anime_view._layout`). Blok wyśrodkowuje się w pionie z wysokością slotu, a okruszki i
@@ -208,7 +209,7 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   (`config/covers/sixel/<id>-<piksele>-v<wersja>.six`, zapis atomowy; wpis nieczytelny albo starszy niż jpg = brak),
   dopiero potem koduje brakujące i zapisuje je na dysk. `CoverImages.image` bierze okładkę tylko z pamięci: gdy jej
   nie ma, zwraca `None`, a okładka dostaje pierwszeństwo w kolejce i po przygotowaniu woła `changed`
-  (`invalidate`); slot zostaje zarezerwowany, więc układ nie skacze. Potwierdzenie Del (`_library_confirm`) nie ma slotu. Bez SIXEL,
+  (`invalidate`); slot zostaje zarezerwowany, więc układ nie skacze. Bez SIXEL,
   miejsca albo okładki w snapshot `covers` klatka jest taka jak bez okładek. Testy: `test_library_covers.py` (układ),
   `test_raster.py` (rysowanie).
 

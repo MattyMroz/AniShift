@@ -88,6 +88,7 @@ from anishift.application.artifacts import (
 )
 from anishift.application.cancellation import CancellationToken, EventCancellationToken
 from anishift.application.control import (
+    DELETION_BATCH,
     AcquisitionConfirmation,
     AcquisitionState,
     AdmissionConflict,
@@ -201,6 +202,7 @@ from anishift.application.workflows import WorkflowTarget
 
 __all__ = [
     "AIRING_STATUSES",
+    "DELETION_BATCH",
     "ELEVENREADER_VOICES",
     "PRIMARY_SOURCE_SUFFIXES",
     "SCAN_INTERVAL_S",

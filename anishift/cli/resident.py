@@ -9,6 +9,7 @@ from secrets import token_hex
 from typing import TYPE_CHECKING, Final
 
 from anishift.application import (
+    DELETION_BATCH,
     DeletionPreview,
     DownloadReceipt,
     EpisodeBatch,
@@ -180,7 +181,7 @@ class ResidentSession:
         return self.workspace_root / relative
 
     def undo_deletion(self) -> str:
-        """Restore only the latest effected deletion retained by the owner."""
+        """Restore every set of the latest effected Del retained by the owner, returning its newest deletion."""
         return str(self._call("deletion_undo")["operation_id"])
 
     def validate_deletion(self, preview: DeletionPreview) -> DeletionPreview:
@@ -194,11 +195,11 @@ class ResidentSession:
             ),
         )
 
-    def delete_set(self, preview: DeletionPreview) -> str:
-        """Accept one previously confirmed exact scope; completion arrives through owner state broadcasts."""
+    def delete_set(self, preview: DeletionPreview, batch: str) -> str:
+        """Accept one exact scope as part of the Del *batch* one Ctrl+Z restores; completion arrives by broadcasts."""
         answer: Mapping[str, object] = self._call(
             "deletion_start",
-            {"set_id": preview.set_id, "preview_id": preview.preview_id},
+            {"set_id": preview.set_id, "preview_id": preview.preview_id, DELETION_BATCH: batch},
             instance_id=preview.instance_id,
         )
         return str(answer["operation_id"])

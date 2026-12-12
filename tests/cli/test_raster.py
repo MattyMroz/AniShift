@@ -166,24 +166,6 @@ def test_progress_beside_a_standing_cover_never_draws_it_again(panel: tuple[Stat
     assert terminal.screen.draws == drawn
 
 
-def test_delete_question_and_back_leave_no_old_cover(panel: tuple[StateController, _Covers]) -> None:
-    controller, _covers = panel
-    layouts._long_library(controller)
-    for _press in range(5):
-        controller.handle_key("down")
-    terminal: model.Terminal = _terminal(controller)
-
-    controller._library_confirm = ("s4", "s5")
-    terminal.paint()
-    asked: model.Shown | None = terminal.shown
-    controller._library_confirm = None
-    controller.handle_key("up")
-    terminal.paint()
-
-    assert asked is None
-    assert terminal.shown is not None
-
-
 def test_covers_switched_off_and_on_leave_no_old_cover(panel: tuple[StateController, _Covers]) -> None:
     controller, covers = panel
     layouts._subscriptions(controller, 30)

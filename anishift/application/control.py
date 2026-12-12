@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ASSIGNMENT_STOPS",
+    "DELETION_BATCH",
     "WATCH_STATE_SCHEMA_VERSION",
     "AcquisitionConfirmation",
     "AcquisitionState",
@@ -83,6 +84,9 @@ __all__ = [
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
+
+DELETION_BATCH: Final[str] = "deletion_batch"
+"""Payload and receipt outcome key naming the one Del that started a deletion together with other sets."""
 
 REMOVED_FROM_CLIENT: Final[str] = "removed_from_client"
 """Terminal reason for a previously acknowledged transfer missing from its managed client."""
@@ -1020,10 +1024,23 @@ def record_command(state: WatchState, receipt: CommandReceipt) -> WatchState:
     return replace(state, command_receipts=(*state.command_receipts, receipt))
 
 
-def latest_deletion(state: WatchState) -> PendingDeletion | None:
-    """Return the deletion Ctrl+Z restores: the newest of the restorable deletions."""
+def latest_deletions(state: WatchState) -> tuple[PendingDeletion, ...]:
+    """Return the deletions one Ctrl+Z restores: every restorable deletion of the newest restorable one's batch."""
     restorable: tuple[PendingDeletion, ...] = restorable_deletions(state)
-    return restorable[-1] if restorable else None
+    if not restorable:
+        return ()
+    batches: Mapping[str, str] = deletion_batches(state)
+    newest: str = batches.get(restorable[-1].operation_id, restorable[-1].operation_id)
+    return tuple(item for item in restorable if batches.get(item.operation_id, item.operation_id) == newest)
+
+
+def deletion_batches(state: WatchState) -> dict[str, str]:
+    """Map each deletion started by a Del of several sets to that Del's batch, read from its command receipt."""
+    return {
+        str(item.outcome["operation_id"]): str(item.outcome[DELETION_BATCH])
+        for item in state.command_receipts
+        if DELETION_BATCH in item.outcome and "operation_id" in item.outcome
+    }
 
 
 def restorable_deletions(state: WatchState) -> tuple[PendingDeletion, ...]:
