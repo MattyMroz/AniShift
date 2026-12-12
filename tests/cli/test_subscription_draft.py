@@ -864,7 +864,21 @@ def test_a_finished_entry_explains_that_it_cannot_be_subscribed(panel: StateCont
     _keys(panel, "down", "text:s")
 
     assert _anime(panel)._screen is _Screen.TITLES
-    assert "Ten wpis nie ma przyszłych odcinków" in _frame(panel)
+    assert "Nie można zasubskrybować · seria już wyszła w całości" in _frame(panel)
+
+
+def test_s_on_the_episodes_of_a_finished_entry_marks_every_episode(panel: StateController, owner: _Owner) -> None:
+    owner.titles = (owner.titles[0], _title(7, TitleStatus.FINISHED))
+    owner.listings[7] = _listing("FINISHED", episodes=_weekly(4, 4), count=4)
+    _titles(panel)
+    _keys(panel, "down", "enter")
+    assert _anime(panel)._screen is _Screen.EPISODES
+
+    _keys(panel, "text:s")
+
+    assert _anime(panel)._screen is _Screen.EPISODES
+    assert _anime(panel)._episode_marks == {1, 2, 3, 4}
+    assert "Nie można zasubskrybować · seria już wyszła w całości" in _frame(panel)
 
 
 def test_an_unknown_cut_point_shows_the_refusal_without_an_add_button(panel: StateController, owner: _Owner) -> None:
