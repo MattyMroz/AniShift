@@ -36,6 +36,11 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   `run_settings()`, liczy z niego klucz zasobu (`scheduler_contracts.resource_key`), limit i znak `inflight`
   (`is_remote`), a handler dostaje ten snapshot; task w toku kończy na swoim, każdy nierozpoczęty bierze bieżące,
   także w trwającym runie. Zmiana preferencji w `AppService` budzi koordynatora (`refresh`).
+- Zlecenie, którego każdy nieudany task ma kod z `control.TEMPORARY_FAILURES`, owner powtarza sam po 10, 30 i 60
+  minutach (`with_planned_retry`, `planned_retry`). Plan stoi w `ProcessingRequest.problem`, a zużyte powtórki to
+  `attempts - generation`: jawny start zrównuje oba pola, start automatyczny podnosi tylko `attempts`. Powiadomienie
+  o niepowodzeniu wychodzi z `_record_completion`, gdy powtórki nie ma.
+- Odmowa zapisu stanu na końcu runu wraca przez `_retry_save`; do udanego zapisu run zostaje w `_pending`.
 - Ponowienie (P) i wznowienie po restarcie to jedna droga: `AppService.replan` planuje zapisane intencje
   niedokończonych grup na bieżących ustawieniach (tylko z plików przyjętych w checkpoincie; grupa skończona zostaje z
   checkpointu), a `RunJournal.rebase` (`recovery.rebase_plan`) zostawia z listy `done` checkpointu tylko krok, który
@@ -189,7 +194,9 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   jedno `episode_identity.episode_video_count`, dodatki rozpoznaje `is_extra_path`; towarzyszące wymagają tego
   samego katalogu i stemu. Próba subskrypcji odrzucona przez `metadata_check` zapisuje `EpisodeAssignment.stopped`.
 - Cykl selektywny (`AcquisitionService.selective`): `ADMITTED` → trwałe `PENDING_SEND` → `add_metadata` → `ACCEPTED`
-  (wyjątek add → `UNCERTAIN`). Przypisania z podniesionym `selection_revision` zapisuj PRZED `select_files`;
+  (wyjątek add → `UNCERTAIN`). `UNCERTAIN` młodszy niż `UNCONFIRMED_WINDOW_S` owner dalej uzgadnia z klientem: torrent
+  na liście → `ACCEPTED`, `_SEND_CHECKS` udanych odczytów bez niego → `FAILED`; odczyt, który zawiódł, nigdy nie
+  dowodzi nieobecności. Przypisania z podniesionym `selection_revision` zapisuj PRZED `select_files`;
   `_apply_selection` odrzuca mapę o innej rewizji. Start wymaga potwierdzonej selekcji, niepustego zestawu, stanu
   stop i braku żądanego stop/cancel; wynik workera scala się tylko przy niezmienionym `_selection_basis`, a
   `_may_settle` odrzuca go po stop/cancel z rundy.
@@ -207,7 +214,12 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Rekord selektywny nie przechodzi w `COMPLETE`, dopóki selekcja nie jest zastosowana i każde przypisanie nie ma
   `handed_off`. Timeout metadanych liczy się w pamięci na próbę; jawne resume zaczyna nową (`restart_idle`). Resume
   bez potwierdzonej selekcji nie wysyła `resume`. `PENDING_SEND` uzgadnia się bez ponownego add (`_SEND_CHECKS`, potem
-  `UNCERTAIN`). Pauza zatrzymuje tylko nieręczne z `applied_revision > 0`. Testy: `test_selective_lifecycle.py`.
+  `FAILED`). Pauza zatrzymuje tylko nieręczne z `applied_revision > 0`. Testy: `test_selective_lifecycle.py`.
+- Błąd wyboru plików, inspekcji i publikacji ponawia `StepRetries` według `external_retry_budget` i `retry_delays_s`,
+  dopiero potem zapisuje `problem`. Próbę subskrypcji zamyka tylko problem o stałej treści z `_DEAD_PROBLEMS` albo
+  `_PUBLICATION_STOPS`; surowy komunikat w `problem` zostawiłby odcinek w miejscu na zawsze.
+- Zatrzymanie zamówionego odcinka ogłasza jedno miejsce: `_save` porównuje stan przed i po (`_stop_notices`), więc nowa
+  ścieżka tylko zapisuje `problem`, a rekordy sprzed startu nie dają powiadomień.
 - Potwierdzony transfer nieobecny w udanym odczycie klienta → `FAILED` `removed_from_client`; `TransferInspector`
   wymaga trzech kolejnych udanych odczytów bez hasha. `protected_assignments` współdzielą konflikty i status;
   usunięcie zwalnia tylko przyjęcia bez publikacji. Obecność hasha w kliencie znaczy `ACCEPTED`, nie kompletność.
