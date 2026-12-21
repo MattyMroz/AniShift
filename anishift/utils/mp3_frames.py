@@ -179,11 +179,14 @@ def splice_times(data: bytes) -> tuple[float, ...]:
 
 
 def to_decoded(server_ms: float, splices: Sequence[float], frame_ms: float) -> float:
-    """Map a server-timeline time onto the decoded timeline that lost ``frame_ms`` at every splice."""
+    """Map a server-timeline time onto the decoded timeline, a time inside a dropped frame onto its splice."""
     lost: int = 0
     for splice in splices:
-        if splice + lost * frame_ms >= server_ms:
+        dropped_ms: float = splice + lost * frame_ms
+        if dropped_ms >= server_ms:
             break
+        if server_ms < dropped_ms + frame_ms:
+            return splice
         lost += 1
     return server_ms - lost * frame_ms
 
