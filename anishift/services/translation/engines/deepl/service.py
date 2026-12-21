@@ -11,10 +11,12 @@ from anishift.services.translation.engines.deepl.config import DeeplConfig
 from anishift.services.translation.engines.deepl.constants import (
     MAX_PAYLOAD_BYTES,
     RATE_LIMIT_BASE_DELAY_S,
+    SERVER_FAILURE_STATUS,
 )
 from anishift.services.translation.errors import (
     TranslationAuthError,
     TranslationEngineError,
+    TranslationNetworkError,
     TranslationQuotaError,
     TranslationRateLimitError,
 )
@@ -41,6 +43,10 @@ def _map_sdk_error(exc: Exception) -> Exception:
         return TranslationQuotaError(str(exc) or "DeepL quota exceeded")
     if isinstance(exc, deepl.AuthorizationException):
         return TranslationAuthError(str(exc) or "DeepL authorization failed")
+    if isinstance(exc, deepl.ConnectionException) or (
+        isinstance(exc, deepl.DeepLException) and (exc.http_status_code or 0) >= SERVER_FAILURE_STATUS
+    ):
+        return TranslationNetworkError(str(exc) or "DeepL could not be reached")
     if isinstance(exc, deepl.DeepLException):
         return TranslationEngineError(str(exc) or "DeepL request failed")
     return exc

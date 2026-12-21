@@ -10,7 +10,8 @@ Google odpowiada na endpoint `translate_a/single` (którego używała biblioteka
 
 - Kontener wyniku musi istnieć: jego brak to `TranslationEngineError`, NIGDY zwrot źródła. Cicha degradacja jest dokładnie tym, co ukryło zepsuty silnik na długo. `api_backend.py`
 - Wynik trzeba przepuścić przez `html.unescape` — strona zwraca encje (`&#39;`, `&#324;`), więc bez tego apostrofy i polskie znaki trafiłyby do napisów jako `&#...;`. `api_backend.py`
-- `429` i `503` mapują się na `TranslationRateLimitError` (transient, retry z backoffem); pozostałe błędy HTTP na `TranslationEngineError` bez ponowień, bo powtórka przyniesie tę samą pustą stronę. `api_backend.py`
+- `429` i `503` mapują się na `TranslationRateLimitError`, pozostałe `5xx` i zerwane połączenie na `TranslationNetworkError`, brak odpowiedzi w czasie na `TranslationTimeoutError` (wszystkie transient, retry z backoffem); pozostałe błędy HTTP na `TranslationEngineError` bez ponowień, bo powtórka przyniesie tę samą pustą stronę. `api_backend.py`
+- Błąd transient przerywa drabinę i wychodzi z silnika zamiast `ok=False`, bo spotka każdą następną linię, a jego kod decyduje o samoczynnej powtórce zlecenia. `_batching.py`
 - `translate_batch` NIE odpala event loopa — silnik jest synchroniczny zgodnie z engine-standard („nie odpalaj `asyncio.run()` wewnątrz engine'a”).
 - `source_lang` jest przekazywany (`sl`), a pusty cicho staje się `auto`; `target_lang` pusty cicho → `"pl"`. `service.py`
 - Przekazanie `TranslationConfig` do konstruktora GUBI `max_chars_per_request` (bierze tylko `batch_size`, `max_retries`; reszta z defaultów `GoogleConfig`). `service.py`

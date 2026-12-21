@@ -6,7 +6,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Never, Protocol
 
 from anishift.application.artifacts import Artifact, ArtifactKind
 from anishift.application.cancellation import CancellationToken
@@ -16,7 +16,7 @@ from anishift.application.planning import PlanTask, TaskKind
 from anishift.application.results import ArtifactSnapshot, ProducedArtifact, TaskResult
 from anishift.application.scheduler_contracts import TaskProgressSink
 from anishift.application.task_paths import task_staging_path
-from anishift.errors import ExecutionError
+from anishift.errors import ErrorCode, ErrorContext, ExecutionError
 from anishift.services.subtitles import (
     DisplayedLine,
     FontSources,
@@ -322,8 +322,7 @@ def _require_complete_translation(
             raise TranslationError(context=result.error_context)
         raise ExecutionError(result.error or "Subtitle translation failed")
     if result.failed_lines or len(result.spoken) != len(spoken) or len(result.displayed) != len(displayed):
-        msg = "Subtitle translation is incomplete"
-        raise ExecutionError(msg)
+        _raise_incomplete("Subtitle translation is incomplete")
     for source, translated in zip(spoken, result.spoken, strict=True):
         expected: tuple[int, int, str, str] = (source.start, source.end, source.style, source.text)
         actual: tuple[int, int, str, str] = (
@@ -333,11 +332,13 @@ def _require_complete_translation(
             translated.source_text,
         )
         if expected != actual or not translated.ok or (source.text.strip() and not translated.text.strip()):
-            msg = "Spoken subtitle translation is incomplete"
-            raise ExecutionError(msg)
+            _raise_incomplete("Spoken subtitle translation is incomplete")
     if any(source.text.strip() and not text.strip() for source, text in zip(displayed, result.displayed, strict=True)):
-        msg = "Displayed subtitle translation is incomplete"
-        raise ExecutionError(msg)
+        _raise_incomplete("Displayed subtitle translation is incomplete")
+
+
+def _raise_incomplete(message: str) -> Never:
+    raise ExecutionError(context=ErrorContext(code=ErrorCode.TRANSLATION_FAILED, message=message))
 
 
 def translate_subtitle_split(

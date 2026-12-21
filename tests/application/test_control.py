@@ -57,6 +57,7 @@ from anishift.application.workflows import WorkflowTarget
 from anishift.config.workspace import ensure_workspace_dir, occupied_task_dirs
 from anishift.errors import AniShiftError, FatalError, TransientError
 from anishift.services.llm import errors as llm_errors
+from anishift.services.translation import errors as translation_errors
 from anishift.services.tts import errors as tts_errors
 
 _TIMESTAMP: str = "2026-09-08T12:00:00+00:00"
@@ -667,7 +668,7 @@ def _own_codes(base: type[AniShiftError]) -> set[str]:
 
 
 def test_temporary_failures_are_the_codes_only_a_transient_provider_error_carries() -> None:
-    assert {llm_errors.__name__, tts_errors.__name__} <= set(sys.modules)
+    assert {llm_errors.__name__, translation_errors.__name__, tts_errors.__name__} <= set(sys.modules)
     transient: set[str] = _own_codes(TransientError)
     lasting: set[str] = _own_codes(FatalError)
 
