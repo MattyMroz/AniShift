@@ -25,12 +25,20 @@ Zawsze na `anishift/ tests/`, nigdy na podkatalogu — na podkatalogu ruff sypie
 - Issue zakładaj wg szablonów z `.github/ISSUE_TEMPLATE/` (bug / feature / task). Tytuł z prefiksem Conventional Commits, jak w szablonie.
 - Rób tylko to, o co user prosi. Zero nieproszonych plików, refaktorów, issue.
 - AniShift jest teraz tylko na Windows; wsparcie Linuksa to osobna, przyszła ścieżka — nie rozwijaj go bez wyraźnego polecenia właściciela.
+- Błąd, który występuje tylko na Linuksie, zgłaszasz jednym zdaniem i go nie naprawiasz, bo praca nad Linuksem bez polecenia wykoleja bieżący plan.
+- Nic nie instalujesz w systemie Windows: narzędzia zostają przenośne w katalogu projektu, a zmienne środowiska ustawiasz dla procesu, nie globalnie, bo właściciel nie chce zaśmiecać systemu.
 - Przed większą lub planowaną zmianą potwierdź zakres z userem. Nie ruszaj od razu.
 - Nie commituj na `main`. Feature branch → PR → merge.
 - KISS/YAGNI — użyj skilla `simple` przy pisaniu i przeglądzie kodu.
 - Wycinanie raka (zasada Elona Muska „najpierw usuń”): zmiana jest ostateczna. Nie zostawiaj starego kodu, aliasów, nazw `legacy`/`old`/`deprecated`, podwójnych ścieżek ani zgodności wstecznej w produkcie. Stara nazwa, format czy ścieżka znika w tym samym diffie, a wszystkie wywołania przechodzą na nowe. Istniejące dane użytkownika przenosi jednorazowy skrypt w `scripts/tmp/`, uruchomiony raz i potem usunięty, nie kod produktu.
 - Katalogi i ich identyfikatory nazywaj po linuksowemu, krótko i trzyliterowo, gdy istnieje taka konwencja (`tmp`, `bin`, `lib`, `etc`, `src`), nie `temp`/`temporary`.
 - Reuse przed nowym kodem. Zanim napiszesz funkcję, komponent, stałą, helper lub widok, sprawdź repo (`anishift/utils/`, istniejące moduły i komponenty UI) oraz używane biblioteki (Rich, Prompt Toolkit, stdlib) i użyj tego, co już jest. Nie twórz drugiej wersji tego samego; duplikat znaleziony przy zmianie zastąp istniejącym źródłem. Obowiązuje każdego wykonawcę i każdy brief.
+- Funkcji, o którą prosił właściciel, nie usuwasz jako martwego kodu ani nie pomijasz jako kosmetycznej; gdy nie ma konsumenta, podpinasz ją, bo subagenci kilka razy usunęli zalecony przez właściciela `chunk_text` jako martwy kod i to było źródłem chaosu w module.
+- Przy każdej zmianie szukasz miejsca, w którym przetwarzanie może stanąć albo po cichu pominąć materiał: każde pominięcie i odmowa zapisuje log i powiadomienie, a złe wejście (np. wydanie bez napisów) odrzucasz wcześnie, bo awaria na jednej linii napisów i po cichu pominięte pobranie bez napisów zostawiły odcinki zablokowane na kilka dni bez wiedzy właściciela.
+- Zmianę serwisu robisz w jego katalogu `anishift/services/<serwis>/`; ustawienia, interfejs i runtime aplikacji zmieniasz przy tym tylko jako jawny, minimalny wyjątek zatwierdzony przez właściciela, bo serwis jest samowystarczalną, przenośną jednostką.
+- Listę modeli silnika trzymasz w jego `engines/<silnik>/constants.py`; aplikacja nie czyta w runtime konfiguracji innych narzędzi, a potrzebne dane przepisujesz ręcznie.
+- Plików `anishift/utils/` nie usuwasz jako nieużywanych (np. `device.py`), bo to osobny zestaw modułów wspólny z MangaShift (`../MangaShift/mangashift/utils/`).
+- Nie dodajesz `anishift/utils` do wykluczeń ruff ani mypy w `pyproject.toml`, bo wykluczenie przepuszczało regresje w `safe_fs`, `secrets` i `device` bez sygnału w CI.
 - Orkiestrator (Claude) koordynuje, decyduje, integruje i sprawdza dowody.
   Równorzędni wykonawcy: `astra` (GPT-6 Astra) i `opus55` (Claude Opus 5.5) —
   planują, kodują, testują, badają i przeglądają. `sol6` (GPT-6 Sol) i inne
@@ -65,6 +73,37 @@ Specyfika AniShift:
 - Hierarchia błędów: `AniShiftError` → `{Domain}Error`, plus `TransientError` / `FatalError`; definicje w `anishift/errors.py`. Łap precyzyjnie (`except Exception` blokuje ruff `BLE001`).
 - Rejestr silników tylko w domenach z wyborem: `translation`, `tts` i `llm`.
   Reszta to zwykłe moduły.
+
+## Rezydent
+
+- Rezydent AniShift działa z głównego folderu i zawsze jest uruchomiony i aktualny.
+- Przed zmianą plików, które rezydent czyta (kod, `config/`, zależności), pytasz właściciela, czy możesz go zamknąć (`uv run anishift watch status`, `uv run anishift watch stop`), bo agenci zmienili pliki działającego rezydenta i zepsuli przekład 5 odcinków, a działający rezydent blokuje `.venv/Scripts/anishift.exe` i psuje `uv sync` oraz `uv remove`.
+- Po zmianie uruchamiasz nowego rezydenta z aktualnego kodu i na nim testujesz nowe funkcje.
+- Zamkniętego rezydenta zawsze uruchamiasz z powrotem; panel (`uv run anishift`) startuje go na żądanie.
+- W kopii roboczej nie uruchamiasz `uv run --active`, bo powłoka ma `VIRTUAL_ENV` ustawione na `.venv` głównego folderu, a `--active` przestawia ten venv na kod kopii i nowy start rezydenta załadowałby nieprzejrzany kod; zamiast tego `uv run` bez `--active`.
+- Po pracy agenta, która uruchamiała `uv`, sprawdzasz, czy `.venv/Lib/site-packages/anishift.pth` głównego folderu nadal wskazuje główny folder.
+
+## Interfejs terminala
+
+- Wygląd panelu zostaje: paleta i akcenty (`anishift/cli/interactive/palette.py`), nagłówek u góry i podpowiedzi u dołu; refaktor interfejsu zmienia zachowanie, nawigację, liczbę opcji i słowa, bo właściciel przyjął obecny wygląd jako docelowy.
+- Interfejs zostaje terminalowy, w stylu Claude Code; GUI nie budujesz.
+- Nie dodajesz komend ani przełączników ustawień dla funkcji, której sposób wyboru w interfejsie nie jest ustalony, bo interfejs może się jeszcze zmienić; zdolność zostaje w domenie i podpinasz ją, gdy ten sposób powstanie.
+- Nie zmieniasz ikon statusu w `anishift/utils/logger/handlers/console.py` i `anishift/utils/rich_console/utilities.py`, także `ℹ️` i `⚠️`, które ruff zgłasza jako niejednoznaczny Unicode, bo to działający interfejs biblioteki logów; ostrzeżenie wyciszasz w `allowed-confusables` w `pyproject.toml`.
+- Tekst użytkownika (nazwy plików, ścieżki, opisy) pokazujesz w Rich jako `Text` ze stylem nałożonym spanami (`stylize`, jak `auto_highlight_text` w `anishift/utils/rich_console/console.py`), nie przez escapowanie do markupu i ponowne parsowanie, bo to gubi znaki w ścieżkach z nawiasami (`C:\ws\[SubsPlease]`), a nazwy typu `[shisha]` znikają; gdy API przyjmuje tylko markup (opis paska postępu), escapujesz sam tekst użytkownika, a tag stylu zostaje na zewnątrz (`_style_description` w `anishift/utils/rich_console/progress/manager.py`).
+
+## Napisy i lektor
+
+- Produkt `.pl.ass` i `.pl.srt` (`FULL_PL`) zawiera wszystkie zdarzenia źródła, także przetłumaczony dialog czytany przez lektora; linii lektora z niego nie usuwasz, bo tylko w pełnym pliku właściciel sprawdza okiem, że przekład zapisano poprawnie.
+- Licznik obejrzanych odcinków w liście MyAnimeList właściciela oznacza następny odcinek do obejrzenia: subskrypcję i nadrabianie zaczynasz od tej liczby, nie od liczby + 1, bo odczyt licznika jako ostatniego obejrzanego pominął jeden odcinek w 13 seriach.
+- Normy napisów (42 znaki w wierszu, 2 wiersze, 17 znaków na sekundę, kształt piramidy) traktujesz jako wskazówki: przy konflikcie wybierasz najmniejsze zło, nie poświęcasz sensu dla kształtu ani limitu, a metryki raportujesz jako trend, nie jako błędy do wyzerowania, bo profesjonalna polska grupa Shisha ma od 45 do 60% piramid i wiele wierszy po 50 do 68 znaków.
+- Jedyną regułą typograficzną końca wiersza jest jednoliterowe słowo (a, i, o, u, w, z), które nie kończy wiersza; „to”, „że” i „się” na końcu wiersza są dopuszczalne.
+- Preferencji czytelności (wiązanie fraz, pasmo kształtu) nie zamieniasz w twarde zakazy, bo takie zakazy w podziale wierszy psuły kształt wierszy i szyldy.
+- Zmiana podziału wierszy zmienia jedną małą rzecz i trafia do właściciela na obrazach całego korpusu, także szyldów, zanim dodasz kolejną regułę; galeria porównuje stan wejściowy z nowym, w czcionce dialogu właściciela po obu stronach.
+- Heurystyki napisów projektujesz jak logikę rozmytą: kryteria jako wartości językowe (mało, średnio, dużo) i wybór najmniejszego zła, bez ostrych progów liczbowych; liczby stoją tylko w definicjach przynależności.
+- Przed kodem nowej heurystyki napisów powstaje specyfikacja ze wszystkimi przypadkami brzegowymi i oczekiwanym wynikiem, przyjęta przez właściciela, bo cztery rundy strojenia podziału wierszy bez niej dawały naprzemienne skrajności.
+- Lektor czyta napis na ekranie (ustawienie `sign_narration`, domyślnie `smart`) tylko wtedy, gdy w jego oknie nikt nie mówi, odczyt mieści się w wolnym czasie i nie jest powtórką, piosenką, karaoke, `*SFX*` ani drobnym tekstem w tle; każdy napis poboczny zostaje wyświetlony, bo właściciel chce słyszeć ważne napisy, ale nie znosi przerywania i za długich odczytów.
+- Animowany tekst efektów typesettera (karaoke, tekst OP i ED pocięty na fragmenty po 2 do 3 liter) jest tylko wyświetlany, nigdy czytany; tę regułę zmieniasz zachowawczo i sprawdzasz na korpusie jakości napisów, bo wyprowadzono ją z jednego odcinka, którego fragmenty zepsuły nagranie ElevenReadera.
+- Czcionkę Officina bierzesz z prywatnego repozytorium fontów, które `uv run anishift setup` klonuje do ignorowanego `external/fonts/`; nie kopiujesz jej do śledzonych plików repozytorium.
 
 ## Mapa katalogów
 

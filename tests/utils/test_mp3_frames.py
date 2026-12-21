@@ -267,6 +267,7 @@ def test_frames_duration_ms_foreign_bytes_after_last_frame_keeps_last_frame(fore
     [
         (100.0, 100.0),
         (200.0, 200.0),
+        (201.0, 200.0),
         (250.0, 250.0 - _MPEG1_FRAME_MS),
         (400.0, 400.0 - 2 * _MPEG1_FRAME_MS),
     ],
