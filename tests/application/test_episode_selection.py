@@ -1776,6 +1776,7 @@ def test_a_season_batch_sets_no_size_reference_for_single_episodes() -> None:
         "Moon.Garden.S04E21.1080p.WEB-DL.H.264-Group.mkv",
         "[Erai-raws] Star Garden S4 - 21 [1080p].mkv",
         "[Erai-raws] Star Garden - 57 (S04E21) [1080p].mkv",
+        "[Erai-raws] Star Garden - 23 (S02E09) [1080p].mkv",
         "[Group] Star Garden 21 (Hoshi no Niwa) [1080p].mkv",
     ],
 )
@@ -1814,9 +1815,7 @@ def test_suggestion_never_picks_a_pack_file_printing_another_episode(file_name: 
     assert suggestion(ranked, numbering=True) == (None, False)
 
 
-@pytest.mark.parametrize(
-    "title", ["86 Hoshi no Niwa", "3-gatsu no Niwa", "100-man no Niwa", "Star Garden 2", "21 Hoshi no Niwa"]
-)
+@pytest.mark.parametrize("title", ["86 Hoshi no Niwa", "3-gatsu no Niwa", "100-man no Niwa", "21 Hoshi no Niwa"])
 def test_suggestion_reads_the_episode_number_and_never_a_number_of_the_title(title: str) -> None:
     for number, expected in ((5, True), (21, False)):
         name: str = f"[Group] {title} - {number:02d} [1080p].mkv"

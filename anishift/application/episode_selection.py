@@ -1054,10 +1054,11 @@ def _other_episode(
 ) -> bool:
     if not evidence.target_season or evidence.episode is None or (row.release_name_only and row.pack):
         return False
+    anchored: Decimal | None = evidence.number if evidence.anchor else None
     printed: Decimal | None = single(row.stream.file_name) if single and row.stream.file_name else None
-    parsed: Decimal | None = evidence.number if evidence.anchor or evidence.residual_ok else None
+    bare: Decimal | None = evidence.number if evidence.residual_ok else None
     released: Decimal | None = single(row.stream.release) if single and not row.pack else None
-    number: Decimal | None = next((found for found in (printed, parsed, released) if found is not None), None)
+    number: Decimal | None = next((found for found in (anchored, printed, bare, released) if found is not None), None)
     return number is not None and number not in (evidence.local, evidence.episode, evidence.absolute)
 
 
