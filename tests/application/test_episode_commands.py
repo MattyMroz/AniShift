@@ -77,6 +77,7 @@ from anishift.config.field_catalog import SettingSpec, setting_catalog
 from anishift.config.user_settings import UserSettings, save_user_settings
 from anishift.errors import ErrorCode
 from anishift.platform.local_control import (
+    MAX_FRAME_BYTES,
     ControlClient,
     ControlError,
     ControlErrorCode,
@@ -416,6 +417,93 @@ def test_offer_get_searching_then_ready(tmp_path: Path, monkeypatch: pytest.Monk
         finish.set()
         _until(lambda: owner.handle(request).result.get("final") is True)
         assert owner.handle(request).result["revision"] == 2
+
+
+@contextmanager
+def _connected(
+    owner: AutomationOwner, tmp_path: Path, handler: Callable[[ControlRequest], ControlResponse] | None = None
+) -> Iterator[ResidentSession]:
+    endpoint: str = control_endpoint(tmp_path / "ipc")
+    server: ControlServer = ControlServer(
+        endpoint, b"episode-test-key", handler or owner.handle, on_disconnect=owner.disconnect
+    )
+    session: ResidentSession = ResidentSession(tmp_path, lambda: ControlClient(endpoint, b"episode-test-key"))
+    try:
+        yield session
+    finally:
+        session.close()
+        server.close()
+
+
+def _oversized(offer: EpisodeOffer, label: str) -> EpisodeOffer:
+    row: RankedCandidate = offer.candidates[0]
+    files: tuple[str, ...] = tuple(f"{label}/Sezon ósmy/{'x' * 90} - {index:05d}.mkv" for index in range(12_000))
+    rows: tuple[RankedCandidate, ...] = tuple(
+        replace(row, stream=replace(row.stream, info_hash=f"{label}{index:039d}"), files=files[index : index + 100])
+        for index in range(130)
+    )
+    whole_pack: RankedCandidate = replace(
+        row, stream=replace(row.stream, info_hash=f"{label}{len(rows):039d}"), files=files
+    )
+    assert len(json.dumps(encode_view(whole_pack), ensure_ascii=False).encode()) > MAX_FRAME_BYTES
+    assert len(json.dumps([encode_view(item) for item in rows], ensure_ascii=False).encode()) > MAX_FRAME_BYTES
+    return replace(offer, candidates=(*rows[:60], whole_pack, *rows[60:]))
+
+
+@pytest.mark.integration
+def test_oversized_offer_revision_arrives_whole_although_the_next_one_is_stored_during_the_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service: AcquisitionService = _episode_service(tmp_path)
+    finish: threading.Event = threading.Event()
+    with _running(service, WatchStateStore(tmp_path / "state.json"), inspect_transfers=False) as owner:
+        offer: EpisodeOffer = service.offer(EpisodeKey(_S1, 4), SourceSwitches())
+        first: EpisodeOffer = _oversized(offer, "a")
+        second: EpisodeOffer = _oversized(offer, "b")
+
+        def search(_key: EpisodeKey, _switches: object, **options: Any) -> tuple[EpisodeOffer, dict[str, object]]:
+            options["on_partial"](first, {})
+            assert finish.wait(_TIMEOUT_S)
+            return second, {}
+
+        monkeypatch.setattr(service, "search_episode", search)
+
+        def overtaken(request: ControlRequest) -> ControlResponse:
+            response: ControlResponse = owner.handle(request)
+            if response.result.get("revision") == 1:
+                finish.set()
+                _until(lambda: owner.handle(request).result.get("revision") == 2)
+            return response
+
+        with _connected(owner, tmp_path, overtaken) as session:
+            offer_id: str = str(session.episode_offer_start(offer.key, command_id="offer")["offer_id"])
+            result: Mapping[str, object] = {}
+
+            def ready() -> bool:
+                nonlocal result
+                result = session.episode_offer_get(offer_id)
+                assert result["state"] != "failed"
+                return result["state"] == "ready"
+
+            _until(ready)
+            assert finish.is_set()
+            for revision, expected in ((1, first), (2, second)):
+                view: EpisodeOfferView = decode_view(EpisodeOfferView, result["view"])
+                assert (result["revision"], view.revision) == (revision, revision)
+                assert view.offer.candidates == expected.candidates
+                assert ready()
+
+
+@pytest.mark.integration
+def test_oversized_catalogue_offer_arrives_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    service: AcquisitionService = _episode_service(tmp_path)
+    offer: EpisodeOffer = _oversized(service.offer(EpisodeKey(_S1, 4), SourceSwitches()), "a")
+    monkeypatch.setattr(service, "offer", lambda _key, _switches: offer)
+    with (
+        _running(service, WatchStateStore(tmp_path / "state.json"), inspect_transfers=False) as owner,
+        _connected(owner, tmp_path) as session,
+    ):
+        assert session.offer(offer.key) == offer
 
 
 @pytest.mark.integration

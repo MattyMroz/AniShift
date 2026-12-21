@@ -96,6 +96,7 @@ from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
 from anishift.errors import ErrorCode
 from anishift.platform.local_control import (
+    MAX_FRAME_BYTES,
     ControlClient,
     ControlError,
     ControlErrorCode,
@@ -3609,7 +3610,7 @@ def test_owner_offer_defect_reaches_problem_with_error_class_and_without_suggest
 
 
 @pytest.mark.integration
-def test_oversized_owner_offer_reports_problem_and_same_connection_remains_usable(
+def test_oversized_owner_offer_opens_whole_and_same_connection_remains_usable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3618,13 +3619,21 @@ def test_oversized_owner_offer_reports_problem_and_same_connection_remains_usabl
     with _running_panel(tmp_path, ["ok"], sent, now, remote=True) as (controller, _, acquisition):
         _open(controller)
         item: RankedCandidate = _candidate()
-        item = replace(item, stream=replace(item.stream, release="x" * (1024 * 1024)))
-        monkeypatch.setattr(
-            acquisition, "search_episode", lambda key, _switches, **_options: (_offer(key, (item,)), {})
+        rows: tuple[RankedCandidate, ...] = tuple(
+            replace(
+                item,
+                stream=replace(item.stream, info_hash=f"{index:040d}"),
+                files=tuple(f"{'x' * 90}/{file:03d}.mkv" for file in range(100)),
+            )
+            for index in range(130)
         )
+        assert len(json.dumps([encode_view(row) for row in rows]).encode()) > MAX_FRAME_BYTES
+        monkeypatch.setattr(acquisition, "search_episode", lambda key, _switches, **_options: (_offer(key, rows), {}))
         _key(controller, "text:i")
-        assert "Widok nieaktualny: odpowiedź przekracza limit" in _frame(controller)
-        assert controller._offer is None
+        assert "odpowiedź przekracza limit" not in _frame(controller)
+        assert controller._screen is _Screen.CANDIDATES
+        assert controller._offer is not None
+        assert controller._offer.candidates == rows
         assert controller._resident is not None
         assert "instance_id" in controller._resident.command("status")
 

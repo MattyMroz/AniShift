@@ -69,7 +69,7 @@ PROTOCOL_VERSION: Final[int] = 1
 """Version every request, response and event frame of this channel carries."""
 
 MAX_FRAME_BYTES: Final[int] = 1_048_576
-"""Largest accepted frame; the biggest answer is one page of a paged snapshot."""
+"""Largest accepted frame; a larger answer crosses the channel in several of them."""
 
 MAX_OUTBOX_EVENTS: Final[int] = 512
 """Events held for one subscriber before the oldest unfinished one is dropped."""
@@ -125,11 +125,11 @@ _SUBSCRIBE_KIND: Final[str] = "subscribe"
 _HANDLER_FAILED: Final[str] = "The resident could not complete the command"
 """Reason returned when the owner of the state raised instead of answering."""
 
-_RESPONSE_TOO_LARGE: Final[str] = "Response too large"
-"""Refusal sent instead of an answer whose frame would pass the size limit."""
+_PARTS_FIELD: Final[str] = "parts"
+"""Field of the frame that announces how many following frames together hold one answer."""
 
-_RESPONSE_TOO_LARGE_REASON: Final[str] = "response_too_large"
-"""Machine-readable reason of an answer refused for its size."""
+_UNREADABLE_ANSWER: Final[str] = "The resident answered with an unreadable frame"
+"""Reason raised when an answer is not the documented response document."""
 
 _REQUEST_TOO_LARGE_REASON: Final[str] = "request_too_large"
 """Machine-readable reason of a request refused before it was sent."""
@@ -483,14 +483,7 @@ class ControlServer:
                 reason=ControlErrorCode.INTERNAL.value,
             )
             return _error_frame(request.command_id, ControlErrorCode.INTERNAL, _HANDLER_FAILED)
-        frame: dict[str, object] = _response_frame(request.command_id, response)
-        size: int = len(_encode_frame(frame))
-        if size <= MAX_FRAME_BYTES:
-            return frame
-        logger.warning("A control response passed the frame limit", command_kind=request.kind, size=size)
-        return _error_frame(
-            request.command_id, ControlErrorCode.REFUSED, _RESPONSE_TOO_LARGE, reason=_RESPONSE_TOO_LARGE_REASON
-        )
+        return _response_frame(request.command_id, response)
 
     def _forget(self, served: _ServedConnection) -> None:
         with self._lock:
@@ -592,19 +585,23 @@ class ControlClient:
             raise ControlError(msg, code=ControlErrorCode.REFUSED) from problem
 
     def _receive(self, timeout_s: float | None = None) -> Mapping[str, object]:
+        frame: Mapping[str, object] = _readable_frame(self._receive_bytes(timeout_s))
+        if _PARTS_FIELD not in frame:
+            return frame
+        parts: object = frame[_PARTS_FIELD]
+        if not isinstance(parts, int):
+            raise ControlError(_UNREADABLE_ANSWER, code=ControlErrorCode.INVALID_PAYLOAD)
+        return _readable_frame(b"".join(self._receive_bytes(timeout_s) for _ in range(parts)))
+
+    def _receive_bytes(self, timeout_s: float | None) -> bytes:
         try:
             if not self._connection.poll(self._timeout_s if timeout_s is None else timeout_s):
                 msg = "The resident did not answer in time"
                 raise ControlError(msg, code=ControlErrorCode.INTERNAL)
-            raw: bytes = self._connection.recv_bytes(maxlength=MAX_FRAME_BYTES)
+            return self._connection.recv_bytes(maxlength=MAX_FRAME_BYTES)
         except (EOFError, OSError, TypeError) as problem:
             msg = "The resident closed the control connection"
             raise ControlError(msg, code=ControlErrorCode.REFUSED) from problem
-        frame: Mapping[str, object] | None = _decode_frame(raw)
-        if frame is None:
-            msg = "The resident answered with an unreadable frame"
-            raise ControlError(msg, code=ControlErrorCode.INVALID_PAYLOAD)
-        return frame
 
 
 class _ServedConnection:
@@ -684,20 +681,12 @@ class _ServedConnection:
         self._pending.set()
 
     def send(self, frame: Mapping[str, object]) -> bool:
-        """Write one frame, reporting whether the connection is still usable."""
-        payload: bytes = _encode_frame(frame)
-        if len(payload) > MAX_FRAME_BYTES:
-            logger.warning("Refused an oversized outgoing control frame")
-            payload = _encode_frame(
-                {
-                    "v": PROTOCOL_VERSION,
-                    "event": "control_problem",
-                    "payload": {"reason": "event_too_large", "refresh_required": True},
-                }
-            )
+        """Write one frame, split when it passes the limit, reporting whether the connection is still usable."""
+        messages: tuple[bytes, ...] = _split_frame(_encode_frame(frame))
         with self._send_lock:
             try:
-                self._connection.send_bytes(payload)
+                for message in messages:
+                    self._connection.send_bytes(message)
             except OSError, TypeError, ValueError:
                 return False
         return True
@@ -836,6 +825,22 @@ def _key_text(value: object) -> str:
 
 def _encode_frame(frame: Mapping[str, object]) -> bytes:
     return json.dumps(frame, ensure_ascii=False).encode("utf-8")
+
+
+def _split_frame(encoded: bytes) -> tuple[bytes, ...]:
+    if len(encoded) <= MAX_FRAME_BYTES:
+        return (encoded,)
+    parts: tuple[bytes, ...] = tuple(
+        encoded[start : start + MAX_FRAME_BYTES] for start in range(0, len(encoded), MAX_FRAME_BYTES)
+    )
+    return (_encode_frame({"v": PROTOCOL_VERSION, _PARTS_FIELD: len(parts)}), *parts)
+
+
+def _readable_frame(raw: bytes) -> Mapping[str, object]:
+    frame: Mapping[str, object] | None = _decode_frame(raw)
+    if frame is None:
+        raise ControlError(_UNREADABLE_ANSWER, code=ControlErrorCode.INVALID_PAYLOAD)
+    return frame
 
 
 def _decode_frame(raw: bytes) -> Mapping[str, object] | None:
