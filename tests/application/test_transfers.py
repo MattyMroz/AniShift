@@ -11,7 +11,7 @@ import anishift.application.transfers as transfers_module
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.control import AcquisitionConfirmation, AcquisitionState
 from anishift.application.intents import RequestOrigin
-from anishift.application.transfers import TransferInspector, flat_layout
+from anishift.application.transfers import INSPECTION_FAILED, TransferInspector, flat_layout
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.platform.directory_watch import source_is_available
 from anishift.services.torrents import TorrentFile, TorrentInfo
@@ -529,6 +529,27 @@ def test_a_transfer_that_keeps_failing_inspection_stops_with_a_problem_of_its_ow
     assert inspector.inspect((_confirmation(),))[0].problem is None
     acquisition.failing = "abc"
     assert inspector.inspect((_confirmation(),))[0].problem is None
+
+
+def test_a_refused_inspection_waits_longer_before_each_repeat_and_then_stops_the_transfer(tmp_path: Path) -> None:
+    now: list[float] = [0.0]
+    acquisition: _Refusing = _Refusing(tmp_path)
+    inspector: TransferInspector = TransferInspector(acquisition, tmp_path, clock=lambda: now[0])
+    reads: list[float] = []
+    read: Callable[[str], tuple[TorrentFile, ...]] = acquisition.transfer_files
+
+    def transfer_files(info_hash: str) -> tuple[TorrentFile, ...]:
+        reads.append(now[0])
+        return read(info_hash)
+
+    acquisition.transfer_files = transfer_files  # type: ignore[method-assign]
+    problem: str | None = None
+    while problem is None:
+        problem = inspector.inspect((_confirmation(),), retry_delays=(60.0, 300.0))[0].problem
+        now[0] += 10.0
+
+    assert reads == [0.0, 60.0, 360.0]
+    assert problem == INSPECTION_FAILED
 
 
 def test_an_unreachable_client_never_gives_a_listed_transfer_a_problem_of_its_own(tmp_path: Path) -> None:

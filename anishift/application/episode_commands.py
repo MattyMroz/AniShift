@@ -32,6 +32,13 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "sources_down": "źródła wydań nie odpowiadają",
         "no_polish_after_wait": "brak PL",
         "never_received": "klient pobierania nie przyjął wydania",
+        "metadata_stopped": "wydanie zatrzymane przed listą plików",
+        "file_map_changed": "lista plików wydania się zmieniła",
+        "selection_mismatch": "pliki wydania się zmieniły",
+        "selection_failed": "klient pobierania nie przyjął wyboru plików",
+        "inspection_failed": "nie da się odczytać plików wydania",
+        "publication_failed": "nie udało się zapisać odcinka w bibliotece",
+        "disk_full": "brak miejsca na dysku",
         "unconfirmed": "klient pobierania nie potwierdza wydania, sprawdzam dalej",
     }
 )

@@ -386,6 +386,7 @@ def test_a_video_changed_after_its_check_is_never_copied_into_the_library(
             source.write_bytes(_VIDEO[:-1] + b"!")
         return copy_staged(source, target, size, expected=expected)
 
+    monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.0, 0.0))
     monkeypatch.setattr(automation_module, "copy_staged", changed)
     with _attempting(setup, _Probe()) as owner:
         _deliver(setup, owner)
@@ -393,7 +394,7 @@ def test_a_video_changed_after_its_check_is_never_copied_into_the_library(
         target: SubscriptionTarget = _target(owner)
 
     assert not set(_PUBLISHED) & _root_files(setup)
-    assert target.state is TargetState.ATTEMPTING
+    assert (target.state, target.reason) == (TargetState.DUE, "publication_failed")
     assert target.attempts == 1
 
 

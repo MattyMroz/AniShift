@@ -6081,7 +6081,10 @@ def test_a_release_the_client_still_reports_publishes_its_occupied_name(tmp_path
     assert _reported_problem(owner) == (True, True)
 
 
-def test_a_release_the_client_still_reports_publishes_its_failing_inspection(tmp_path: Path) -> None:
+def test_a_release_the_client_still_reports_publishes_its_failing_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.0, 0.0))
     service, store, _ = _library(tmp_path)
     network: _TorrentNetwork = _stopped_transfer(tmp_path, service, (TorrentFile(0, "09.mkv", 4, 0.0, 1),))
     network.unreadable_files = True

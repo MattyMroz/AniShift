@@ -47,6 +47,8 @@ _DOWNLOAD_PROBLEMS: Final[dict[str, str]] = {
     "This download no longer matches its saved file selection or folder": "Pliki się zmieniły",
     "The client does not show this download; resume it to check again": "qBittorrent go nie widzi",
     "This download was stopped before its file list arrived and cannot resume safely": "Zatrzymane za wcześnie",
+    "The client kept refusing the files of this download; resume it to try again": "Błąd wyboru plików",
+    "The files of this download could not be checked; resume it to try again": "Błąd odczytu plików",
 }
 """Short Polish cause of each download problem the owner reports, by its owner sentence."""
 

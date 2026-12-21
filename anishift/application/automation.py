@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -244,7 +245,9 @@ from anishift.application.subscription_targets import (
 )
 from anishift.application.subscription_targets import completed as season_completed
 from anishift.application.transfers import (
+    INSPECTION_FAILED,
     MetadataCheck,
+    StepRetries,
     TransferInspector,
     episode_files,
     file_map_revision,
@@ -543,6 +546,20 @@ _FILE_MAP_CHANGED: Final[str] = "The file list of this download changed after it
 _SELECTION_MISMATCH: Final[str] = "This download no longer matches its saved file selection or folder"
 """Problem recorded when the client location, file map or priorities differ from the applied selection."""
 
+_SELECTION_FAILED: Final[str] = "The client kept refusing the files of this download; resume it to try again"
+"""Problem recorded when the bounded retries of a file selection or of its start are spent."""
+
+_PUBLICATION_FAILED: Final[str] = "The downloaded episode could not be saved in the library; resume it to try again"
+"""Problem recorded when the bounded retries of one episode publication are spent."""
+
+_DISK_FULL: Final[str] = "The disk is too full for the downloaded episode; free some space and resume it"
+"""Problem recorded when one episode publication kept running out of disk space."""
+
+_PUBLICATION_STOPS: Final[Mapping[str, str]] = MappingProxyType(
+    {_PUBLICATION_FAILED: "publication_failed", _DISK_FULL: "disk_full"}
+)
+"""Publication problems that end a subscription attempt, keyed to the reason the attempt records."""
+
 _SEND_UNCONFIRMED: Final[str] = "The client does not show this download; resume it to check again"
 """Problem recorded when the client kept not listing a transfer whose submission was not confirmed."""
 
@@ -567,6 +584,8 @@ _DEAD_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         _METADATA_STOPPED: "metadata_stopped",
         _FILE_MAP_CHANGED: "file_map_changed",
         _SELECTION_MISMATCH: "selection_mismatch",
+        _SELECTION_FAILED: "selection_failed",
+        INSPECTION_FAILED: "inspection_failed",
     }
 )
 """Transfer problems that end a subscription attempt, keyed to the reason the attempt records."""
@@ -1015,6 +1034,7 @@ class AutomationOwner:
         )
         self._transfers_at: float | None = None
         self._send_misses: dict[str, int] = {}
+        self._step_retries: StepRetries = StepRetries()
         self._own_starts: dict[str, float] = {}
         self._wanted_restores: dict[str, tuple[int, int]] = {}
         self._unverified: frozenset[str] = frozenset()
@@ -6664,7 +6684,10 @@ class AutomationOwner:
                 basis = tuple(item for item in basis if item.operation_id not in restored)
                 results = acquisitions
                 results = self._transfers.inspect(
-                    acquisitions, stall_after_s=self._state.policy.transfer_stall_s, held=held
+                    acquisitions,
+                    stall_after_s=self._state.policy.transfer_stall_s,
+                    held=held,
+                    retry_delays=self._step_delays(),
                 )
                 results = tuple(
                     _unfinished_selection(self._unseen_send(before, after))
@@ -6731,7 +6754,7 @@ class AutomationOwner:
         self._own_starts = {key: at for key, at in self._own_starts.items() if now - at < START_RACE_WINDOW_S}
         for item in results:
             transfer: TorrentInfo | None = observed.get(item.info_hash)
-            if transfer is None or item.operation_id in checking:
+            if transfer is None or item.operation_id in checking or self._step_retries.waiting(item.operation_id):
                 settled.append(item)
                 continue
             if self._lost_start(item, transfer, now):
@@ -6750,6 +6773,28 @@ class AutomationOwner:
                 taken.update(_reserved_stems(outcome))
             settled.append(outcome)
         return tuple(settled)
+
+    def _step_delays(self) -> tuple[float, ...]:
+        """Return the waits before each repeat of one failed download step under the retry policy."""
+        delays: tuple[int, ...] = self._state.policy.retry_delays_s
+        retries: int = self._state.policy.external_retry_budget - 1
+        return tuple(float(delays[min(index, len(delays) - 1)]) for index in range(retries))
+
+    def _refused_selection(
+        self, item: AcquisitionConfirmation, problem: AniShiftError | OSError | ValueError
+    ) -> AcquisitionConfirmation:
+        """Leave a refused selection step for a later round, or stop its transfer for a cause no repeat can pass."""
+        if not item.selective:
+            return replace(item, problem=sanitize_event_message(str(problem)))
+        if str(problem) in _DEAD_PROBLEMS:
+            self._step_retries.settle(item.operation_id)
+            return replace(item, problem=str(problem))
+        wait: float | None = self._step_retries.again(item.operation_id, self._step_delays())
+        if wait is None:
+            return replace(item, problem=_SELECTION_FAILED)
+        if item.content_started:
+            self._own_starts[item.operation_id] = time.monotonic() + wait
+        return item
 
     def _settle_layout(
         self,
@@ -6834,8 +6879,9 @@ class AutomationOwner:
             restored: bool | None = self._restart_stopped(service, item, state)
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("A lost transfer start could not be repeated", error_class=type(problem).__name__)
-            return replace(item, problem=sanitize_event_message(str(problem)))
+            return self._refused_selection(item, problem)
         self._own_starts.pop(item.operation_id, None)
+        self._step_retries.settle(item.operation_id)
         if restored is not None:
             logger.info("A transfer start the client lost was repeated", state=state, selection_restored=restored)
         return item
@@ -6896,7 +6942,8 @@ class AutomationOwner:
             logger.warning(
                 "A selection the client finished early could not be applied again", error_class=type(problem).__name__
             )
-            return replace(item, problem=sanitize_event_message(str(problem)))
+            return self._refused_selection(item, problem)
+        self._step_retries.settle(item.operation_id)
         logger.info("A selection the client finished with nothing wanted was applied again", restores=restores + 1)
         return item
 
@@ -7035,7 +7082,8 @@ class AutomationOwner:
                 return replace(item, problem=_SELECTION_MISMATCH)
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("A selective transfer could not advance", error_class=type(problem).__name__)
-            return replace(item, problem=sanitize_event_message(str(problem)))
+            return self._refused_selection(item, problem)
+        self._step_retries.settle(item.operation_id)
         return item
 
     def _mismatched(self, service: AcquisitionService, item: AcquisitionConfirmation) -> bool:
@@ -7263,7 +7311,7 @@ class AutomationOwner:
                     self._publish_episode(item, assignment.admission_id)
 
     def _publish_episode(self, item: AcquisitionConfirmation, admission_id: str) -> None:
-        if not self._may_settle(item):
+        if self._step_retries.waiting(admission_id) or not self._may_settle(item):
             return
         root: Path = self._service.workspace_root
         passed, check = self._passed_check(item, admission_id)
@@ -7297,10 +7345,21 @@ class AutomationOwner:
                 return
             outcome: SetPublication = publish_set(root, private, publication.files)
         except (AniShiftError, OSError, ValueError) as problem:
-            logger.warning("An episode set could not be published", error_class=type(problem).__name__)
-            failed: EpisodePublication = replace(publication, problem=sanitize_event_message(str(problem)))
-            self._owned(partial(self._update_publication, item.operation_id, admission_id, publication, failed))
+            code: int | None = problem.errno if isinstance(problem, OSError) else None
+            wait: float | None = self._step_retries.again(admission_id, self._step_delays())
+            logger.warning(
+                "An episode set could not be published",
+                error_class=type(problem).__name__,
+                errno=code,
+                retry_in_s=wait,
+            )
+            if wait is None:
+                failed: EpisodePublication = replace(
+                    publication, problem=_DISK_FULL if code == errno.ENOSPC else _PUBLICATION_FAILED
+                )
+                self._owned(partial(self._update_publication, item.operation_id, admission_id, publication, failed))
             return
+        self._step_retries.settle(admission_id)
         self._owned(partial(self._settle_publication, item.operation_id, admission_id, publication, outcome))
 
     def _episode_core(self, item: AcquisitionConfirmation, admission_id: str) -> str | None:
@@ -8350,6 +8409,8 @@ class AutomationOwner:
             outcome,
         )
         if refusal is None:
+            for key in (current.operation_id, *(row.admission_id for row in current.assignments)):
+                self._step_retries.settle(key)
             self._schedule_transfers()
             self._publish_state()
         return refusal if refusal is not None else ControlResponse.succeeded(outcome)
@@ -9651,11 +9712,15 @@ def _attempt_fact(found: tuple[AcquisitionConfirmation, EpisodeAssignment] | Non
     if found is None:
         return "missing"
     transfer, assignment = found
+    publication_stop: str | None = (
+        None if assignment.publication is None else _PUBLICATION_STOPS.get(assignment.publication.problem or "")
+    )
     checks: tuple[tuple[bool, str], ...] = (
         (_handed_off(assignment), ATTEMPT_SATISFIED),
         (assignment.replaced, "replaced"),
         (assignment.rejected, "rejected"),
         (assignment.stopped is not None, assignment.stopped or ""),
+        (publication_stop is not None, publication_stop or ""),
         (
             transfer.state is AcquisitionState.FAILED,
             _NEVER_RECEIVED if transfer.problem == _SEND_UNCONFIRMED else "failed",

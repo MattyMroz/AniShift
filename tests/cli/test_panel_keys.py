@@ -39,6 +39,7 @@ from anishift.application.control_views import (
     encode_view,
 )
 from anishift.application.intents import GroupIntent, ProductIntent, ProductKind, RunMode
+from anishift.application.transfers import INSPECTION_FAILED
 from anishift.cli.interactive import actions as actions_module
 from anishift.cli.interactive import app as interactive_app
 from anishift.cli.interactive import state as state_module
@@ -1431,6 +1432,8 @@ def test_every_short_download_problem_matches_an_owner_sentence() -> None:
         automation_module._SELECTION_MISMATCH,
         automation_module._SEND_UNCONFIRMED,
         automation_module._METADATA_STOPPED,
+        automation_module._SELECTION_FAILED,
+        INSPECTION_FAILED,
     }
 
     assert set(processing_module._DOWNLOAD_PROBLEMS) == owner

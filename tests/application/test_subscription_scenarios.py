@@ -20,7 +20,7 @@ from test_subscription_attempts import _Probe
 
 from anishift.application import automation as automation_module
 from anishift.application.acquisition import AcquisitionService, TorrentClient, TorrentManagement
-from anishift.application.acquisition_staging import copy_staged
+from anishift.application.acquisition_staging import SetPublication, copy_staged, publish_set
 from anishift.application.automation import AutomationOwner
 from anishift.application.cancellation import CancellationToken
 from anishift.application.control import (
@@ -33,6 +33,7 @@ from anishift.application.control import (
     EpisodeChoice,
     FileStamp,
     LegacyOrder,
+    PublishedFile,
     WatchState,
 )
 from anishift.application.control_views import decode_view, encode_view
@@ -1956,6 +1957,128 @@ def test_a_send_an_unreachable_client_cannot_settle_is_reported_once_and_stays_o
     assert [item for item in messages if "klient" in item] == [
         "Neko to Ryuu E3: klient pobierania nie potwierdza wydania, sprawdzam dalej"
     ]
+
+
+def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures: int) -> list[bool]:
+    refused: list[bool] = []
+
+    def refuse() -> None:
+        refused.append(len(refused) < failures)
+        if refused[-1] and step == "disk":
+            raise OSError(28, "No space left on device")
+        if refused[-1]:
+            raise TorrentClientError(
+                context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_REFUSED, message="Refused for a moment")
+            )
+
+    if step == "select":
+        world.network.before_select = refuse
+    if step == "disk":
+
+        def publish(root: Path, private: Path, files: tuple[PublishedFile, ...]) -> SetPublication:
+            refuse()
+            return publish_set(root, private, files)
+
+        monkeypatch.setattr(automation_module, "publish_set", publish)
+    if step == "inspect":
+        read: Callable[[str], tuple[TorrentFile, ...]] = world.network.files
+
+        def files(info_hash: str) -> tuple[TorrentFile, ...]:
+            if world.network.per_hash.get(info_hash):
+                refuse()
+            return read(info_hash)
+
+        monkeypatch.setattr(world.network, "files", files)
+    return refused
+
+
+def _impatient() -> AutomationPolicy:
+    return AutomationPolicy(auto_enabled=True, transfer_stall_s=_STALL_S, retry_delays_s=(0,))
+
+
+@pytest.mark.parametrize("step", ["select", "disk", "inspect"])
+def test_a_download_step_that_fails_twice_finishes_the_same_release_without_a_notice(
+    world: _World, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    refused: list[bool] = _failing(monkeypatch, world, step, 2)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following(policy=_impatient())) as owner:
+        _reaches(owner, TargetState.ATTEMPTING)
+        _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+        saved: WatchState = _stored(owner, world)
+
+    assert refused[:3] == [True, True, False]
+    assert _hashes(_attempts(saved)) == [_FIRST]
+    assert _attempts_noted(world) == []
+    assert not [item for item in messages if "E3:" in item]
+
+
+@pytest.mark.parametrize(
+    ("step", "reason", "text"),
+    [
+        ("select", "selection_failed", "klient pobierania nie przyjął wyboru plików"),
+        ("disk", "disk_full", "brak miejsca na dysku"),
+        ("inspect", "inspection_failed", "nie da się odczytać plików wydania"),
+    ],
+)
+def test_a_download_step_that_keeps_failing_closes_the_attempt_and_takes_the_next_release(
+    world: _World, monkeypatch: pytest.MonkeyPatch, step: str, reason: str, text: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    refused: list[bool] = _failing(monkeypatch, world, step, 3)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following(policy=_impatient())) as owner:
+        _reaches(owner, TargetState.ATTEMPTING)
+        if step == "disk":
+            _download(world, owner, _FIRST)
+        else:
+            _until(lambda: bool(world.network.metadata_added))
+            world.network.deliver(_FIRST, tuple(_files(3)))
+        _until(_failed(owner, _FIRST))
+        kept: set[str] = {path.name for path in (world.root / "tmp").rglob("*.mkv")}
+        _check(owner, "after-failure")
+        _download(world, owner, _SECOND)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert refused[:3] == [True, True, True]
+    assert (_FIRST, "cancel") in world.network.actions
+    assert kept == ({_files(3)[0].name.rsplit("/", 1)[-1]} if step == "disk" else set())
+    assert _attempts_noted(world) == [(reason, 1)]
+    assert [item for item in messages if "E3:" in item] == [f"Neko to Ryuu E3: {text}, szukam następnego"]
+
+
+def test_a_manual_order_whose_file_cannot_be_saved_is_reported_once_and_resumes_on_request(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    _failing(monkeypatch, world, "disk", 3)
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    listing: tuple[TorrentFile, ...] = (TorrentFile(0, "Neko to Ryuu - 01.mkv", 400, 0.0, 1),)
+    state: WatchState = _following(_record(targets=()), policy=_impatient())
+    world.season.offered[3] = ()
+    with _running(world, state) as owner:
+        _order(owner, 1, "d-1")
+        _started(world, _FOURTH, 1, listing=listing)
+        data: Path = world.root / "tmp" / ".acquisition" / _transfer(owner, _FOURTH).operation_id / "data"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / listing[0].name).write_bytes(b"v" * listing[0].size)
+        _until(lambda: world.network.tracked[_FOURTH].state == "downloading")
+        world.network.finish(_FOURTH)
+        _until(lambda: bool(messages))
+        stopped: dict[str, object] = _status(owner, 1)
+        _polls(world, 10)
+    with _running(world) as owner:
+        _polls(world, 10)
+        noted: list[str] = list(messages)
+        _command(owner, "transfer", "resume", info_hash=_FOURTH, action="resume")
+        _until(lambda: world.network.tracked[_FOURTH].state == "downloading")
+        world.network.finish(_FOURTH)
+        _until(lambda: _transfer(owner, _FOURTH).cleaned)
+
+    assert noted == ["Neko to Ryuu E1: brak miejsca na dysku"]
+    assert (stopped["state"], stopped["reason"]) == ("downloaded", EpisodeReason.PUBLICATION_FAILED)
 
 
 def _historic(info_hash: str, **changes: object) -> AcquisitionConfirmation:
