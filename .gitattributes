@@ -29,10 +29,10 @@
 *.tiff binary
 *.ico binary
 *.heic binary
+*.heif binary
 *.psd binary
 *.xcf binary
 *.dng binary
-*.pdf binary
 
 # video
 *.mp4 binary
@@ -130,6 +130,9 @@
 *.woff2 binary
 *.ttf binary
 *.otf binary
+
+# documents
+*.pdf binary
 
 # ── Generated files — collapse noisy diffs, keep them readable ────────────────
 # linguist-generated hides these in GitHub diffs and language stats BY DEFAULT,

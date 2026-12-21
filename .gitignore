@@ -310,6 +310,7 @@ config/subscriptions.json
 !.claude/
 !.claude/settings.json
 !.claude/commands/
+!.claude/rules/
 !.worktrees/
 !.worktrees/.gitkeep
 !.vscode/
@@ -394,3 +395,4 @@ docs/work/**/.workflow/
 !.nvmrc
 !.gitignore
 !.gitattributes
+!.editorconfig
