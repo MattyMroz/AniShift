@@ -580,7 +580,7 @@ def own_season(mapping: AniZipMapping, named: int | None) -> int | None:
 
 
 def local_episode(episode: ListedEpisode, season: int) -> ListedEpisode:
-    """Return *episode* shown by its local number in *season*; a special keeps its mapped number."""
+    """Return *episode* numbered locally in *season*; a special keeps its mapped number."""
     return episode if episode.season == 0 else replace(episode, season=season, episode=episode.number)
 
 

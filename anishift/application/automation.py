@@ -178,6 +178,7 @@ from anishift.application.library import (
     library_entries,
     library_series,
     name_series,
+    ordered_episode,
     project_library,
     recognize,
     unrecorded_group,
@@ -2126,7 +2127,7 @@ class AutomationOwner:
                 automatic=request.automatic,
             )
             if "anilist_id" not in row and group_id in ready:
-                row.update(self._entry_fields(ready[group_id]))
+                row.update(self._entry_fields(ready[group_id], str(row["name"])))
             if group_id in failed:
                 row.update(stage="waiting", reason="processing_failed", attention=True)
                 row.update(self._failure_fields(request, group_id))
@@ -2288,6 +2289,11 @@ class AutomationOwner:
             "metaDL",
             "forcedMetaDL",
         }
+        release: str = (
+            (transfer.name if transfer is not None and transfer.name != acquisition.info_hash else None)
+            or acquisition.release_title
+            or "Materiał"
+        )
         common: dict[str, object] = {
             "info_hash": acquisition.info_hash,
             "acquisition_id": acquisition.operation_id,
@@ -2299,13 +2305,8 @@ class AutomationOwner:
             "active": active and acquisition.state is AcquisitionState.ACCEPTED and not acquisition.problem,
             "problem": acquisition.problem,
             "automatic": not acquisition.manual,
-            **self._scope_fields(acquisition.legacy_scope),
+            **self._scope_fields(acquisition.legacy_scope, release),
         }
-        release: str = (
-            (transfer.name if transfer is not None and transfer.name != acquisition.info_hash else None)
-            or acquisition.release_title
-            or "Materiał"
-        )
         if acquisition.selective and acquisition.assignments:
             return self._selective_materials(acquisition, common, measured, release)
         rows: dict[str, dict[str, object]] = {}
@@ -2404,13 +2405,14 @@ class AutomationOwner:
                 or next((path for _index, path, _size in assignment.files if _is_video(path)), None)
                 or assignment.choice.reference.file_name
             )
+            name: str = Path(video).name if video else (assignment.choice.reference.release or release)
             rows[identity] = {
                 **common,
-                **self._entry_fields(DownloadedEpisode(assignment.choice.anilist_id, assignment.choice.number)),
+                **self._entry_fields(ordered_episode(assignment.choice), name),
                 "material_id": identity,
                 "group_id": group_id,
                 "admission_id": assignment.admission_id,
-                "name": Path(video).name if video else (assignment.choice.reference.release or release),
+                "name": name,
                 "progress": progress,
                 "downloaded": downloaded,
                 "stage": "waiting" if downloaded else "download",
@@ -2421,14 +2423,14 @@ class AutomationOwner:
             }
         return rows
 
-    def _entry_fields(self, episode: DownloadedEpisode) -> dict[str, object]:
+    def _entry_fields(self, episode: DownloadedEpisode, name: str) -> dict[str, object]:
         record: SubscriptionRecord | None = next(
             (item for item in self._state.subscriptions if item.anilist_id == episode.anilist_id), None
         )
-        return asdict(episode_entry(episode, self._series, record))
+        return asdict(episode_entry(episode, self._series, record, name))
 
-    def _scope_fields(self, scope: LegacyScope | None) -> dict[str, object]:
-        return {} if scope is None else self._entry_fields(DownloadedEpisode(scope.anilist_id, scope.number))
+    def _scope_fields(self, scope: LegacyScope | None, name: str) -> dict[str, object]:
+        return {} if scope is None else self._entry_fields(DownloadedEpisode(scope.anilist_id, scope.number), name)
 
     def _library_details(self, request: ControlRequest) -> ControlResponse:
         identifier: str | None = _text(request.payload, "set_id")
