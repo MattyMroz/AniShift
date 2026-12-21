@@ -67,7 +67,6 @@ from anishift.services.torrents.names import (
     base_title,
     parse_release_name,
     season_hint,
-    series_title,
     single_episode,
     title_forms,
 )
@@ -130,7 +129,6 @@ __all__ = [
     "series_directory_name",
     "series_forms",
     "target_episode_name",
-    "title_season",
 ]
 
 logger = get_logger(__name__)
@@ -536,8 +534,6 @@ class _Remembered:
 
 def target_episode_name(title: str, number: int, target: Mapping[str, object]) -> EpisodeName:
     """Return the name facts the H1 target of one chosen episode holds, which never include an episode title."""
-    if COUNTED_NUMBERING in target:
-        return EpisodeName(title, local_episode(ListedEpisode(number), title_season(title)))
     season: object = target.get("season")
     episode: object = target.get("episode")
     listed: ListedEpisode = (
@@ -546,12 +542,6 @@ def target_episode_name(title: str, number: int, target: Mapping[str, object]) -
         else ListedEpisode(number)
     )
     return EpisodeName(title, listed, film=target.get("type") == MOVIE_FORMAT)
-
-
-def title_season(title: str) -> int:
-    """Return the season an entry *title* names, season one without any."""
-    hint: int | None = season_hint(title)
-    return 1 if hint is None else hint
 
 
 def _entry_title(entry: FranchiseEntry) -> str:
@@ -1093,10 +1083,9 @@ class AcquisitionService:
         )
         source: str = "anidb" if from_anidb else "anilist" if mapping.episodes else "none"
         known: FranchiseGraph | None = graph if graph is not None else self._remembered_graph(anilist_id)
-        if known is not None and own_season(mapping, named_season(known, anilist_id)) is not None:
-            candidate: TitleCandidate = graph_candidate(known, anilist_id)
-            shown: int = title_season(entry_title(candidate.english, candidate.romaji))
-            listing = replace(listing, episodes=tuple(local_episode(episode, shown) for episode in listing.episodes))
+        season: int | None = None if known is None else own_season(mapping, named_season(known, anilist_id))
+        if season is not None:
+            listing = replace(listing, episodes=tuple(local_episode(episode, season) for episode in listing.episodes))
         return ListingRead(
             listing,
             mapping,
@@ -1586,10 +1575,7 @@ def graph_candidate(graph: FranchiseGraph, selected_id: int) -> TitleCandidate:
 
 
 def named_season(graph: FranchiseGraph | LibraryGraph, anilist_id: int) -> int | None:
-    """Return the one later season the entry titles name, None for a cour or when an earlier entry has it.
-
-    An entry shown under the title of an earlier one names none either, because their file names would collide.
-    """
+    """Return the one later season the entry titles name, None for a cour or a season an earlier entry reached."""
     from anishift.services.catalog.anilist import OFFSET_FORMATS, candidate_from_node  # noqa: PLC0415
     from anishift.services.catalog.types import is_cour_title  # noqa: PLC0415
 
@@ -1610,13 +1596,7 @@ def named_season(graph: FranchiseGraph | LibraryGraph, anilist_id: int) -> int |
         and premiere_order(other.year, other.start) < premiere
     ]
     reached: int = max((hint for other in earlier for hint in _season_hints(other)), default=1)
-    distinct: bool = _shown_name(candidate) not in {_shown_name(other) for other in earlier}
-    return season if reached < season and distinct else None
-
-
-def _shown_name(candidate: TitleCandidate) -> tuple[str, int]:
-    title: str = entry_title(candidate.english, candidate.romaji)
-    return normalize_series(series_title(title)), title_season(title)
+    return season if reached < season else None
 
 
 def _season_hints(candidate: TitleCandidate) -> frozenset[int]:

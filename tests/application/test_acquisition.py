@@ -2211,18 +2211,26 @@ def _listed_pairs(service: AcquisitionService) -> list[tuple[int | None, int | N
 
 
 @pytest.mark.parametrize("number", [1, 13, 24])
-@pytest.mark.parametrize(("title", "season"), [(_BOOKWORM_TITLE, "S01"), ("Ascendance of a Bookworm Season 4", "S04")])
-def test_later_season_counted_into_season_one_is_named_by_its_title_and_local_number(
-    tmp_path: Path, title: str, season: str, number: int
+@pytest.mark.parametrize(
+    "title",
+    [
+        _BOOKWORM_TITLE,
+        "Ascendance of a Bookworm Season 4",
+        "Ascendance of a Bookworm",
+        "Ascendance of a Bookworm (2026)",
+    ],
+)
+def test_later_season_counted_into_season_one_is_named_by_its_own_season(
+    tmp_path: Path, title: str, number: int
 ) -> None:
     service: AcquisitionService = _bookworm_service(tmp_path, graph=_bookworm_graph(title=title))
     stem: str = episode_file_stem(service.episode_name(_BOOKWORM, number))
-    assert stem.endswith(f"{season}E{number:02d}")
+    assert stem.endswith(f"S04E{number:02d}")
     assert stem != episode_file_stem(EpisodeName("Ascendance of a Bookworm", ListedEpisode(number)))
 
 
 @pytest.mark.parametrize(
-    ("synonyms", "expected"), [(_BOOKWORM_SYNONYMS, (1, 9)), ((), (1, 45))], ids=["own-season", "mapped-season"]
+    ("synonyms", "expected"), [(_BOOKWORM_SYNONYMS, (4, 9)), ((), (1, 45))], ids=["own-season", "mapped-season"]
 )
 def test_name_from_the_chosen_target_equals_the_name_from_the_catalogue(
     tmp_path: Path, synonyms: tuple[str, ...], expected: tuple[int, int]
@@ -2329,7 +2337,7 @@ def test_own_season_keeps_the_mapping_the_subscription_saves_unchanged(tmp_path:
 def test_own_season_numbers_an_episode_thetvdb_does_not_map_yet_without_target_numbering(tmp_path: Path) -> None:
     mapping: AniZipMapping = _numbered_mapping(8, shift=36, extra={"9": {"title": {"en": "Unmapped"}}})
     service: AcquisitionService = _bookworm_service(tmp_path, _BOOKWORM_MATCHES, mapping=mapping)
-    assert _listed_pairs(service) == [(1, number) for number in range(1, 10)]
+    assert _listed_pairs(service) == [(4, number) for number in range(1, 10)]
     assert not service.offer(EpisodeKey(_BOOKWORM, 9)).numbering
 
 
@@ -2341,7 +2349,7 @@ def test_own_season_reads_the_english_title_of_the_thetvdb_episode(tmp_path: Pat
     titles.schedules[_BOOKWORM] = SeasonAiring(_BOOKWORM, TitleStatus.RELEASING, 24, (EpisodeAiring(9, aired),))
     service._episode_titles = _EpisodeTitles({(1, 45): "Wilfried's Day", (1, 9): "Another Entry"})
     episode: ListedEpisode = service.episodes(_BOOKWORM).episodes[8]
-    assert (episode.season, episode.episode, episode.title_en) == (1, 9, "Wilfried's Day")
+    assert (episode.season, episode.episode, episode.title_en) == (4, 9, "Wilfried's Day")
 
 
 def test_own_season_survives_an_anilist_outage_after_the_graph_expired(tmp_path: Path) -> None:
@@ -2352,7 +2360,7 @@ def test_own_season_survives_an_anilist_outage_after_the_graph_expired(tmp_path:
     titles: _TitleCatalog = cast("_TitleCatalog", service._title_catalog)
     service._title_catalog = _NoFranchise(graphs=titles.graphs)
     name: EpisodeName = service.episode_name(_BOOKWORM, 9)
-    assert (name.episode.season, name.episode.episode) == (1, 9)
+    assert (name.episode.season, name.episode.episode) == (4, 9)
 
 
 @pytest.mark.parametrize(
@@ -2363,8 +2371,6 @@ def test_own_season_survives_an_anilist_outage_after_the_graph_expired(tmp_path:
         (_bookworm_graph(synonyms=("Star Garden Season 4 Part 2",)), _numbered_mapping(12, shift=12), (1, 13)),
         (_bookworm_graph(synonyms=("Star Garden Season 3",)), _numbered_mapping(12, shift=12), (1, 13)),
         (_bookworm_graph(synonyms=(*_BOOKWORM_SYNONYMS, "Bookworm S5")), _numbered_mapping(12, shift=12), (1, 13)),
-        (_bookworm_graph(title="Ascendance of a Bookworm"), _numbered_mapping(12, shift=12), (1, 13)),
-        (_bookworm_graph(title="Ascendance of a Bookworm (2026)"), _numbered_mapping(12, shift=12), (1, 13)),
         (_bookworm_graph(), _numbered_mapping(12, season=4), (4, 1)),
         (_bookworm_graph(), _numbered_mapping(12, season=2, shift=12), (2, 13)),
         (_bookworm_graph(), _numbered_mapping(12), (1, 1)),
@@ -2375,8 +2381,6 @@ def test_own_season_survives_an_anilist_outage_after_the_graph_expired(tmp_path:
         "split-cour-synonym",
         "season-an-earlier-entry-names",
         "conflicting-titles",
-        "title-of-the-first-season",
-        "title-of-the-first-season-with-a-year",
         "correct-thetvdb-season",
         "another-thetvdb-season",
         "own-thetvdb-show",
@@ -2406,4 +2410,4 @@ def test_first_entry_with_continuous_numbering_and_extras_keeps_its_mapped_numbe
 def test_special_inside_a_later_season_keeps_its_special_number(tmp_path: Path) -> None:
     special: dict[str, object] = {"seasonNumber": 0, "episodeNumber": 3}
     mapping: AniZipMapping = _numbered_mapping(12, shift=36, extra={"13": special})
-    assert _listed_pairs(_bookworm_service(tmp_path, mapping=mapping))[-2:] == [(1, 12), (0, 3)]
+    assert _listed_pairs(_bookworm_service(tmp_path, mapping=mapping))[-2:] == [(4, 12), (0, 3)]
