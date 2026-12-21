@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import threading
@@ -157,7 +158,13 @@ from anishift.application.episode_selection import (
 )
 from anishift.application.events import RunEventKind, failure_code, sanitize_event_message
 from anishift.application.history import HistoryEvent, HistoryJournal, HistoryKind
-from anishift.application.inspection import EncodedWorkspace, InspectedWorkspace, encode_workspace, workspace_page
+from anishift.application.inspection import (
+    EncodedWorkspace,
+    InspectedWorkspace,
+    encode_workspace,
+    path_stamp,
+    workspace_page,
+)
 from anishift.application.intents import (
     AutoPreset,
     ExternalAudioRole,
@@ -354,6 +361,9 @@ _PANEL_START_GRACE_S: Final[float] = 5.0
 
 COMMAND_TIMEOUT_S: Final[float] = 300.0
 """Wait for one command before the connection is answered with an internal fault."""
+
+_SOURCE_VERSION_LENGTH: Final[int] = 16
+"""Digits of the source fingerprint digest naming one version of a group in a notification key."""
 
 _ID_BYTES: Final[int] = 8
 """Random bytes making one generated run, preview or command identifier unique."""
@@ -601,6 +611,20 @@ _NEVER_RECEIVED: Final[str] = "never_received"
 
 _ATTENTION_TITLE: Final[str] = "Materiał do sprawdzenia"
 """Title of a notification about material that stopped and may need the owner."""
+
+_UNREADABLE_VIDEO: Final[str] = "video_unreadable"
+"""Reason of a video whose bounded probe retries are spent."""
+
+_SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        _UNREADABLE_VIDEO: "nie da się odczytać pliku wideo",
+        "audio_source_missing": "brak ścieżki audio, więc nie ma czego zmiksować z lektorem",
+    }
+)
+"""Polish cause of each source Auto cannot take, keyed by its reason or its blocking plan problem."""
+
+_SOURCE_REFUSED: Final[str] = "Auto nie może ułożyć planu, sprawdź go w Ręcznym"
+"""Polish cause of a source whose blocking plan problem has no phrase of its own."""
 
 _CHECK_NOTICES: Final[frozenset[str]] = frozenset({"no_admissible", "threshold", "pending", "sources_down"})
 """Notice reasons a subscription check publishes itself, with the counts only it knows."""
@@ -1061,6 +1085,9 @@ class AutomationOwner:
         self._library: InspectedWorkspace | None = None
         self._discovered: tuple[InspectedWorkspace, dict[str, WorkflowTarget], EncodedWorkspace] | None = None
         self._subtitles_missing: frozenset[str] = frozenset()
+        self._probe_retries: StepRetries = StepRetries()
+        self._probes_due: dict[Path, float] = {}
+        self._probes_spent: set[str] = set()
         self._ready_library: tuple[LibrarySet, ...] = ()
         self._ready_groups: tuple[SourceGroup, ...] = ()
         self._series: dict[int, LibrarySeries] = {}
@@ -1330,6 +1357,7 @@ class AutomationOwner:
                         self._ready_retry_at,
                         self._recognition_retry_at,
                         self._unsaved_at,
+                        min(self._probes_due.values(), default=None),
                     )
                     if deadline is not None
                 )
@@ -1343,6 +1371,7 @@ class AutomationOwner:
                 self._poll_ready()
                 self._poll_recognition()
                 self._poll_unsaved()
+                self._poll_probes()
                 continue
             except KeyboardInterrupt:
                 item = _ShutdownRequested(_ShutdownReason.INTERRUPT)
@@ -1368,6 +1397,7 @@ class AutomationOwner:
             self._poll_ready()
             self._poll_recognition()
             self._poll_unsaved()
+            self._poll_probes()
             if self._drained():
                 return
 
@@ -1392,6 +1422,7 @@ class AutomationOwner:
         if workspace is not None:
             self._library = workspace
             self._report_missing_subtitles(workspace)
+            self._retry_unread(workspace)
             self._project_ready(tuple(group.source for group in workspace.groups))
             with self._files_lock:
                 self._fresh_sources.intersection_update(
@@ -1410,6 +1441,8 @@ class AutomationOwner:
                 self._state.policy.auto_enabled or any(item.manual for item in self._state.acquisitions)
             ):
                 self._inspection_at = time.monotonic() + self._scan_interval_s
+        elif self._library is not None:
+            self._retry_unread(self._library)
         self._inspect_changes()
 
     def _report_missing_subtitles(self, workspace: InspectedWorkspace) -> None:
@@ -1425,6 +1458,55 @@ class AutomationOwner:
                 group_id=group_id,
             )
         self._subtitles_missing = missing
+
+    def _retry_unread(self, workspace: InspectedWorkspace) -> None:
+        """Probe each unreadable video outside ``ready`` again after a growing wait, then report it once."""
+        unread: frozenset[Path] = frozenset(workspace.unread_paths)
+        found: dict[Path, InspectedSourceGroup] = {
+            artifact.path: group
+            for group in workspace.groups
+            if not in_ready(group.source.directory, self._service.workspace_root)
+            for artifact in group.artifacts
+            if artifact.path in unread
+        }
+        keys: dict[Path, str] = {path: str(path_stamp(path)) for path in found}
+        self._probe_retries.retain(keys.values())
+        self._probes_spent.intersection_update(keys.values())
+        self._probes_due = {path: due for path, due in self._probes_due.items() if path in found}
+        for path, key in keys.items():
+            if key in self._probes_spent or self._probe_retries.waiting(key):
+                continue
+            wait: float | None = self._probe_retries.again(key, self._step_delays())
+            logger.warning("A video could not be read", group_id=found[path].group_id, retry_in_s=wait)
+            if wait is not None:
+                self._probes_due[path] = time.monotonic() + wait
+                continue
+            self._probes_spent.add(key)
+            self._report_source(found[path], _UNREADABLE_VIDEO)
+
+    def _poll_probes(self) -> None:
+        now: float = time.monotonic()
+        due: frozenset[Path] = frozenset(path for path, moment in self._probes_due.items() if moment <= now)
+        if not due or self._shutting_down:
+            return
+        for path in due:
+            del self._probes_due[path]
+        with self._files_lock:
+            self._changed_paths.update(due)
+        self._queue_inspection()
+
+    def _report_source(self, group: InspectedSourceGroup, reason: str) -> None:
+        """Tell the owner once per source version why Auto cannot take one group."""
+        version: str = hashlib.sha256(repr(_group_fingerprint(group)).encode()).hexdigest()[:_SOURCE_VERSION_LENGTH]
+        key: NotificationKey = (group.group_id, version, reason)
+        if key in self._state.notified or not self._save(replace(self._state, notified=self._state.notified | {key})):
+            return
+        logger.warning("Auto cannot take a source", group_id=group.group_id, reason=reason)
+        name: str = next(
+            (artifact.path.name for artifact in group.artifacts if artifact.path is not None), group.source.stem
+        )
+        message: str = f"{name}: {_SOURCE_STOPS.get(reason, _SOURCE_REFUSED)}"
+        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
 
     def _on_owner[T](self, action: Callable[[], T]) -> T:
         future: Future[T] = Future()
@@ -1658,7 +1740,10 @@ class AutomationOwner:
             return
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         plan: ExecutionPlan = self._service.plan_auto((group.group_id,), preset, recipes=self._state.recipes)
-        if not plan.can_execute or not plan.tasks:
+        if not plan.can_execute:
+            self._report_source(group, next(item.code for item in plan.problems if item.is_blocking))
+            return
+        if not plan.tasks:
             return
         preview: _Preview = _Preview(
             preview_id=f"preview-{token_hex(_ID_BYTES)}",

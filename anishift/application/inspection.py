@@ -59,6 +59,15 @@ _MAX_INSPECTION_WORKERS: Final[int] = 8
 _SUPPORTED_IMAGE_FORMATS: Final[frozenset[str]] = frozenset({"JPEG", "PNG"})
 """Pillow format names a cover still may really be written in, judged by content rather than by extension."""
 
+_BUSY: Final[str] = "source_busy"
+"""Warning code of a file another process still writes."""
+
+_UNREADABLE: Final[str] = "media_invalid"
+"""Warning code of a video its probe could not identify."""
+
+_UNSETTLED: Final[frozenset[str]] = frozenset({_BUSY, _UNREADABLE})
+"""Warning codes whose group is never reused, because the next look at the same file may succeed."""
+
 _WORKSPACE_PAGE_BYTES: Final[int] = MAX_FRAME_BYTES // 2
 """Encoded groups one workspace page holds at most, leaving the rest of its frame to the envelope."""
 
@@ -112,12 +121,20 @@ class InspectedWorkspace:
     @property
     def pending_paths(self) -> tuple[Path, ...]:
         """Return sources waiting for an active writer to release them."""
-        pending: set[str] = {warning.artifact_id for warning in self.warnings if warning.code == "source_busy"}
+        return self._warned_paths(_BUSY)
+
+    @property
+    def unread_paths(self) -> tuple[Path, ...]:
+        """Return videos whose last probe failed."""
+        return self._warned_paths(_UNREADABLE)
+
+    def _warned_paths(self, code: str) -> tuple[Path, ...]:
+        warned: set[str] = {warning.artifact_id for warning in self.warnings if warning.code == code}
         return tuple(
             artifact.path
             for group in self.groups
             for artifact in group.artifacts
-            if artifact.artifact_id in pending and artifact.path is not None
+            if artifact.artifact_id in warned and artifact.path is not None
         )
 
 
@@ -228,7 +245,7 @@ class WorkspaceInspector:
         cancel.raise_if_cancelled()
         self._cache = {
             item.group.group_id: self._cache.get(item.group.group_id, item)
-            if any(warning.code == "source_busy" for warning in item.warnings)
+            if any(warning.code == _BUSY for warning in item.warnings)
             else item
             for item in inspected
         }
@@ -259,7 +276,7 @@ class WorkspaceInspector:
                 ),
                 tuple(
                     InspectionWarning(
-                        "source_busy",
+                        _BUSY,
                         "File is still being written or is unavailable",
                         source.group_id,
                         artifact.artifact_id,
@@ -267,7 +284,7 @@ class WorkspaceInspector:
                     for artifact in busy
                 ),
             )
-        if previous is not None and any(warning.code == "source_busy" for warning in previous.warnings):
+        if previous is not None and any(warning.code in _UNSETTLED for warning in previous.warnings):
             previous = None
         if previous is not None and previous.fingerprints == fingerprints and previous.group.source == source:
             return previous
@@ -420,7 +437,7 @@ class WorkspaceInspector:
                 raise
             invalid, _, warning = self._invalid(
                 artifact,
-                "media_invalid",
+                _UNREADABLE,
                 "Media source could not be identified",
             )
             return invalid, None, warning

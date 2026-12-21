@@ -24,6 +24,7 @@ import anishift.application.episode_fonts as episode_fonts_module
 import anishift.application.watch as watch_module
 from anishift.application.artifacts import SourceGroup
 from anishift.application.automation import AutomationOwner, _NotificationTarget
+from anishift.application.cancellation import CancellationToken
 from anishift.application.control import (
     AutomationPolicy,
     ProcessingRequest,
@@ -60,7 +61,7 @@ from anishift.cli.interactive.state import StateController, _Tab
 from anishift.cli.interactive.state_library import library_rows
 from anishift.cli.resident import ResidentSession
 from anishift.config.presets import AutoPresetFile
-from anishift.errors import ExecutionError
+from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
 from anishift.platform import tray as tray_module
 from anishift.platform.directory_watch import DirectoryChange
 from anishift.platform.local_control import (
@@ -71,6 +72,7 @@ from anishift.platform.local_control import (
     control_endpoint,
 )
 from anishift.platform.tray import TrayIcon, _Message
+from anishift.services.media.types import MediaCatalog
 from anishift.services.translation.types import FileTranslation
 
 
@@ -218,6 +220,70 @@ def _reconcile_automatic(owner: AutomationOwner) -> None:
         lambda: owner._on_owner(lambda: owner._library is not None and not owner._inspecting and not owner._recovering)
     )
     owner._on_owner(owner._refresh_automatic)
+
+
+class _FailingProbe(FakeMediaProbe):
+    def __init__(self, failures: int, *, audio: bool = True) -> None:
+        self.failures: int = failures
+        self.audio: bool = audio
+        self.calls: int = 0
+
+    def identify(self, path: Path, *, cancel: CancellationToken, timeout_s: float) -> MediaCatalog:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise MediaProbeError(context=ErrorContext(code=ErrorCode.TIMEOUT, message="slow"))
+        found: MediaCatalog = super().identify(path, cancel=cancel, timeout_s=timeout_s)
+        return found if self.audio else replace(found, tracks=found.tracks[:1])
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_a_video_whose_probe_fails_at_first_is_taken_by_auto_without_a_file_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    write_media_source(tmp_path / "One.mkv")
+    write_text_source(tmp_path / "One.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+    store: WatchStateStore = WatchStateStore(tmp_path / ".control" / "state.json")
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(0,))))
+    probe: _FailingProbe = _FailingProbe(failures)
+    service: AppService = _service(tmp_path, FakeTranslationService(), inspector=WorkspaceInspector(probe))
+    with _notifications(service, store) as (owner, frames, _opened):
+        owner.files_changed(DirectoryChange(reconcile=True))
+        assert _await(lambda: bool(owner.state.requests))
+        assert not [frame for frame in frames if "odczytać" in str(frame["message"])]
+    assert probe.calls == failures + 1
+
+
+@pytest.mark.parametrize("unreadable", [True, False])
+def test_a_video_auto_cannot_take_is_reported_once_also_after_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, unreadable: bool
+) -> None:
+    calls: int = 3 if unreadable else 1
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    write_media_source(tmp_path / "One.mkv")
+    write_text_source(tmp_path / "One.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+    store: WatchStateStore = WatchStateStore(tmp_path / ".control" / "state.json")
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(0,))))
+    messages: list[object] = []
+    probes: list[int] = []
+    for _attempt in range(2):
+        probe: _FailingProbe = _FailingProbe(99 if unreadable else 0, audio=False)
+        service: AppService = _service(tmp_path, FakeTranslationService(), inspector=WorkspaceInspector(probe))
+        with _notifications(service, store) as (owner, frames, _opened):
+            owner.files_changed(DirectoryChange(reconcile=True))
+            assert _await(lambda: probe.calls >= calls and bool(owner.state.notified))  # noqa: B023
+            _reconcile_automatic(owner)
+            _reconcile_automatic(owner)
+            messages.extend(frame["message"] for frame in frames)
+            probes.append(probe.calls)
+
+    assert messages == [
+        "One.mkv: nie da się odczytać pliku wideo"
+        if unreadable
+        else "One.mkv: brak ścieżki audio, więc nie ma czego zmiksować z lektorem"
+    ]
+    assert probes == [calls, calls]
+    assert store.load().requests == ()
 
 
 _NOT_RESUMED: Mapping[str, str] = {
