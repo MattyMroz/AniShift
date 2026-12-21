@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from anishift.application.acquisition_decisions import offer_check, source_error
-from anishift.application.episode_identity import IdentityVerdict
+from anishift.application.episode_identity import COUNTED_NUMBERING, IdentityVerdict
 from anishift.application.episode_search import (
     TSUKIHIME_PAGES,
     EpisodeRequest,
@@ -188,8 +188,6 @@ _TVMAZE_CACHE_S: Final[int] = 3600
 _REMEMBERED_ENTRIES: Final[int] = 64
 """Entries the resident process keeps in memory before forgetting the least recently used one."""
 
-_LOCAL_NAME: Final[str] = "local_name"
-"""H1 target key marking an episode named by its local number, because releases use a season its title lacks."""
 
 _SCHEDULE_WARNING: Final[str] = "TITLE_CATALOG_FAILED"
 """Listing warning code when the airing schedule is unavailable."""
@@ -490,7 +488,6 @@ class ListingRead:
     movie: bool = False
     answered: bool = False
     episode_count: int | None = None
-    own_season: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,7 +536,7 @@ class _Remembered:
 
 def target_episode_name(title: str, number: int, target: Mapping[str, object]) -> EpisodeName:
     """Return the name facts the H1 target of one chosen episode holds, which never include an episode title."""
-    if target.get(_LOCAL_NAME) is True:
+    if COUNTED_NUMBERING in target:
         return EpisodeName(title, local_episode(ListedEpisode(number), title_season(title)))
     season: object = target.get("season")
     episode: object = target.get("episode")
@@ -1096,8 +1093,7 @@ class AcquisitionService:
         )
         source: str = "anidb" if from_anidb else "anilist" if mapping.episodes else "none"
         known: FranchiseGraph | None = graph if graph is not None else self._remembered_graph(anilist_id)
-        season: int | None = own_season(mapping, None if known is None else named_season(known, anilist_id))
-        if known is not None and season is not None:
+        if known is not None and own_season(mapping, named_season(known, anilist_id)) is not None:
             candidate: TitleCandidate = graph_candidate(known, anilist_id)
             shown: int = title_season(entry_title(candidate.english, candidate.romaji))
             listing = replace(listing, episodes=tuple(local_episode(episode, shown) for episode in listing.episodes))
@@ -1110,7 +1106,6 @@ class AcquisitionService:
             movie,
             answered=fresh is not None,
             episode_count=schedule.episode_count if schedule is not None else None,
-            own_season=season,
         )
 
     def _bridge_ids(self, anilist_id: int) -> ArmIds | None:
@@ -1289,6 +1284,7 @@ class AcquisitionService:
         numbering: bool
         target, numbering = _numbered_target(graph, candidate, read, key.number, now)
         context: SeasonContext = graph_season_context(graph, candidate)
+        season: int | None = own_season(read.mapping, named_season(graph, key.anilist_id))
         absolute: object = target.get("absolute")
         return EpisodeRequest(
             key,
@@ -1299,7 +1295,7 @@ class AcquisitionService:
             tsukihime_id,
             episode_phrases(
                 candidate,
-                context if read.own_season is None else replace(context, index=read.own_season),
+                context if season is None else replace(context, index=season),
                 key.number,
                 manual=manual,
                 absolute=absolute if type(absolute) is int else None,
@@ -1644,7 +1640,8 @@ def _numbered_target(
     if gap == "none" and _first_season(graph, candidate, read):
         mapping, gap = first_season_numbering(mapping, number), None
     numbering: bool = gap is None
-    own: AniZipMapping = own_season_numbering(mapping, number, read.own_season)
+    season: int | None = own_season(mapping, named_season(graph, candidate.anilist_id))
+    own: AniZipMapping = own_season_numbering(mapping, number, season)
     target: dict[str, object] = identity_target(
         graph,
         candidate.anilist_id,
@@ -1652,10 +1649,11 @@ def _numbered_target(
         number,
         now=datetime.fromtimestamp(now, UTC),
         numbering=numbering,
-        short_titles=() if read.own_season is None else _short_titles(candidate),
+        short_titles=() if season is None else _short_titles(candidate),
     )
-    if own is not mapping:
-        target[_LOCAL_NAME] = True
+    if numbering and own is not mapping:
+        counted: JsonObject = mapping.raw_episodes[str(number)]
+        target[COUNTED_NUMBERING] = [counted["seasonNumber"], counted["episodeNumber"]]
     return target, numbering
 
 

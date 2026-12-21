@@ -1767,5 +1767,47 @@
     },
     "expected_verdict": "insufficient_evidence",
     "cause": "The absolute and season numbers of another episode never name the target."
+  },
+  {
+    "target": {
+      "aliases": [
+        "Ascendance of a Bookworm: Adopted Daughter of an Archduke",
+        "Ascendance of a Bookworm"
+      ],
+      "type": "TV",
+      "season": 4,
+      "episode": 9,
+      "local_episode": 9,
+      "absolute": 45,
+      "counted_numbering": [1, 45],
+      "episode_title": "Wilfried's Day as High Bishop"
+    },
+    "candidate": {
+      "release": "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E45 [1080p].mkv",
+      "filename": "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E45 [1080p].mkv"
+    },
+    "expected_verdict": "match",
+    "cause": "The counted season and episode under the title of the entry are its second valid numbering."
+  },
+  {
+    "target": {
+      "aliases": [
+        "Ascendance of a Bookworm: Adopted Daughter of an Archduke",
+        "Ascendance of a Bookworm"
+      ],
+      "type": "TV",
+      "season": 4,
+      "episode": 9,
+      "local_episode": 9,
+      "absolute": 45,
+      "counted_numbering": [1, 45],
+      "episode_title": "Wilfried's Day as High Bishop"
+    },
+    "candidate": {
+      "release": "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E46 [1080p].mkv",
+      "filename": "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E46 [1080p].mkv"
+    },
+    "expected_verdict": "insufficient_evidence",
+    "cause": "Another counted episode under the title of the entry never names the target."
   }
 ]

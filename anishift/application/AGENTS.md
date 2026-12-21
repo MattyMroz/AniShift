@@ -231,8 +231,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Samodzielny 1. sezon bez S/E w ani.zip (`_first_season`) dostaje `first_season_numbering`; sugestią może być tylko
   wydanie zgodne (`EpisodeOffer.derived_numbering`).
 - Późniejszy sezon, który TheTVDB liczy dalej w sezonie 1 (`S01E45`), rozpoznaje wyłącznie `own_season` z sezonem z
-  `named_season` (tytuły wpisu, także `synonyms`). Cel H1 dostaje sezon wydań i numer lokalny (`S04E09`) i zachowuje
-  numer absolutny.
+  `named_season` (tytuły wpisu, także `synonyms`). Cel H1 dostaje sezon wydań i numer lokalny (`S04E09`), zachowuje
+  numer absolutny i parę TheTVDB jako drugą poprawną numerację (`COUNTED_NUMBERING`), bo część wydań pisze `S01E45`.
 - Nazwa i widok takiego wpisu mają numer lokalny i sezon z jego tytułu (`title_season`, bez numeru w tytule 1:
   `S01E09`), nigdy sezon z celu H1, bo właściciel nie chce numeru, którego nie ma w tytule.
 - `AniZipMapping` zapisany w subskrypcji i `ListingRead.mapping` zostają surowe, bo zmiana `seasonNumber` między

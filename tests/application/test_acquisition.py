@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
@@ -44,9 +45,11 @@ from anishift.application.acquisition import (
     series_directory_name,
     target_episode_name,
 )
+from anishift.application.acquisition_decisions import target_view
 from anishift.application.cancellation import CancellationToken
+from anishift.application.control import EpisodeChoice, TorrentioReference
 from anishift.application.control_views import decode_view, encode_view
-from anishift.application.episode_identity import IdentityVerdict
+from anishift.application.episode_identity import IdentityVerdict, classify
 from anishift.application.episode_releases import EpisodeRelease
 from anishift.application.episode_search import EpisodeRequest, SourceSwitches
 from anishift.application.episode_selection import (
@@ -71,6 +74,7 @@ from anishift.application.episode_selection import (
     suggestion,
 )
 from anishift.application.library import episode_file_stem
+from anishift.application.transfers import episode_files, metadata_check
 from anishift.errors import ErrorCode, ErrorContext, FatalError
 from anishift.services.catalog import (
     EpisodeAiring,
@@ -2237,6 +2241,58 @@ def test_later_season_counted_into_season_one_matches_season_local_and_absolute_
     assert {name for name, verdict in verdicts.items() if verdict is IdentityVerdict.MATCH} == set(_BOOKWORM_MATCHES)
     assert offer.suggestion is not None
     assert offer.candidates[offer.suggestion].stream.release in _BOOKWORM_MATCHES
+
+
+_BOOKWORM_COUNTED: Final[tuple[str, ...]] = (
+    "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E45 [1080p].mkv",
+    "Ascendance.of.a.Bookworm.Adopted.Daughter.of.an.Archduke.S01E45.1080p.CR.WEB-DL.AAC2.0.H.264-VARYG.mkv",
+    "[Group] Honzuki no Gekokujou - Ryoushu no Youjo - S01E45 [1080p].mkv",
+)
+
+
+@pytest.mark.parametrize("name", _BOOKWORM_COUNTED)
+def test_later_season_matches_the_thetvdb_number_under_its_own_title(tmp_path: Path, name: str) -> None:
+    other: str = name.replace("S01E45", "S01E46")
+    offer: EpisodeOffer = _bookworm_service(tmp_path, (other, name)).offer(EpisodeKey(_BOOKWORM, 9))
+    verdicts: dict[str, IdentityVerdict] = {row.stream.release: row.identity.verdict for row in offer.candidates}
+    assert verdicts[name] is IdentityVerdict.MATCH
+    assert verdicts[other] is not IdentityVerdict.MATCH
+    assert offer.suggestion is not None
+    assert offer.candidates[offer.suggestion].stream.release == name
+
+
+@pytest.mark.parametrize("name", [name.replace("S01E45", "S01E46") for name in _BOOKWORM_COUNTED])
+def test_later_season_never_suggests_another_thetvdb_number(tmp_path: Path, name: str) -> None:
+    offer: EpisodeOffer = _bookworm_service(tmp_path, (name,)).offer(EpisodeKey(_BOOKWORM, 9))
+    assert offer.suggestion is None
+
+
+@pytest.mark.parametrize("name", [*_BOOKWORM_COUNTED, *_BOOKWORM_MATCHES])
+def test_later_season_target_finds_its_file_in_a_pack_and_after_the_metadata(tmp_path: Path, name: str) -> None:
+    _offer, built = _bookworm_service(tmp_path).search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches())
+    target: dict[str, object] = json.loads(json.dumps(built))
+    wanted: TorrentFile = TorrentFile(8, name, 1, 0.0, 1)
+    others: tuple[TorrentFile, ...] = tuple(
+        TorrentFile(index, name.replace("E45", f"E{index + 37}").replace("09", f"{index + 1:02d}"), 1, 0.0, 1)
+        for index in (0, 9)
+    )
+    assert episode_files((*others, wanted), TorrentioReference("a" * 40), target, name) == (wanted,)
+    choice: EpisodeChoice = EpisodeChoice(
+        _BOOKWORM, 9, TorrentioReference("a" * 40, release=name), target, IdentityVerdict.MATCH, "match"
+    )
+    assert metadata_check((wanted,), choice, ()).files == (wanted,)
+    assert classify(target_view(target), {"filename": name, "release": name}).verdict is IdentityVerdict.MATCH
+
+
+def test_target_uses_the_own_season_when_anilist_answers_only_after_the_listing(tmp_path: Path) -> None:
+    service: AcquisitionService = _bookworm_service(tmp_path, _BOOKWORM_MATCHES)
+    titles: _TitleCatalog = cast("_TitleCatalog", service._title_catalog)
+    service._title_catalog = _NoFranchise(graphs=titles.graphs)
+    read: ListingRead = service.read_listing(_BOOKWORM)
+    service._title_catalog = titles
+    offer, target = service.search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches(), read=read)
+    assert (target["season"], target["episode"], target["absolute"]) == (4, 9, 45)
+    assert {row.identity.verdict for row in offer.candidates} == {IdentityVerdict.MATCH}
 
 
 @pytest.mark.parametrize(
