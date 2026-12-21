@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -217,6 +218,57 @@ def _reconcile_automatic(owner: AutomationOwner) -> None:
         lambda: owner._on_owner(lambda: owner._library is not None and not owner._inspecting and not owner._recovering)
     )
     owner._on_owner(owner._refresh_automatic)
+
+
+_NOT_RESUMED: Mapping[str, str] = {
+    "remote": "One.txt: przerwany razem z AniShift w trakcie pracy usługi, P dokończy pracę",
+    "exhausted": "One.txt: przerywany za każdym razem, P dokończy pracę",
+    "unreadable": "One.txt: przerwanego zlecenia nie da się wznowić, uruchom je w Ręcznym",
+}
+
+
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize("cause", list(_NOT_RESUMED))
+def test_an_interrupted_run_that_is_not_resumed_is_reported_once_with_its_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str, *, refused: bool
+) -> None:
+    (tmp_path / "translate").mkdir()
+    write_text_source(tmp_path / "translate" / "One.txt", "First text")
+    store: WatchStateStore = WatchStateStore(tmp_path / ".control" / "state.json")
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(0,))))
+    entered: threading.Event = threading.Event()
+    service: AppService = _service(tmp_path, FakeTranslationService(entered=entered, hold_until_cancelled=True))
+    with _notifications(service, store) as (owner, _frames, _opened):
+        run_id: str = _start(owner, service)
+        assert entered.wait(_TIMEOUT_S)
+        interrupted: WatchState = owner.state
+        journal: dict[str, object] = json.loads(store.run_path(run_id).read_bytes())
+        assert owner.handle(_request("shutdown", command_id="shutdown")).ok
+    if cause == "exhausted":
+        interrupted = replace(interrupted, requests=(replace(interrupted.requests[0], attempts=3),))
+        journal["inflight"] = []
+    store.save(interrupted)
+    store.run_path(run_id).write_text("{" if cause == "unreadable" else json.dumps(journal), encoding="utf-8")
+    refusals: list[bool] = [refused]
+    save: Callable[[WatchState], None] = store.save
+
+    def refuse_first_failure(state: WatchState) -> None:
+        if refusals[0] and state.requests[0].state is RequestState.FAILED:
+            refusals[0] = False
+            raise OSError(28, "No space left on device")
+        save(state)
+
+    monkeypatch.setattr(store, "save", refuse_first_failure)
+    messages: list[object] = []
+    for _attempt in range(2):
+        with _notifications(_service(tmp_path, FakeTranslationService()), store) as (owner, frames, _opened):
+            _reconcile_automatic(owner)
+            assert _await(lambda: owner.state.requests[0].state is RequestState.FAILED)
+            _reconcile_automatic(owner)
+            messages.extend((frame["title"], frame["message"]) for frame in frames)
+
+    assert messages == [("Materiał do sprawdzenia", _NOT_RESUMED[cause])]
+    assert [item.state for item in store.load().requests] == [RequestState.FAILED]
 
 
 @pytest.mark.parametrize("terminal", [RequestState.FAILED, RequestState.PARTIAL])

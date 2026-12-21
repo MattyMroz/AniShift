@@ -3545,7 +3545,7 @@ def test_a_shutdown_interrupts_the_active_request_and_the_next_start_resumes_it(
 
 @pytest.mark.parametrize("failure", [ExecutionError("coordinator"), RuntimeError("handler"), SystemExit(1)])
 def test_a_terminal_run_fault_is_recorded_as_a_failed_request(tmp_path: Path, failure: BaseException) -> None:
-    service, store, _ = _library(tmp_path)
+    service, store, group_id = _library(tmp_path)
     owner: AutomationOwner = _owner(service, store)
     thread: threading.Thread = _serving(owner)
     try:
@@ -3557,6 +3557,7 @@ def test_a_terminal_run_fault_is_recorded_as_a_failed_request(tmp_path: Path, fa
         thread.join(timeout=_TIMEOUT_S)
 
     assert [item.state for item in store.load().requests] == [RequestState.FAILED]
+    assert store.load().notified == {(group_id, f"{run_id}:1", "failed")}
 
 
 def test_status_reports_the_instance_the_switch_and_the_subscription_counts(tmp_path: Path) -> None:
@@ -3787,7 +3788,7 @@ def test_a_restart_drops_the_reservations_of_the_previous_instance(tmp_path: Pat
 
 @pytest.mark.parametrize("failure", [ExecutionError("coordinator"), RuntimeError("handler")])
 def test_a_submission_failure_keeps_the_accepted_request_identity(tmp_path: Path, failure: Exception) -> None:
-    service, store, _ = _library(tmp_path)
+    service, store, group_id = _library(tmp_path)
     service.submit_failure = failure
     owner: AutomationOwner = _owner(service, store)
     thread: threading.Thread = _serving(owner)
@@ -3819,6 +3820,7 @@ def test_a_submission_failure_keeps_the_accepted_request_identity(tmp_path: Path
     assert "run_id" in repeated.result
     assert not thread.is_alive()
     assert [item.state for item in store.load().requests] == [RequestState.FAILED]
+    assert store.load().notified == {(group_id, f"{first.result['run_id']}:1", "failed")}
 
 
 def test_serving_applies_the_persisted_switch_before_any_command(tmp_path: Path) -> None:

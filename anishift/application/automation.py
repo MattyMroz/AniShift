@@ -511,6 +511,29 @@ _SETTLING_SELECTION_STATES: Final[frozenset[str]] = frozenset(
 METADATA_TIMEOUT_S: Final[float] = 600.0
 """Working time a selective transfer may spend without its file list before it is reported (D-02)."""
 
+_REMOTE_INTERRUPTED: Final[str] = (
+    "A remote operation was interrupted without confirmation; saved products remain and an explicit resume is required"
+)
+"""Problem of a run whose remote step may already have been performed, so repeating it is the owner's decision."""
+
+_RECOVERY_EXHAUSTED: Final[str] = "Automatic recovery attempts are exhausted; select the files and explicitly resume"
+"""Problem of a run that was interrupted more often than the retry budget allows."""
+
+_RECOVERY_SOURCES_CHANGED: Final[str] = "The sources changed or are missing; inspect the files before resuming"
+"""Problem of an interrupted run whose source files are no longer the ones it accepted."""
+
+_RECOVERY_STOPS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        _REMOTE_INTERRUPTED: "przerwany razem z AniShift w trakcie pracy usługi, P dokończy pracę",
+        _RECOVERY_EXHAUSTED: "przerywany za każdym razem, P dokończy pracę",
+        _RECOVERY_SOURCES_CHANGED: "pliki zmieniły się albo zniknęły w trakcie pracy",
+    }
+)
+"""Polish cause of each interrupted run that is not resumed on its own, keyed by its problem."""
+
+_RECOVERY_REFUSED: Final[str] = "przerwanego zlecenia nie da się wznowić, uruchom je w Ręcznym"
+"""Polish cause of an interrupted run whose saved plan can no longer be read, planned or admitted."""
+
 _NO_FILE_LIST: Final[str] = "No file list was received for this download; resume it to keep waiting"
 """Problem recorded when a selective transfer did not deliver its metadata in time."""
 
@@ -3793,16 +3816,12 @@ class AutomationOwner:
             if not submitted:
                 self._pending.pop(run_id, None)
                 self._run_groups.pop(run_id, None)
-                self._save(
-                    record_request(
-                        self._state,
-                        replace(
-                            accepted,
-                            state=RequestState.FAILED,
-                            problem="The accepted plan could not start; review its inputs and settings",
-                        ),
-                    )
+                unstarted: ProcessingRequest = replace(
+                    accepted,
+                    state=RequestState.FAILED,
+                    problem="The accepted plan could not start; review its inputs and settings",
                 )
+                self._notify_failure(unstarted, group_ids, TaskState.FAILED, cause="nie udało się uruchomić zlecenia")
         self._watch_run(run_id, handle)
         self._publish_state()
         return ControlResponse.succeeded(outcome)
@@ -3900,6 +3919,8 @@ class AutomationOwner:
         if saved and completion.result is not None:
             self._prepare_ready(completion.result, groups, finished.recipe, tuple(artifacts.values()))
             self._notify_ready_results(finished.group_ids, finished.request_id)
+        if completion.result is None:
+            self._notify_failure(finished, finished.group_ids, TaskState.FAILED)
         self._publish_state()
         self._publish(
             {"event": "run_finished", "payload": {"run_id": completion.request_id}},
@@ -7928,23 +7949,17 @@ class AutomationOwner:
         if self._shutting_down or self._library is None or not self._can_restore(request):
             return
         if journal.uncertain_remote_work:
-            self._failed_recovery(
-                request,
-                "A remote operation was interrupted without confirmation; "
-                "saved products remain and an explicit resume is required",
-            )
+            self._failed_recovery(request, _REMOTE_INTERRUPTED)
             return
         paused: bool = request.state is RequestState.PAUSED
         if journal.plan.tasks and not paused and request.attempts >= self._state.policy.external_retry_budget:
-            self._failed_recovery(
-                request, "Automatic recovery attempts are exhausted; select the files and explicitly resume"
-            )
+            self._failed_recovery(request, _RECOVERY_EXHAUSTED)
             return
         groups: tuple[InspectedSourceGroup, ...] = tuple(
             group for group in self._library.groups if group.group_id in request.group_ids
         )
         if len(groups) != len(request.group_ids) or not all(_accepted_sources(group, request) for group in groups):
-            self._failed_recovery(request, "The sources changed or are missing; inspect the files before resuming")
+            self._failed_recovery(request, _RECOVERY_SOURCES_CHANGED)
             return
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         try:
@@ -7988,10 +8003,19 @@ class AutomationOwner:
     def _failed_recovery(self, request: ProcessingRequest, problem: str) -> None:
         if not self._can_restore(request):
             return
-        current: ProcessingRequest = next(
-            (item for item in self._state.requests if item.request_id == request.request_id), request
+        done: frozenset[str] = self._journal_completed_groups(request) or frozenset()
+        stopped: tuple[str, ...] = tuple(item for item in request.group_ids if item not in done)
+        logger.warning(
+            "An interrupted run was not resumed",
+            request_id=request.request_id,
+            groups=len(stopped),
+            attempts=request.attempts,
+            reason=problem,
         )
-        self._save(record_request(self._state, replace(current, state=RequestState.FAILED, problem=problem)))
+        failed: ProcessingRequest = replace(request, state=RequestState.FAILED, problem=problem)
+        cause: str = _RECOVERY_STOPS.get(problem, _RECOVERY_REFUSED)
+        if not self._notify_failure(failed, stopped, TaskState.FAILED, cause=cause):
+            self._retry_save(request.request_id, partial(self._failed_recovery, request, problem))
         self._publish_state()
 
     def _can_restore(self, request: ProcessingRequest) -> bool:
@@ -9186,16 +9210,30 @@ class AutomationOwner:
             (item for item in self._state.requests if item.request_id == event.run_id),
             None,
         )
-        if request is None or event.group_id is None:
+        if request is None or event.group_id is None or event.state is None:
             return
-        with self._progress_lock:
-            view: RunProgressSnapshot | None = self._run_views.get(event.run_id)
-        key: tuple[str, str, str] = (event.group_id, f"{request.request_id}:{request.generation}", str(event.state))
-        if key in self._state.notified or not self._save(replace(self._state, notified=self._state.notified | {key})):
-            return
-        with self._progress_lock:
-            label: str = view.labels.get(event.group_id, event.group_id) if view is not None else event.group_id
-        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(label) or "Materiał", None)
+        self._notify_failure(request, (event.group_id,), event.state)
+
+    def _notify_failure(
+        self, request: ProcessingRequest, group_ids: Sequence[str], state: TaskState, *, cause: str | None = None
+    ) -> bool:
+        """Record *request* and tell the owner once per attempt about each named group, answering whether it saved."""
+        keys: dict[str, NotificationKey] = {
+            group_id: (group_id, f"{request.request_id}:{request.generation}", str(state)) for group_id in group_ids
+        }
+        fresh: tuple[str, ...] = tuple(group_id for group_id, key in keys.items() if key not in self._state.notified)
+        recorded: bool = request in self._state.requests
+        if not fresh and recorded:
+            return True
+        notified: frozenset[NotificationKey] = self._state.notified | {keys[group_id] for group_id in fresh}
+        candidate: WatchState = self._state if recorded else record_request(self._state, request)
+        if not self._save(replace(candidate, notified=notified)):
+            return False
+        for group_id in fresh:
+            name: str = self._processing_name(request, group_id)
+            message: str = name if cause is None else f"{name}: {cause}"
+            self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
+        return True
 
     def _stop_notices(self, candidate: WatchState) -> dict[NotificationKey, tuple[EpisodeAssignment, str]]:
         """Return the episodes *candidate* newly stops for a reason no subscription target reports."""
