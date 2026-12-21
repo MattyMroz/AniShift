@@ -42,7 +42,7 @@ resetu osobną akcję usunięcia klucza.
 
 | Ekran | Zakres |
 | --- | --- |
-| Ogólne, Napisy, Tłumaczenie, Lektor | tylko pola tego ekranu; pomija pola, które po drodze przestały być aktywne (np. opcje LLM po powrocie silnika do Google) |
+| Ogólne, Pobieranie, Napisy, Tłumaczenie, Lektor | tylko pola tego ekranu; pomija pola, które po drodze przestały być aktywne (np. opcje LLM po powrocie silnika do Google) |
 | Własne głosy | tylko lista własnych głosów ElevenBytes |
 | Wynik | cały domyślny preset Auto (produkty i polityki razem — to jeden plik) |
 | Auto | domyślny preset Auto i wszystkie receptury bazowe trzymane przez rezydenta; ekrany podrzędne Auto przywracają tylko własną recepturę (receptura video to preset Auto) |
@@ -107,6 +107,28 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   (Anime, Subskrypcje, Biblioteka). Wyłączone okładki zostawiają tabelę na środku jak bez
   okładek. Działa tylko w terminalu z obrazami SIXEL.
 - Wartości · domyślnie: włączone, wyłączone · włączone.
+
+## Pobieranie
+
+### Źródła wydań (`source_tsukihime`, `source_torrentio`, `source_nyaa`, `source_knaben`, `source_nekobt`)
+
+- Co robi: wybiera strony, na których AniShift szuka wydań odcinka: TsukiHime,
+  Torrentio, Nyaa, Knaben i nekoBT. Wyłączone źródło nie dostaje żadnego zapytania
+  przy liście wydań ani w subskrypcji.
+- Wartości · domyślnie: włączone, wyłączone · wszystkie włączone.
+- Zależność: z TsukiHime AniShift wie, czy poprzedni odcinek miał polskie napisy, i od
+  tego zależy `Czekanie na polskie napisy (h)`.
+- Przykład: strona od kilku dni nie odpowiada i wydłuża szukanie — wyłącz ją.
+
+### Czekanie na polskie napisy (h) (`subscription_polish_wait_h`)
+
+- Co robi: ile najwyżej godzin subskrypcja czeka na wydanie z polskimi napisami, zanim
+  weźmie wydanie bez nich. Czas biegnie od chwili, gdy odcinek powinien być dostępny.
+- Długość czekania zależy od poprzedniego odcinka: miał polskie napisy — cała
+  ustawiona wartość; nie miał — bez czekania; nie wiadomo — najwyżej 2 godziny.
+- Zakres · domyślnie: 0–48 · 2; `0` wyłącza czekanie.
+- Zależność: tylko subskrypcje. `T` („pobierz teraz”) pomija czekanie dla jednego odcinka.
+- Przykład: polska wersja wychodzi zwykle pół dnia po angielskiej — `12`.
 
 ## Napisy
 
