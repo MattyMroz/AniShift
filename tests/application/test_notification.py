@@ -56,7 +56,7 @@ from anishift.application.control import (
 )
 from anishift.application.control_views import LibraryFileIdentity, encode_view
 from anishift.application.events import RunEvent, RunEventKind
-from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
+from anishift.application.inspection import InspectedSourceGroup, InspectedWorkspace, WorkspaceInspector
 from anishift.application.intents import (
     AutoPreset,
     GroupIntent,
@@ -687,6 +687,34 @@ def test_a_temporary_failure_while_auto_is_off_is_reported_at_once_without_a_pla
         _start(owner, service)
         assert _await(lambda: _attention(frames) == ["Two.txt"])
         assert planned_retry(owner.state.requests[0]) is None
+
+
+@pytest.mark.parametrize("failure", [OSError(5, "Input/output error"), RuntimeError("unexpected")])
+def test_a_new_file_is_taken_after_the_library_could_not_be_read_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    books.refusing = False
+    books.store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(0,))))
+    refusals: list[Exception] = [failure, failure]
+    with books.running() as (owner, service, _frames):
+        assert _await(lambda: all((tmp_path / "ready" / f"{name}.txt").is_file() for name in ("One", "Two")))
+        monkeypatch.setattr(owner, "_scan_interval_s", 0.01)
+        discover: Callable[..., InspectedWorkspace] = service.discover
+
+        def unreadable(**options: object) -> InspectedWorkspace:
+            if refusals:
+                raise refusals.pop()
+            return discover(**options)
+
+        monkeypatch.setattr(service, "discover", unreadable)
+        third: Path = tmp_path / "translate" / "Three.txt"
+        write_text_source(third, "Third text")
+        owner.files_changed(DirectoryChange(paths=(third,)))
+        assert _await((tmp_path / "ready" / "Three.txt").is_file)
+
+    assert refusals == []
 
 
 @pytest.mark.parametrize("cuts", [1, 2, 3])

@@ -1132,6 +1132,7 @@ class AutomationOwner:
         self._files_queued: bool = False
         self._inspecting: bool = False
         self._inspection_at: float | None = None
+        self._inspection_failures: int = 0
         self._library: InspectedWorkspace | None = None
         self._discovered: tuple[InspectedWorkspace, dict[str, WorkflowTarget], EncodedWorkspace] | None = None
         self._subtitles_missing: frozenset[str] = frozenset()
@@ -1473,6 +1474,10 @@ class AutomationOwner:
         self._inspected_journals = {
             request.request_id: (request, journal) for request, journal in journals if request in self._state.requests
         }
+        if workspace is None:
+            self._retry_inspection()
+        else:
+            self._inspection_failures = 0
         if workspace is not None:
             self._library = workspace
             self._report_missing_subtitles(workspace)
@@ -1627,7 +1632,7 @@ class AutomationOwner:
         workspace: InspectedWorkspace | None = None
         journals: list[tuple[ProcessingRequest, RunJournal]] = []
         try:
-            workspace = self._service.discover(changed_paths=paths)
+            found: InspectedWorkspace = self._service.discover(changed_paths=paths)
             latest: dict[str, ProcessingRequest] = {
                 group: request for request in requests for group in request.group_ids
             }
@@ -1639,10 +1644,26 @@ class AutomationOwner:
                 journal: RunJournal | None = self._inspect_journal(request, previous.get(request.request_id))
                 if journal is not None:
                     journals.append((request, journal))
-        except (AniShiftError, OSError) as problem:
+            workspace = found
+        except Exception as problem:  # noqa: BLE001 - a lost inspection must return its files whatever stopped it
             logger.warning("Library reconciliation failed", error_class=type(problem).__name__)
+            self._return_changes(paths)
         finally:
             self._queue.put(_Inspected(workspace, tuple(journals)))
+
+    def _return_changes(self, paths: tuple[Path, ...] | None) -> None:
+        """Keep the files of a failed inspection waiting for the next one."""
+        with self._files_lock:
+            if paths is None:
+                self._reconcile = True
+            else:
+                self._changed_paths.update(paths)
+
+    def _retry_inspection(self) -> None:
+        """Look at the returned files again after a wait that grows with every failure in a row."""
+        delays: tuple[float, ...] = (self._scan_interval_s, *self._step_delays())
+        self._inspection_at = time.monotonic() + delays[min(self._inspection_failures, len(delays) - 1)]
+        self._inspection_failures += 1
 
     def _inspect_journal(
         self, request: ProcessingRequest, previous: tuple[ProcessingRequest, RunJournal] | None
@@ -1687,14 +1708,18 @@ class AutomationOwner:
         groups: tuple[SourceGroup, ...] | None = None
         try:
             groups = self._service.library_inventory(paths)
-        except (AniShiftError, OSError) as problem:
+        except Exception as problem:  # noqa: BLE001 - a lost inspection must return its files whatever stopped it
             logger.warning("Ready inventory reconciliation failed", error_class=type(problem).__name__)
+            self._return_changes(paths)
         finally:
             self._queue.put(lambda: self._record_ready_inventory(groups))
 
     def _record_ready_inventory(self, groups: tuple[SourceGroup, ...] | None) -> None:
         self._inspecting = False
-        if groups is not None:
+        if groups is None:
+            self._retry_inspection()
+        else:
+            self._inspection_failures = 0
             self._project_ready(groups)
             self._publish_state()
         self._inspect_changes()
