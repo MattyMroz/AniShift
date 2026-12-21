@@ -1496,9 +1496,11 @@ class AutomationOwner:
             self._report_source(found[path], _UNREADABLE_VIDEO)
 
     def _poll_probes(self) -> None:
+        if self._shutting_down:
+            self._probes_due.clear()
         now: float = time.monotonic()
         due: frozenset[Path] = frozenset(path for path, moment in self._probes_due.items() if moment <= now)
-        if not due or self._shutting_down:
+        if not due:
             return
         for path in due:
             del self._probes_due[path]
