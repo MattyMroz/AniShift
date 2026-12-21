@@ -1095,7 +1095,7 @@ def test_two_complete_graphs_holding_the_entry_give_the_same_target_and_reasons_
         *,
         donghua: bool,
         dates: SeasonDates | None = None,
-        single: Callable[[str], bool] | None = None,
+        single: Callable[[str], Decimal | None] | None = None,
     ) -> tuple[RankedCandidate, ...]:
         targets.append(target)
         return rank_candidates(target, releases, donghua=donghua, dates=dates, single=single)
@@ -1128,7 +1128,7 @@ def test_offer_ranks_against_the_listing_air_dates_and_only_the_anilist_episode_
         *,
         donghua: bool,
         dates: SeasonDates | None = None,
-        single: Callable[[str], bool] | None = None,
+        single: Callable[[str], Decimal | None] | None = None,
     ) -> tuple[RankedCandidate, ...]:
         seen.append(dates)
         return rank_candidates(target, releases, donghua=donghua, dates=dates, single=single)

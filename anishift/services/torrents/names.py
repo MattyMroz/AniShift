@@ -171,10 +171,10 @@ def strip_season(series: str) -> str:
     return " ".join(f"{series[: marker.start()]} {series[marker.end() :]}".split())
 
 
-def single_episode(name: str) -> bool:
-    """Whether release *name* holds exactly one numbered episode, never a range, batch or season pack."""
+def single_episode(name: str) -> Decimal | None:
+    """Return the number of the only episode release *name* holds, or ``None`` for a range, batch or season pack."""
     parsed: ReleaseName = parse_release_name(name)
-    return parsed.episode is not None and not parsed.is_pack and episode_range(name) is None
+    return None if parsed.is_pack or episode_range(name) is not None else parsed.episode
 
 
 def before_season(series: str) -> str:

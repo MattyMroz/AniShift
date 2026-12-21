@@ -430,7 +430,7 @@ class CandidateNumbering:
 
 @dataclass(frozen=True, slots=True)
 class RankedCandidate:
-    """One release row assessed on its representative file, with quality, confidence and usability."""
+    """One release row assessed on its representative file; *other_episode* says its name prints another number."""
 
     stream: StreamCandidate
     identity: IdentityAssessment
@@ -444,6 +444,7 @@ class RankedCandidate:
     files: tuple[str, ...]
     numbering: CandidateNumbering | None = None
     pack: bool = False
+    other_episode: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -697,9 +698,9 @@ def rank_candidates(
     *,
     donghua: bool,
     dates: SeasonDates | None = None,
-    single: Callable[[str], bool] | None = None,
+    single: Callable[[str], Decimal | None] | None = None,
 ) -> tuple[RankedCandidate, ...]:
-    """Assess every release, apply the offer rules, size each episode file, order; *single* admits release sizes."""
+    """Assess every release, apply the offer rules, size each file, order; *single* reads a one-episode name."""
     assessed: tuple[tuple[RankedCandidate, IdentityEvidence], ...] = tuple(
         _ranked(target, release, donghua=donghua) for release in releases
     )
@@ -710,7 +711,11 @@ def rank_candidates(
         group for row, evidence in assessed if _local_match(row, evidence) and (group := _release_group(row))
     )
     ruled: tuple[RankedCandidate, ...] = tuple(
-        _offer_rule(row, evidence, dates, marking=marking, local=local) for row, evidence in assessed
+        replace(
+            _offer_rule(row, evidence, dates, marking=marking, local=local),
+            other_episode=_other_episode(row, evidence, single),
+        )
+        for row, evidence in assessed
     )
     return list_order(_sized(_same_checksum(ruled), single))
 
@@ -773,7 +778,7 @@ def visible(candidates: Sequence[RankedCandidate], keep: int | None = None) -> t
 def suggestion(
     candidates: Sequence[RankedCandidate], *, numbering: bool, match_only: bool = False
 ) -> tuple[int | None, bool]:
-    """Return the first seeded usable shown row, a match when usable and not small first, and whether uncertain."""
+    """Return the first seeded usable shown row, a match first and never another episode, and whether uncertain."""
     shadowed: frozenset[int] = _shadowed(candidates)
     usable: list[tuple[int, RankedCandidate]] = [
         (position, candidate)
@@ -781,7 +786,9 @@ def suggestion(
         if _suggestible(candidate) and candidate.traits.seeders != 0 and position not in shadowed
     ]
     matches: list[int] = [position for position, item in usable if item.identity.verdict is IdentityVerdict.MATCH]
-    pool: list[int] = matches if match_only or matches else [position for position, _item in usable]
+    pool: list[int] = (
+        matches if match_only or matches else [position for position, item in usable if not item.other_episode]
+    )
     index: int | None = _full_first(candidates, pool)
     if not numbering or index is None:
         return None, False
@@ -1003,6 +1010,18 @@ def _ranked(
         pack=release.pack,
     )
     return row, evidence
+
+
+def _other_episode(
+    row: RankedCandidate, evidence: IdentityEvidence, single: Callable[[str], Decimal | None] | None
+) -> bool:
+    if not evidence.target_season or evidence.episode is None or (row.release_name_only and row.pack):
+        return False
+    number: Decimal | None = evidence.number
+    if number is None and single is not None:
+        names: tuple[str | None, ...] = (row.stream.file_name, None if row.pack else row.stream.release)
+        number = next((found for name in names if name and (found := single(name)) is not None), None)
+    return number is not None and number not in (evidence.local, evidence.episode, evidence.absolute)
 
 
 def _release_group(row: RankedCandidate) -> str | None:
@@ -1292,7 +1311,9 @@ def _full_first(candidates: Sequence[RankedCandidate], pool: Sequence[int]) -> i
     )
 
 
-def _sized(rows: Sequence[RankedCandidate], single: Callable[[str], bool] | None) -> tuple[RankedCandidate, ...]:
+def _sized(
+    rows: Sequence[RankedCandidate], single: Callable[[str], Decimal | None] | None
+) -> tuple[RankedCandidate, ...]:
     sizes: list[int | None] = [_episode_bytes(row, single) for row in rows]
     levels: list[_Level] = [resolution_class(row.traits.resolution) for row in rows]
     shown: frozenset[int] = _shown_positions(rows)
@@ -1339,9 +1360,9 @@ def _size_anchors(sizes: Sequence[int]) -> list[int]:
     return anchors
 
 
-def _episode_bytes(row: RankedCandidate, single: Callable[[str], bool] | None) -> int | None:
+def _episode_bytes(row: RankedCandidate, single: Callable[[str], Decimal | None] | None) -> int | None:
     if row.stream.file_size is not None:
         return row.stream.file_size
-    if single is None or row.pack or not single(row.stream.release or row.stream.file_name or ""):
+    if single is None or row.pack or single(row.stream.release or row.stream.file_name or "") is None:
         return None
     return size_bytes(row.stream.size_text or "")

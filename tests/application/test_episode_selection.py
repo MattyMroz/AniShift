@@ -1768,6 +1768,51 @@ def test_a_season_batch_sets_no_size_reference_for_single_episodes() -> None:
     assert not any(row.traits.small for row in ranked)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "[Erai-raws] Moon Garden S4 - 21 [1080p].mkv",
+        "[SubsPlease] Moon Garden - 21 (1080p) [ABCDEF12].mkv",
+        "Moon.Garden.S04E21.1080p.WEB-DL.H.264-Group.mkv",
+        "[Erai-raws] Star Garden S4 - 21 [1080p].mkv",
+        "[Erai-raws] Star Garden - 57 (S04E21) [1080p].mkv",
+        "[Group] Star Garden 21 (Hoshi no Niwa) [1080p].mkv",
+    ],
+)
+def test_suggestion_never_picks_an_uncertain_release_printing_another_episode(name: str) -> None:
+    target: dict[str, object] = _target(season=4, episode=9, local_episode=9, absolute=45)
+    ranked: tuple[RankedCandidate, ...] = _rank(target, [_stream(name, release=name, seeders=50)])
+    assert ranked[0].identity.verdict is not IdentityVerdict.MATCH
+    assert suggestion(ranked, numbering=True) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("file_name", "release"),
+    [
+        ("[Group] Moon Garden S4 - 09 [1080p].mkv", ""),
+        ("[Group] Moon Garden - 45 [1080p].mkv", ""),
+        ("[Group] Moon Garden [1080p].mkv", ""),
+        (None, "[Group] Moon Garden S4 (01-24) [1080p] [Batch]"),
+        (None, "[Group] Moon Garden S4 01-24 [1080p]"),
+        (None, "[Group] Star Garden S4 (01-24) [1080p] [Batch]"),
+        (None, "[Group] Star Garden S4 01-24 [1080p]"),
+    ],
+)
+def test_suggestion_keeps_an_uncertain_release_without_a_contradicting_number(
+    file_name: str | None, release: str
+) -> None:
+    target: dict[str, object] = _target(season=4, episode=9, local_episode=9, absolute=45)
+    ranked: tuple[RankedCandidate, ...] = _rank(target, [_stream(file_name, release=release, seeders=50)])
+    assert suggestion(ranked, numbering=True) == (0, True)
+
+
+def test_suggestion_keeps_an_uncertain_film_and_special_with_a_number_in_its_title() -> None:
+    names: list[str] = ["[Group] Moon Garden - 2 [1080p].mkv"]
+    for changes in ({"type": "MOVIE", "season": None, "episode": None}, {"type": "SPECIAL", "season": 0}):
+        ranked: tuple[RankedCandidate, ...] = _rank(_target(**changes), [_stream(name) for name in names])
+        assert suggestion(ranked, numbering=True) == (0, True)
+
+
 def test_suggestion_with_match_only_and_no_usable_match_is_none() -> None:
     uncertain: tuple[RankedCandidate, ...] = _rank(_target(), [_stream("Moon Garden - 05 [1080p].mkv")])
     assert suggestion(uncertain, numbering=True, match_only=True) == (None, False)
