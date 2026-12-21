@@ -1707,5 +1707,65 @@
     },
     "expected_verdict": "insufficient_evidence",
     "cause": "A tail -Season2 after x264 spells identity, so it is never cut as a scene group."
+  },
+  {
+    "target": {
+      "aliases": [
+        "Ascendance of a Bookworm",
+        "Honzuki no Gekokujou"
+      ],
+      "type": "TV",
+      "season": 4,
+      "episode": 9,
+      "local_episode": 9,
+      "absolute": 45,
+      "episode_title": "Wilfried's Day as High Bishop"
+    },
+    "candidate": {
+      "release": "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 45 (S04E09) (WEB 1080p) [73F346F2].mkv",
+      "filename": "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 45 (S04E09) (WEB 1080p) [73F346F2].mkv"
+    },
+    "expected_verdict": "match",
+    "cause": "The absolute number followed by the season and episode of the target names the target."
+  },
+  {
+    "target": {
+      "aliases": [
+        "Ascendance of a Bookworm",
+        "Honzuki no Gekokujou"
+      ],
+      "type": "TV",
+      "season": 4,
+      "episode": 9,
+      "local_episode": 9,
+      "absolute": 45,
+      "episode_title": "Wilfried's Day as High Bishop"
+    },
+    "candidate": {
+      "release": "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 45 (S04E10) (WEB 1080p) [73F346F2].mkv",
+      "filename": "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 45 (S04E10) (WEB 1080p) [73F346F2].mkv"
+    },
+    "expected_verdict": "insufficient_evidence",
+    "cause": "The absolute number of the target beside another episode of its season contradicts itself."
+  },
+  {
+    "target": {
+      "aliases": [
+        "Ascendance of a Bookworm",
+        "Honzuki no Gekokujou"
+      ],
+      "type": "TV",
+      "season": 4,
+      "episode": 9,
+      "local_episode": 9,
+      "absolute": 45,
+      "episode_title": "Wilfried's Day as High Bishop"
+    },
+    "candidate": {
+      "release": "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 57 (S04E21) (WEB 1080p) [73F346F2].mkv",
+      "filename": "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 57 (S04E21) (WEB 1080p) [73F346F2].mkv"
+    },
+    "expected_verdict": "insufficient_evidence",
+    "cause": "The absolute and season numbers of another episode never name the target."
   }
 ]

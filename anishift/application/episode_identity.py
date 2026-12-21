@@ -29,6 +29,8 @@ PART_PREFIX: Final[str] = r"(?:part\s*|cour\s*|p)"
 """Recognize textual and abbreviated part markers."""
 MAPPED_SEASON: Final[re.Pattern[str]] = re.compile(r"(?i)\bs\d{1,2}\s*(e\d{1,4})")
 """Match the season half of an SxxEyy token so it can be dropped when the target has no numbering."""
+MAPPED_NUMBER: Final[re.Pattern[str]] = re.compile(r"s(\d{1,2})\s*e(\d{1,4})(?:v\d+)?\b")
+"""Read the season and episode of an SxxEyy token in normalized text."""
 MEDIA_MARKER: Final[re.Pattern[str]] = re.compile(r"\b(?:ova|oad|specials?|movies?)\b")
 """Detect explicit media format qualifiers."""
 _IDENTITY_TAG: Final[str] = r"(?:s\d+(?:e\d+)?|e\d+|ep\d+|part ?\d+|season ?\d+)"
@@ -670,12 +672,24 @@ def _other_episode_title(text: str, parsed: _Parsed, target: _Target) -> bool:
 
 
 def _absolute_echo(stem: str, parsed: _Parsed, target: _Target) -> _Parsed:
-    if parsed.mode != "plain" or target.absolute is None or parsed.number != target.local:
+    if parsed.mode != "plain" or target.absolute in (None, target.local):
         return parsed
-    if target.absolute == target.local or not re.search(rf"\b0*{target.local}\s*\(0*{target.absolute}\)", stem):
+    if parsed.number == target.absolute:
+        return _mapped_echo(parsed, target)
+    if parsed.number != target.local or not re.search(rf"\b0*{target.local}\s*\(0*{target.absolute}\)", stem):
         return parsed
     echo: re.Match[str] | None = re.match(rf"0*{target.absolute}\b", parsed.remainder)
     return replace(parsed, remainder=parsed.remainder[echo.end() :].strip()) if echo else parsed
+
+
+def _mapped_echo(parsed: _Parsed, target: _Target) -> _Parsed:
+    echo: re.Match[str] | None = MAPPED_NUMBER.match(parsed.remainder)
+    if echo is None or parsed.season not in (None, target.season):
+        return parsed
+    if (int(echo.group(1)), int(echo.group(2))) != (target.season, target.episode):
+        return parsed
+    remainder: str = parsed.remainder[echo.end() :].strip()
+    return replace(parsed, season=target.season, number=target.episode, mode="mapped", remainder=remainder)
 
 
 def _similarity(text: str, title: str, threshold: float) -> float:
@@ -733,7 +747,7 @@ def _parse(text: str, target: _Target) -> _Parsed:
     if part_match:
         part = int(part_match.group(1))
         remainder = remainder[part_match.end() :].strip()
-    match: re.Match[str] | None = re.match(r"s(\d{1,2})\s*e(\d{1,4})(?:v\d+)?\b", remainder)
+    match: re.Match[str] | None = MAPPED_NUMBER.match(remainder)
     if match:
         return _Parsed(
             anchor, broad, int(match.group(1)), part, int(match.group(2)), "mapped", remainder[match.end() :].strip()
