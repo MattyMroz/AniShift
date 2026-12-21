@@ -67,6 +67,7 @@ __all__ = [
     "SeasonDates",
     "StreamCandidate",
     "confidence_text",
+    "continues_season_one",
     "entry_title",
     "episode_listing",
     "fill_episode_titles",
@@ -76,7 +77,10 @@ __all__ = [
     "identity_target",
     "lacks_english_title",
     "list_order",
+    "local_episode",
     "numbering_gap",
+    "own_season",
+    "own_season_numbering",
     "premiere_order",
     "quality_text",
     "rank_candidates",
@@ -496,8 +500,12 @@ def identity_target(  # noqa: PLR0913 - the airing clock and the numbering stay 
     *,
     now: datetime,
     numbering: bool = True,
+    short_titles: Sequence[str] = (),
 ) -> dict[str, object]:
-    """Build one episode's H1 target; a releasing entry airs until *now*, no *numbering* leaves episodes empty."""
+    """Build one episode's H1 target; a releasing entry airs until *now*, no *numbering* leaves episodes empty.
+
+    Titles of *short_titles* join the aliases unless another series of the graph carries them.
+    """
     nodes: Mapping[int, JsonObject] = graph.nodes
     chain, _, missing = _walk(selected_id, nodes, graph.queried)
     members: frozenset[int] = frozenset(chain)
@@ -521,6 +529,13 @@ def identity_target(  # noqa: PLR0913 - the airing clock and the numbering stay 
         if selected["format"] == MOVIE_FORMAT
         else {year for node in earlier for year in _airing_years(node, now.year)}
     )
+    other_series: list[str] = list(
+        dict.fromkeys(
+            title for identifier, node in nodes.items() if identifier not in members for title in _titles(node)
+        )
+    )
+    taken: frozenset[str] = frozenset(title.casefold() for title in other_series)
+    titles.extend(title for title in short_titles if title.casefold() not in taken)
     return {
         "aliases": list(dict.fromkeys(titles)),
         "years": sorted(years),
@@ -531,11 +546,7 @@ def identity_target(  # noqa: PLR0913 - the airing clock and the numbering stay 
         "episode": episode.get("episodeNumber"),
         "absolute": episode.get("absoluteEpisodeNumber"),
         "episode_title": _episode_title(episode),
-        "other_series": list(
-            dict.fromkeys(
-                title for identifier, node in nodes.items() if identifier not in members for title in _titles(node)
-            )
-        ),
+        "other_series": other_series,
         "other_episode_titles": [
             title for other, value in mapping.raw_episodes.items() if other != key and (title := _episode_title(value))
         ],
@@ -552,6 +563,36 @@ def first_season_numbering(mapping: AniZipMapping, number: int) -> AniZipMapping
         "absoluteEpisodeNumber": number,
     }
     return replace(mapping, raw_episodes={**mapping.raw_episodes, key: episode})
+
+
+def continues_season_one(season: int | None, episode: int | Decimal | None, number: int) -> bool:
+    """Return whether local episode *number* is counted on inside season one after the entries before it."""
+    return season == 1 and episode is not None and episode > number
+
+
+def own_season(mapping: AniZipMapping, named: int | None) -> int | None:
+    """Return the season *named* of an entry whose every mapped regular episode continues season one, else None."""
+    regular: list[ListedEpisode] = [
+        episode for episode in mapping.episodes if episode.season and episode.episode is not None
+    ]
+    continued: bool = all(continues_season_one(item.season, item.episode, item.number) for item in regular)
+    return named if regular and continued else None
+
+
+def local_episode(episode: ListedEpisode, season: int) -> ListedEpisode:
+    """Return *episode* shown by its local number in *season*; a special keeps its mapped number."""
+    return episode if episode.season == 0 else replace(episode, season=season, episode=episode.number)
+
+
+def own_season_numbering(mapping: AniZipMapping, number: int, season: int | None) -> AniZipMapping:
+    """Return *mapping* numbering local episode *number* inside its own *season*, with its absolute number kept."""
+    key: str = str(number)
+    episode: JsonObject = mapping.raw_episodes.get(key) or {}
+    pair: tuple[int, int] | None = _season_episode(episode)
+    if season is None or pair is None or pair[0] == 0:
+        return mapping
+    numbered: dict[str, object] = {**episode, "seasonNumber": season, "episodeNumber": number}
+    return replace(mapping, raw_episodes={**mapping.raw_episodes, key: numbered})
 
 
 def numbering_gap(mapping: AniZipMapping, number: int, tvdb_season: int | None, *, movie: bool) -> str | None:
@@ -583,12 +624,7 @@ def tvdb_show_id(mapping: AniZipMapping) -> int | None:
 
 def lacks_english_title(mapping: AniZipMapping, episode: ListedEpisode, tvdb_season: int | None) -> bool:
     """Return whether *episode* has no English title but a certain ``(season, episode)`` pair to look one up."""
-    return (
-        episode.title_en is None
-        and episode.season is not None
-        and episode.episode is not None
-        and numbering_gap(mapping, episode.number, tvdb_season, movie=False) is None
-    )
+    return episode.title_en is None and numbering_gap(mapping, episode.number, tvdb_season, movie=False) is None
 
 
 def fill_episode_titles(
@@ -606,9 +642,10 @@ def fill_episode_titles(
 def _titled(
     episode: ListedEpisode, mapping: AniZipMapping, titles: Mapping[tuple[int, int], str], tvdb_season: int | None
 ) -> ListedEpisode:
-    if episode.season is None or episode.episode is None or not lacks_english_title(mapping, episode, tvdb_season):
+    pair: tuple[int, int] | None = _season_episode(mapping.raw_episodes.get(str(episode.number)))
+    if pair is None or not lacks_english_title(mapping, episode, tvdb_season):
         return episode
-    title: str | None = titles.get((episode.season, episode.episode))
+    title: str | None = titles.get(pair)
     return episode if title is None else replace(episode, title_en=title)
 
 

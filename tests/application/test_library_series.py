@@ -12,7 +12,17 @@ from typing import Final, cast
 
 import pytest
 from PIL import Image
-from test_acquisition import _S1, _episode_service, _slime_titles, _TitleCatalog
+from test_acquisition import (
+    _BOOKWORM,
+    _BOOKWORM_SYNONYMS,
+    _BOOKWORM_TITLE,
+    _S1,
+    _bookworm_graph,
+    _episode_service,
+    _numbered_mapping,
+    _slime_titles,
+    _TitleCatalog,
+)
 from test_automation import (
     _INSTANCE,
     _TIMEOUT_S,
@@ -42,7 +52,13 @@ from anishift.application.control import (
 )
 from anishift.application.control_views import LibrarySet, TitleSource
 from anishift.application.episode_identity import IdentityVerdict
-from anishift.application.episode_selection import AniZipMapping, JsonObject, LibraryGraph, ListedEpisode
+from anishift.application.episode_selection import (
+    AniZipMapping,
+    FranchiseGraph,
+    JsonObject,
+    LibraryGraph,
+    ListedEpisode,
+)
 from anishift.application.intents import RequestOrigin
 from anishift.application.library import (
     LibrarySeries,
@@ -367,6 +383,86 @@ def test_name_series_takes_the_season_from_the_subscription_mapping_when_the_tit
     series: dict[int, LibrarySeries] = {169581: LibrarySeries(169581, "Magical Explorer", "Magical Explorer")}
 
     assert set(_named(state, series).values()) == {("Magical Explorer", 1, 3)}
+
+
+def _bookworm_series(graph: FranchiseGraph) -> dict[int, LibrarySeries]:
+    return library_series(LibraryGraph(graph.nodes, graph.queried), (_BOOKWORM,))
+
+
+def _bookworm_state(stem: str, number: int, mapping: AniZipMapping | None) -> WatchState:
+    followed: SubscriptionRecord = _followed(_BOOKWORM, "Honzuki no Gekokujou: Ryoushu no Youjo", mapping)
+    return WatchState(
+        acquisitions=(_downloaded("bookworm", _BOOKWORM, number),),
+        ready_groups=(_ready("bookworm", stem),),
+        subscriptions=() if mapping is None else (followed,),
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("stem", "mapping"),
+    [
+        ("Honzuki no Gekokujou - S01E49 - Title", _numbered_mapping(24, shift=36)),
+        ("[Erai-raws] Honzuki no Gekokujou S4 - 13 [1080p]", _numbered_mapping(24, shift=36)),
+        ("Honzuki no Gekokujou - S01E49 - Title", None),
+        ("Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E13", None),
+    ],
+    ids=["followed", "followed-release-name", "file-name", "local-file-name"],
+)
+@pytest.mark.parametrize(("title", "season"), [(_BOOKWORM_TITLE, 1), ("Ascendance of a Bookworm Season 4", 4)])
+def test_name_series_shows_a_season_counted_into_season_one_by_its_title_and_local_number(
+    stem: str, mapping: AniZipMapping | None, title: str, season: int
+) -> None:
+    series: dict[int, LibrarySeries] = _bookworm_series(_bookworm_graph(title=title))
+    assert _named(_bookworm_state(stem, 13, mapping), series) == {stem: ("Ascendance of a Bookworm", season, 13)}
+
+
+@pytest.mark.unit
+def test_a_ready_file_with_the_entry_title_is_its_local_episode_and_never_the_first_season() -> None:
+    later: str = "Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E09"
+    first: str = "Ascendance of a Bookworm - S01E09"
+    entry: TitleCandidate = replace(
+        _candidate(_BOOKWORM, "Honzuki no Gekokujou: Ryoushu no Youjo", _BOOKWORM_TITLE, episodes=24),
+        synonyms=_BOOKWORM_SYNONYMS,
+    )
+    candidates: tuple[TitleCandidate, ...] = (
+        _candidate(108268, "Honzuki no Gekokujou", "Ascendance of a Bookworm", episodes=14),
+        entry,
+    )
+    state: WatchState = WatchState(ready_groups=(_ready("later", later), _ready("first", first)))
+    titles: dict[tuple[str, int], tuple[str, int | None]] = hand_titles(
+        tuple(_set(item) for item in state.ready_groups), state
+    )
+    recognized: dict[tuple[str, int], int | None] = {
+        key: recognize(candidates, title, key[1], episode) for key, (title, episode) in titles.items()
+    }
+    series: dict[int, LibrarySeries] = {
+        108268: LibrarySeries(108268, "Ascendance of a Bookworm", "Ascendance of a Bookworm"),
+        **_bookworm_series(_bookworm_graph()),
+    }
+    sets: dict[str, LibrarySet] = _sets(state, series, recognized)
+    assert {name: (item.anilist_id, item.season, item.episode) for name, item in sets.items()} == {
+        later: (_BOOKWORM, 1, 9),
+        first: (108268, 1, 9),
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("graph", "mapping", "stem", "expected"),
+    [
+        (_bookworm_graph(synonyms=()), _numbered_mapping(24, shift=12), "Show - S01E25", (1, 25)),
+        (_bookworm_graph(synonyms=()), None, "Show - S01E25", (None, None)),
+        (_bookworm_graph(), _numbered_mapping(24, season=17), "Show - S17E13", (17, 13)),
+        (_bookworm_graph(), None, "Show - S17E13", (None, None)),
+    ],
+    ids=["split-cour", "split-cour-file", "another-season", "another-season-file"],
+)
+def test_name_series_keeps_the_mapped_or_file_number_without_a_season_counted_into_season_one(
+    graph: FranchiseGraph, mapping: AniZipMapping | None, stem: str, expected: tuple[int | None, int | None]
+) -> None:
+    named: _Named = _named(_bookworm_state(stem, 13, mapping), _bookworm_series(graph))
+    assert named == {stem: ("Ascendance of a Bookworm", *expected)}
 
 
 @pytest.mark.unit
