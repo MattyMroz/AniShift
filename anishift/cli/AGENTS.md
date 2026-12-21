@@ -61,7 +61,7 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   bezczynne kanały, zachowuje kanał katalogu z `_open_offer` i wywołania w toku; po `observe` panel odzyskuje ofertę
   przez `get`. Tylko odebrana odmowa kończy partię D; błąd bez odpowiedzi zachowuje `command_id` do ponowienia
   Enterem. `platform/local_control.py`
-- Restart rezydenta sugeruje tylko IPC INTERNAL + `command_failed` nowej operacji katalogowej (nie `response_too_large`).
+- Restart rezydenta sugeruje tylko IPC INTERNAL + `command_failed` nowej operacji katalogowej.
 
 ## Wyjście nieinteraktywne
 

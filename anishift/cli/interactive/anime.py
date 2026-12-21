@@ -1860,7 +1860,7 @@ class AnimeController:
             self._offer_refreshing = True
             self._spawn(self._read_owner_offer, (self._offer_id, self._generation))
 
-    def _read_owner_offer(self, offer_id: str, generation: int) -> None:  # noqa: PLR0911
+    def _read_owner_offer(self, offer_id: str, generation: int) -> None:
         if self._resident is None:
             return
         while True:
@@ -1877,10 +1877,6 @@ class AnimeController:
                         and isinstance(problem, ControlError)
                         and problem.reason == "offer_expired"
                     ):
-                        return
-                    if isinstance(problem, ControlError) and problem.reason == "response_too_large":
-                        self.receive("control_problem", {})
-                        self._invalidate()
                         return
                     self._offer_id = None
                     self._catalog_failure(generation, problem, _Screen.EPISODES, "")
