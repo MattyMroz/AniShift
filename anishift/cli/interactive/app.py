@@ -843,7 +843,7 @@ class _InteractiveApplication:
             if not preview.tasks:
                 return AutoRunRefusal("Wszystkie odcinki są już gotowe")
             prepared = ManualRun(workspace, preview, session)
-            return prepared  # noqa: RET504
+            return prepared
         finally:
             if prepared is None:
                 session.close()

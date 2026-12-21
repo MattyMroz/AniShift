@@ -1,4 +1,4 @@
-"""Refuse a push to the default branch or a tag and a branch name outside <type>/<slug> in pre-push."""
+"""Refuse a push to the default branch, a tag or a branch outside <type>/<slug>, because a change enters by a PR."""
 
 import os
 import re
@@ -19,38 +19,40 @@ TYPES: Final[tuple[str, ...]] = (
     "ci",
     "revert",
 )
-"""The types of the commit standard, which also start a branch name."""
+"""The commit types, which also start a branch name."""
 
 BRANCH_NAME: Final[re.Pattern[str]] = re.compile(rf"(?:{'|'.join(TYPES)})/[a-z0-9][a-z0-9-]*")
-"""A branch name: a commit type, a slash and a slug of lowercase letters, digits and hyphens."""
+"""The pattern of a branch name: a commit type, a slash and a slug of lowercase letters, digits and hyphens."""
 
 HEADS: Final[str] = "refs/heads/"
-"""The ref prefix of a branch."""
+"""The prefix of the ref of a branch."""
 
 TAGS: Final[str] = "refs/tags/"
-"""The ref prefix of a tag."""
+"""The prefix of the ref of a tag."""
 
 DEFAULT_BRANCH: Final[str] = "main"
-"""The default branch name when origin/HEAD is not set."""
+"""The default branch when the remote names none."""
 
 DEFAULT_REMOTE: Final[str] = "origin"
-"""The remote whose HEAD names the default branch."""
+"""The remote whose default branch the check reads."""
 
-SKILL_HINT: Final[str] = "use the ship skill: load it and follow its path (branch, pull request, ship.py merge)"
-"""The last line of every rejection, so an agent finds the rules of the change path."""
+# jscpd:ignore-start
+SHIP_LINE: Final[str] = "Use the ship skill: load it and follow its path (branch, pull request, `ship.py merge`)."
+"""Line of a refusal by the ship path, which points the agent to the change path."""
+# jscpd:ignore-end
 
 # ── Input ─────────────────────────────────────────────────────────────────────
 
 
 # jscpd:ignore-start
 def git_output(*args: str) -> str:
-    """Return the stripped output of a git command, or '' when it fails."""
+    """Return the stripped output of a git command, or an empty string when it fails."""
     run: subprocess.CompletedProcess[bytes] = subprocess.run(["git", *args], capture_output=True, check=False)
     return run.stdout.decode("utf-8", errors="replace").strip() if run.returncode == 0 else ""
 
 
 def default_branch() -> str:
-    """Return the default branch name from origin/HEAD, or main."""
+    """Return the default branch that the remote names, or DEFAULT_BRANCH when it names none."""
     ref: str = git_output("symbolic-ref", "--short", f"refs/remotes/{DEFAULT_REMOTE}/HEAD")
     return ref.split("/", 1)[1] if "/" in ref else DEFAULT_BRANCH
 
@@ -59,7 +61,7 @@ def default_branch() -> str:
 
 
 def pushed_refs(stdin: str) -> list[str]:
-    """Return the remote refs a push updates, from the git input or the one ref that prek passes."""
+    """Return the remote refs that a push updates, from the git input or from the one ref that prek passes."""
     refs: list[str] = []
     for line in stdin.splitlines():
         parts: list[str] = line.split()
@@ -77,7 +79,7 @@ def pushed_refs(stdin: str) -> list[str]:
 
 
 def check_branch_name(name: str) -> list[str]:
-    """Return the error for a branch name outside <type>/<slug>, or nothing for a good name."""
+    """Return an error for a branch name that is not <type>/<slug>."""
     if BRANCH_NAME.fullmatch(name):
         return []
     return [
@@ -89,7 +91,7 @@ def check_branch_name(name: str) -> list[str]:
 
 
 def check_ref(ref: str, default: str) -> list[str]:
-    """Return the errors for one pushed remote ref."""
+    """Return the errors of one pushed ref: the default branch, a tag or a branch with a wrong name."""
     if ref == HEADS + default:
         return [
             (
@@ -113,7 +115,7 @@ def check_ref(ref: str, default: str) -> list[str]:
 
 
 def main() -> int:
-    """Check the pushed refs; return 1 on any error."""
+    """Check the pushed refs and return 1 on any error."""
     stdin: str = sys.stdin.read() if sys.stdin is not None and not sys.stdin.isatty() else ""
     refs: list[str] = pushed_refs(stdin)
     default: str = default_branch() if refs else DEFAULT_BRANCH
@@ -122,7 +124,7 @@ def main() -> int:
         return 0
     for error in errors:
         print(error, file=sys.stderr)
-    print(SKILL_HINT, file=sys.stderr)
+    print(SHIP_LINE, file=sys.stderr)
     return 1
 
 

@@ -161,7 +161,7 @@ def _live_material(group_id: str, run_id: str = "run", state: str = "running") -
         ("moving", "accepted", None, "Przenoszenie", True),
     ],
 )
-def test_processing_renders_named_owner_download_states_without_invented_measurement(  # noqa: PLR0913
+def test_processing_renders_named_owner_download_states_without_invented_measurement(  # noqa: PLR0913, PLR0917
     monkeypatch: pytest.MonkeyPatch,
     columns: int,
     rows: int,

@@ -312,7 +312,7 @@ class TtsTaskHandler:
         cancel.raise_if_cancelled()
         return result
 
-    def _with_signs(  # noqa: PLR0913 - signs read with the script arrive already recorded
+    def _with_signs(  # noqa: PLR0913, PLR0917 - signs read with the script arrive already recorded
         self,
         task: PlanTask,
         signs: _SignReading,

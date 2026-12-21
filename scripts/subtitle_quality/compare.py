@@ -235,7 +235,7 @@ def load_hard_cases(path: Path) -> tuple[HardCase, ...]:
     return tuple(HardCase(str(row["pair"]), int(row["time_ms"]), str(row["description"])) for row in rows)
 
 
-def find_cases(  # noqa: PLR0913 - the extra fonts reach every pair's render work
+def find_cases(  # noqa: PLR0913, PLR0917 - the extra fonts reach every pair's render work
     base: Path,
     other: Path,
     pairs_root: Path,
@@ -320,7 +320,7 @@ def _decisions(first: dict[str, Any], second: dict[str, Any]) -> tuple[list[str]
     return list(first[DECISIONS_KEY]), list(second[DECISIONS_KEY])
 
 
-def pair_cases(  # noqa: PLR0913 - one pair gathers every kind of change
+def pair_cases(  # noqa: PLR0913, PLR0917 - one pair gathers every kind of change
     pair_id: str,
     files: PairFiles,
     subs: tuple[SSAFile, SSAFile],

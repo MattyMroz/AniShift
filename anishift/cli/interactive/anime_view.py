@@ -554,7 +554,7 @@ def cover_columns(width: int, cover: tuple[int, int], block: int) -> tuple[int, 
     return margin, margin + cover[0] + _COVER_GAP
 
 
-def place_cover(  # noqa: PLR0913
+def place_cover(  # noqa: PLR0913, PLR0917
     lines: list[Text],
     cover: tuple[int, int],
     margin: int,
@@ -586,7 +586,7 @@ def _pointer(*, active: bool) -> str:
     return pointer.plain.rstrip("\n")
 
 
-def _item(  # noqa: PLR0913
+def _item(  # noqa: PLR0913, PLR0917
     canvas: _Canvas,
     snapshot: AnimeSnapshot,
     item: AnimeRow,
@@ -647,7 +647,7 @@ def _number_ranges(numbers: list[str]) -> list[str]:
     return [run[0] if len(run) == 1 else f"{run[0]}-{run[-1]}" for run in runs]
 
 
-def _footer(  # noqa: PLR0913
+def _footer(  # noqa: PLR0913, PLR0917
     canvas: _Canvas, snapshot: AnimeSnapshot, keys: tuple[str, ...], title_width: int, now: float, visible: int
 ) -> None:
     selected: list[str] = [item.number for item in snapshot.items if item.key in snapshot.selected]

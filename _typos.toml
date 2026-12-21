@@ -1,0 +1,41 @@
+# Words that the typos hook must accept: it knows only English.
+
+[default.extend-words]
+# Polish words in messages, names and test subtitles.
+adres = "adres"
+dokument = "dokument"
+milion = "milion"
+nam = "nam"
+nast = "nast"
+nowe = "nowe"
+numer = "numer"
+pary = "pary"
+platforma = "platforma"
+pn = "pn"
+proces = "proces"
+profesor = "profesor"
+sie = "sie"
+styl = "styl"
+tak = "tak"
+tekst = "tekst"
+
+# Titles, release names and words of other languages.
+alle = "alle"
+cace = "cace"
+capitulo = "capitulo"
+cours = "cours"
+dake = "dake"
+hime = "hime"
+uncatalogued = "uncatalogued"
+yoru = "yoru"
+
+# Tokens of file formats, programs, services and regular expressions.
+adn = "adn"
+anull = "anull"
+bord = "bord"
+caf = "caf"
+fo = "fo"
+fre = "fre"
+nd = "nd"
+rto = "rto"
+strem = "strem"

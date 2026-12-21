@@ -438,7 +438,7 @@ def classification_rows(subs: SSAFile, verdicts: dict[str, Category]) -> list[Cl
     ]
 
 
-def _classification_row(  # noqa: PLR0913 - one row gathers every labelling feature
+def _classification_row(  # noqa: PLR0913, PLR0917 - one row gathers every labelling feature
     index: int,
     event: SSAEvent,
     overlaps: int,

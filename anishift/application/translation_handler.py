@@ -277,7 +277,7 @@ class TranslationTaskHandler:
         )
         return result, spoken_to_srt(plain, destination) if result.is_success else None
 
-    def _translate_subtitles(  # noqa: PLR0913 - exact task and runtime dependencies stay explicit
+    def _translate_subtitles(  # noqa: PLR0913, PLR0917 - exact task and runtime dependencies stay explicit
         self,
         task: PlanTask,
         artifacts: ArtifactSnapshot,

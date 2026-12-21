@@ -112,7 +112,7 @@ def _seed(seed: ManagedQBittorrent, api: httpx.Client, root: Path, torrents: tup
     wait_for(seeding, "local seeder")
 
 
-def _follow(  # noqa: PLR0913
+def _follow(  # noqa: PLR0913, PLR0917
     owner: AutomationOwner,
     receiver: ManagedQBittorrent,
     apis: tuple[httpx.Client, httpx.Client],

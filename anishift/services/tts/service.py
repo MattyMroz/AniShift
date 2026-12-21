@@ -1524,7 +1524,7 @@ def _unsupported_document_execution(request: SpeechRequest) -> _RequestExecution
     return _failed_execution(request, _document_unsupported_error(), 0, 0, 0.0)
 
 
-async def _notify_execution(  # noqa: PLR0913 - immutable progress snapshot
+async def _notify_execution(  # noqa: PLR0913, PLR0917 - immutable progress snapshot
     callbacks: TtsProgressSink,
     scope_id: str,
     execution: _RequestExecution,

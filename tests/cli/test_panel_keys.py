@@ -2429,7 +2429,7 @@ _INTERFACE: Final[tuple[str, ...]] = ("PANEL", *state_module._TABS, "Esc wróć"
         ("query", "", "", ("ANIME", POINTER)),
     ],
 )
-def test_a_drag_over_the_whole_panel_copies_its_title_and_content_but_none_of_the_interface(  # noqa: PLR0913
+def test_a_drag_over_the_whole_panel_copies_its_title_and_content_but_none_of_the_interface(  # noqa: PLR0913, PLR0917
     build: Callable[[str], _Probe],
     monkeypatch: pytest.MonkeyPatch,
     name: str,

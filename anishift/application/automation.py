@@ -4466,7 +4466,7 @@ class AutomationOwner:
             )
         self._publish_state()
 
-    def _subscription_outcome(  # noqa: PLR0913 - one check result fills its evidence, choices and decisions
+    def _subscription_outcome(  # noqa: PLR0913, PLR0917 - one check result fills its evidence, choices and decisions
         self,
         record: SubscriptionRecord,
         result: _SubscriptionRead | None,
@@ -4847,7 +4847,7 @@ class AutomationOwner:
             notified=state.notified | notices,
         ), finished
 
-    def _settled_target(  # noqa: PLR0913 - one target settles on the record, index, clock and closing evidence
+    def _settled_target(  # noqa: PLR0913, PLR0917 - one target settles on the record, index, clock and closing evidence
         self,
         record: SubscriptionRecord,
         target: SubscriptionTarget,
@@ -5376,7 +5376,7 @@ class AutomationOwner:
             None,
         )
 
-    def _choose_episode_file(  # noqa: PLR0911, PLR0913
+    def _choose_episode_file(  # noqa: PLR0911, PLR0913, PLR0917
         self,
         request: ControlRequest,
         transfer: AcquisitionConfirmation,
@@ -10288,7 +10288,7 @@ def _mapping_check(record: SubscriptionRecord, read: ListingRead) -> dict[str, o
     }
 
 
-def _offer_check(  # noqa: PLR0913 - one register row joins the search, its target, choice, list and decision
+def _offer_check(  # noqa: PLR0913, PLR0917 - one register row joins the search, its target, choice, list and decision
     record: SubscriptionRecord,
     search: SubscriptionSearch,
     target: SubscriptionTarget | None,
