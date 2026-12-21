@@ -581,7 +581,16 @@ _SEND_UNCONFIRMED: Final[str] = "The client does not show this download; resume 
 """Problem recorded when the client kept not listing a transfer whose submission was not confirmed."""
 
 _SEND_CHECKS: Final[int] = 5
-"""Client reads a submitted selective transfer may be missing from before it is closed as never received."""
+"""Fewest client reads a submitted selective transfer must miss before it is closed as never received."""
+
+SEND_ABSENCE_S: Final[float] = 300.0
+"""Time a submitted selective transfer must stay missing from an answering client before it is closed."""
+
+LATE_SEND_WINDOW_S: Final[float] = 3600.0
+"""Time after a send was closed as never received in which its torrent is still looked for in the client."""
+
+LATE_SEND_CHECK_S: Final[float] = 60.0
+"""Delay between client reads that only look for the torrent of a closed send."""
 
 UNCONFIRMED_NOTICE_S: Final[float] = 1800.0
 """Age at which a transfer the client still cannot settle is reported once, while its checks go on."""
@@ -615,6 +624,9 @@ _REPLACED: Final[str] = "replaced"
 
 _NEVER_RECEIVED: Final[str] = "never_received"
 """Closing reason of an attempt whose transfer an answering client proved it does not hold."""
+
+_LATE_SEND: Final[str] = "late_send"
+"""Reason of a torrent that appeared in the client after another release took its episode."""
 
 _ATTENTION_TITLE: Final[str] = "Materiał do sprawdzenia"
 """Title of a notification about material that stopped and may need the owner."""
@@ -1064,7 +1076,7 @@ class AutomationOwner:
             TransferInspector(service.acquisition, service.workspace_root) if service.acquisition is not None else None
         )
         self._transfers_at: float | None = None
-        self._send_misses: dict[str, int] = {}
+        self._send_misses: dict[str, tuple[int, float]] = {}
         self._step_retries: StepRetries = StepRetries()
         self._own_starts: dict[str, float] = {}
         self._wanted_restores: dict[str, tuple[int, int]] = {}
@@ -3268,10 +3280,8 @@ class AutomationOwner:
     def _pausing(self) -> bool:
         if self._state.policy.auto_enabled:
             return False
-        selective: bool = self._selective_client()
-        now: datetime = self._clock()
         if not any(
-            item.manual and (_polled(item, selective=selective, now=now) or _transfer_action(item))
+            item.manual and (self._observed_transfer(item) or _transfer_action(item))
             for item in self._state.acquisitions
         ):
             return self._settling() or self._transfers_at is not None
@@ -6719,7 +6729,7 @@ class AutomationOwner:
         self._transfers_delay = PANEL_TRANSFER_CHECK_INTERVAL_S if self._panels else TRANSFER_CHECK_INTERVAL_S
         if (
             self._transfers_at is not None
-            and not self._awaits_client()
+            and self._slow_transfers() is None
             and any(self._working(item) for item in self._state.acquisitions)
             and not any(_transfer_action(item) for item in self._state.acquisitions)
         ):
@@ -6728,12 +6738,10 @@ class AutomationOwner:
     def _schedule_transfers(self, delay: float = 0.0) -> None:
         if self._shutting_down or self._transfers_inspecting:
             return
-        selective: bool = self._selective_client()
-        now: datetime = self._clock()
         active: bool = self._transfers is not None and (
             bool(self._unverified)
             or any(
-                (_polled(item, selective=selective, now=now) and self._working(item)) or _transfer_action(item)
+                (self._observed_transfer(item) and self._working(item)) or _transfer_action(item)
                 for item in self._state.acquisitions
             )
         )
@@ -6779,12 +6787,10 @@ class AutomationOwner:
     def _poll_transfers(self) -> None:
         if self._transfers_at is None or self._transfers_at > time.monotonic():
             return
-        selective: bool = self._selective_client()
-        now: datetime = self._clock()
         acquisitions: tuple[AcquisitionConfirmation, ...] = tuple(
             item
             for item in (() if self._transfers is None else self._state.acquisitions)
-            if (_polled(item, selective=selective, now=now) and self._working(item)) or _transfer_action(item)
+            if (self._observed_transfer(item) and self._working(item)) or _transfer_action(item)
         )
         checks: tuple[AcquisitionConfirmation, ...] = self._selection_checks()
         self._transfers_at = None
@@ -6796,7 +6802,7 @@ class AutomationOwner:
         held: frozenset[str] = frozenset(
             item.info_hash
             for item in self._state.acquisitions
-            if not self._shutting_down and _polled(item, selective=selective, now=now) and not self._working(item)
+            if not self._shutting_down and self._observed_transfer(item) and not self._working(item)
         )
         self._transfers_inspecting = True
         self._active_io += 1
@@ -6909,6 +6915,7 @@ class AutomationOwner:
                     item.operation_id for item in checks if item.operation_id not in restored
                 )
                 results = self._settle_layouts(acquisition, results, reserved, checking)
+                self._look_for_late_sends(results)
             self._publish_episodes(results)
         except Exception as problem:  # noqa: BLE001
             failure = sanitize_event_message(str(problem))
@@ -6935,19 +6942,67 @@ class AutomationOwner:
             or before.state not in {AcquisitionState.PENDING_SEND, AcquisitionState.UNCERTAIN}
         ):
             return after
-        listed: bool = self._transfers is not None and any(
-            entry.info_hash.casefold() == before.info_hash for entry in self._transfers.snapshot()
-        )
-        if listed or after.state is not AcquisitionState.UNCERTAIN:
+        if self._listed(before.info_hash) or after.state is not AcquisitionState.UNCERTAIN:
             self._send_misses.pop(before.operation_id, None)
             return after
-        misses: int = self._send_misses.get(before.operation_id, 0) + 1
-        if misses < _SEND_CHECKS:
-            self._send_misses[before.operation_id] = misses
+        now: float = time.monotonic()
+        previous, since = self._send_misses.get(before.operation_id, (0, now))
+        misses: int = previous + 1
+        if misses < _SEND_CHECKS or now - since < SEND_ABSENCE_S:
+            self._send_misses[before.operation_id] = (misses, since)
             return before
         self._send_misses.pop(before.operation_id, None)
         logger.warning("A submitted selective transfer stayed missing from the client", checks=misses)
         return replace(after, state=AcquisitionState.FAILED, problem=_SEND_UNCONFIRMED, updated_at=self._now())
+
+    def _listed(self, info_hash: str) -> bool:
+        return self._transfers is not None and any(
+            entry.info_hash.casefold() == info_hash for entry in self._transfers.snapshot()
+        )
+
+    def _look_for_late_sends(self, results: tuple[AcquisitionConfirmation, ...]) -> None:
+        now: datetime = self._clock()
+        for item in results:
+            if _closed_send(item, now) and self._listed(item.info_hash):
+                self._owned(partial(self._settle_late_send, item.operation_id))
+
+    def _settle_late_send(self, operation_id: str) -> None:
+        """Take a torrent that appeared after its send was closed, or report it once when its episode moved on."""
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        if current is None or not self._observed_transfer(current):
+            return
+        if current.active_assignments and all(self._still_wanted(row) for row in current.active_assignments):
+            taken: AcquisitionConfirmation = replace(
+                current, state=AcquisitionState.ACCEPTED, problem=None, updated_at=self._now()
+            )
+            admissions: frozenset[str] = frozenset(row.admission_id for row in current.active_assignments)
+            subscriptions: tuple[SubscriptionRecord, ...] = tuple(
+                replace(record, targets=tuple(_reopened_target(item, admissions) for item in record.targets))
+                for record in self._state.subscriptions
+            )
+            acquisitions: tuple[AcquisitionConfirmation, ...] = tuple(
+                taken if row is current else row for row in self._state.acquisitions
+            )
+            if self._save(replace(self._state, acquisitions=acquisitions, subscriptions=subscriptions)):
+                logger.info("A torrent that appeared after its closed send is taken over")
+                self._publish_state()
+            return
+        if self._save(replace(self._state, notified=self._state.notified | {_late_send_key(current)})):
+            self._notify_stop(current.assignments[0], _LATE_SEND)
+
+    def _still_wanted(self, assignment: EpisodeAssignment) -> bool:
+        """Whether no newer order and no closed target took the episode of a send that was given up."""
+        choice: EpisodeChoice = assignment.choice
+        latest: EpisodeAssignment = self._episode_assignments(EpisodeKey(choice.anilist_id, choice.number))[-1][1]
+        if latest.admission_id != assignment.admission_id:
+            return False
+        return assignment.source is not AdmissionSource.SUBSCRIPTION or any(
+            item.admission_id == assignment.admission_id
+            and item.state in {TargetState.DUE, TargetState.AWAITING_AIRING, TargetState.EXHAUSTED}
+            for record in self._state.subscriptions
+            if record.subscription_id == assignment.subscription_id
+            for item in record.targets
+        )
 
     def _settle_layouts(
         self,
@@ -7983,7 +8038,8 @@ class AutomationOwner:
             self._finalize_transfers()
         self._active_io -= 1
         self._transfers_inspecting = False
-        self._schedule_transfers(TRANSFER_BACKOFF_CEILING_S if self._awaits_client() else self._transfers_delay)
+        slow: float | None = self._slow_transfers()
+        self._schedule_transfers(self._transfers_delay if slow is None else max(slow, self._transfers_delay))
         self._publish_state()
 
     def _report_unconfirmed(self) -> None:
@@ -8003,23 +8059,35 @@ class AutomationOwner:
         for key, assignment in overdue.items():
             self._notify_stop(assignment, key[1])
 
-    def _awaits_client(self) -> bool:
-        """Whether every transfer still observed is an unconfirmed one the owner was already told about."""
-        selective: bool = self._selective_client()
+    def _observed_transfer(self, item: AcquisitionConfirmation) -> bool:
+        """Whether the client still has to be asked about *item*, a closed send with a late torrent included."""
         now: datetime = self._clock()
-        observed: tuple[AcquisitionConfirmation, ...] = tuple(
-            item
-            for item in self._state.acquisitions
-            if self._working(item) and _polled(item, selective=selective, now=now)
+        return _polled(item, selective=self._selective_client(), now=now) or (
+            _closed_send(item, now) and _late_send_key(item) not in self._state.notified
         )
-        return bool(observed) and all(
-            item.state is AcquisitionState.UNCERTAIN and _unconfirmed_key(item) in self._state.notified
-            for item in observed
+
+    def _slow_transfers(self) -> float | None:
+        """Return the longer delay that suffices once only reported or closed sends are observed."""
+        now: datetime = self._clock()
+        waiting: tuple[AcquisitionConfirmation, ...] = tuple(
+            item for item in self._state.acquisitions if self._working(item) and self._observed_transfer(item)
         )
+        delays: tuple[float | None, ...] = tuple(
+            LATE_SEND_CHECK_S
+            if _closed_send(item, now)
+            else TRANSFER_BACKOFF_CEILING_S
+            if item.state is AcquisitionState.UNCERTAIN and _unconfirmed_key(item) in self._state.notified
+            else None
+            for item in waiting
+        )
+        known: tuple[float, ...] = tuple(delay for delay in delays if delay is not None)
+        return min(known) if known and len(known) == len(delays) else None
 
     def _note_transfers(self, failure: str | None, nature: tuple[str, str] | None) -> None:
         previous: tuple[str, str] | None = self._transfers_failure
         self._transfers_failure = nature
+        if nature is not None:
+            self._send_misses.clear()
         if nature is None:
             self._transfers_delay = PANEL_TRANSFER_CHECK_INTERVAL_S if self._panels else TRANSFER_CHECK_INTERVAL_S
             if previous is not None:
@@ -9978,6 +10046,26 @@ def _unconfirmed(item: AcquisitionConfirmation, now: datetime, within_s: float) 
 
 def _unconfirmed_key(item: AcquisitionConfirmation) -> NotificationKey:
     return item.operation_id, "unconfirmed", item.updated_at
+
+
+def _closed_send(item: AcquisitionConfirmation, now: datetime) -> bool:
+    """Whether a send was closed as never received so recently that its torrent may still appear."""
+    return (
+        item.selective
+        and item.state is AcquisitionState.FAILED
+        and item.problem == _SEND_UNCONFIRMED
+        and (now - datetime.fromisoformat(item.updated_at)).total_seconds() < LATE_SEND_WINDOW_S
+    )
+
+
+def _late_send_key(item: AcquisitionConfirmation) -> NotificationKey:
+    return item.operation_id, _LATE_SEND, ""
+
+
+def _reopened_target(target: SubscriptionTarget, admissions: frozenset[str]) -> SubscriptionTarget:
+    if target.admission_id not in admissions:
+        return target
+    return replace(target, state=TargetState.ATTEMPTING, reason=None)
 
 
 def _dead_resolution(choice: EpisodeChoice) -> ResolutionClass:

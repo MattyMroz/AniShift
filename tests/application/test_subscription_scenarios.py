@@ -72,7 +72,7 @@ from anishift.services.catalog import EpisodeAiring, SeasonAiring, TitleCatalogE
 from anishift.services.catalog.anizip import AniZipCatalog
 from anishift.services.catalog.types import PrequelEntry, TitleCandidate
 from anishift.services.media.probe import MediaProbe
-from anishift.services.torrents import TorrentClientError, TorrentFile, parse_release_name
+from anishift.services.torrents import TorrentClientError, TorrentFile, TorrentInfo, parse_release_name
 
 _WEEK: timedelta = timedelta(days=7)
 
@@ -1895,6 +1895,7 @@ def test_a_send_the_client_never_received_closes_its_attempt_and_takes_the_next_
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.1)
     adds: list[str] = _refuse_adds(world, monkeypatch, received=False)
     world.season.offered[3] = _offered(_FIRST, _SECOND)
     with _running(world, _following()) as owner:
@@ -1907,6 +1908,75 @@ def test_a_send_the_client_never_received_closes_its_attempt_and_takes_the_next_
     assert _closures(world) == [(1, "dead"), (2, "accepted")]
     assert messages[0] == "Neko to Ryuu E3: klient pobierania nie przyjął wydania, szukam następnego"
     assert _attempts_noted(world) == [("never_received", 1)]
+
+
+def _hide(world: _World, monkeypatch: pytest.MonkeyPatch, info_hash: str) -> set[str]:
+    hidden: set[str] = {info_hash}
+    listed: Callable[[str], tuple[TorrentInfo, ...]] = world.network.torrents
+    monkeypatch.setattr(
+        world.network,
+        "torrents",
+        lambda category: tuple(item for item in listed(category) if item.info_hash not in hidden),
+    )
+    return hidden
+
+
+def test_a_send_missing_from_many_quick_reads_stays_open_until_its_torrent_appears(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    hidden: set[str] = _hide(world, monkeypatch, _FIRST)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(adds) and _transfer(owner, _FIRST).state is AcquisitionState.UNCERTAIN)
+        _polls(world, 50)
+        waiting: AcquisitionState = _transfer(owner, _FIRST).state
+        hidden.clear()
+        _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert waiting is AcquisitionState.UNCERTAIN
+    assert adds == [_FIRST]
+    assert _attempts_noted(world) == []
+
+
+@pytest.mark.parametrize("moved_on", [False, True])
+def test_a_torrent_that_appears_after_its_send_was_closed_is_taken_or_reported_once(
+    world: _World, monkeypatch: pytest.MonkeyPatch, moved_on: bool
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0, raising=False)
+    monkeypatch.setattr(automation_module, "LATE_SEND_CHECK_S", 0.01, raising=False)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    hidden: set[str] = _hide(world, monkeypatch, _FIRST)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    taken: str = _SECOND if moved_on else _FIRST
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(_attempts(owner.state)) and _failed(owner, _FIRST)())
+        if moved_on:
+            _check(owner, "next")
+            _until(lambda: len(adds) == 2)
+        hidden.clear()
+        if moved_on:
+            _until(lambda: any("qBittorrent" in item for item in messages))
+        _download(world, owner, taken)
+        _reaches(owner, TargetState.SATISFIED)
+    with _running(world) as owner:
+        _until(lambda: owner._on_owner(lambda: not owner._transfers_inspecting))
+        saved: WatchState = _stored(owner, world)
+
+    assert adds == ([_FIRST, _SECOND] if moved_on else [_FIRST])
+    assert _target_row_of(saved).admission_id == _attempts(saved)[-1].admission_id
+    assert _target_row_of(saved).attempts == len(adds)
+    assert [item for item in messages if "qBittorrent" in item] == (
+        ["Neko to Ryuu E3: odrzucone wydanie pojawiło się w qBittorrent, choć odcinek bierze już inne"]
+        if moved_on
+        else []
+    )
+
+
+def _target_row_of(state: WatchState) -> SubscriptionTarget:
+    return next(item for item in state.subscriptions[0].targets if item.number == 3)
 
 
 def test_a_send_whose_answer_was_lost_continues_with_the_torrent_the_client_holds(

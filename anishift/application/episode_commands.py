@@ -32,6 +32,7 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "sources_down": "źródła wydań nie odpowiadają",
         "no_polish_after_wait": "brak PL",
         "never_received": "klient pobierania nie przyjął wydania",
+        "late_send": "odrzucone wydanie pojawiło się w qBittorrent, choć odcinek bierze już inne",
         "metadata_stopped": "wydanie zatrzymane przed listą plików",
         "file_map_changed": "lista plików wydania się zmieniła",
         "selection_mismatch": "pliki wydania się zmieniły",

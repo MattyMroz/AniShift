@@ -1193,8 +1193,9 @@ def test_a_submission_the_client_briefly_does_not_list_is_rechecked_without_a_se
 
 
 def test_a_submission_the_client_keeps_not_listing_is_reported_and_resumed_without_a_second_add(
-    setup: _Setup,
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0)
     store: _RefusingStore = _RefusingStore(setup.root / WATCH_STATE_FILE_NAME)
     refusing: _Setup = replace(setup, store=store)
     refusing.network.hidden = True
