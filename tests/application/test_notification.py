@@ -13,7 +13,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from secrets import token_hex
-from typing import cast
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -544,6 +544,7 @@ class _TwoBooks:
     def __init__(self, root: Path) -> None:
         self.root: Path = root
         self.refusing: bool = True
+        self.exploding: str = ""
         self.calls: list[str] = []
         self.now: datetime = datetime(2026, 12, 21, 12, tzinfo=UTC)
         self.store: WatchStateStore = WatchStateStore(root / ".control" / "state.json")
@@ -556,6 +557,8 @@ class _TwoBooks:
         self, run_root: Path, plan: ExecutionPlan, source_groups: Mapping[str, InspectedSourceGroup]
     ) -> TaskHandler:
         del plan
+        if any(group.source.stem == self.exploding for group in source_groups.values()):
+            raise RuntimeError("unexpected")
         return _BookStep(run_root, self, {key: group.source.stem for key, group in source_groups.items()})
 
     @contextmanager
@@ -715,6 +718,39 @@ def test_a_new_file_is_taken_after_the_library_could_not_be_read_twice(
         assert _await((tmp_path / "ready" / "Three.txt").is_file)
 
     assert refusals == []
+
+
+@pytest.mark.parametrize("failing", ["submission", "planning"])
+def test_an_unexpected_error_in_one_automatic_start_is_reported_and_the_other_group_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    books.refusing = False
+    plan_auto: Callable[..., ExecutionPlan] = AppService.plan_auto
+
+    def broken(service: AppService, group_ids: Sequence[str], preset: AutoPreset, **options: Any) -> ExecutionPlan:
+        plan: ExecutionPlan = plan_auto(service, group_ids, preset, **options)
+        if any(item.path is not None and item.path.stem == "One" for item in plan.artifacts):
+            raise RuntimeError("unexpected")
+        return plan
+
+    if failing == "submission":
+        books.exploding = "One"
+    else:
+        monkeypatch.setattr(AppService, "plan_auto", broken)
+    with books.running() as (owner, _service, frames):
+        assert _await((tmp_path / "ready" / "Two.txt").is_file)
+        assert _await(lambda: bool(_attention(frames)))
+        _reconcile_automatic(owner)
+        states: set[RequestState] = {item.state for item in owner.state.requests}
+
+    assert _attention(frames) == [
+        "One.txt: nie udało się uruchomić zlecenia"
+        if failing == "submission"
+        else "One.txt: Auto nie mogło zacząć pracy, szczegóły w logu"
+    ]
+    assert (RequestState.FAILED in states) is (failing == "submission")
 
 
 @pytest.mark.parametrize("cuts", [1, 2, 3])

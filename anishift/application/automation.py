@@ -649,8 +649,12 @@ _ATTENTION_TITLE: Final[str] = "Materiał do sprawdzenia"
 _UNREADABLE_VIDEO: Final[str] = "video_unreadable"
 """Reason of a video whose bounded probe retries are spent."""
 
+_START_FAILED: Final[str] = "start_failed"
+"""Reason of a source whose automatic start failed before any request was recorded."""
+
 _SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
     {
+        _START_FAILED: "Auto nie mogło zacząć pracy, szczegóły w logu",
         _UNREADABLE_VIDEO: "nie da się odczytać pliku wideo",
         "audio_source_missing": "brak ścieżki audio, więc nie ma czego zmiksować z lektorem",
     }
@@ -1773,7 +1777,17 @@ class AutomationOwner:
         for group in eligible:
             if group.group_id not in ready:
                 continue
-            self._start_automatic(group, preset)
+            known: tuple[ProcessingRequest, ...] = self._state.requests
+            try:
+                self._start_automatic(group, preset)
+            except Exception as problem:  # noqa: BLE001 - one broken group must not stop the owner or the others
+                logger.warning(
+                    "The automatic start of one group failed",
+                    group_id=group.group_id,
+                    error_class=type(problem).__name__,
+                )
+                if self._state.requests == known:
+                    self._report_source(group, _START_FAILED)
 
     def _automatic_products(self, group: InspectedSourceGroup, preset: AutoPreset) -> frozenset[ProductKind]:
         return auto_group_products(group, preset.products, self._state.recipes).requested_products
@@ -8420,7 +8434,7 @@ class AutomationOwner:
             left: frozenset[str] = scope.left if planned_retry(request) is not None else frozenset()
             journal: RunJournal = RunJournal.load(path, idle=scope.idle, left=left)
             self._on_owner(partial(self._resume_restored, request, journal, scope))
-        except (AniShiftError, OSError, ValueError) as error:
+        except Exception as error:  # noqa: BLE001 - one broken run must not leave the next ones unfinished
             problem: str = sanitize_event_message(str(error)) or "The interrupted run needs manual recovery"
             self._on_owner(partial(self._failed_recovery, request, problem))
 
