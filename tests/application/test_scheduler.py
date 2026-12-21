@@ -287,7 +287,7 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
     return False
 
 
-def _submit(  # noqa: PLR0913 - one coordinator context needs every collaborator
+def _submit(  # noqa: PLR0913, PLR0917 - one coordinator context needs every collaborator
     coordinator: GraphCoordinator,
     stack: ExitStack,
     tmp_path: Path,

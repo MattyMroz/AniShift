@@ -657,7 +657,7 @@ def _season_episode(episode: JsonObject | None) -> tuple[int, int] | None:
     return (season, number) if type(season) is int and type(number) is int else None
 
 
-def episode_listing(  # noqa: PLR0913
+def episode_listing(  # noqa: PLR0913, PLR0917
     anilist_id: int,
     mapping: AniZipMapping,
     status: str,

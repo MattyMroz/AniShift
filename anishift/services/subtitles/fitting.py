@@ -439,7 +439,7 @@ def _words(text: str) -> tuple[str, ...]:
 # ── Field ─────────────────────────────────────────────────────────────────────
 
 
-def _field(  # noqa: PLR0913 - the source as shown, the anchored translation and its forced breaks
+def _field(  # noqa: PLR0913, PLR0917 - the source as shown, the anchored translation and its forced breaks
     source: SSAEvent, shown: str, event: SSAEvent, tagged: str, forced: frozenset[int], profile: RenderProfile
 ) -> Field:
     verses: tuple[str, ...] = visible_verses(shown)

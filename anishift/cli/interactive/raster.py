@@ -104,7 +104,7 @@ def _lines(fragments: StyleAndTextTuples) -> list[StyleAndTextTuples]:
     return lines
 
 
-def _line(  # noqa: PLR0913
+def _line(  # noqa: PLR0913, PLR0917
     line: StyleAndTextTuples, row: int, slot: Slot | None, write: str, released: Slot | None, parity: int
 ) -> StyleAndTextTuples:
     cells: list[list[str]] = _cells(line)

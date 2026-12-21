@@ -1,0 +1,38 @@
+# ── Root ──────────────────────────────────────────────────────────────────────
+# Editors read this file and write what the hooks would otherwise fix at commit.
+# Without root = true an editor keeps searching parent folders, so a file above
+# the clone could change these rules.
+root = true
+
+# ── Every file ────────────────────────────────────────────────────────────────
+# The same rules as .gitattributes (eol=lf), the hook fix-byte-order-marker and
+# the formatters of the languages. The value utf-8 means no BOM. Indentation
+# stays out of this file, because the formatter of each language owns it.
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# ── Windows-only shells ───────────────────────────────────────────────────────
+# Windows cmd.exe needs CRLF. A trial with LF made call :label fail when the
+# label sat near the 512 byte block boundary.
+[*.{bat,cmd}]
+end_of_line = crlf
+
+# ── Markdown ──────────────────────────────────────────────────────────────────
+# Two trailing spaces are a hard line break, which rumdl-fmt keeps.
+[*.md]
+trim_trailing_whitespace = false
+
+# ── Patches ───────────────────────────────────────────────────────────────────
+# A trailing space in a patch is content. A trial with trimmed lines applied a
+# different change with exit 0 in git apply and GNU patch.
+[*.{diff,patch}]
+trim_trailing_whitespace = false
+
+# ── Delimited data ────────────────────────────────────────────────────────────
+# A trailing tab or space is an empty or padded last field. A trial with
+# trimmed lines dropped the empty last field of a TSV row.
+[*.{csv,tsv}]
+trim_trailing_whitespace = false

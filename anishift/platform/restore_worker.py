@@ -287,7 +287,7 @@ class _MoveSink(_ProgressSink):
         )
         return 0 if self.allowed else _FAIL
 
-    def _post_move(self, this: int, flags: int, source: int, parent: int, name: str, hr: int, created: int) -> int:  # noqa: PLR0913 - native callback ABI
+    def _post_move(self, this: int, flags: int, source: int, parent: int, name: str, hr: int, created: int) -> int:  # noqa: PLR0913, PLR0917 - native callback ABI
         del this, flags, source, parent, name
         self.post_hr = hr
         self.allowed = (

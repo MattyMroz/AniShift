@@ -170,7 +170,7 @@ def publish_set(workspace_root: Path, private: Path, files: Sequence[PublishedFi
     return SetPublication()
 
 
-def _publication_conflict(  # noqa: PLR0913 - one publication outcome and its filesystem boundary
+def _publication_conflict(  # noqa: PLR0913, PLR0917 - one publication outcome and its filesystem boundary
     root: Path,
     private: Path,
     files: Sequence[PublishedFile],
@@ -191,7 +191,7 @@ def _publication_conflict(  # noqa: PLR0913 - one publication outcome and its fi
     return SetPublication(tuple(lost), tuple(occupied))
 
 
-def clean_staging(  # noqa: PLR0913 - every protected fact stays an explicit call-site value
+def clean_staging(  # noqa: PLR0913, PLR0917 - every protected fact stays an explicit call-site value
     workspace_root: Path,
     operation_id: str,
     info_hash: str,

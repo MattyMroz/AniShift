@@ -1093,7 +1093,7 @@ def preflight(
     )
 
 
-def auto_admissible(  # noqa: PLR0913 - every admission condition stays an explicit call-site value
+def auto_admissible(  # noqa: PLR0913, PLR0917 - every admission condition stays an explicit call-site value
     state: WatchState,
     policy: AutomationPolicy,
     group_id: str,

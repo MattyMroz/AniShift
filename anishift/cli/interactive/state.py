@@ -1702,7 +1702,7 @@ class StateController:
         centered: int = max((columns - block) // 2, 0)
         return Text("\n").join(self._list_lines(columns, rows, wrapped, shown, selected, footer, centered, None)[0])
 
-    def _list_lines(  # noqa: PLR0913
+    def _list_lines(  # noqa: PLR0913, PLR0917
         self,
         columns: int,
         rows: int,
@@ -1916,7 +1916,7 @@ class StateController:
             covers=tuple(item.cover_id for item in titles),
         )
 
-    def _table_body(  # noqa: PLR0913
+    def _table_body(  # noqa: PLR0913, PLR0917
         self,
         columns: int,
         rows: int,

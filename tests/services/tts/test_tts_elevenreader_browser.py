@@ -277,7 +277,7 @@ class _Kernel32:
         self.calls: list[tuple[str, int, int]] = []
         self.closed: list[int] = []
 
-    def CreateProcessW(  # noqa: N802, PLR0913
+    def CreateProcessW(  # noqa: N802, PLR0913, PLR0917
         self,
         application: None,
         command: ctypes.Array[ctypes.c_wchar],

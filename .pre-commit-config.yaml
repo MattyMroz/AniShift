@@ -1,9 +1,16 @@
-minimum_prek_version: "0.5.10"
+minimum_prek_version: "0.6.1"
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit]
 default_language_version:
   python: python3.15
-exclude: ^(\.hooks|external/docs)/
+# A hook without a priority runs at its place in the list, before all of these. Hooks of one priority run side by side,
+# so only hooks that change no file share one. Python stands last, because its first hook stops the run and would hide
+# the reports of the other languages.
+priorities:
+  checks: 1000
+  python-fix: 1001
+  python-format: 1002
+  python-checks: 1003
 
 repos:
   - repo: meta
@@ -16,18 +23,16 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
-      - id: trailing-whitespace
-        args: [--markdown-linebreak-ext=md]
-        # exclude: \.(diff|patch|csv|tsv)$
-        stages: [pre-commit]
-      - id: end-of-file-fixer
-        stages: [pre-commit]
-      - id: mixed-line-ending
-        args: [--fix=lf]
-        exclude: \.(bat|cmd)$
-      - id: fix-byte-order-marker
-      - id: check-yaml
+      # With a full stop, because the Markdown formatter makes a heading of a marker and hides it.
       - id: check-merge-conflict
+        args: [--assume-in-merge]
+        fail_fast: true
+      # Only code and Markdown: in CSV the mark tells a spreadsheet that the text is UTF-8.
+      - id: fix-byte-order-marker
+        types_or: [python, pyi, markdown, shell, powershell, batch, javascript, jsx, ts, tsx, css, rust]
+        stage_fixed: true
+      - id: check-yaml
+        priority: checks
       - id: check-added-large-files
         args: [--maxkb=1024]
         stages: [pre-commit]
@@ -35,80 +40,69 @@ repos:
       - id: check-illegal-windows-names
       - id: check-shebang-scripts-are-executable
         stages: [pre-commit]
+        priority: checks
       - id: detect-private-key
       - id: forbid-submodules
       - id: destroyed-symlinks
         stages: [pre-commit]
-      - id: check-json
-        exclude: (^|/)\.vscode/|(tsconfig[^/]*|biome)\.json$
-      - id: check-toml
-      # - id: check-symlinks
-      - id: check-ast
-      - id: debug-statements
-      - id: no-commit-to-branch
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: v1.32.0
     hooks:
       - id: zizmor
         args: [--no-progress, --offline]
-
-  # - repo: https://github.com/crate-ci/typos
-  #   rev: v1.49.0
-  #   hooks:
-      # - id: typos
-      #   args: [--force-exclude]
-      #   types_or: [python, pyi, javascript, jsx, ts, tsx, css, rust, shell]
-      #   stages: [pre-commit]
-
-  # - repo: https://github.com/hukkin/mdformat
-  #   rev: 1.0.0
-  #   hooks:
-      # - id: mdformat
-      #   args: [--number]
-      #   additional_dependencies:
-      #     - mdformat-gfm==1.0.0
-      #     - mdformat-frontmatter==2.2.0
-
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.21
-    hooks:
-      - id: ruff-check
-        args: [--fix]
-      - id: ruff-format
-        types_or: [python, pyi, jupyter]
-
-  # - repo: https://github.com/biomejs/pre-commit
-  #   rev: v2.5.7
-  #   hooks:
-      # - id: biome-check
-      #   exclude: ^\.claude/settings\.json$
+        priority: checks
 
   - repo: local
     hooks:
       - id: no-broken-encoding
         name: no broken encoding (U+FFFD or mojibake)
-        entry: python .hooks/text_guard.py
+        entry: python .hooks/no_broken_encoding.py
         language: python
         types: [text]
-      # - id: ascii-only
-      #   name: source must be ASCII
-      #   entry: python .hooks/text_guard.py --ascii
-      #   language: python
-      #   types: [text]
-      #   exclude: (?i)(^|/)(README|AGENTS|CHANGELOG)\.md$|^docs/|^\.(gitignore|gitattributes|pre-commit-config\.yaml)$
       - id: no-secret-tokens
         name: no API tokens in tracked files
-        entry: python .hooks/secret_tokens.py
+        entry: python .hooks/no_secret_tokens.py
         language: python
         types: [text]
       - id: no-secret-tokens-push
         name: no API tokens or private keys in pushed commits
-        entry: python .hooks/secret_tokens.py --pre-push
+        entry: python .hooks/no_secret_tokens.py --pre-push
         language: python
         pass_filenames: false
         always_run: true
         stages: [pre-push]
+      - id: ship-push
+        name: pushed refs follow the change path
+        entry: python .hooks/ship_push.py
+        language: python
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: actionlint
+        name: GitHub workflows (actionlint with ShellCheck)
+        entry: actionlint
+        language: python
+        additional_dependencies: [actionlint-py==1.7.12.25, shellcheck-py==0.11.0.1]
+        files: ^\.github/workflows/[^/]+\.ya?ml$
+        priority: checks
+        # actionlint does not read .shellcheckrc, so its choices are repeated here.
+        env:
+          SHELLCHECK_OPTS: --severity=info --exclude=SC1003,SC2012,SC2016,SC2029,SC2329,SC2336
+      - id: one-lint-config
+        name: lint settings stand only in the root
+        entry: delete this file, because it cuts its folder off from the lint standard
+        language: fail
+        files: (^|/)(\.ruff\.toml|\.markdownlint[^/]*)$|.+/(ruff\.toml|\.?mypy\.ini|\.?shellcheckrc|\.?rumdl\.toml)$|^\.github/actionlint\.ya?ml$|^(\.github/)?zizmor\.ya?ml$
+        priority: checks
+      - id: no-windows-powershell
+        name: pwsh instead of powershell (Windows PowerShell 5.1)
+        entry: (?i)^(?!\s*(#|::|@?rem\b))((.*[\s"'`&(@\\/])?powershell(\.exe)?["']?\s+([-/"'$]|\.{1,2}[\\/]|\S+\.ps1\b)|\s*(-\s+)?shell:\s*powershell\b)
+        language: pygrep
+        types_or: [shell, batch, powershell, yaml, makefile]
+        priority: checks
+      # Repository: hooks picked from the template and hooks of this repository go below this line.
+      # Every repository: set the same commit scopes in both commit message hooks.
       - id: commit-message
         name: commit message meets the commit standard
         entry: python .hooks/commit_message.py --scopes=cli,config,pipeline,platform,setup,services,application,text,tui,extraction,subtitles,translation,tts,llm,audio,composition,utils,logger,agents,deps,infra,release,repo
@@ -121,33 +115,44 @@ repos:
         pass_filenames: false
         always_run: true
         stages: [pre-push]
-      - id: ship-push
-        name: pushed refs follow the change path
-        entry: python .hooks/push_check.py
+      - id: test-weakening
+        name: signals of weakened tests and checks
+        entry: python .hooks/weakening_guard.py
         language: python
         pass_filenames: false
         always_run: true
-        stages: [pre-push]
+        verbose: true
+        stages: [manual]
+      # Before the formatter and with a full stop, because the formatter joins ["a" "b"] and hides the lost comma.
+      # E501 waits for the formatter, which splits most long lines. Its code counts as external here, as in ruff.toml
+      # the codes of the guards, because ruff would delete the comments for a rule that it ignores.
+      - id: ruff-fix
+        name: Python rules (ruff)
+        entry: ruff check --force-exclude --fix --ignore E501 --config "lint.external=['BLE001', 'LINT', 'E501']"
+        language: python
+        additional_dependencies: [ruff==0.17.7]
+        types_or: [python, pyi]
+        priority: python-fix
+        stage_fixed: true
+        fail_fast: true
+      - id: no-mutating-assign
+        name: no assignment that mutates its own target container
+        entry: python .hooks/no_mutating_assign.py
+        language: python
+        types: [python]
+        priority: python-checks
       - id: const-docstrings
-        name: docstring under every constant
+        name: Final and a docstring for every constant
         entry: python .hooks/const_docstrings.py
         language: python
         types: [python]
-      # - id: docstring-policy
-      #   name: docstrings follow the repository policy
-      #   entry: python .hooks/docstring_policy.py --policy=google
-      #   language: python
-      #   types: [python]
+        priority: python-checks
       - id: no-test-prose
         name: no comments or prose in tests
-        entry: python .hooks/prose_guard.py
+        entry: python .hooks/no_test_prose.py
         language: python
         files: \.(py|ts|tsx|js|jsx|mjs|cjs|mts|cts)$
-      - id: no-mutating-assign
-        name: no assignment that mutates its own target container
-        entry: python .hooks/mutating_assign.py
-        language: python
-        types: [python]
+        priority: python-checks
       # Python: runs the changed fast test files at commit. Set files to the fast test files and exclude to the slow
       # ones (end-to-end, integration, GPU). CI skips this hook, because the pytest hook runs every test there.
       # changed_tests.py drops the git variables of the commit, so tests that call git stay in their own repo.
@@ -157,7 +162,7 @@ repos:
         language: python
         files: ^tests/(.*/)?test_[^/]*\.py$
         exclude: ^tests/(e2e|integration)/
-      - id: mypy
+      - id: mypy-project
         name: mypy
         entry: uv run mypy anishift/ tests/
         language: system
@@ -165,7 +170,7 @@ repos:
         include_deleted: true
         exclude: ^docs/
         stages: [manual]
-      - id: mypy-linux
+      - id: mypy-project-linux
         name: mypy (linux target)
         entry: uv run mypy --platform linux anishift/ tests/
         language: system
@@ -173,121 +178,6 @@ repos:
         include_deleted: true
         exclude: ^docs/
         stages: [manual]
-      # - id: lint-imports
-      #   name: import-linter
-      #   entry: uv run lint-imports
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # - id: pytest
-      #   name: pytest
-      #   entry: uv run pytest
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # Bun: runs the changed fast test files at commit. Set files to the fast test files and exclude to the slow ones
-      # (end-to-end, browser). CI skips this hook, because the test hook runs every test there.
-      # - id: changed-tests-bun
-      #   name: changed fast test files
-      #   entry: python .hooks/changed_tests.py bun test --
-      #   language: python
-      #   files: \.(test|spec)\.(ts|tsx|js|jsx)$
-      #   exclude: (^|/)(e2e|browser)/
-      # - id: typecheck
-      #   name: typecheck
-      #   entry: bun run typecheck
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # - id: lint
-      #   name: lint
-      #   entry: bun run lint
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # - id: test
-      #   name: unit tests
-      #   entry: bun run test
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # - id: build
-      #   name: build
-      #   entry: bun run build
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      - id: test-weakening
-        name: signals of weakened tests and checks
-        entry: python .hooks/weakening_guard.py
-        language: python
-        pass_filenames: false
-        always_run: true
-        verbose: true
-        stages: [manual]
-      # - id: browsers
-      #   name: playwright browsers
-      #   entry: bun run --cwd . playwright install --with-deps chromium webkit
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # - id: browser-tests
-      #   name: browser tests
-      #   entry: bun run --cwd . test:browser
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # Rust: checks the formatting of the whole crate when a .rs file changes. A Cargo workspace adds --all to entry.
-      # - id: cargo-fmt
-      #   name: cargo fmt
-      #   entry: cargo fmt --check
-      #   language: system
-      #   types: [rust]
-      #   pass_filenames: false
-      # Rust: runs each changed fast tests/<name>.rs alone at commit, because cargo picks a test by name. Set
-      # exclude to the slow test files. CI skips this hook, because the cargo-test hook runs every test there.
-      # - id: changed-tests-rust
-      #   name: changed fast test files
-      #   entry: python .hooks/changed_tests.py cargo test --test {stem} --
-      #   language: python
-      #   files: ^tests/[^/]*\.rs$
-      #   exclude: ^tests/e2e_[^/]*\.rs$
-      # Rust: lints every target in CI. A Cargo workspace adds --workspace to entry, features go there too.
-      # - id: cargo-clippy
-      #   name: cargo clippy
-      #   entry: cargo clippy --all-targets -- -D warnings
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # Rust: runs every test in CI. A Cargo workspace adds --workspace to entry, features go there too.
-      # - id: cargo-test
-      #   name: cargo test
-      #   entry: cargo test
-      #   language: system
-      #   pass_filenames: false
-      #   include_deleted: true
-      #   exclude: ^docs/
-      #   stages: [manual]
-      # Next language: add its section above this line, in the form of the sections above.
-      # Repository: hooks of this repository only go below this line.
       - id: setup
         name: bundled binaries
         entry: uv run anishift setup
@@ -304,3 +194,43 @@ repos:
         include_deleted: true
         exclude: ^docs/
         stages: [manual]
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+        stages: [pre-commit]
+      - id: end-of-file-fixer
+        stages: [pre-commit]
+      - id: check-json
+        exclude: (^|/)(\.vscode/[^/]*|tsconfig[^/]*|biome|knip)\.json$
+        priority: checks
+      - id: check-toml
+        priority: checks
+      - id: check-ast
+      - id: debug-statements
+      - id: no-commit-to-branch
+
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.49.0
+    hooks:
+      - id: typos
+        args: [--force-exclude]
+        types_or: [python, pyi, javascript, jsx, ts, tsx, css, rust, shell]
+        stages: [pre-commit]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-format
+        name: Python format (ruff)
+        types_or: [python, pyi]
+        priority: python-format
+        stage_fixed: true
+      # Without a fix, because a deleted comment could leave a layout that the formatter writes in another way.
+      - id: ruff-check
+        name: Python line length (ruff)
+        priority: python-checks
+
+exclude: ^(\.hooks|external/docs)/
