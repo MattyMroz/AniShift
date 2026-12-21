@@ -10,11 +10,13 @@ from anishift.application.release_quality import DUBBED_RE
 from anishift.services.torrents.types import ReleaseName
 
 __all__ = [
+    "SERIES_YEAR",
     "base_title",
     "before_season",
     "episode_range",
     "parse_release_name",
     "season_hint",
+    "series_title",
     "single_episode",
     "strip_season",
     "title_forms",
@@ -125,6 +127,12 @@ _SEASON_MARKER_RE: Final[re.Pattern[str]] = re.compile(
 _SUBTITLE_SEPARATORS: Final[tuple[str, ...]] = (" - ", " -", ": ", " –", " (")
 """Marks opening the subtitle that release names and catalog names drop or keep at will."""
 
+_SERIES_PART: Final[re.Pattern[str]] = re.compile(r"(?i)\s+(?:part|cour)\s*\d+$")
+"""Find the trailing part or cour number of a catalogue title, which numbers a broadcast block, not a series."""
+
+SERIES_YEAR: Final[re.Pattern[str]] = re.compile(r"\s*\((?:19|20)\d{2}\)")
+"""Find a parenthesised year of a catalogue title, which tells remakes apart, not seasons."""
+
 
 def parse_release_name(title: str) -> ReleaseName:
     """Recognize group, series, episode, season, resolution, batch, version, and language in *title*."""
@@ -181,6 +189,12 @@ def before_season(series: str) -> str:
     """Return the part of *series* before its only season marker, or all of it, with spaces collapsed."""
     marker: re.Match[str] | None = _season_marker(series)
     return " ".join((series if marker is None else series[: marker.start()]).split())
+
+
+def series_title(title: str) -> str:
+    """Return a catalogue title without its season, what follows it, its part or its year, shared by every season."""
+    base: str = _SERIES_PART.sub("", SERIES_YEAR.sub("", before_season(title))).removesuffix(" -").removesuffix(" :")
+    return base or " ".join(title.split())
 
 
 def base_title(text: str) -> str:

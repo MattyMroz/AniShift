@@ -68,7 +68,6 @@ from anishift.application.library import (
     library_series,
     name_series,
     recognize,
-    series_title,
 )
 from anishift.application.subscription_targets import SubscriptionRecord
 from anishift.application.workflows import WorkflowTarget
@@ -78,6 +77,7 @@ from anishift.platform.local_control import ControlResponse
 from anishift.services.catalog import TitleCandidate, TitleCatalogError, TitleStatus
 from anishift.services.catalog.covers import prune_covers
 from anishift.services.http_requests import RequestControl
+from anishift.services.torrents.names import series_title
 
 _MOMENT: Final[str] = "2026-10-11T09:00:00+00:00"
 _BLUE_BOX: Final[int] = 189123

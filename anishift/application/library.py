@@ -43,10 +43,11 @@ from anishift.application.products import episode_stem, main_product
 from anishift.application.workflows import WorkflowRoute, WorkflowTarget, WorkspacePlace
 from anishift.paths import READY_DIRECTORY
 from anishift.services.torrents.names import (
-    before_season,
+    SERIES_YEAR,
     episode_range,
     parse_release_name,
     season_hint,
+    series_title,
     strip_season,
 )
 
@@ -87,13 +88,11 @@ NUMBERED_PARTS: Final[frozenset[str]] = frozenset({"movie", "film", "part", "cas
 """Words whose trailing number belongs to the title rather than to an episode."""
 LABEL_CACHE_SIZE: Final[int] = 4096
 """Bound the labels kept for Library names read again on every panel frame."""
-SERIES_PART: Final[re.Pattern[str]] = re.compile(r"(?i)\s+(?:part|cour)\s*\d+$")
-"""Find the trailing part or cour number of a catalogue title, which numbers a broadcast block, not a series."""
+
 _UNRECORDED: Final[str] = "unrecorded:"
 """Prefix keeping set IDs of groups outside every ready record apart from Library set IDs."""
 
-SERIES_YEAR: Final[re.Pattern[str]] = re.compile(r"\s*\((?:19|20)\d{2}\)")
-"""Find a parenthesised year of a catalogue title, which tells remakes apart, not seasons."""
+
 _UNKNOWN_DATE_PART: Final[int] = 9999
 """Sort value of a missing start year, month or day, placing an undated entry after every dated one."""
 
@@ -145,12 +144,6 @@ def library_label(name: str) -> LibraryLabel:
         episode,
         None if span is None else span[1],
     )
-
-
-def series_title(title: str) -> str:
-    """Return a catalogue title without its season, what follows it, its part or its year, shared by every season."""
-    base: str = SERIES_PART.sub("", SERIES_YEAR.sub("", before_season(title))).removesuffix(" -").removesuffix(" :")
-    return base or " ".join(title.split())
 
 
 def episode_file_stem(name: EpisodeName) -> str:

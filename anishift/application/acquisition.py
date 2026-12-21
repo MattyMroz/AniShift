@@ -65,9 +65,9 @@ from anishift.services.torrents.categories import (
 )
 from anishift.services.torrents.names import (
     base_title,
-    before_season,
     parse_release_name,
     season_hint,
+    series_title,
     single_episode,
     title_forms,
 )
@@ -1620,7 +1620,7 @@ def named_season(graph: FranchiseGraph | LibraryGraph, anilist_id: int) -> int |
 
 def _shown_name(candidate: TitleCandidate) -> tuple[str, int]:
     title: str = entry_title(candidate.english, candidate.romaji)
-    return normalize_series(before_season(title)), title_season(title)
+    return normalize_series(series_title(title)), title_season(title)
 
 
 def _season_hints(candidate: TitleCandidate) -> frozenset[int]:
