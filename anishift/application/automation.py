@@ -1026,6 +1026,9 @@ class AutomationOwner:
         self._recognition_requested: set[tuple[str, int]] = set(self._recognized)
         self._recognition_retry_s: float = RECOGNITION_RETRY_S
         self._recognition_retry_at: float | None = None
+        self._unsaved: dict[str, Callable[[], None]] = {}
+        self._unsaved_at: float | None = None
+        self._unsaved_rounds: int = 0
         self._stopping: threading.Event = threading.Event()
         self._covers: set[int] = set()
         self._covers_requested: set[int] = set()
@@ -1283,6 +1286,7 @@ class AutomationOwner:
                         self._subscriptions_at,
                         self._ready_retry_at,
                         self._recognition_retry_at,
+                        self._unsaved_at,
                     )
                     if deadline is not None
                 )
@@ -1295,6 +1299,7 @@ class AutomationOwner:
                 self._poll_subscriptions()
                 self._poll_ready()
                 self._poll_recognition()
+                self._poll_unsaved()
                 continue
             except KeyboardInterrupt:
                 item = _ShutdownRequested(_ShutdownReason.INTERRUPT)
@@ -1319,6 +1324,7 @@ class AutomationOwner:
             self._poll_subscriptions()
             self._poll_ready()
             self._poll_recognition()
+            self._poll_unsaved()
             if self._drained():
                 return
 
@@ -3821,20 +3827,44 @@ class AutomationOwner:
 
         threading.Thread(target=wait, daemon=True).start()
 
+    def _retry_save(self, key: str, action: Callable[[], None]) -> bool:
+        """Repeat *action* later because its state write was refused, unless the resident is ending."""
+        if self._shutting_down:
+            return False
+        if not self._unsaved:
+            delays: tuple[int, ...] = self._state.policy.retry_delays_s
+            self._unsaved_at = time.monotonic() + delays[min(self._unsaved_rounds, len(delays) - 1)]
+            self._unsaved_rounds += 1
+        self._unsaved[key] = action
+        return True
+
+    def _poll_unsaved(self) -> None:
+        if self._unsaved_at is None or (self._unsaved_at > time.monotonic() and not self._shutting_down):
+            return
+        actions: tuple[Callable[[], None], ...] = tuple(self._unsaved.values())
+        self._unsaved = {}
+        self._unsaved_at = None
+        for action in actions:
+            action()
+        if not self._unsaved:
+            self._unsaved_rounds = 0
+            self._refresh_automatic()
+
     def _record_completion(self, completion: _Completion) -> None:
         self._inspected_journals.pop(completion.request_id, None)
         if completion.result is not None:
             self._run_results[completion.request_id] = completion.result
-        products: frozenset[ProductKind] = self._pending.pop(completion.request_id, frozenset())
+        products: frozenset[ProductKind] = self._pending.get(completion.request_id, frozenset())
         recorded: ProcessingRequest | None = next(
             (item for item in self._state.requests if item.request_id == completion.request_id),
             None,
         )
         if recorded is None:
+            self._pending.pop(completion.request_id, None)
             return
         finished: ProcessingRequest = replace(recorded, state=_request_state(completion.result))
         candidate: WatchState = record_request(self._state, finished)
-        artifacts: dict[str, Artifact] = self._run_products.pop(completion.request_id, {})
+        artifacts: dict[str, Artifact] = self._run_products.get(completion.request_id, {})
         if completion.result is not None:
             confirmations: tuple[ProductConfirmation, ...] = tuple(
                 ProductConfirmation(
@@ -3858,6 +3888,11 @@ class AutomationOwner:
         if finished.origin is RequestOrigin.USER and finished.state is not RequestState.PAUSED and products:
             candidate = _marked(candidate, finished, products, self._now())
         saved: bool = self._save(candidate)
+        if not saved and self._retry_save(completion.request_id, partial(self._record_completion, completion)):
+            logger.warning("A finished run waits for its state write", request_id=completion.request_id)
+            return
+        self._pending.pop(completion.request_id, None)
+        self._run_products.pop(completion.request_id, None)
         if saved:
             self._project_ready(self._ready_groups)
         self._ledger.mark_finished(recorded.group_ids)

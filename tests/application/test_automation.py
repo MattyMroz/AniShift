@@ -8187,3 +8187,51 @@ def test_a_long_schedule_read_outlasts_the_default_answer_wait_while_other_comma
 class _NoSource:
     def search(self, query: str, *, categories: Sequence[str] = SEARCH_CATEGORIES) -> tuple[Release, ...]:
         raise AssertionError(query)
+
+
+class _FullDisk(WatchStateStore):
+    def __init__(self, path: Path, refusals: int) -> None:
+        super().__init__(path)
+        self.refusals: int = refusals
+        self.refused: threading.Event = threading.Event()
+
+    def save(self, state: WatchState) -> None:
+        if self.refusals and any(item.state is RequestState.SUCCEEDED for item in state.requests):
+            self.refusals -= 1
+            self.refused.set()
+            raise OSError(28, "No space left on device")
+        super().save(state)
+
+
+@pytest.mark.parametrize(("refusals", "delay", "saved"), [(1, 0, True), (4, 0, True), (1, 3600, False)])
+def test_a_finished_run_whose_state_write_is_refused_is_recorded_later_without_blocking_the_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusals: int, delay: int, saved: bool
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.02)
+    service, _store, group_id = _library(tmp_path)
+    store: _FullDisk = _FullDisk(tmp_path / WATCH_STATE_FILE_NAME, refusals)
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(delay,))))
+    owner: AutomationOwner = _owner(service, store, scan_interval_s=0.01)
+    finished: list[str] = []
+
+    def heard(frame: Mapping[str, object], terminal: bool) -> None:
+        if terminal and frame["event"] == "run_finished":
+            finished.append(owner.state.requests[0].state.value)
+
+    owner.attach_broadcast(heard)
+    thread: threading.Thread = _serving(owner)
+    owner.files_changed(DirectoryChange(reconcile=True))
+    assert service.submitted_event.wait(_TIMEOUT_S)
+    service.finish(service.submitted[0], GroupStatus.SUCCEEDED, group_id)
+    assert store.refused.wait(_TIMEOUT_S)
+    if saved:
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+        assert _await(lambda: bool(finished))
+    owner.request_shutdown()
+    thread.join(_TIMEOUT_S)
+
+    assert not thread.is_alive()
+    assert store.refusals == 0
+    assert finished == ["succeeded"]
+    assert store.load().requests[0].state is RequestState.SUCCEEDED
+    assert len(service.submitted) == 1
