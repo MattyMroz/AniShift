@@ -8,6 +8,7 @@ import pytest
 
 from anishift.application.control import (
     DELETION_BATCH,
+    TEMPORARY_FAILURES,
     AcquisitionConfirmation,
     AcquisitionState,
     AudiobookRecipe,
@@ -54,6 +55,9 @@ from anishift.application.intents import (
 )
 from anishift.application.workflows import WorkflowTarget
 from anishift.config.workspace import ensure_workspace_dir, occupied_task_dirs
+from anishift.errors import AniShiftError, FatalError, TransientError
+from anishift.services.llm import errors as llm_errors
+from anishift.services.tts import errors as tts_errors
 
 _TIMESTAMP: str = "2026-09-08T12:00:00+00:00"
 
@@ -654,6 +658,21 @@ def test_retain_deletions_keeps_an_earlier_deletion_the_owner_is_still_working_o
 
     assert retain_deletions(state, "now", frozenset({"retrying"})) is state
     assert retain_deletions(state, "now", frozenset()).pending_deletions == ()
+
+
+def _own_codes(base: type[AniShiftError]) -> set[str]:
+    nested: set[str] = {code for child in base.__subclasses__() for code in _own_codes(child)}
+    own: object = base.__dict__.get("error_code")
+    return nested if own is None else nested | {str(own)}
+
+
+def test_temporary_failures_are_the_codes_only_a_transient_provider_error_carries() -> None:
+    assert {llm_errors.__name__, tts_errors.__name__} <= set(sys.modules)
+    transient: set[str] = _own_codes(TransientError)
+    lasting: set[str] = _own_codes(FatalError)
+
+    assert transient - lasting <= TEMPORARY_FAILURES
+    assert not TEMPORARY_FAILURES & lasting
 
 
 def test_a_transfer_only_reports_complete_files_it_actually_required() -> None:

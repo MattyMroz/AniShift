@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from types import MappingProxyType
 from typing import Final
 
@@ -21,6 +22,7 @@ __all__ = [
     "STATES",
     "PendingRestore",
     "batch_deletions",
+    "clock_time",
     "deleted_sets",
     "deleting_sets",
     "refusal_text",
@@ -328,6 +330,11 @@ def refusal_text(problem: BaseException) -> str:
             )
         )
     return _REFUSAL_TEXTS.get(reason) or LIBRARY_PROBLEMS.get(reason) or fallback or _UNKNOWN_REFUSAL
+
+
+def clock_time(moment: str) -> str:
+    """Return the local hour and minute of one ISO moment."""
+    return f"{datetime.fromisoformat(moment).astimezone():%H:%M}"
 
 
 def safe_text(value: object) -> str:

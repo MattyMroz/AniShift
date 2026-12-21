@@ -9,6 +9,8 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from secrets import token_hex
 from typing import cast
@@ -16,7 +18,18 @@ from unittest.mock import Mock
 
 import pytest
 from fakes import FakeMediaProbe, FakeTranslationService, write_media_source, write_text_source
-from test_automation import _INSTANCE, _TIMEOUT_S, _await, _completed_library, _owned, _request, _serving
+from rich.text import Text
+from test_automation import (
+    _INSTANCE,
+    _TIMEOUT_S,
+    _await,
+    _completed_library,
+    _MadeStep,
+    _owned,
+    _real_service,
+    _request,
+    _serving,
+)
 from test_service import _service
 
 import anishift.application.automation as automation_module
@@ -36,10 +49,13 @@ from anishift.application.control import (
     TextResultFormat,
     TranslateRecipe,
     WatchState,
+    WorkRetry,
+    planned_retry,
+    record_request,
 )
 from anishift.application.control_views import LibraryFileIdentity, encode_view
 from anishift.application.events import RunEvent, RunEventKind
-from anishift.application.inspection import WorkspaceInspector
+from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.intents import (
     AutoPreset,
     GroupIntent,
@@ -50,17 +66,20 @@ from anishift.application.intents import (
     RunMode,
 )
 from anishift.application.library import file_identity
-from anishift.application.planning import TaskState
+from anishift.application.planning import ExecutionPlan, PlanTask, RunSettingsSnapshot, TaskKind, TaskState
 from anishift.application.ready import ReadyMove, ReadyStore
 from anishift.application.recovery import RunJournal
-from anishift.application.results import DISPLAYED_ABSENCE_NOTE
+from anishift.application.results import DISPLAYED_ABSENCE_NOTE, ArtifactSnapshot, TaskResult
+from anishift.application.scheduler_contracts import TaskHandler, TaskProgressSink
 from anishift.application.service import AppService
 from anishift.application.watch_state import WatchStateStore
 from anishift.cli.interactive import app as interactive_app
 from anishift.cli.interactive.state import StateController, _Tab
 from anishift.cli.interactive.state_library import library_rows
+from anishift.cli.interactive.state_processing import download_progress, failure_reason
 from anishift.cli.resident import ResidentSession
 from anishift.config.presets import AutoPresetFile
+from anishift.config.user_settings import UserSettings
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
 from anishift.platform import tray as tray_module
 from anishift.platform.directory_watch import DirectoryChange
@@ -78,7 +97,11 @@ from anishift.services.translation.types import FileTranslation
 
 @contextmanager
 def _notifications(
-    service: AppService, store: WatchStateStore, *, ready: bool = True
+    service: AppService,
+    store: WatchStateStore,
+    *,
+    ready: bool = True,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> Iterator[tuple[AutomationOwner, list[Mapping[str, object]], list[Path]]]:
     frames: list[Mapping[str, object]] = []
     opened: list[Path] = []
@@ -91,6 +114,7 @@ def _notifications(
         service,
         store,
         instance_id=_INSTANCE,
+        clock=clock,
         broadcast=broadcast,
         open_result=opened.append,
         ready_store=ReadyStore(service.workspace_root / ".control" / "relocations", service.workspace_root)
@@ -284,6 +308,242 @@ def test_a_video_auto_cannot_take_is_reported_once_also_after_a_restart(
     ]
     assert probes == [calls, calls]
     assert store.load().requests == ()
+
+
+class _UnsteadyVoice:
+    def __init__(self, *failures: ErrorCode) -> None:
+        self.failures: list[ErrorCode] = list(failures)
+        self.calls: list[TaskKind] = []
+
+    def __call__(
+        self, run_root: Path, plan: ExecutionPlan, source_groups: Mapping[str, InspectedSourceGroup]
+    ) -> TaskHandler:
+        del plan, source_groups
+        return _UnsteadyStep(run_root, self)
+
+
+class _UnsteadyStep:
+    def __init__(self, run_root: Path, voice: _UnsteadyVoice) -> None:
+        self.run_root: Path = run_root
+        self.voice: _UnsteadyVoice = voice
+
+    def execute(
+        self,
+        task: PlanTask,
+        artifacts: ArtifactSnapshot,
+        settings: RunSettingsSnapshot,
+        cancel: CancellationToken,
+        progress: TaskProgressSink,
+    ) -> TaskResult:
+        self.voice.calls.append(task.kind)
+        if task.kind is TaskKind.SYNTHESIZE_SPEECH and self.voice.failures:
+            raise ExecutionError(context=ErrorContext(code=self.voice.failures.pop(0), message="Refused"))
+        return _MadeStep(self.run_root, []).execute(task, artifacts, settings, cancel, progress)
+
+
+class _Narration:
+    def __init__(self, root: Path, *failures: ErrorCode) -> None:
+        self.root: Path = root
+        self.voice: _UnsteadyVoice = _UnsteadyVoice(*failures)
+        self.now: datetime = datetime(2026, 12, 21, 12, tzinfo=UTC)
+        self.store: WatchStateStore = WatchStateStore(root / ".control" / "state.json")
+        self.book: Path = root / "audiobook" / "Book.txt"
+        self.book.parent.mkdir()
+        self.book.write_text("Zdanie do przeczytania.", encoding="utf-8")
+        self.store.save(WatchState(policy=AutomationPolicy(auto_enabled=True)))
+
+    @contextmanager
+    def running(self) -> Iterator[tuple[AutomationOwner, list[Mapping[str, object]]]]:
+        service: AppService = _real_service(self.root, handler_factory=self.voice)
+        service.save_settings(UserSettings(tts_engine="edge"))
+        with _notifications(service, self.store, ready=False, clock=lambda: self.now) as (owner, frames, _opened):
+            _reconcile_automatic(owner)
+            yield owner, frames
+
+    def pass_time(self, owner: AutomationOwner, minutes: int) -> None:
+        self.now += timedelta(minutes=minutes)
+        owner._on_owner(owner._schedule_work_retries)
+        assert _await(lambda: owner._on_owner(lambda: not owner._recovering and not owner._pending))
+
+    def failed(self, owner: AutomationOwner, attempts: int) -> ProcessingRequest:
+        assert _await(
+            lambda: [(item.state, item.attempts) for item in owner.state.requests] == [(RequestState.FAILED, attempts)]
+        )
+        return owner.state.requests[0]
+
+    @property
+    def spoken(self) -> int:
+        return self.voice.calls.count(TaskKind.SYNTHESIZE_SPEECH)
+
+
+@pytest.fixture
+def narration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Narration]:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    return partial(_Narration, tmp_path)
+
+
+def _attention(frames: list[Mapping[str, object]]) -> list[object]:
+    return [frame["message"] for frame in frames if frame["title"] == "Materiał do sprawdzenia"]
+
+
+def _waiting_row(owner: AutomationOwner) -> tuple[Mapping[str, object], Mapping[str, int]]:
+    status: Mapping[str, object] = owner.handle(_request("status", command_id=token_hex(8))).result
+    rows: list[Mapping[str, object]] = cast("list[Mapping[str, object]]", status["materials"])
+    return rows[0], cast("Mapping[str, int]", status["material_counts"])
+
+
+def test_a_temporary_failure_repeats_only_its_step_after_ten_minutes_and_shows_when(
+    narration: Callable[..., _Narration],
+) -> None:
+    work: _Narration = narration(ErrorCode.TTS_RATE_LIMITED)
+    with work.running() as (owner, frames):
+        waiting: WorkRetry | None = planned_retry(work.failed(owner, 1))
+        row, counts = _waiting_row(owner)
+        shown: tuple[str, float | None] = download_progress(row, {}, connected=True)
+        reason: Text | None = failure_reason(row)
+        work.pass_time(owner, 9)
+        early: int = work.spoken
+        work.pass_time(owner, 1)
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+
+    due: datetime = datetime(2026, 12, 21, 12, 10, tzinfo=UTC)
+    assert waiting == WorkRetry(ErrorCode.TTS_RATE_LIMITED, due)
+    assert (counts["waiting"], counts["attention"]) == (1, 0)
+    assert shown == (f"Ponowię o {due.astimezone():%H:%M}", None)
+    assert reason is not None
+    assert f"limit zapytań lektora · ponowię sam o {due.astimezone():%H:%M}" in reason.plain
+    assert early == 1
+    assert work.spoken == 2
+    assert work.voice.calls.count(TaskKind.MIX_NARRATION) == 1
+    assert len([kind for kind in work.voice.calls if kind is not TaskKind.SYNTHESIZE_SPEECH]) == len(
+        {kind for kind in work.voice.calls if kind is not TaskKind.SYNTHESIZE_SPEECH}
+    )
+    assert _attention(frames) == []
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_work_that_keeps_failing_is_repeated_three_times_and_reported_once(
+    narration: Callable[..., _Narration], restart: bool
+) -> None:
+    work: _Narration = narration(*[ErrorCode.LLM_PROVIDER_UNAVAILABLE] * 9)
+    messages: list[object] = []
+    waits: list[int] = [10, 30, 60, 6000]
+    if restart:
+        for attempts, wait in enumerate(waits, start=1):
+            with work.running() as (owner, frames):
+                work.failed(owner, attempts)
+            messages.extend(_attention(frames))
+            work.now += timedelta(minutes=wait)
+    with work.running() as (owner, frames):
+        for attempts, wait in enumerate(() if restart else waits, start=1):
+            assert work.failed(owner, attempts)
+            assert not _attention(frames) or attempts == len(waits)
+            work.pass_time(owner, wait - 1)
+            assert work.spoken == attempts
+            work.pass_time(owner, 1)
+        request: ProcessingRequest = work.failed(owner, 4)
+    messages.extend(_attention(frames))
+
+    assert work.spoken == 4
+    assert messages == ["Book.txt"]
+    assert request.problem is None
+
+
+@pytest.mark.parametrize(
+    "code", [ErrorCode.TTS_AUTH_FAILED, ErrorCode.LLM_PAYMENT_REQUIRED, ErrorCode.TTS_CLIP_INVALID]
+)
+def test_a_lasting_failure_is_reported_at_once_and_never_repeated(
+    narration: Callable[..., _Narration], code: ErrorCode
+) -> None:
+    work: _Narration = narration(code)
+    with work.running() as (owner, frames):
+        request: ProcessingRequest = work.failed(owner, 1)
+        assert _await(lambda: _attention(frames) == ["Book.txt"])
+        work.pass_time(owner, 6000)
+
+    assert planned_retry(request) is None
+    assert work.spoken == 1
+
+
+def test_an_explicit_retry_replaces_the_planned_one_and_starts_a_new_series(
+    narration: Callable[..., _Narration],
+) -> None:
+    work: _Narration = narration(*[ErrorCode.TIMEOUT] * 3)
+    with work.running() as (owner, _frames):
+        work.failed(owner, 1)
+        work.pass_time(owner, 10)
+        request: ProcessingRequest = work.failed(owner, 2)
+        preview: ControlResponse = owner.handle(
+            _request("resume_preview", {"client_id": "p", "group_ids": list(request.group_ids)}, command_id="resume")
+        )
+        assert preview.ok, preview
+        assert owner.handle(
+            _request("start", {"client_id": "p", "preview_id": preview.result["preview_id"]}, command_id="start")
+        ).ok
+        assert _await(lambda: work.spoken == 3 and owner.state.requests[0].generation == 2)
+        again: WorkRetry | None = planned_retry(work.failed(owner, 2))
+        work.pass_time(owner, 9)
+        early: int = work.spoken
+        work.pass_time(owner, 1)
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+        work.pass_time(owner, 6000)
+
+    assert again is not None
+    assert again.due == datetime(2026, 12, 21, 12, 20, tzinfo=UTC)
+    assert (early, work.spoken) == (3, 4)
+
+
+@pytest.mark.parametrize("ending", ["cancel", "delete", "history"])
+def test_work_without_a_planned_repeat_never_starts_by_itself(
+    narration: Callable[..., _Narration], ending: str
+) -> None:
+    work: _Narration = narration(ErrorCode.TIMEOUT)
+    with work.running() as (owner, frames):
+        request: ProcessingRequest = work.failed(owner, 1)
+        if ending == "cancel":
+            assert owner.handle(_request("cancel", {"run_id": request.request_id}, command_id="cancel")).ok
+        if ending == "delete":
+            work.book.unlink()
+            _reconcile_automatic(owner)
+        if ending == "history":
+            assert owner._on_owner(lambda: owner._save(record_request(owner.state, replace(request, problem=None))))
+        work.pass_time(owner, 6000)
+    with work.running() as (owner, restarted):
+        work.pass_time(owner, 6000)
+        state: RequestState = owner.state.requests[0].state
+
+    assert work.spoken == 1
+    assert state is (RequestState.CANCELLED if ending == "cancel" else RequestState.FAILED)
+    assert planned_retry(work.store.load().requests[0]) is None
+    assert _attention([*frames, *restarted]) == []
+
+
+def test_a_changed_file_is_taken_as_new_work_instead_of_the_planned_repeat(
+    narration: Callable[..., _Narration],
+) -> None:
+    work: _Narration = narration(ErrorCode.TIMEOUT)
+    with work.running() as (owner, _frames):
+        work.failed(owner, 1)
+        work.book.write_text("Zupełnie inne, dłuższe zdanie do przeczytania.", encoding="utf-8")
+        _reconcile_automatic(owner)
+        assert _await(lambda: owner.state.requests[-1].state is RequestState.SUCCEEDED)
+        work.pass_time(owner, 6000)
+
+    assert work.spoken == 2
+    assert [item.attempts for item in owner.state.requests] == [1, 1]
+
+
+def test_a_pause_holds_the_planned_repeat_until_auto_works_again(narration: Callable[..., _Narration]) -> None:
+    work: _Narration = narration(ErrorCode.TIMEOUT)
+    with work.running() as (owner, _frames):
+        work.failed(owner, 1)
+        assert owner.handle(_request("set_auto", {"enabled": False}, command_id="pause")).ok
+        work.pass_time(owner, 600)
+        held: int = work.spoken
+        assert owner.handle(_request("set_auto", {"enabled": True}, command_id="resume")).ok
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+
+    assert (held, work.spoken) == (1, 2)
 
 
 _NOT_RESUMED: Mapping[str, str] = {

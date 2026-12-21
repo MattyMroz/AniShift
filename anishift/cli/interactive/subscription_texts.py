@@ -21,7 +21,7 @@ from anishift.application import (
 )
 from anishift.application.events import sanitize_event_message
 from anishift.cli.interactive.anime_texts import episode_state
-from anishift.cli.interactive.state_texts import state_word
+from anishift.cli.interactive.state_texts import clock_time, state_word
 
 __all__ = [
     "CHECK_SHOWN_S",
@@ -29,7 +29,6 @@ __all__ = [
     "SubscriptionState",
     "check_state",
     "check_text",
-    "clock_time",
     "notice_line",
     "polish_line",
     "row_columns",
@@ -223,11 +222,6 @@ def check_text(check: Mapping[str, object]) -> str:
     if counts[1] or counts[2]:
         text += f" ({counts[1]} niepewnych, {counts[2]} niezgodnych)"
     return text + (" · tryb próbny" if outcome == "proposed" else "")
-
-
-def clock_time(moment: str) -> str:
-    """Return the local hour and minute of one ISO moment."""
-    return f"{datetime.fromisoformat(moment).astimezone():%H:%M}"
 
 
 def polish_line(history: str | None, wait_until: str | None, *, skipped: bool) -> str:

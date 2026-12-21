@@ -37,12 +37,12 @@ from anishift.cli.interactive.anime import _WORKER_NAME, AnimeController, _Scree
 from anishift.cli.interactive.anime_view import AnimeFrame
 from anishift.cli.interactive.pointer import Click, ClickKind
 from anishift.cli.interactive.state import StateController, _Tab
+from anishift.cli.interactive.state_texts import clock_time
 from anishift.cli.interactive.subscription_texts import (
     SubscriptionDraft,
     SubscriptionState,
     check_state,
     check_text,
-    clock_time,
     episode_label,
     notice_line,
     polish_line,
