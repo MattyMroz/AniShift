@@ -71,8 +71,6 @@ def stated(problem: AniShiftError | OSError | ValueError) -> tuple[str, str]:  #
     """Translate domain codes preserved locally or carried by a resident refusal."""
     if not isinstance(problem, AniShiftError):
         return refusal_text(problem), ""
-    if isinstance(problem, ControlError) and problem.reason == "response_too_large":
-        return "Odpowiedź AniShift w tle jest za duża", ""
     if isinstance(problem, ControlError) and problem.reason == "offer_expired":
         return "Oferta wygasła — otwórz ponownie", ""
     if isinstance(problem, ControlError) and problem.reason in _REPEATABLE_REFUSALS:
