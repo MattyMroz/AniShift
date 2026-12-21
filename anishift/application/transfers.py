@@ -43,6 +43,7 @@ __all__ = [
     "MetadataCheck",
     "StepRetries",
     "TransferInspector",
+    "client_unreachable",
     "episode_files",
     "file_map_revision",
     "flat_layout",
@@ -131,10 +132,15 @@ class StepRetries:
         """Whether the last failure of *key* is still too fresh for another try."""
         return key in self._failed and self._clock() < self._failed[key][1]
 
-    def again(self, key: str, delays: Sequence[float]) -> float | None:
-        """Record a failure of *key* and return the wait before its next try, or nothing once *delays* are spent."""
+    def again(self, key: str, delays: Sequence[float], *, then_every_s: float | None = None) -> float | None:
+        """Record a failure of *key* and return the wait before its next try, or nothing once *delays* are spent.
+
+        With *then_every_s* a spent step stays spent and still waits that long before every further try.
+        """
         failures: int = self._failed.pop(key, (0, 0.0))[0]
         if failures >= len(delays):
+            if then_every_s is not None:
+                self._failed[key] = (failures, self._clock() + then_every_s)
             return None
         self._failed[key] = (failures + 1, self._clock() + delays[failures])
         return delays[failures]
@@ -255,7 +261,7 @@ class TransferInspector:
                 reason = reason or sanitize_event_message(str(problem))
                 result = (
                     acquisition
-                    if _client_unreachable(problem)
+                    if client_unreachable(problem)
                     else self._refused_inspection(acquisition, problem, retry_delays)
                 )
             else:
@@ -605,8 +611,12 @@ def _ready_file(directory: Path, file: TorrentFile) -> bool:
         return False
 
 
-def _client_unreachable(problem: AniShiftError | OSError) -> bool:
-    return isinstance(problem, AniShiftError) and problem.context.code is ErrorCode.TORRENT_CLIENT_UNAVAILABLE
+def client_unreachable(problem: AniShiftError | OSError | ValueError) -> bool:
+    """Whether *problem* says the client gave no usable answer, which proves nothing about one transfer."""
+    return isinstance(problem, AniShiftError) and problem.context.code in {
+        ErrorCode.TORRENT_CLIENT_UNAVAILABLE,
+        ErrorCode.TORRENT_CLIENT_UNAUTHORIZED,
+    }
 
 
 def _updated(before: AcquisitionConfirmation, after: AcquisitionConfirmation) -> AcquisitionConfirmation:

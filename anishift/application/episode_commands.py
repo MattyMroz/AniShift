@@ -38,8 +38,10 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "selection_mismatch": "pliki wydania się zmieniły",
         "selection_failed": "klient pobierania nie przyjął wyboru plików",
         "inspection_failed": "nie da się odczytać plików wydania",
-        "publication_failed": "nie udało się zapisać odcinka w bibliotece",
-        "disk_full": "brak miejsca na dysku",
+        "unpublishable": "pobrane pliki nie nadają się do biblioteki",
+        "publication_failed": "nie udało się zapisać odcinka w bibliotece, próbuję dalej co 30 min",
+        "disk_full": "brak miejsca na dysku, próbuję dalej co 30 min",
+        "client_silent": "klient pobierania nie odpowiada, próbuję dalej co 5 min",
         "unconfirmed": "klient pobierania nie potwierdza wydania, sprawdzam dalej",
     }
 )

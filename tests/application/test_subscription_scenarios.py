@@ -2036,14 +2036,18 @@ def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures
         refused.append(len(refused) < failures)
         if refused[-1] and step == "disk":
             raise OSError(28, "No space left on device")
+        if refused[-1] and step == "denied":
+            raise PermissionError(13, "Access is denied")
+        if refused[-1] and step == "silent":
+            raise _refused()
         if refused[-1]:
             raise TorrentClientError(
                 context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_REFUSED, message="Refused for a moment")
             )
 
-    if step == "select":
+    if step in {"select", "silent"}:
         world.network.before_select = refuse
-    if step == "disk":
+    if step in {"disk", "denied"}:
 
         def publish(root: Path, private: Path, files: tuple[PublishedFile, ...]) -> SetPublication:
             refuse()
@@ -2089,7 +2093,6 @@ def test_a_download_step_that_fails_twice_finishes_the_same_release_without_a_no
     ("step", "reason", "text"),
     [
         ("select", "selection_failed", "klient pobierania nie przyjął wyboru plików"),
-        ("disk", "disk_full", "brak miejsca na dysku"),
         ("inspect", "inspection_failed", "nie da się odczytać plików wydania"),
     ],
 )
@@ -2101,29 +2104,61 @@ def test_a_download_step_that_keeps_failing_closes_the_attempt_and_takes_the_nex
     world.season.offered[3] = _offered(_FIRST, _SECOND)
     with _running(world, _following(policy=_impatient())) as owner:
         _reaches(owner, TargetState.ATTEMPTING)
-        if step == "disk":
-            _download(world, owner, _FIRST)
-        else:
-            _until(lambda: bool(world.network.metadata_added))
-            world.network.deliver(_FIRST, tuple(_files(3)))
+        _until(lambda: bool(world.network.metadata_added))
+        world.network.deliver(_FIRST, tuple(_files(3)))
         _until(_failed(owner, _FIRST))
-        kept: set[str] = {path.name for path in (world.root / "tmp").rglob("*.mkv")}
         _check(owner, "after-failure")
         _download(world, owner, _SECOND)
         _reaches(owner, TargetState.SATISFIED)
 
     assert refused[:3] == [True, True, True]
     assert (_FIRST, "cancel") in world.network.actions
-    assert kept == ({_files(3)[0].name.rsplit("/", 1)[-1]} if step == "disk" else set())
     assert _attempts_noted(world) == [(reason, 1)]
     assert [item for item in messages if "E3:" in item] == [f"Neko to Ryuu E3: {text}, szukam następnego"]
+
+
+@pytest.mark.parametrize(
+    ("step", "text"),
+    [
+        ("disk", "brak miejsca na dysku, próbuję dalej co 30 min"),
+        ("denied", "nie udało się zapisać odcinka w bibliotece, próbuję dalej co 30 min"),
+        ("silent", "klient pobierania nie odpowiada, próbuję dalej co 5 min"),
+    ],
+)
+def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_it(
+    world: _World, monkeypatch: pytest.MonkeyPatch, step: str, text: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "PUBLICATION_RETRY_S", 0.02, raising=False)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.02)
+    refused: list[bool] = _failing(monkeypatch, world, step, 12)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following(policy=_impatient())) as owner:
+        _reaches(owner, TargetState.ATTEMPTING)
+        if step == "silent":
+            _until(lambda: bool(world.network.metadata_added))
+            world.network.deliver(_FIRST, tuple(_files(3)))
+        else:
+            _download(world, owner, _FIRST)
+        _until(lambda: len(refused) >= 9)
+        _check(owner, "while-refused")
+        open_target: SubscriptionTarget = _target(owner)
+        if step == "silent":
+            _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+        saved: WatchState = _stored(owner, world)
+
+    assert (open_target.state, open_target.attempts) == (TargetState.ATTEMPTING, 1)
+    assert _hashes(_attempts(saved)) == [_FIRST]
+    assert (_FIRST, "cancel") not in world.network.actions
+    assert [item for item in messages if "E3:" in item] == [f"Neko to Ryuu E3: {text}"]
 
 
 def test_a_manual_order_whose_file_cannot_be_saved_is_reported_once_and_resumes_on_request(
     world: _World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     messages: list[str] = _published(monkeypatch)
-    _failing(monkeypatch, world, "disk", 3)
+    refused: list[bool] = _failing(monkeypatch, world, "disk", 1000)
     world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
     listing: tuple[TorrentFile, ...] = (TorrentFile(0, "Neko to Ryuu - 01.mkv", 400, 0.0, 1),)
     state: WatchState = _following(_record(targets=()), policy=_impatient())
@@ -2139,15 +2174,20 @@ def test_a_manual_order_whose_file_cannot_be_saved_is_reported_once_and_resumes_
         _until(lambda: bool(messages))
         stopped: dict[str, object] = _status(owner, 1)
         _polls(world, 10)
+    seen: int = len(refused)
     with _running(world) as owner:
-        _polls(world, 10)
+        _until(lambda: len(refused) == seen + 3)
         noted: list[str] = list(messages)
+        monkeypatch.setattr(automation_module, "publish_set", publish_set)
+        _polls(world, 10)
+        held: bool = _transfer(owner, _FOURTH).cleaned
         _command(owner, "transfer", "resume", info_hash=_FOURTH, action="resume")
         _until(lambda: world.network.tracked[_FOURTH].state == "downloading")
         world.network.finish(_FOURTH)
         _until(lambda: _transfer(owner, _FOURTH).cleaned)
 
-    assert noted == ["Neko to Ryuu E1: brak miejsca na dysku"]
+    assert not held
+    assert noted == ["Neko to Ryuu E1: brak miejsca na dysku, próbuję dalej co 30 min"]
     assert (stopped["state"], stopped["reason"]) == ("downloaded", EpisodeReason.PUBLICATION_FAILED)
 
 

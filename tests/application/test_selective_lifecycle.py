@@ -765,7 +765,7 @@ def test_a_resume_before_the_verified_selection_never_starts_unselected_files(
     setup: _Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse() -> None:
-        raise TorrentClientError(context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_UNAVAILABLE, message="Busy"))
+        raise TorrentClientError(context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_REFUSED, message="Busy"))
 
     monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.0, 0.0))
     setup.network.before_select = refuse

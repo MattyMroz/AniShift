@@ -260,6 +260,7 @@ from anishift.application.transfers import (
     MetadataCheck,
     StepRetries,
     TransferInspector,
+    client_unreachable,
     episode_files,
     file_map_revision,
     flat_layout,
@@ -566,16 +567,28 @@ _SELECTION_MISMATCH: Final[str] = "This download no longer matches its saved fil
 _SELECTION_FAILED: Final[str] = "The client kept refusing the files of this download; resume it to try again"
 """Problem recorded when the bounded retries of a file selection or of its start are spent."""
 
-_PUBLICATION_FAILED: Final[str] = "The downloaded episode could not be saved in the library; resume it to try again"
-"""Problem recorded when the bounded retries of one episode publication are spent."""
+_PUBLICATION_FAILED: Final[str] = "The downloaded episode could not be saved in the library; it is tried again later"
+"""Problem of a publication this computer keeps refusing, which another release would meet too."""
 
-_DISK_FULL: Final[str] = "The disk is too full for the downloaded episode; free some space and resume it"
-"""Problem recorded when one episode publication kept running out of disk space."""
+_DISK_FULL: Final[str] = "The disk is too full for the downloaded episode; it is tried again later"
+"""Problem of a publication that keeps running out of disk space."""
 
-_PUBLICATION_STOPS: Final[Mapping[str, str]] = MappingProxyType(
+_UNPUBLISHABLE: Final[str] = "The downloaded files cannot be published as an episode"
+"""Problem of a publication refused for the downloaded files themselves after its bounded retries."""
+
+_PUBLICATION_WAITS: Final[Mapping[str, str]] = MappingProxyType(
     {_PUBLICATION_FAILED: "publication_failed", _DISK_FULL: "disk_full"}
 )
-"""Publication problems that end a subscription attempt, keyed to the reason the attempt records."""
+"""Publication problems of this computer, which keep the attempt and its files, keyed to the notice reason."""
+
+_PUBLICATION_STOPS: Final[Mapping[str, str]] = MappingProxyType({_UNPUBLISHABLE: "unpublishable"})
+"""Publication problems of the release that end a subscription attempt, keyed to the reason the attempt records."""
+
+PUBLICATION_RETRY_S: Final[float] = 1800.0
+"""Wait between further tries of a publication this computer keeps refusing."""
+
+_CLIENT_SILENT: Final[str] = "client_silent"
+"""Reason of a selection step the client keeps leaving without an answer."""
 
 _SEND_UNCONFIRMED: Final[str] = "The client does not show this download; resume it to check again"
 """Problem recorded when the client kept not listing a transfer whose submission was not confirmed."""
@@ -3341,6 +3354,7 @@ class AutomationOwner:
 
     def _resume_work(self) -> None:
         """Take up exactly the work this pause stopped, without reviving separately disabled entries."""
+        self._step_retries.retain(())
         if self._transfers is not None:
             self._transfers.reset_clock()
         self._prepare_transfers()
@@ -7021,7 +7035,7 @@ class AutomationOwner:
         self._own_starts = {key: at for key, at in self._own_starts.items() if now - at < START_RACE_WINDOW_S}
         for item in results:
             transfer: TorrentInfo | None = observed.get(item.info_hash)
-            if transfer is None or item.operation_id in checking or self._step_retries.waiting(item.operation_id):
+            if transfer is None or item.operation_id in checking or self._waits_for_step(item):
                 settled.append(item)
                 continue
             if self._lost_start(item, transfer, now):
@@ -7054,14 +7068,38 @@ class AutomationOwner:
         if not item.selective:
             return replace(item, problem=sanitize_event_message(str(problem)))
         if str(problem) in _DEAD_PROBLEMS:
-            self._step_retries.settle(item.operation_id)
+            self._settle_step(item)
             return replace(item, problem=str(problem))
-        wait: float | None = self._step_retries.again(item.operation_id, self._step_delays())
+        wait: float | None
+        if isinstance(problem, OSError) or client_unreachable(problem):
+            wait = self._step_retries.again(
+                _client_step(item), self._step_delays(), then_every_s=TRANSFER_BACKOFF_CEILING_S
+            )
+            if wait is None:
+                self._owned(partial(self._report_silent_client, item.operation_id))
+                wait = TRANSFER_BACKOFF_CEILING_S
+        else:
+            wait = self._step_retries.again(item.operation_id, self._step_delays())
         if wait is None:
             return replace(item, problem=_SELECTION_FAILED)
         if item.content_started:
             self._own_starts[item.operation_id] = time.monotonic() + wait
         return item
+
+    def _waits_for_step(self, item: AcquisitionConfirmation) -> bool:
+        return self._step_retries.waiting(item.operation_id) or self._step_retries.waiting(_client_step(item))
+
+    def _settle_step(self, item: AcquisitionConfirmation) -> None:
+        self._step_retries.settle(item.operation_id)
+        self._step_retries.settle(_client_step(item))
+
+    def _report_silent_client(self, operation_id: str) -> None:
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        key: NotificationKey = (operation_id, _CLIENT_SILENT, "")
+        if current is None or not current.active_assignments or key in self._state.notified:
+            return
+        if self._save(replace(self._state, notified=self._state.notified | {key})):
+            self._notify_stop(current.active_assignments[0], _CLIENT_SILENT)
 
     def _settle_layout(
         self,
@@ -7148,7 +7186,7 @@ class AutomationOwner:
             logger.warning("A lost transfer start could not be repeated", error_class=type(problem).__name__)
             return self._refused_selection(item, problem)
         self._own_starts.pop(item.operation_id, None)
-        self._step_retries.settle(item.operation_id)
+        self._settle_step(item)
         if restored is not None:
             logger.info("A transfer start the client lost was repeated", state=state, selection_restored=restored)
         return item
@@ -7210,7 +7248,7 @@ class AutomationOwner:
                 "A selection the client finished early could not be applied again", error_class=type(problem).__name__
             )
             return self._refused_selection(item, problem)
-        self._step_retries.settle(item.operation_id)
+        self._settle_step(item)
         logger.info("A selection the client finished with nothing wanted was applied again", restores=restores + 1)
         return item
 
@@ -7350,7 +7388,7 @@ class AutomationOwner:
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("A selective transfer could not advance", error_class=type(problem).__name__)
             return self._refused_selection(item, problem)
-        self._step_retries.settle(item.operation_id)
+        self._settle_step(item)
         return item
 
     def _mismatched(self, service: AcquisitionService, item: AcquisitionConfirmation) -> bool:
@@ -7581,6 +7619,7 @@ class AutomationOwner:
         if self._step_retries.waiting(admission_id) or not self._may_settle(item):
             return
         root: Path = self._service.workspace_root
+        self._owned(partial(self._reopen_publication, item.operation_id, admission_id))
         passed, check = self._passed_check(item, admission_id)
         if not passed:
             return
@@ -7613,7 +7652,10 @@ class AutomationOwner:
             outcome: SetPublication = publish_set(root, private, publication.files)
         except (AniShiftError, OSError, ValueError) as problem:
             code: int | None = problem.errno if isinstance(problem, OSError) else None
-            wait: float | None = self._step_retries.again(admission_id, self._step_delays())
+            # Only the system fills errno, so an OSError without it names a staged file that changed.
+            wait: float | None = self._step_retries.again(
+                admission_id, self._step_delays(), then_every_s=None if code is None else PUBLICATION_RETRY_S
+            )
             logger.warning(
                 "An episode set could not be published",
                 error_class=type(problem).__name__,
@@ -7621,13 +7663,27 @@ class AutomationOwner:
                 retry_in_s=wait,
             )
             if wait is None:
-                failed: EpisodePublication = replace(
-                    publication, problem=_DISK_FULL if code == errno.ENOSPC else _PUBLICATION_FAILED
-                )
+                cause: str = _UNPUBLISHABLE if code is None else _PUBLICATION_FAILED
+                failed: EpisodePublication = replace(publication, problem=_DISK_FULL if code == errno.ENOSPC else cause)
                 self._owned(partial(self._update_publication, item.operation_id, admission_id, publication, failed))
             return
         self._step_retries.settle(admission_id)
         self._owned(partial(self._settle_publication, item.operation_id, admission_id, publication, outcome))
+
+    def _reopen_publication(self, operation_id: str, admission_id: str) -> None:
+        """Let a publication this computer refused before be tried again."""
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        assignments: tuple[EpisodeAssignment, ...] = () if current is None else current.assignments
+        reopened: tuple[EpisodeAssignment, ...] = tuple(
+            replace(row, publication=replace(row.publication, problem=None))
+            if row.admission_id == admission_id
+            and row.publication is not None
+            and row.publication.problem in _PUBLICATION_WAITS
+            else row
+            for row in assignments
+        )
+        if current is not None and reopened != assignments:
+            self._replace_acquisition(replace(current, assignments=reopened, updated_at=self._now()))
 
     def _episode_core(self, item: AcquisitionConfirmation, admission_id: str) -> str | None:
         """Return the catalogue stem of an unnamed episode set, or ``None`` when named or the series is unknown."""
@@ -8697,8 +8753,9 @@ class AutomationOwner:
             outcome,
         )
         if refusal is None:
-            for key in (current.operation_id, *(row.admission_id for row in current.assignments)):
-                self._step_retries.settle(key)
+            self._settle_step(current)
+            for row in current.assignments:
+                self._step_retries.settle(row.admission_id)
             self._schedule_transfers()
             self._publish_state()
         return refusal if refusal is not None else ControlResponse.succeeded(outcome)
@@ -10026,6 +10083,11 @@ def _stop_reason(transfer: AcquisitionConfirmation, assignment: EpisodeAssignmen
     """Return why an ordered episode stands still when no subscription target closes and reports it."""
     if transfer.action_pending:
         return None
+    waiting: str | None = (
+        None if assignment.publication is None else _PUBLICATION_WAITS.get(assignment.publication.problem or "")
+    )
+    if waiting is not None:
+        return waiting
     fact: str = _attempt_fact((transfer, assignment), frozenset())
     if fact == ATTEMPT_ACTIVE:
         return None if transfer.problem is None else "failed"
@@ -10042,6 +10104,10 @@ def _unconfirmed(item: AcquisitionConfirmation, now: datetime, within_s: float) 
         and item.problem is None
         and (now - datetime.fromisoformat(item.updated_at)).total_seconds() < within_s
     )
+
+
+def _client_step(item: AcquisitionConfirmation) -> str:
+    return f"client:{item.operation_id}"
 
 
 def _unconfirmed_key(item: AcquisitionConfirmation) -> NotificationKey:
