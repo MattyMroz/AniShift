@@ -31,9 +31,11 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "pending": "czekam na sprawdzenie wydań",
         "sources_down": "źródła wydań nie odpowiadają",
         "no_polish_after_wait": "brak PL",
+        "never_received": "klient pobierania nie przyjął wydania",
+        "unconfirmed": "klient pobierania nie potwierdza wydania, sprawdzam dalej",
     }
 )
-"""Polish phrase of each reason a subscription target has no download yet, or took one without Polish."""
+"""Polish phrase of each reason an episode has no download yet, stopped, or was taken without Polish."""
 
 _FAILED_ATTEMPT: Final[str] = "pobieranie nie powiodło się"
 """Phrase of an attempt that ended for a reason without its own phrase."""

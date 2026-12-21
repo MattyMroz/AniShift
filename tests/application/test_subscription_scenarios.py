@@ -1872,3 +1872,129 @@ def test_notice_each_failed_attempt_once_also_after_a_restart(world: _World, mon
     assert messages == ["Neko to Ryuu E3: wydanie stoi, szukam następnego"] * 2
     assert _attempts_noted(world) == [("stalled", 1), ("stalled", 2)]
     assert {("subscription:a:3", "stalled", "1"), ("subscription:a:3", "stalled", "2")} <= saved.notified
+
+
+def _refuse_adds(world: _World, monkeypatch: pytest.MonkeyPatch, *, received: bool, down: bool = False) -> list[str]:
+    adds: list[str] = []
+    original: Callable[..., None] = world.network.add_metadata
+
+    def add(info_hash: str, **details: object) -> None:
+        adds.append(info_hash)
+        if len(adds) > 1 or received:
+            original(info_hash, **details)
+        if len(adds) == 1:
+            world.network.unreachable = down
+            raise _refused()
+
+    monkeypatch.setattr(world.network, "add_metadata", add)
+    return adds
+
+
+def test_a_send_the_client_never_received_closes_its_attempt_and_takes_the_next_release(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=False)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(_attempts(owner.state)) and _failed(owner, _FIRST)())
+        _check(owner, "after-refusal")
+        _download(world, owner, _SECOND)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert adds == [_FIRST, _SECOND]
+    assert _closures(world) == [(1, "dead"), (2, "accepted")]
+    assert messages[0] == "Neko to Ryuu E3: klient pobierania nie przyjął wydania, szukam następnego"
+    assert _attempts_noted(world) == [("never_received", 1)]
+
+
+def test_a_send_whose_answer_was_lost_continues_with_the_torrent_the_client_holds(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(adds))
+        _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert adds == [_FIRST]
+    assert _attempts_noted(world) == []
+    assert not [item for item in messages if "klient" in item]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_send_an_unreachable_client_cannot_settle_is_reported_once_and_stays_open(
+    world: _World, monkeypatch: pytest.MonkeyPatch, restart: bool
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True, down=True)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.01)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(adds) and _transfer(owner, _FIRST).state is AcquisitionState.UNCERTAIN)
+        _polls(world, 20)
+        early: tuple[AcquisitionState, list[str]] = (_transfer(owner, _FIRST).state, list(messages))
+        world.clock.now += automation_module.UNCONFIRMED_NOTICE_S
+        _until(lambda: bool(messages))
+        if not restart:
+            _polls(world, 20)
+            world.network.unreachable = False
+            _download(world, owner, _FIRST)
+            _reaches(owner, TargetState.SATISFIED)
+    if restart:
+        with _running(world) as owner:
+            _polls(world, 20)
+            world.network.unreachable = False
+            _download(world, owner, _FIRST)
+            _reaches(owner, TargetState.SATISFIED)
+
+    assert early == (AcquisitionState.UNCERTAIN, [])
+    assert adds == [_FIRST]
+    assert _attempts_noted(world) == []
+    assert [item for item in messages if "klient" in item] == [
+        "Neko to Ryuu E3: klient pobierania nie potwierdza wydania, sprawdzam dalej"
+    ]
+
+
+def _historic(info_hash: str, **changes: object) -> AcquisitionConfirmation:
+    item: AcquisitionConfirmation = _manual_order(3, info_hash)
+    subscribed: EpisodeAssignment = replace(
+        item.assignments[0], source=AdmissionSource.SUBSCRIPTION, subscription_id="a", attempt=1
+    )
+    return replace(
+        item,
+        assignments=(subscribed,),
+        updated_at=(_MOMENT - timedelta(days=60)).isoformat(),
+        **changes,  # type: ignore[arg-type]
+    )
+
+
+def test_a_restart_leaves_old_unconfirmed_and_failed_transfers_alone(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    world.season.offered[3] = _offered(_SECOND)
+    lost: AcquisitionConfirmation = _historic(_FIRST, state=AcquisitionState.UNCERTAIN)
+    broken: AcquisitionConfirmation = replace(
+        _historic(_THIRD, state=AcquisitionState.ACCEPTED, problem="qBittorrent Web UI is not reachable"),
+        operation_id="broken",
+    )
+    broken = replace(broken, assignments=(replace(broken.assignments[0], admission_id="broken"),))
+    manual: AcquisitionConfirmation = replace(
+        _manual_order(1, _FOURTH), state=AcquisitionState.UNCERTAIN, updated_at=lost.updated_at, operation_id="manual"
+    )
+    record: SubscriptionRecord = _record(
+        targets=(_target_row(3, TargetState.ATTEMPTING, attempts=1, admission_id=lost.assignments[0].admission_id),)
+    )
+    with _running(world, _following(record, acquisitions=(lost, broken, manual))) as owner:
+        _check(owner, "first")
+        _polls(world, 20)
+        saved: WatchState = _stored(owner, world)
+
+    assert messages == []
+    assert world.network.metadata_added == []
+    assert world.network.actions == []
+    assert saved.acquisitions == (lost, broken, manual)
+    assert saved.notified == frozenset()

@@ -1206,7 +1206,7 @@ def test_a_submission_the_client_keeps_not_listing_is_reported_and_resumed_witho
         )
         _until(_starts(refusing))
 
-    assert reported == AcquisitionState.UNCERTAIN.value
+    assert reported == AcquisitionState.FAILED.value
     assert answer.ok
     assert len(refusing.network.metadata_added) == 1
     assert refusing.network.unapproved_starts == []

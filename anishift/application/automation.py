@@ -524,7 +524,13 @@ _SEND_UNCONFIRMED: Final[str] = "The client does not show this download; resume 
 """Problem recorded when the client kept not listing a transfer whose submission was not confirmed."""
 
 _SEND_CHECKS: Final[int] = 5
-"""Consecutive client reads a submitted selective transfer may be missing from before it is reported."""
+"""Client reads a submitted selective transfer may be missing from before it is closed as never received."""
+
+UNCONFIRMED_NOTICE_S: Final[float] = 1800.0
+"""Age at which a transfer the client still cannot settle is reported once, while its checks go on."""
+
+UNCONFIRMED_WINDOW_S: Final[float] = 7 * 24 * 3600.0
+"""Age after which an unconfirmed transfer is history that no check, notice or new attempt touches."""
 
 _METADATA_STOPPED: Final[str] = "This download was stopped before its file list arrived and cannot resume safely"
 """Problem recorded when resuming a transfer without metadata would let the client fetch every file."""
@@ -547,6 +553,12 @@ _DEAD_FACTS: Final[frozenset[str]] = frozenset({"stalled", "metadata_timeout"})
 
 _REPLACED: Final[str] = "replaced"
 """Closing reason of an attempt an explicit order replaced, which is no failure."""
+
+_NEVER_RECEIVED: Final[str] = "never_received"
+"""Closing reason of an attempt whose transfer an answering client proved it does not hold."""
+
+_ATTENTION_TITLE: Final[str] = "Materiał do sprawdzenia"
+"""Title of a notification about material that stopped and may need the owner."""
 
 _CHECK_NOTICES: Final[frozenset[str]] = frozenset({"no_admissible", "threshold", "pending", "sources_down"})
 """Notice reasons a subscription check publishes itself, with the counts only it knows."""
@@ -3106,8 +3118,10 @@ class AutomationOwner:
     def _pausing(self) -> bool:
         if self._state.policy.auto_enabled:
             return False
+        selective: bool = self._selective_client()
+        now: datetime = self._clock()
         if not any(
-            item.manual and (_polled(item, selective=self._selective_client()) or _transfer_action(item))
+            item.manual and (_polled(item, selective=selective, now=now) or _transfer_action(item))
             for item in self._state.acquisitions
         ):
             return self._settling() or self._transfers_at is not None
@@ -6417,6 +6431,7 @@ class AutomationOwner:
         self._transfers_delay = PANEL_TRANSFER_CHECK_INTERVAL_S if self._panels else TRANSFER_CHECK_INTERVAL_S
         if (
             self._transfers_at is not None
+            and not self._awaits_client()
             and any(self._working(item) for item in self._state.acquisitions)
             and not any(_transfer_action(item) for item in self._state.acquisitions)
         ):
@@ -6426,10 +6441,11 @@ class AutomationOwner:
         if self._shutting_down or self._transfers_inspecting:
             return
         selective: bool = self._selective_client()
+        now: datetime = self._clock()
         active: bool = self._transfers is not None and (
             bool(self._unverified)
             or any(
-                (_polled(item, selective=selective) and self._working(item)) or _transfer_action(item)
+                (_polled(item, selective=selective, now=now) and self._working(item)) or _transfer_action(item)
                 for item in self._state.acquisitions
             )
         )
@@ -6476,10 +6492,11 @@ class AutomationOwner:
         if self._transfers_at is None or self._transfers_at > time.monotonic():
             return
         selective: bool = self._selective_client()
+        now: datetime = self._clock()
         acquisitions: tuple[AcquisitionConfirmation, ...] = tuple(
             item
             for item in (() if self._transfers is None else self._state.acquisitions)
-            if (_polled(item, selective=selective) and self._working(item)) or _transfer_action(item)
+            if (_polled(item, selective=selective, now=now) and self._working(item)) or _transfer_action(item)
         )
         checks: tuple[AcquisitionConfirmation, ...] = self._selection_checks()
         self._transfers_at = None
@@ -6491,7 +6508,7 @@ class AutomationOwner:
         held: frozenset[str] = frozenset(
             item.info_hash
             for item in self._state.acquisitions
-            if not self._shutting_down and _polled(item, selective=selective) and not self._working(item)
+            if not self._shutting_down and _polled(item, selective=selective, now=now) and not self._working(item)
         )
         self._transfers_inspecting = True
         self._active_io += 1
@@ -6620,10 +6637,17 @@ class AutomationOwner:
         return tuple(item for item in updated if item.state is not AcquisitionState.ADMITTED)
 
     def _unseen_send(self, before: AcquisitionConfirmation, after: AcquisitionConfirmation) -> AcquisitionConfirmation:
-        """Keep checking a submitted selective transfer the client does not list yet, then report it for resume."""
-        if not before.selective or before.state is not AcquisitionState.PENDING_SEND:
+        """Keep checking a submitted transfer an answering client does not list, then close it as never received."""
+        if (
+            not before.selective
+            or before.client_confirmed
+            or before.state not in {AcquisitionState.PENDING_SEND, AcquisitionState.UNCERTAIN}
+        ):
             return after
-        if after.state is not AcquisitionState.UNCERTAIN:
+        listed: bool = self._transfers is not None and any(
+            entry.info_hash.casefold() == before.info_hash for entry in self._transfers.snapshot()
+        )
+        if listed or after.state is not AcquisitionState.UNCERTAIN:
             self._send_misses.pop(before.operation_id, None)
             return after
         misses: int = self._send_misses.get(before.operation_id, 0) + 1
@@ -6632,7 +6656,7 @@ class AutomationOwner:
             return before
         self._send_misses.pop(before.operation_id, None)
         logger.warning("A submitted selective transfer stayed missing from the client", checks=misses)
-        return replace(after, problem=_SEND_UNCONFIRMED)
+        return replace(after, state=AcquisitionState.FAILED, problem=_SEND_UNCONFIRMED, updated_at=self._now())
 
     def _settle_layouts(
         self,
@@ -7610,6 +7634,7 @@ class AutomationOwner:
                 self._refresh_automatic()
         if self._stalled_attempt() and self._save(self._state):
             self._publish_state()
+        self._report_unconfirmed()
         self._finish_pause_restore()
         pending: dict[str, str | None] = {
             item.info_hash: item.action_id for item in self._state.acquisitions if item.action_pending
@@ -7631,8 +7656,39 @@ class AutomationOwner:
             self._finalize_transfers()
         self._active_io -= 1
         self._transfers_inspecting = False
-        self._schedule_transfers(self._transfers_delay)
+        self._schedule_transfers(TRANSFER_BACKOFF_CEILING_S if self._awaits_client() else self._transfers_delay)
         self._publish_state()
+
+    def _report_unconfirmed(self) -> None:
+        """Tell the owner once about each transfer the client leaves unconfirmed for too long, still checking it."""
+        now: datetime = self._clock()
+        overdue: dict[NotificationKey, EpisodeAssignment] = {
+            _unconfirmed_key(item): item.active_assignments[0]
+            for item in self._state.acquisitions
+            if _unconfirmed(item, now, UNCONFIRMED_WINDOW_S)
+            and not _unconfirmed(item, now, UNCONFIRMED_NOTICE_S)
+            and item.active_assignments
+            and self._working(item)
+            and _unconfirmed_key(item) not in self._state.notified
+        }
+        if not overdue or not self._save(replace(self._state, notified=self._state.notified | overdue.keys())):
+            return
+        for key, assignment in overdue.items():
+            self._notify_stop(assignment, key[1])
+
+    def _awaits_client(self) -> bool:
+        """Whether every transfer still observed is an unconfirmed one the owner was already told about."""
+        selective: bool = self._selective_client()
+        now: datetime = self._clock()
+        observed: tuple[AcquisitionConfirmation, ...] = tuple(
+            item
+            for item in self._state.acquisitions
+            if self._working(item) and _polled(item, selective=selective, now=now)
+        )
+        return bool(observed) and all(
+            item.state is AcquisitionState.UNCERTAIN and _unconfirmed_key(item) in self._state.notified
+            for item in observed
+        )
 
     def _note_transfers(self, failure: str | None, nature: tuple[str, str] | None) -> None:
         previous: tuple[str, str] | None = self._transfers_failure
@@ -8448,6 +8504,9 @@ class AutomationOwner:
         candidate, finished = self._settled_targets(candidate)
         if not candidate.policy.auto_enabled:
             candidate = self._pause_ownership(candidate)
+        stops: dict[NotificationKey, tuple[EpisodeAssignment, str]] = self._stop_notices(candidate)
+        if stops:
+            candidate = replace(candidate, notified=candidate.notified | stops.keys())
         acted: bool = candidate.acquisitions != requested
         try:
             self._store.save(candidate)
@@ -8460,6 +8519,8 @@ class AutomationOwner:
             self._subscriptions_revision += 1
         self._record_history(previous)
         self._observe_subscriptions(previous, finished)
+        for assignment, reason in stops.values():
+            self._notify_stop(assignment, reason)
         if acted:
             self._schedule_transfers()
         return True
@@ -9099,7 +9160,45 @@ class AutomationOwner:
             return
         with self._progress_lock:
             label: str = view.labels.get(event.group_id, event.group_id) if view is not None else event.group_id
-        self._publish_notification("Materiał do sprawdzenia", sanitize_event_message(label) or "Materiał", None)
+        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(label) or "Materiał", None)
+
+    def _stop_notices(self, candidate: WatchState) -> dict[NotificationKey, tuple[EpisodeAssignment, str]]:
+        """Return the episodes *candidate* newly stops for a reason no subscription target reports."""
+        known: dict[str, AcquisitionConfirmation] = {item.operation_id: item for item in self._state.acquisitions}
+        found: dict[NotificationKey, tuple[EpisodeAssignment, str]] = {}
+        for item in candidate.acquisitions:
+            before: AcquisitionConfirmation | None = known.get(item.operation_id)
+            if before is None or before is item:
+                continue
+            stopped: frozenset[str] = frozenset(
+                row.admission_id for row in before.active_assignments if _stop_reason(before, row) is not None
+            )
+            for row in item.active_assignments:
+                reason: str | None = _stop_reason(item, row)
+                key: NotificationKey = (row.admission_id, reason or "", item.action_id or "")
+                if reason is not None and row.admission_id not in stopped and key not in candidate.notified:
+                    found[key] = (row, reason)
+        return found
+
+    def _notify_stop(self, assignment: EpisodeAssignment, reason: str) -> None:
+        logger.warning(
+            "An episode download stopped",
+            anilist_id=assignment.choice.anilist_id,
+            number=assignment.choice.number,
+            reason=reason,
+        )
+        message: str = f"{self._episode_label(assignment)}: {notice_text(TargetNotice(reason))}"
+        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
+
+    def _episode_label(self, assignment: EpisodeAssignment) -> str:
+        choice: EpisodeChoice = assignment.choice
+        title: str | None = (
+            self._followed_title(assignment)
+            or episode_entry(DownloadedEpisode(choice.anilist_id, choice.number), self._series, None).entry_title
+        )
+        if title:
+            return f"{title} E{choice.number}"
+        return Path(choice.reference.file_name or "").stem or choice.reference.release or "Materiał"
 
     def _notify_ready_results(self, group_ids: Sequence[str], request_id: str | None = None) -> None:
         recorded: set[str] = {item.group_id for item in self._state.ready_groups}
@@ -9484,10 +9583,39 @@ def _attempt_fact(found: tuple[AcquisitionConfirmation, EpisodeAssignment] | Non
         (assignment.replaced, "replaced"),
         (assignment.rejected, "rejected"),
         (assignment.stopped is not None, assignment.stopped or ""),
-        (transfer.state is AcquisitionState.FAILED, "failed"),
+        (
+            transfer.state is AcquisitionState.FAILED,
+            _NEVER_RECEIVED if transfer.problem == _SEND_UNCONFIRMED else "failed",
+        ),
         (transfer.info_hash in stalled, "stalled"),
     )
     return next((reason for hit, reason in checks if hit), _DEAD_PROBLEMS.get(transfer.problem or "", ATTEMPT_ACTIVE))
+
+
+def _stop_reason(transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> str | None:
+    """Return why an ordered episode stands still when no subscription target closes and reports it."""
+    if transfer.action_pending:
+        return None
+    fact: str = _attempt_fact((transfer, assignment), frozenset())
+    if fact == ATTEMPT_ACTIVE:
+        return None if transfer.problem is None else "failed"
+    if fact in {ATTEMPT_SATISFIED, _REPLACED} or assignment.source is AdmissionSource.SUBSCRIPTION:
+        return None
+    return fact
+
+
+def _unconfirmed(item: AcquisitionConfirmation, now: datetime, within_s: float) -> bool:
+    """Whether the client has left a selective transfer unconfirmed for less than *within_s*."""
+    return (
+        item.selective
+        and item.state is AcquisitionState.UNCERTAIN
+        and item.problem is None
+        and (now - datetime.fromisoformat(item.updated_at)).total_seconds() < within_s
+    )
+
+
+def _unconfirmed_key(item: AcquisitionConfirmation) -> NotificationKey:
+    return item.operation_id, "unconfirmed", item.updated_at
 
 
 def _dead_resolution(choice: EpisodeChoice) -> ResolutionClass:
@@ -9610,11 +9738,12 @@ def _transfer_action(item: AcquisitionConfirmation) -> bool:
     return item.action_pending and item.state is not AcquisitionState.ADMITTED
 
 
-def _polled(item: AcquisitionConfirmation, *, selective: bool) -> bool:
+def _polled(item: AcquisitionConfirmation, *, selective: bool, now: datetime) -> bool:
     """Answer whether a working owner still has to observe, reconcile or, with a selective client, send it."""
     return (
         item.state is AcquisitionState.ACCEPTED
         or (item.selective and item.state is AcquisitionState.PENDING_SEND)
+        or _unconfirmed(item, now, UNCONFIRMED_WINDOW_S)
         or (
             selective
             and item.state is AcquisitionState.ADMITTED

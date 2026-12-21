@@ -1803,7 +1803,7 @@ def test_missing_or_cancelled_episode_releases_only_confirmed_managed_orders(
         if outcome == "cancel":
             assert owner.handle(_request("transfer", {"info_hash": current.info_hash, "action": "cancel"})).ok
         if outcome in {"unconfirmed", "external", "accepted_unseen"}:
-            _until(lambda: owner.state.acquisitions[0].state is AcquisitionState.UNCERTAIN)
+            _until(lambda: owner.state.acquisitions[0].state in {AcquisitionState.UNCERTAIN, AcquisitionState.FAILED})
             assert owner.state.acquisitions[0].problem != "removed_from_client"
             refused: ControlResponse = owner.admit_episode("again", current.assignments[0].choice)
             assert (refused.ok, refused.reason) == (False, "episode_admitted")
