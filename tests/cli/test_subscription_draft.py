@@ -881,6 +881,28 @@ def test_s_on_the_episodes_of_a_finished_entry_marks_every_episode(panel: StateC
     assert "Nie można zasubskrybować · seria już wyszła w całości" in _frame(panel)
 
 
+def test_s_on_a_finished_entry_marks_only_episodes_without_an_order_while_a_marks_all_it_may_repeat(
+    panel: StateController, owner: _Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: dict[int, str] = {1: "ready", 2: "downloaded", 3: "ordered", 4: "processing_failed"}
+
+    def statuses(identifier: int, numbers: tuple[int, ...]) -> tuple[EpisodeStatus, ...]:
+        return tuple(EpisodeStatus(EpisodeKey(identifier, item), held[item]) for item in numbers if item in held)
+
+    monkeypatch.setattr(owner, "episode_states", statuses)
+    owner.titles = (owner.titles[0], _title(7, TitleStatus.FINISHED))
+    owner.listings[7] = _listing("FINISHED", episodes=_weekly(6, 6), count=6)
+    _titles(panel)
+    _keys(panel, "down", "enter")
+
+    _keys(panel, "text:s")
+    marked: set[int] = set(_anime(panel)._episode_marks)
+    _keys(panel, "text:a")
+
+    assert marked == {5, 6}
+    assert _anime(panel)._episode_marks == {1, 2, 4, 5, 6}
+
+
 def test_an_unknown_cut_point_shows_the_refusal_without_an_add_button(panel: StateController, owner: _Owner) -> None:
     owner.listings[7] = _listing("HIATUS")
     _titles(panel)

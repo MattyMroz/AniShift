@@ -565,7 +565,11 @@ class AnimeController:
                 self._notice = _NOT_AIRING
                 self._notice_kind = NoticeKind.WARNING
                 if self._screen is _Screen.EPISODES:
-                    self._episode_marks = {int(item.key) for item in self._episode_rows() if item.eligible}
+                    self._episode_marks = {
+                        int(item.key)
+                        for item in self._episode_rows()
+                        if item.eligible and self._unordered(EpisodeKey(self._draft_id, int(item.key)))
+                    }
                 return
             self._draft = draft
         else:
