@@ -178,6 +178,7 @@ from anishift.application.library import (
     library_entries,
     library_series,
     name_series,
+    ordered_episode,
     project_library,
     recognize,
     unrecorded_group,
@@ -2407,7 +2408,7 @@ class AutomationOwner:
             name: str = Path(video).name if video else (assignment.choice.reference.release or release)
             rows[identity] = {
                 **common,
-                **self._entry_fields(DownloadedEpisode(assignment.choice.anilist_id, assignment.choice.number), name),
+                **self._entry_fields(ordered_episode(assignment.choice), name),
                 "material_id": identity,
                 "group_id": group_id,
                 "admission_id": assignment.admission_id,

@@ -98,6 +98,7 @@ __all__ = [
     "MAX_GROUP_QUERIES",
     "MAX_REQUESTS",
     "MIN_RESOLUTION",
+    "OWN_SEASON",
     "TITLE_SEARCH_LIMIT",
     "AcquisitionService",
     "AnidbCatalog",
@@ -186,6 +187,9 @@ _TVMAZE_CACHE_S: Final[int] = 3600
 _REMEMBERED_ENTRIES: Final[int] = 64
 """Entries the resident process keeps in memory before forgetting the least recently used one."""
 
+
+OWN_SEASON: Final[str] = "own_season"
+"""H1 target key naming the proven season an episode is shown with, also when ani.zip does not number it yet."""
 
 _SCHEDULE_WARNING: Final[str] = "TITLE_CATALOG_FAILED"
 """Listing warning code when the airing schedule is unavailable."""
@@ -534,8 +538,9 @@ class _Remembered:
 
 def target_episode_name(title: str, number: int, target: Mapping[str, object]) -> EpisodeName:
     """Return the name facts the H1 target of one chosen episode holds, which never include an episode title."""
-    season: object = target.get("season")
-    episode: object = target.get("episode")
+    own: object = target.get(OWN_SEASON)
+    season: object = target.get("season") if own is None else own
+    episode: object = target.get("episode") if own is None else number
     listed: ListedEpisode = (
         ListedEpisode(number, season=season, episode=episode)
         if isinstance(season, int) and isinstance(episode, int)
@@ -1634,6 +1639,8 @@ def _numbered_target(
     if numbering and own is not mapping:
         counted: JsonObject = mapping.raw_episodes[str(number)]
         target[COUNTED_NUMBERING] = [counted["seasonNumber"], counted["episodeNumber"]]
+    if season is not None and (mapping.raw_episodes.get(str(number)) or {}).get("seasonNumber") != 0:
+        target[OWN_SEASON] = season
     return target, numbering
 
 

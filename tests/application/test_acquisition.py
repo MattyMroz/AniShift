@@ -2251,6 +2251,22 @@ def test_later_season_counted_into_season_one_matches_season_local_and_absolute_
     assert offer.candidates[offer.suggestion].stream.release in _BOOKWORM_MATCHES
 
 
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [({"title": {"en": "Unmapped"}}, (4, 9)), ({"seasonNumber": 0, "episodeNumber": 3}, (0, 3))],
+    ids=["unmapped", "special"],
+)
+def test_name_from_the_target_of_an_unnumbered_episode_keeps_the_own_season(
+    tmp_path: Path, extra: dict[str, object], expected: tuple[int, int]
+) -> None:
+    mapping: AniZipMapping = _numbered_mapping(8, shift=36, extra={"9": extra})
+    service: AcquisitionService = _bookworm_service(tmp_path, mapping=mapping)
+    _offer, target = service.search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches())
+    saved: ListedEpisode = target_episode_name(_BOOKWORM_TITLE, 9, json.loads(json.dumps(target))).episode
+    listed: ListedEpisode = service.episode_name(_BOOKWORM, 9).episode
+    assert (saved.season, saved.episode) == (listed.season, listed.episode) == expected
+
+
 _BOOKWORM_COUNTED: Final[tuple[str, ...]] = (
     "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E45 [1080p].mkv",
     "Ascendance.of.a.Bookworm.Adopted.Daughter.of.an.Archduke.S01E45.1080p.CR.WEB-DL.AAC2.0.H.264-VARYG.mkv",

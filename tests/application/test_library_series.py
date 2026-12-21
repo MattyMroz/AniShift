@@ -405,11 +405,10 @@ def _bookworm_state(stem: str, number: int, mapping: AniZipMapping | None) -> Wa
         ("Honzuki no Gekokujou - S01E49 - Title", _numbered_mapping(24, shift=36)),
         ("[Erai-raws] Honzuki no Gekokujou S4 - 13 [1080p]", _numbered_mapping(24, shift=36)),
         ("Honzuki no Gekokujou - S01E49 - Title", None),
-        ("Ascendance of a Bookworm - Adopted Daughter of an Archduke - S01E13 - Title", None),
         ("Ascendance of a Bookworm - Adopted Daughter of an Archduke - S04E13 - Title", None),
         ("[Erai-raws] Honzuki no Gekokujou S4 - 13 [1080p]", None),
     ],
-    ids=["followed", "followed-release-name", "file-name", "old-file-name", "new-file-name", "release-name"],
+    ids=["followed", "followed-release-name", "file-name", "new-file-name", "release-name"],
 )
 @pytest.mark.parametrize("title", [_BOOKWORM_TITLE, "Ascendance of a Bookworm Season 4"])
 def test_name_series_shows_a_season_counted_into_season_one_by_its_own_season(
@@ -445,7 +444,7 @@ def test_a_hand_added_file_with_the_entry_title_is_its_local_episode_and_never_t
     }
     sets: dict[str, LibrarySet] = _sets(state, series, recognized)
     assert {name: (item.anilist_id, item.season, item.episode) for name, item in sets.items()} == {
-        old: (_BOOKWORM, 4, 9),
+        old: (_BOOKWORM, 1, 9),
         new: (_BOOKWORM, 4, 9),
         first: (108268, 1, 9),
     }
@@ -459,8 +458,10 @@ def test_a_hand_added_file_with_the_entry_title_is_its_local_episode_and_never_t
         (_bookworm_graph(synonyms=()), None, "Show - S01E25", (None, None)),
         (_bookworm_graph(), _numbered_mapping(24, season=17), "Show - S17E13", (17, 13)),
         (_bookworm_graph(), None, "Show - S17E13", (None, None)),
+        (_bookworm_graph(), _numbered_mapping(24), "Show - S01E13", (1, 13)),
+        (_bookworm_graph(), None, "Show - S01E13", (None, None)),
     ],
-    ids=["split-cour", "split-cour-file", "another-season", "another-season-file"],
+    ids=["split-cour", "split-cour-file", "another-season", "another-season-file", "own-show", "own-show-file"],
 )
 def test_name_series_keeps_the_mapped_or_file_number_without_a_season_counted_into_season_one(
     graph: FranchiseGraph, mapping: AniZipMapping | None, stem: str, expected: tuple[int | None, int | None]

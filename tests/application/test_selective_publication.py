@@ -52,7 +52,8 @@ from anishift.application.control import (
 )
 from anishift.application.control_views import LibrarySet
 from anishift.application.episode_commands import EpisodeReason
-from anishift.application.episode_selection import AniZipMapping, FranchiseGraph
+from anishift.application.episode_search import SourceSwitches
+from anishift.application.episode_selection import AniZipMapping, EpisodeKey, FranchiseGraph
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.intents import AutoPreset, ProductIntent, ProductKind
 from anishift.application.ready import ReadyMove, ReadyStore
@@ -666,12 +667,13 @@ def test_a_later_season_shows_its_own_season_from_the_download_to_the_library(
     setup: _ProcessingSetup = _ProcessingSetup(_SelectiveNetwork(), store, tmp_path, _LaterSeason())
     subtitles: bytes = b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
     stem: str = "Neko to Ryuu - S04E03"
+    target: dict[str, object] = setup.acquisition().search_episode(EpisodeKey(_ENTRY, 3), SourceSwitches())[1]
     notices: list[str] = []
     monkeypatch.setattr(
         AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
     )
     with _running(setup) as owner:
-        assert owner.admit_episode("admit", _choice(3, file_name=f"{title}.mkv")).ok
+        assert owner.admit_episode("admit", replace(_choice(3, file_name=f"{title}.mkv"), target=target)).ok
         _until(lambda: bool(setup.network.metadata_added))
         setup.network.deliver(
             _HASH,
