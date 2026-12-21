@@ -5,10 +5,10 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
-from fakes import FakeMediaProbe, FakeTranslationService
+from fakes import FakeEpisodeCatalogue, FakeMediaProbe, FakeTranslationService
 from loguru import logger as loguru_logger
 from test_automation import _request, _unlink_when_released
 from test_selective_lifecycle import (
@@ -38,6 +38,7 @@ from anishift.application.acquisition_staging import (
 )
 from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState, create_group_id
 from anishift.application.automation import AutomationOwner
+from anishift.application.cancellation import CancellationToken
 from anishift.application.control import (
     AcquisitionConfirmation,
     AcquisitionState,
@@ -49,7 +50,10 @@ from anishift.application.control import (
     RequestState,
     WatchState,
 )
+from anishift.application.control_views import LibrarySet
 from anishift.application.episode_commands import EpisodeReason
+from anishift.application.episode_search import SourceSwitches
+from anishift.application.episode_selection import AniZipMapping, EpisodeKey, FranchiseGraph
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.intents import AutoPreset, ProductIntent, ProductKind
 from anishift.application.ready import ReadyMove, ReadyStore
@@ -625,6 +629,77 @@ def test_only_the_ordered_episode_enters_one_real_auto_run_across_restart(
     assert not data.parent.exists()
     assert status["state"] == "ready"
     assert setup.network.selections == [(_HASH, frozenset({0, 1}))]
+
+
+class _LaterSeason(FakeEpisodeCatalogue):
+    def franchise(self, anilist_id: int, *, cancel: CancellationToken | None = None) -> FranchiseGraph:
+        graph: FranchiseGraph = super().franchise(anilist_id, cancel=cancel)
+        first: dict[str, Any] = {"id": 1, "type": "ANIME", "format": "TV", "relations": {"edges": []}}
+        first |= {"title": {"romaji": "Neko", "english": None}, "startDate": {"year": 2010, "month": 1, "day": 1}}
+        edge: dict[str, Any] = {"relationType": "PREQUEL", "node": {"id": 1, "type": "ANIME", "format": "TV"}}
+        entry: dict[str, Any] = {
+            **graph.nodes[anilist_id],
+            "synonyms": ["Neko Season 4"],
+            "relations": {"edges": [edge]},
+        }
+        return FranchiseGraph(anilist_id, {anilist_id: entry, 1: first}, frozenset({anilist_id, 1}), True)
+
+    def mapping(self, anilist_id: int) -> AniZipMapping:
+        mapping: AniZipMapping = super().mapping(anilist_id)
+        return replace(
+            mapping,
+            episodes=tuple(replace(item, episode=item.number + 36) for item in mapping.episodes),
+            raw_episodes={
+                key: {**value, "episodeNumber": value["episodeNumber"] + 36}
+                for key, value in mapping.raw_episodes.items()
+            },
+        )
+
+
+@pytest.mark.parametrize("title", ["Neko to Ryuu - 03", "[Group] Neko to Ryuu S4 - 03", "Neko.to.Ryuu.S01E39.1080p"])
+def test_a_later_season_shows_its_own_season_from_the_download_to_the_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    monkeypatch.setattr(automation_module, "TRANSFER_CHECK_INTERVAL_S", 0.01)
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.02)
+    monkeypatch.setattr(watch_module, "SCAN_INTERVAL_S", 0.01)
+    store: WatchStateStore = WatchStateStore(tmp_path / "state.json")
+    setup: _ProcessingSetup = _ProcessingSetup(_SelectiveNetwork(), store, tmp_path, _LaterSeason())
+    subtitles: bytes = b"1\n00:00:00,000 --> 00:00:01,000\nHello\n"
+    stem: str = "Neko to Ryuu - S04E03"
+    target: dict[str, object] = setup.acquisition().search_episode(EpisodeKey(_ENTRY, 3), SourceSwitches())[1]
+    notices: list[str] = []
+    monkeypatch.setattr(
+        AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
+    )
+    with _running(setup) as owner:
+        assert owner.admit_episode("admit", replace(_choice(3, file_name=f"{title}.mkv"), target=target)).ok
+        _until(lambda: bool(setup.network.metadata_added))
+        setup.network.deliver(
+            _HASH,
+            (
+                TorrentFile(0, f"Pack/{title}.mkv", len(_VIDEO), 0.0, 1),
+                TorrentFile(1, f"Pack/{title}.srt", len(subtitles), 0.0, 1),
+            ),
+        )
+        _until(_starts(setup))
+        _until(lambda: owner._on_owner(lambda: _ENTRY in owner._series))
+        rows: list[dict[str, object]] = owner._on_owner(
+            lambda: list(owner._download_materials(_current(owner)).values())
+        )
+        data: Path = setup.network.metadata_added[0][2] / "Pack"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / f"{title}.mkv").write_bytes(_VIDEO)
+        (data / f"{title}.srt").write_bytes(subtitles)
+        setup.network.finish(_HASH)
+        _until(lambda: bool(owner.state.ready_groups) and _settled(owner))
+        _until(lambda: bool(owner._on_owner(lambda: owner._ready_library)) and bool(notices))
+        library: tuple[LibrarySet, ...] = owner._on_owner(lambda: owner._named(owner._ready_library))
+
+    assert notices == [stem]
+    assert [(row["season"], row["episode"]) for row in rows] == [(4, 3)]
+    assert (tmp_path / "ready" / f"{stem}.mkv").read_bytes() == _VIDEO
+    assert [(item.name, item.season, item.episode) for item in library] == [(stem, 4, 3)]
 
 
 @pytest.mark.parametrize("pause_before", [False, True])

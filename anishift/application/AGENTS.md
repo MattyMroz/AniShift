@@ -233,8 +233,9 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Późniejszy sezon, który TheTVDB liczy dalej w sezonie 1 (`S01E45`), rozpoznaje wyłącznie `own_season` z sezonem z
   `named_season` (tytuły wpisu, także `synonyms`). Cel H1 dostaje sezon wydań i numer lokalny (`S04E09`), zachowuje
   numer absolutny i parę TheTVDB jako drugą poprawną numerację (`COUNTED_NUMBERING`), bo część wydań pisze `S01E45`.
-- Nazwa i widok takiego wpisu mają numer lokalny i sezon z jego tytułu (`title_season`, bez numeru w tytule 1:
-  `S01E09`), nigdy sezon z celu H1, bo właściciel nie chce numeru, którego nie ma w tytule.
+- Nazwa pliku, lista odcinków, Przetwarzanie i Biblioteka pokazują taki wpis tym samym sezonem i numerem lokalnym
+  (`S04E09`). Bez zapisanego mapowania (skończona subskrypcja, pojedyncze pobranie) sezon potwierdza zamówienie
+  (`OWN_SEASON` w celu H1), a po jego skróceniu nazwa pliku (`_name_numbering`).
 - `AniZipMapping` zapisany w subskrypcji i `ListingRead.mapping` zostają surowe, bo zmiana `seasonNumber` między
   odczytami daje `CATALOG_CONFLICT`; numer lokalny nakładasz dopiero na listę odcinków i cel.
 - `SeasonContext.index` nie dowodzi numeru sezonu, bo „Part 2” w angielskim tytule 2. sezonu zaniża go o jeden.
