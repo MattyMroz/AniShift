@@ -4116,7 +4116,9 @@ class AutomationOwner:
             self._restore_paused()
 
     def _temporary_failure(self, run_id: str) -> str | None:
-        """Return the code of a run whose every failed task may pass on its own, or nothing."""
+        """Return the code of a run whose every failed task may pass on its own while Auto works, or nothing."""
+        if not self._state.policy.auto_enabled:
+            return None
         with self._progress_lock:
             codes: frozenset[str] = frozenset(self._failure_codes.get(run_id, {}).values())
         return min(codes) if codes and codes <= TEMPORARY_FAILURES else None

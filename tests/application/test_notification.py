@@ -680,6 +680,15 @@ def test_a_repeat_that_cannot_run_vanishes_and_is_reported_only_while_its_files_
     )
 
 
+def test_a_temporary_failure_while_auto_is_off_is_reported_at_once_without_a_plan(tmp_path: Path) -> None:
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    books.store.save(WatchState())
+    with books.running() as (owner, service, frames):
+        _start(owner, service)
+        assert _await(lambda: _attention(frames) == ["Two.txt"])
+        assert planned_retry(owner.state.requests[0]) is None
+
+
 @pytest.mark.parametrize("cuts", [1, 2, 3])
 def test_a_resident_that_dies_during_a_repeat_resumes_it_without_spending_another_one(
     narration: Callable[..., _Narration], cuts: int
