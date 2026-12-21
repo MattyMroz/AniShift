@@ -1806,6 +1806,24 @@ def test_suggestion_keeps_an_uncertain_release_without_a_contradicting_number(
     assert suggestion(ranked, numbering=True) == (0, True)
 
 
+@pytest.mark.parametrize("file_name", ["21.mkv", "21 [1080p].mkv", "[Group] Hoshi no Niwa S4 - 21 [1080p].mkv"])
+def test_suggestion_never_picks_a_pack_file_printing_another_episode(file_name: str) -> None:
+    release: str = "[Group] Moon Garden S4 (01-24) [1080p] [Batch]"
+    pack: StreamCandidate = _stream(file_name, release=release, path=f"Moon Garden/{file_name}", seeders=50)
+    ranked: tuple[RankedCandidate, ...] = _rank(_target(season=4, episode=9, local_episode=9, absolute=45), [pack])
+    assert suggestion(ranked, numbering=True) == (None, False)
+
+
+@pytest.mark.parametrize(
+    "title", ["86 Hoshi no Niwa", "3-gatsu no Niwa", "100-man no Niwa", "Star Garden 2", "21 Hoshi no Niwa"]
+)
+def test_suggestion_reads_the_episode_number_and_never_a_number_of_the_title(title: str) -> None:
+    for number, expected in ((5, True), (21, False)):
+        name: str = f"[Group] {title} - {number:02d} [1080p].mkv"
+        ranked: tuple[RankedCandidate, ...] = _rank(_target(), [_stream(name, release=name, seeders=50)])
+        assert (suggestion(ranked, numbering=True)[0] is not None) is expected, name
+
+
 def test_suggestion_keeps_an_uncertain_film_and_special_with_a_number_in_its_title() -> None:
     names: list[str] = ["[Group] Moon Garden - 2 [1080p].mkv"]
     for changes in ({"type": "MOVIE", "season": None, "episode": None}, {"type": "SPECIAL", "season": 0}):
