@@ -398,7 +398,8 @@ def test_search_reads_the_extra_large_cover_address(image: dict[str, object] | N
 
 
 @pytest.mark.unit
-def test_franchise_query_asks_for_the_country_of_origin_at_every_depth() -> None:
+@pytest.mark.parametrize("field", ["countryOfOrigin", "synonyms"])
+def test_franchise_query_asks_for_the_country_of_origin_and_synonyms_at_every_depth(field: str) -> None:
     queries: list[str] = []
     root: dict[str, Any] = {"id": 1, "type": "ANIME", "format": "ONA", "title": {"romaji": "Root"}}
 
@@ -410,7 +411,7 @@ def test_franchise_query_asks_for_the_country_of_origin_at_every_depth() -> None
     with http:
         catalog.franchise(1)
 
-    assert queries[0].count("countryOfOrigin") == 4
+    assert queries[0].count(field) == 4
 
 
 def test_search_sends_the_requested_limit() -> None:
