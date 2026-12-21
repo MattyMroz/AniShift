@@ -92,6 +92,7 @@ from anishift.application.control import (
     compact_acquisition,
     deletion_batches,
     episode_conflict,
+    interruptions,
     latest_deletions,
     legacy_conflict,
     legacy_number,
@@ -105,6 +106,7 @@ from anishift.application.control import (
     restorable_deletions,
     restore_gone,
     retain_deletions,
+    with_interruptions,
     with_planned_retry,
 )
 from anishift.application.control_payloads import decode_intent
@@ -200,7 +202,7 @@ from anishift.application.planner import auto_group_products
 from anishift.application.planning import ExecutionPlan, PlanTask, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
-from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint
+from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint, without_groups
 from anishift.application.release_quality import ResolutionClass, resolution, resolution_class
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE, GroupResult, GroupStatus, ProducedArtifact, RunResult
 from anishift.application.scheduler_runtime import TERMINAL_TASK_STATES
@@ -856,6 +858,22 @@ class _Preview:
     recipe: RecipePreferences = field(default_factory=RecipePreferences)
     fresh: ExecutionPlan | None = None
     """Plan of a resumed run under the current settings, rebased onto its checkpoint again at admission."""
+    interruptions: int = 0
+    idle: frozenset[str] = frozenset()
+    """Finished groups of a resumed run that stay in its request but not in the plan handed to the coordinator."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ResumeScope:
+    """How the groups of one stopped run divide before it continues."""
+
+    groups: tuple[InspectedSourceGroup, ...]
+    unfinished: frozenset[str]
+    idle: frozenset[str]
+    """Finished groups that are gone, busy or taken over by a newer request."""
+    left: frozenset[str]
+    """Unfinished groups that are gone, changed or taken over by a newer request."""
+    changed: tuple[str, ...]
 
 
 type _Planned = tuple[ExecutionPlan, tuple[InspectedSourceGroup, ...], RebuildRequest | None, ExecutionPlan | None]
@@ -1129,7 +1147,7 @@ class AutomationOwner:
         self._recognition_requested: set[tuple[str, int]] = set(self._recognized)
         self._recognition_retry_s: float = RECOGNITION_RETRY_S
         self._recognition_retry_at: float | None = None
-        self._unsaved: dict[str, Callable[[], None]] = {}
+        self._unsaved: dict[str, Callable[[], object]] = {}
         self._unsaved_at: float | None = None
         self._unsaved_rounds: int = 0
         self._stopping: threading.Event = threading.Event()
@@ -2121,7 +2139,7 @@ class AutomationOwner:
             "recovery_problems": [
                 {"run_id": request.request_id, "group_ids": list(request.group_ids), "problem": request.problem}
                 for request in self._state.requests
-                if request.problem is not None and planned_retry(request) is None
+                if request.problem is not None and planned_retry(request) is None and not interruptions(request)
             ],
             "auto_enabled": policy.auto_enabled,
             "paused": not policy.auto_enabled and not pausing and not incomplete,
@@ -2306,7 +2324,7 @@ class AutomationOwner:
                 run_id=request.request_id,
                 group_ids=list(request.group_ids),
                 active=request.state in _ACTIVE_STATES,
-                problem=request.problem,
+                problem=None if interruptions(request) else request.problem,
                 automatic=request.automatic,
             )
             if "anilist_id" not in row and group_id in ready:
@@ -3910,10 +3928,11 @@ class AutomationOwner:
             if previous is not None and preview.recovering
             else generation,
             accepted_at=self._now(),
-            intents=tuple(group.intent for group in preview.plan.groups),
+            intents=tuple(group.intent for group in journal.plan.groups),
             automatic=preview.automatic,
             recipe=previous.recipe if previous is not None else preview.recipe,
         )
+        accepted = with_interruptions(accepted, preview.interruptions)
         candidate: WatchState = record_request(self._state, accepted)
         for group_id in group_ids:
             candidate = release(candidate, group_id, client_id)
@@ -3953,7 +3972,7 @@ class AutomationOwner:
         submitted: bool = False
         try:
             handle: RunHandle = self._service.submit_plan(
-                journal.plan,
+                without_groups(journal.plan, preview.idle),
                 _OwnerSink(self._publish_event),
                 origin=preview.origin,
                 run_id=run_id,
@@ -3981,7 +4000,7 @@ class AutomationOwner:
         if run_id is None:
             return _invalid("A cancellation needs a `run_id`")
         cancelled: bool = run_id in self._service.active_run_ids() or any(
-            item.request_id == run_id for item, _due in self._work_retries()
+            item.request_id == run_id for item, _due, _groups in self._work_retries()
         )
         outcome: dict[str, str | int | bool | None] = {"run_id": run_id, "cancelled": cancelled}
         return self._accept_local_command(request, outcome)
@@ -3998,7 +4017,7 @@ class AutomationOwner:
 
         threading.Thread(target=wait, daemon=True).start()
 
-    def _retry_save(self, key: str, action: Callable[[], None]) -> bool:
+    def _retry_save(self, key: str, action: Callable[[], object]) -> bool:
         """Repeat *action* later because its state write was refused, unless the resident is ending."""
         if self._shutting_down:
             return False
@@ -4012,7 +4031,7 @@ class AutomationOwner:
     def _poll_unsaved(self) -> None:
         if self._unsaved_at is None or (self._unsaved_at > time.monotonic() and not self._shutting_down):
             return
-        actions: tuple[Callable[[], None], ...] = tuple(self._unsaved.values())
+        actions: tuple[Callable[[], object], ...] = tuple(self._unsaved.values())
         self._unsaved = {}
         self._unsaved_at = None
         for action in actions:
@@ -4034,6 +4053,8 @@ class AutomationOwner:
             self._pending.pop(completion.request_id, None)
             return
         finished: ProcessingRequest = replace(recorded, state=_request_state(completion.result))
+        if finished.state is not RequestState.PAUSED:
+            finished = with_interruptions(finished, 0)
         failed: bool = finished.state in {RequestState.FAILED, RequestState.PARTIAL}
         code: str | None = self._temporary_failure(completion.request_id)
         if failed and code is not None:
@@ -4100,23 +4121,27 @@ class AutomationOwner:
             codes: frozenset[str] = frozenset(self._failure_codes.get(run_id, {}).values())
         return min(codes) if codes and codes <= TEMPORARY_FAILURES else None
 
-    def _work_retries(self) -> tuple[tuple[ProcessingRequest, datetime], ...]:
-        """Return each request waiting for its automatic repeat that no newer work on its groups replaced."""
-        waiting: dict[str, tuple[ProcessingRequest, datetime]] = {
-            item.request_id: (item, retry.due)
-            for item in self._state.requests
-            if (retry := planned_retry(item)) is not None
-        }
+    def _work_retries(self) -> tuple[tuple[ProcessingRequest, datetime, tuple[str, ...]], ...]:
+        """Return each request waiting for its repeat, its due time and the unfinished groups still waiting for it."""
+        waiting: tuple[tuple[ProcessingRequest, WorkRetry], ...] = tuple(
+            (item, retry) for item in self._state.requests if (retry := planned_retry(item)) is not None
+        )
         if not waiting:
             return ()
-        latest: dict[str, str] = {
-            group_id: item.request_id for item in self._state.requests for group_id in item.group_ids
-        }
-        return tuple(
-            (item, due)
-            for item, due in waiting.values()
-            if all(latest[group_id] == item.request_id for group_id in item.group_ids)
-        )
+        latest: Mapping[str, str] = self._latest_requests()
+        found: list[tuple[ProcessingRequest, datetime, tuple[str, ...]]] = []
+        for item, retry in waiting:
+            succeeded: frozenset[str] = self._succeeded_groups(item)
+            owed: tuple[str, ...] = tuple(
+                group_id
+                for group_id in item.group_ids
+                if latest[group_id] == item.request_id and group_id not in succeeded
+            )
+            found.append((item, retry.due, owed))
+        return tuple(found)
+
+    def _latest_requests(self) -> Mapping[str, str]:
+        return {group_id: item.request_id for item in self._state.requests for group_id in item.group_ids}
 
     def _schedule_work_retries(self) -> None:
         self._work_retry_at = None
@@ -4124,8 +4149,10 @@ class AutomationOwner:
             return
         now: datetime = self._clock()
         waits: tuple[float, ...] = tuple(
-            max((due - now).total_seconds(), _HELD_RETRY_S if self._blocked(item.group_ids, self._instance_id) else 0.0)
-            for item, due in self._work_retries()
+            max((due - now).total_seconds(), _HELD_RETRY_S if self._blocked(groups, self._instance_id) else 0.0)
+            if groups
+            else 0.0
+            for _item, due, groups in self._work_retries()
         )
         if waits:
             self._work_retry_at = time.monotonic() + max(0.0, min(waits))
@@ -4139,32 +4166,61 @@ class AutomationOwner:
         now: datetime = self._clock()
         due: tuple[ProcessingRequest, ...] = tuple(
             item
-            for item, moment in self._work_retries()
-            if moment <= now and not self._blocked(item.group_ids, self._instance_id)
+            for item, moment, groups in self._work_retries()
+            if not groups or (moment <= now and not self._blocked(groups, self._instance_id))
         )
         if not due:
             self._schedule_work_retries()
             return
-        kept: tuple[ProcessingRequest, ...] = tuple(item for item in due if self._accepted_groups(item) is not None)
-        for item in due:
-            if item not in kept:
-                self._drop_work_retry(item)
-        if not kept:
-            return
         self._recovering = True
         self._active_io += 1
-        self._pool.submit(self._repeat_runs, kept)
+        self._pool.submit(self._repeat_runs, due)
 
-    def _accepted_groups(self, request: ProcessingRequest) -> tuple[InspectedSourceGroup, ...] | None:
-        """Return the library groups of *request*, or nothing once one is gone or holds other files than it accepted."""
-        groups: tuple[InspectedSourceGroup, ...] = tuple(
-            group
-            for group in (() if self._library is None else self._library.groups)
-            if group.group_id in request.group_ids
+    def _resume_scope(self, request: ProcessingRequest, plan: ExecutionPlan) -> _ResumeScope:
+        """Divide the groups of *request* by what its saved *plan* still owes them and what the library holds."""
+        library: dict[str, InspectedSourceGroup] = {
+            group.group_id: group for group in (() if self._library is None else self._library.groups)
+        }
+        latest: Mapping[str, str] = self._latest_requests()
+        finished: frozenset[str] = frozenset(group.group_id for group in plan.groups if not group.task_ids)
+        kept: dict[str, InspectedSourceGroup] = {
+            group_id: library[group_id]
+            for group_id in request.group_ids
+            if latest.get(group_id) == request.request_id
+            and group_id in library
+            and _accepted_sources(library[group_id], request)
+            and not (
+                group_id in finished and self._blocked((group_id,), self._instance_id, excluding=request.request_id)
+            )
+        }
+        lost: tuple[str, ...] = tuple(group_id for group_id in request.group_ids if group_id not in kept)
+        return _ResumeScope(
+            groups=tuple(kept.values()),
+            unfinished=frozenset(kept) - finished,
+            idle=frozenset(lost) & finished,
+            left=frozenset(lost) - finished,
+            changed=tuple(
+                group_id
+                for group_id in lost
+                if group_id not in finished and group_id in library and latest.get(group_id) == request.request_id
+            ),
         )
-        if len(groups) != len(request.group_ids) or not all(_accepted_sources(group, request) for group in groups):
-            return None
-        return groups
+
+    def _continues(self, request: ProcessingRequest, scope: _ResumeScope) -> bool:
+        """Report the groups a repeat has to leave behind and answer whether any other group still needs it."""
+        if planned_retry(request) is None:
+            return True
+        if not self._can_restore(request):
+            return False
+        cause: str = _RECOVERY_STOPS[_RECOVERY_SOURCES_CHANGED]
+        if scope.unfinished:
+            self._notify_failure(request, scope.changed, TaskState.FAILED, cause=cause)
+            return True
+        logger.info("An automatic repeat was dropped", request_id=request.request_id, changed=len(scope.changed))
+        if not self._notify_failure(replace(request, problem=None), scope.changed, TaskState.FAILED, cause=cause):
+            self._retry_save(request.request_id, partial(self._continues, request, scope))
+        self._publish_state()
+        return False
 
     def _repeat_runs(self, requests: tuple[ProcessingRequest, ...]) -> None:
         try:
@@ -4177,13 +4233,6 @@ class AutomationOwner:
         self._restored_runs()
         if self._work_retry_at is not None:
             self._work_retry_at = max(self._work_retry_at, time.monotonic() + _HELD_RETRY_S)
-
-    def _drop_work_retry(self, request: ProcessingRequest) -> None:
-        if not self._can_restore(request):
-            return
-        logger.info("An automatic repeat was dropped because its files changed", request_id=request.request_id)
-        if not self._save(record_request(self._state, replace(request, problem=None))):
-            self._retry_save(request.request_id, partial(self._drop_work_retry, request))
 
     def _updated_ready_results(
         self, state: WatchState, result: RunResult, request: ProcessingRequest, artifacts: tuple[Artifact, ...]
@@ -8336,14 +8385,19 @@ class AutomationOwner:
     def _restore_run(self, request: ProcessingRequest) -> None:
         if not self._on_owner(partial(self._can_restore, request)):
             return
+        path: Path = self._store.run_path(request.request_id)
         try:
-            journal: RunJournal = RunJournal.load(self._store.run_path(request.request_id))
-            self._on_owner(partial(self._resume_restored, request, journal))
+            scope: _ResumeScope = self._on_owner(partial(self._resume_scope, request, _journal_plan(path)))
+            if not self._on_owner(partial(self._continues, request, scope)):
+                return
+            left: frozenset[str] = scope.left if planned_retry(request) is not None else frozenset()
+            journal: RunJournal = RunJournal.load(path, idle=scope.idle, left=left)
+            self._on_owner(partial(self._resume_restored, request, journal, scope))
         except (AniShiftError, OSError, ValueError) as error:
             problem: str = sanitize_event_message(str(error)) or "The interrupted run needs manual recovery"
             self._on_owner(partial(self._failed_recovery, request, problem))
 
-    def _resume_restored(self, request: ProcessingRequest, journal: RunJournal) -> None:
+    def _resume_restored(self, request: ProcessingRequest, journal: RunJournal, scope: _ResumeScope) -> None:
         if self._shutting_down or self._library is None or not self._can_restore(request):
             return
         repeating: bool = planned_retry(request) is not None
@@ -8355,14 +8409,15 @@ class AutomationOwner:
             journal.plan.tasks
             and not paused
             and not repeating
-            and request.attempts >= self._state.policy.external_retry_budget
+            and interruptions(request) + 1 >= self._state.policy.external_retry_budget
         ):
             self._failed_recovery(request, _RECOVERY_EXHAUSTED)
             return
-        groups: tuple[InspectedSourceGroup, ...] | None = self._accepted_groups(request)
-        if groups is None:
+        if scope.left and not repeating:
             self._failed_recovery(request, _RECOVERY_SOURCES_CHANGED)
             return
+        groups: tuple[InspectedSourceGroup, ...] = scope.groups
+        remaining: tuple[str, ...] = tuple(item for item in request.group_ids if item not in scope.left)
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         try:
             fresh: ExecutionPlan = self._service.replan(
@@ -8372,12 +8427,14 @@ class AutomationOwner:
             self._failed_recovery(request, "The saved run cannot be planned again; explicitly resume it from Manual")
             return
         journal.rebase(fresh)
+        if scope.idle or scope.left:
+            journal.persist()
         preview: _Preview = _Preview(
             preview_id=f"recovery-{request.request_id}",
             client_id=self._instance_id,
-            plan=journal.plan,
+            plan=without_groups(journal.plan, scope.idle),
             groups=groups,
-            fingerprints=request.fingerprints,
+            fingerprints={item: request.fingerprints[item] for item in remaining},
             products=frozenset(
                 product for group in journal.plan.groups for product in group.intent.products.requested_products
             ),
@@ -8389,14 +8446,16 @@ class AutomationOwner:
             automatic=request.automatic,
             resume_run_id=request.request_id,
             recovering=True,
-            retry=not paused,
+            retry=repeating,
             recipe=request.recipe,
             fresh=fresh,
+            interruptions=0 if repeating else interruptions(request) + (0 if paused else 1),
+            idle=scope.idle,
         )
         response: ControlResponse = self._admit(
             ControlRequest(command_id=f"recovery-{request.request_id}-{request.attempts}", kind="start", payload={}),
             preview,
-            request.group_ids,
+            remaining,
             self._instance_id,
         )
         if not response.ok:
@@ -8405,8 +8464,17 @@ class AutomationOwner:
     def _failed_recovery(self, request: ProcessingRequest, problem: str) -> None:
         if not self._can_restore(request):
             return
-        done: frozenset[str] = self._journal_completed_groups(request) or frozenset()
+        recorded: frozenset[str] | None = self._journal_completed_groups(request)
+        done: frozenset[str] = (
+            frozenset(item.group_id for item in self._state.ready_groups) if recorded is None else recorded
+        )
         stopped: tuple[str, ...] = tuple(item for item in request.group_ids if item not in done)
+        if planned_retry(request) is not None:
+            latest: Mapping[str, str] = self._latest_requests()
+            present: frozenset[str] = frozenset(
+                group.group_id for group in (() if self._library is None else self._library.groups)
+            )
+            stopped = tuple(item for item in stopped if latest[item] == request.request_id and item in present)
         logger.warning(
             "An interrupted run was not resumed",
             request_id=request.request_id,

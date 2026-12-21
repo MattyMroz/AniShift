@@ -76,6 +76,7 @@ __all__ = [
     "choice_traits",
     "compact_acquisition",
     "episode_conflict",
+    "interruptions",
     "legacy_conflict",
     "legacy_number",
     "mark_manual_handled",
@@ -86,6 +87,7 @@ __all__ = [
     "release",
     "require_relative_paths",
     "reserve",
+    "with_interruptions",
     "with_planned_retry",
 ]
 
@@ -170,6 +172,14 @@ _RETRY_PATTERN: Final[re.Pattern[str]] = re.compile(
     re.escape(_RETRY_PROBLEM).replace(r"\{code\}", r"(?P<code>[A-Z_]+)").replace(r"\{due\}", r"(?P<due>\S+)")
 )
 """Reads back the code and the moment of the problem sentence."""
+
+_INTERRUPTED: Final[str] = "Interrupted {count} times with the resident and resumed"
+"""Problem sentence of active work that a dying resident cut, the only persisted count of those cuts."""
+
+_INTERRUPTED_PATTERN: Final[re.Pattern[str]] = re.compile(
+    re.escape(_INTERRUPTED).replace(r"\{count\}", r"(?P<count>\d+)")
+)
+"""Reads back the count of the interruption sentence."""
 
 _UNUSABLE_TRAITS: Final[tuple[str, ...]] = ("dub_only", "hardsub", "raw")
 """Release name and tag facts that exclude a release, in their persisted order."""
@@ -1049,10 +1059,21 @@ def record_request(state: WatchState, request: ProcessingRequest) -> WatchState:
     return replace(state, requests=(*remaining, request))
 
 
+def interruptions(request: ProcessingRequest) -> int:
+    """Return how often a dying resident cut the current attempt of *request*."""
+    found: re.Match[str] | None = _INTERRUPTED_PATTERN.fullmatch(request.problem or "")
+    return 0 if found is None else int(found["count"])
+
+
+def with_interruptions(request: ProcessingRequest, count: int) -> ProcessingRequest:
+    """Return *request* remembering that its current attempt was cut *count* times."""
+    return replace(request, problem=_INTERRUPTED.format(count=count) if count else None)
+
+
 def with_planned_retry(request: ProcessingRequest, code: str, now: datetime) -> ProcessingRequest:
     """Return the failed *request* waiting for its next automatic repeat, or unchanged once every repeat is spent.
 
-    An explicit start equals ``attempts`` and ``generation``, and only automatic starts widen that gap.
+    An explicit start equals ``attempts`` and ``generation``, and only automatic repeats widen that gap.
     """
     spent: int = max(0, request.attempts - request.generation)
     if spent >= len(WORK_RETRY_DELAYS_MIN):

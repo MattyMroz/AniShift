@@ -52,6 +52,7 @@ from anishift.application.control import (
     WorkRetry,
     planned_retry,
     record_request,
+    with_interruptions,
 )
 from anishift.application.control_views import LibraryFileIdentity, encode_view
 from anishift.application.events import RunEvent, RunEventKind
@@ -314,6 +315,7 @@ class _UnsteadyVoice:
     def __init__(self, *failures: ErrorCode) -> None:
         self.failures: list[ErrorCode] = list(failures)
         self.calls: list[TaskKind] = []
+        self.held: threading.Event | None = None
 
     def __call__(
         self, run_root: Path, plan: ExecutionPlan, source_groups: Mapping[str, InspectedSourceGroup]
@@ -338,6 +340,11 @@ class _UnsteadyStep:
         self.voice.calls.append(task.kind)
         if task.kind is TaskKind.SYNTHESIZE_SPEECH and self.voice.failures:
             raise ExecutionError(context=ErrorContext(code=self.voice.failures.pop(0), message="Refused"))
+        if task.kind is TaskKind.SYNTHESIZE_SPEECH and self.voice.held is not None:
+            self.voice.held.set()
+            while True:
+                cancel.raise_if_cancelled()
+                threading.Event().wait(0.01)
         return _MadeStep(self.run_root, []).execute(task, artifacts, settings, cancel, progress)
 
 
@@ -533,6 +540,177 @@ def test_a_changed_file_is_taken_as_new_work_instead_of_the_planned_repeat(
     assert [item.attempts for item in owner.state.requests] == [1, 1]
 
 
+class _TwoBooks:
+    def __init__(self, root: Path) -> None:
+        self.root: Path = root
+        self.refusing: bool = True
+        self.calls: list[str] = []
+        self.now: datetime = datetime(2026, 12, 21, 12, tzinfo=UTC)
+        self.store: WatchStateStore = WatchStateStore(root / ".control" / "state.json")
+        (root / "translate").mkdir()
+        for name in ("One", "Two"):
+            write_text_source(root / "translate" / f"{name}.txt", f"{name} text")
+        self.store.save(WatchState(policy=AutomationPolicy(auto_enabled=True)))
+
+    def __call__(
+        self, run_root: Path, plan: ExecutionPlan, source_groups: Mapping[str, InspectedSourceGroup]
+    ) -> TaskHandler:
+        del plan
+        return _BookStep(run_root, self, {key: group.source.stem for key, group in source_groups.items()})
+
+    @contextmanager
+    def running(self) -> Iterator[tuple[AutomationOwner, AppService, list[Mapping[str, object]]]]:
+        service: AppService = _real_service(self.root, handler_factory=self)
+        with _notifications(service, self.store, clock=lambda: self.now) as (owner, frames, _opened):
+            _reconcile_automatic(owner)
+            yield owner, service, frames
+
+    def path(self, name: str) -> Path:
+        return next(self.root.rglob(f"{name}.txt"))
+
+
+class _BookStep:
+    def __init__(self, run_root: Path, books: _TwoBooks, stems: dict[str, str]) -> None:
+        self.run_root: Path = run_root
+        self.books: _TwoBooks = books
+        self.stems: dict[str, str] = stems
+
+    def execute(
+        self,
+        task: PlanTask,
+        artifacts: ArtifactSnapshot,
+        settings: RunSettingsSnapshot,
+        cancel: CancellationToken,
+        progress: TaskProgressSink,
+    ) -> TaskResult:
+        if task.kind is TaskKind.TRANSLATE_SUBTITLES:
+            self.books.calls.append(self.stems[task.group_id])
+            if self.books.refusing and self.stems[task.group_id] == "Two":
+                raise ExecutionError(context=ErrorContext(code=ErrorCode.LLM_RATE_LIMITED, message="Busy"))
+        return _MadeStep(self.run_root, []).execute(task, artifacts, settings, cancel, progress)
+
+
+def _after_one_book_failed(books: _TwoBooks, owner: AutomationOwner, service: AppService) -> ProcessingRequest:
+    _start(owner, service)
+    assert _await(
+        lambda: (
+            bool(owner.state.requests) and owner.state.requests[0].state in {RequestState.FAILED, RequestState.PARTIAL}
+        )
+    )
+    assert _await((books.root / "ready" / "One.txt").is_file)
+    _reconcile_automatic(owner)
+    assert planned_retry(owner.state.requests[0]) is not None
+    return owner.state.requests[0]
+
+
+def _newer(owner: AutomationOwner, stem: str) -> None:
+    def record() -> None:
+        assert owner._library is not None
+        group_id: str = next(item.group_id for item in owner._library.groups if item.source.stem == stem)
+        newer: ProcessingRequest = replace(
+            owner.state.requests[0],
+            request_id="newer",
+            group_ids=(group_id,),
+            state=RequestState.SUCCEEDED,
+            problem=None,
+        )
+        assert owner._save(record_request(owner.state, newer))
+
+    owner._on_owner(record)
+
+
+@pytest.mark.parametrize("change", ["none", "deleted", "newer"])
+def test_a_repeat_runs_only_the_failed_group_whatever_happened_to_the_finished_one(tmp_path: Path, change: str) -> None:
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    with books.running() as (owner, service, frames):
+        run_id: str = _after_one_book_failed(books, owner, service).request_id
+        if change == "deleted":
+            for path in (tmp_path / "ready").glob("One*"):
+                path.unlink()
+            _reconcile_automatic(owner)
+        if change == "newer":
+            _newer(owner, "One")
+        books.refusing = False
+        books.now += timedelta(minutes=10)
+        owner._on_owner(owner._schedule_work_retries)
+        assert _await((tmp_path / "ready" / "Two.txt").is_file)
+        settled: ProcessingRequest = next(item for item in owner.state.requests if item.request_id == run_id)
+
+    assert settled.state is RequestState.SUCCEEDED
+    assert (settled.attempts, settled.generation) == (2, 1)
+    assert sorted(books.calls) == ["One", "Two", "Two"]
+    assert _attention(frames) == []
+
+
+@pytest.mark.parametrize("change", ["gone", "newer", "changed", "unreadable"])
+def test_a_repeat_that_cannot_run_vanishes_and_is_reported_only_while_its_files_exist(
+    tmp_path: Path, change: str
+) -> None:
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    with books.running() as (owner, service, frames):
+        request: ProcessingRequest = _after_one_book_failed(books, owner, service)
+        if change == "gone":
+            books.path("Two").unlink()
+        if change == "changed":
+            write_text_source(books.path("Two"), "Another and longer text")
+        if change == "unreadable":
+            books.store.run_path(request.request_id).write_text("{", encoding="utf-8")
+        _reconcile_automatic(owner)
+        if change == "newer":
+            _newer(owner, "Two")
+        else:
+            books.now += timedelta(minutes=10)
+            owner._on_owner(owner._schedule_work_retries)
+        assert _await(
+            lambda: all(
+                planned_retry(item) is None for item in owner.state.requests if item.request_id == request.request_id
+            )
+        )
+        assert _await(lambda: owner._on_owner(lambda: not owner._recovering))
+
+    assert books.calls.count("Two") == 1
+    assert (
+        _attention(frames)
+        == {
+            "gone": [],
+            "newer": [],
+            "changed": ["Two.txt: pliki zmieniły się albo zniknęły w trakcie pracy"],
+            "unreadable": ["Two.txt: przerwanego zlecenia nie da się wznowić, uruchom je w Ręcznym"],
+        }[change]
+    )
+
+
+@pytest.mark.parametrize("cuts", [1, 2, 3])
+def test_a_resident_that_dies_during_a_repeat_resumes_it_without_spending_another_one(
+    narration: Callable[..., _Narration], cuts: int
+) -> None:
+    work: _Narration = narration(*[ErrorCode.TIMEOUT] * 2)
+    with work.running() as (owner, _frames):
+        work.failed(owner, 1)
+        work.pass_time(owner, 10)
+        request: ProcessingRequest = work.failed(owner, 2)
+    work.now += timedelta(minutes=30)
+    journal: Path = work.store.run_path(request.request_id)
+    for _cut in range(cuts):
+        work.voice.held = threading.Event()
+        with work.running() as (owner, _frames):
+            assert work.voice.held.wait(_TIMEOUT_S)
+            dying: WatchState = owner.state
+            document: dict[str, object] = json.loads(journal.read_bytes())
+        document["inflight"] = []
+        journal.write_text(json.dumps(document), encoding="utf-8")
+        work.store.save(dying)
+    work.voice.held = None
+    expected: list[object] = ["Book.txt: przerywany za każdym razem, P dokończy pracę"] if cuts == 3 else []
+    with work.running() as (owner, frames):
+        assert _await(lambda: owner.state.requests[0].state in {RequestState.SUCCEEDED, RequestState.FAILED})
+        finished: ProcessingRequest = owner.state.requests[0]
+        assert _await(lambda: _attention(frames) == expected)
+
+    assert (finished.attempts, finished.generation) == (3, 1)
+    assert finished.state is (RequestState.FAILED if cuts == 3 else RequestState.SUCCEEDED)
+
+
 def test_a_pause_holds_the_planned_repeat_until_auto_works_again(narration: Callable[..., _Narration]) -> None:
     work: _Narration = narration(ErrorCode.TIMEOUT)
     with work.running() as (owner, _frames):
@@ -571,7 +749,7 @@ def test_an_interrupted_run_that_is_not_resumed_is_reported_once_with_its_cause(
         journal: dict[str, object] = json.loads(store.run_path(run_id).read_bytes())
         assert owner.handle(_request("shutdown", command_id="shutdown")).ok
     if cause == "exhausted":
-        interrupted = replace(interrupted, requests=(replace(interrupted.requests[0], attempts=3),))
+        interrupted = replace(interrupted, requests=(with_interruptions(interrupted.requests[0], 2),))
         journal["inflight"] = []
     store.save(interrupted)
     store.run_path(run_id).write_text("{" if cause == "unreadable" else json.dumps(journal), encoding="utf-8")
