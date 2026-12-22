@@ -10,6 +10,7 @@ Domeny usług. Każda domena z wyborem silnika ma rejestr w `engines/`; reszta t
 - `extraction/` — neutralna ekstrakcja pojedynczych ścieżek z MKV/MP4 oraz legacy ekstrakcja MKV
 - `fonts/` — odczyt krojów i metryki glifów do pomiaru napisów
 - `llm/` — providerzy modeli językowych z leniwym rejestrem
+- `mal/` — logowanie do MyAnimeList oraz odczyt, zmiana i przeszukiwanie list właściciela
 - `media/` — neutralne rozpoznawanie kontenerów i ścieżek MKV/MP4
 - `subtitles/` — klasyfikacja stylów ASS, split spoken/displayed, zapis ASS/SRT
 - `torrents/` — źródła wydań (Torrentio, Nyaa, Knaben, nekoBT, TsukiHime), rozpoznanie nazw i klient qBittorrent
