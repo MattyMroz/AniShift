@@ -7,6 +7,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Final
 
@@ -17,9 +18,9 @@ from anishift.services.mal.connection import MalConnection, json_object
 from anishift.services.mal.errors import (
     MalError,
     MalLoginRequiredError,
-    MalPausedError,
     MalRefusedError,
     MalSignInError,
+    MalStorageError,
     MalUnavailableError,
     SignInFailure,
 )
@@ -57,6 +58,15 @@ _RENEWAL_RETRY_S: Final[float] = 3600.0
 """Wait after a failed early renewal, during which the still valid access token stays in use."""
 
 
+# ── Types ─────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class _Unsaved:
+    renewed: MalToken
+    replaced: MalToken
+
+
 # ── Session ───────────────────────────────────────────────────────────────────
 
 
@@ -77,6 +87,7 @@ class MalSession:
         self._clock: Callable[[], float] = clock
         self._lock: threading.Lock = threading.Lock()
         self._renewal_after: float = 0.0
+        self._unsaved: _Unsaved | None = None
 
     def sign_in(
         self,
@@ -107,19 +118,21 @@ class MalSession:
                 )
             )
             self._renewal_after = 0.0
+            self._unsaved = None
         logger.info("MAL sign-in completed")
 
     def sign_out(self) -> None:
         """Forget the stored token pair."""
         with self._lock:
             self._store.clear()
+            self._unsaved = None
         logger.info("MAL sign-in forgotten")
 
     def signed_in(self) -> bool:
-        """Return whether a readable token pair is stored, without asking MAL."""
+        """Return whether a usable token pair is known, without asking MAL."""
         with self._lock:
             try:
-                return self._store.load() is not None
+                return self._known() is not None
             except MalLoginRequiredError:
                 return False
 
@@ -176,24 +189,48 @@ class MalSession:
             return callback.wait(cancelled, timeout_s)
 
     def _current(self) -> MalToken:
-        token: MalToken | None = self._store.load()
+        token: MalToken | None = self._known()
         if token is None:
             raise _login_required()
+        self._save_renewed()
         now: float = self._clock()
         if token.expires_at - now > _RENEWAL_MARGIN_S or now < self._renewal_after:
             return token
         try:
             return self._renewed(token)
-        except (MalLoginRequiredError, MalPausedError, MalRefusedError, MalUnavailableError) as error:
+        except MalError as error:
             self._renewal_after = now + _RENEWAL_RETRY_S
             logger.warning("Early MAL token renewal failed", code=error.context.code)
             return token
+
+    def _known(self) -> MalToken | None:
+        if self._unsaved is None:
+            return self._store.load()
+        try:
+            stored: MalToken | None = self._store.load()
+        except MalLoginRequiredError, MalStorageError:
+            return self._unsaved.renewed
+        if stored == self._unsaved.replaced:
+            return self._unsaved.renewed
+        self._unsaved = None
+        return stored
+
+    def _save_renewed(self) -> None:
+        if self._unsaved is None:
+            return
+        try:
+            self._store.save(self._unsaved.renewed)
+        except MalStorageError:
+            logger.warning("Renewed MAL token stays in memory until it can be saved")
+        else:
+            self._unsaved = None
 
     def _renewed(self, token: MalToken) -> MalToken:
         renewed: MalToken = self._issued(
             {"grant_type": "refresh_token", "refresh_token": token.refresh}, refused=_login_required()
         )
-        self._store.save(renewed)
+        self._unsaved = _Unsaved(renewed, token if self._unsaved is None else self._unsaved.replaced)
+        self._save_renewed()
         logger.info("MAL token renewed")
         return renewed
 

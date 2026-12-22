@@ -17,6 +17,7 @@ from mal_support import (
     REFRESH,
     TOKEN_PATH,
     FakeMal,
+    RotatingServer,
     bearer,
     form,
     scripted,
@@ -35,6 +36,7 @@ from anishift.services.mal import (
     MalRefusedError,
     MalSeason,
     MalStatus,
+    MalStorageError,
     MalTitle,
     MalUnavailableError,
     MalUnconfirmedError,
@@ -413,6 +415,70 @@ def test_failed_early_renewal_keeps_the_valid_token_and_waits_an_hour() -> None:
     mal.now += 3600
     mal.client.account_id()
     assert bearer(mal.sent[-1]) == NEW_ACCESS
+
+
+def _expiring() -> MalToken:
+    return MalToken(ACCESS, REFRESH, NOW + 13 * 86400)
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_renewed_pair_that_cannot_be_saved_stays_in_use_until_it_is_saved(*, early: bool) -> None:
+    server: RotatingServer = RotatingServer()
+    mal: FakeMal = FakeMal(server, token=_expiring() if early else None)
+    if not early:
+        server.access = "revoked-by-mal"
+    stored: MalToken | None = mal.store.token
+    mal.store.locked = True
+    for _ in range(3):
+        assert mal.client.account_id() == 77
+    assert (server.issued, mal.store.token) == (1, stored)
+    mal.store.locked = False
+    assert mal.client.account_id() == 77
+    assert mal.store.token is not None
+    assert (server.issued, mal.store.token.access, mal.store.token.refresh) == (1, "access-1", "refresh-1")
+
+
+@pytest.mark.parametrize("problem", [MalStorageError(), MalLoginRequiredError()])
+def test_unsaved_pair_survives_an_unreadable_file(problem: MalError) -> None:
+    mal: FakeMal = FakeMal(RotatingServer(), token=_expiring())
+    mal.store.locked = True
+    mal.client.account_id()
+    mal.store.unreadable = problem
+    assert mal.session.signed_in()
+    assert mal.client.account_id() == 77
+
+
+def test_unsaved_pair_renewed_again_is_saved_in_its_newest_form() -> None:
+    server: RotatingServer = RotatingServer()
+    mal: FakeMal = FakeMal(server, token=_expiring())
+    mal.store.locked = True
+    mal.client.account_id()
+    mal.now += 20 * 86400
+    mal.client.account_id()
+    mal.store.locked = False
+    mal.client.account_id()
+    assert mal.store.token is not None
+    assert (server.issued, mal.store.token.refresh) == (2, "refresh-2")
+
+
+def test_unsaved_pair_gives_way_to_a_newer_file_and_to_a_sign_out() -> None:
+    server: RotatingServer = RotatingServer()
+    mal: FakeMal = FakeMal(server, token=_expiring())
+    mal.store.locked = True
+    mal.client.account_id()
+    newer: MalToken = MalToken("access-newer", "refresh-newer", NOW + MONTH_S)
+    server.access, mal.store.token = newer.access, newer
+    mal.store.locked = False
+    assert mal.client.account_id() == 77
+    assert mal.store.token == newer
+
+    mal = FakeMal(RotatingServer(), token=_expiring())
+    mal.store.locked = True
+    mal.client.account_id()
+    mal.session.sign_out()
+    assert not mal.session.signed_in()
+    with pytest.raises(MalLoginRequiredError):
+        mal.client.account_id()
 
 
 @pytest.mark.parametrize("status", [403, 429])

@@ -8,7 +8,14 @@ from urllib.parse import parse_qsl
 import httpx
 
 from anishift.services.http_requests import RequestControl
-from anishift.services.mal import MalClient, MalConnection, MalSession, MalTokenStore
+from anishift.services.mal import (
+    MalClient,
+    MalConnection,
+    MalError,
+    MalSession,
+    MalStorageError,
+    MalTokenStore,
+)
 from anishift.services.mal.tokens import MalToken
 
 type Respond = Callable[[httpx.Request], httpx.Response]
@@ -35,12 +42,19 @@ class MemoryStore(MalTokenStore):
     def __init__(self, token: MalToken | None) -> None:
         super().__init__(Path("unused"))
         self.token: MalToken | None = token
+        self.locked: bool = False
+        self.unreadable: MalError | None = None
 
     def load(self) -> MalToken | None:
+        if self.unreadable is not None:
+            raise self.unreadable
         return self.token
 
     def save(self, token: MalToken) -> None:
+        if self.locked:
+            raise MalStorageError
         self.token = token
+        self.unreadable = None
 
     def clear(self) -> None:
         self.token = None
@@ -77,6 +91,22 @@ class FakeMal:
 
     def calls(self) -> list[tuple[str, str]]:
         return [(request.method, request.url.path) for request in self.sent]
+
+
+class RotatingServer:
+    def __init__(self) -> None:
+        self.issued: int = 0
+        self.access: str = ACCESS
+        self.refresh: str = REFRESH
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path != TOKEN_PATH:
+            return httpx.Response(200 if bearer(request) == self.access else 401, json={"id": 77})
+        if form(request)["refresh_token"] != self.refresh:
+            return httpx.Response(401, json={"error": "invalid_grant"})
+        self.issued += 1
+        self.access, self.refresh = f"access-{self.issued}", f"refresh-{self.issued}"
+        return httpx.Response(200, json={**GRANT, "access_token": self.access, "refresh_token": self.refresh})
 
 
 def form(request: httpx.Request) -> dict[str, str]:

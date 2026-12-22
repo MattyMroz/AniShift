@@ -28,6 +28,7 @@ Rozmowa z API MyAnimeList v2: logowanie właściciela, odczyt jego list anime i 
 - Adres odbioru `http://127.0.0.1:47821/callback` jest zarejestrowany w aplikacji MAL i musi się zgadzać co do znaku.
 - `allow_reuse_address = False` zostaje, bo zwykłe `HTTPServer` pozwala na Windows dwóm procesom słuchać na jednym porcie i nie widzi, że jest zajęty.
 - Token odnawia się po 401 oraz wcześniej, gdy zostało mu mniej niż 14 dni, bo według dokumentacji token odświeżania żyje tylko miesiąc, czyli tyle co token dostępu. Nieudane wczesne odnowienie nie psuje zapytania i wraca po godzinie.
+- Odnowienie unieważnia starą parę od razu, więc nowa, której nie dało się zapisać, zostaje w pamięci sesji, a zapis powtarza każde następne zapytanie. Plik zmieniony w tym czasie przez inną sesję wygrywa z pamięcią.
 - `MalLoginRequiredError` nie kasuje pliku tokenu, bo odmowę daje też literówka w Client ID.
 
 ## Testy
