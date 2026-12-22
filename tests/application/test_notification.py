@@ -800,6 +800,60 @@ def test_a_new_file_is_taken_after_the_library_could_not_be_read_twice(
     assert refusals == []
 
 
+@pytest.mark.parametrize("folder", ["translate", "ready"])
+def test_a_library_that_stays_unreadable_is_reported_once_per_outage_also_across_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    books.refusing = False
+    books.store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(0,))))
+    broken: threading.Event = threading.Event()
+    failed: list[bool] = []
+
+    def refusing(read: Callable[..., Any]) -> Callable[..., Any]:
+        def reading(*paths: object, **options: object) -> object:
+            failed.append(broken.is_set())
+            if failed[-1]:
+                raise OSError(5, "Input/output error")
+            return read(*paths, **options)
+
+        return reading
+
+    def refused(count: int) -> bool:
+        return _await(lambda: failed[-count:] == [True] * count and len(failed) >= count)
+
+    def changed() -> None:
+        owner.files_changed(DirectoryChange(paths=(tmp_path / folder / "One.txt",)))
+
+    monkeypatch.setattr(AppService, "discover", refusing(AppService.discover))
+    monkeypatch.setattr(AppService, "library_inventory", refusing(AppService.library_inventory))
+    defaults: dict[str, Any] = cast("dict[str, Any]", AutomationOwner.__init__.__kwdefaults__)
+    monkeypatch.setitem(defaults, "scan_interval_s", 0.01)
+    heard: list[object] = []
+    with books.running() as (owner, _app, frames):
+        assert _await(lambda: all((tmp_path / "ready" / f"{name}.txt").is_file() for name in ("One", "Two")))
+        assert _await(lambda: owner._on_owner(lambda: not owner._inspecting and not owner._changed_paths))
+        for _outage in range(2):
+            broken.set()
+            changed()
+            assert refused(6)
+            broken.clear()
+            assert _await(lambda: automation_module._LIBRARY_OUTAGE not in owner.state.notified)
+        broken.set()
+        changed()
+        assert refused(6)
+        heard.extend(_attention(frames))
+    failed.clear()
+    with _notifications(_real_service(tmp_path, handler_factory=books), books.store) as (owner, frames, _opened):
+        owner.files_changed(DirectoryChange(reconcile=True))
+        assert refused(6)
+        broken.clear()
+        assert _await(lambda: automation_module._LIBRARY_OUTAGE not in owner.state.notified)
+        heard.extend(_attention(frames))
+
+    assert heard == ["Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min"] * 3
+
+
 @pytest.mark.parametrize("failing", ["submission", "planning"])
 def test_an_unexpected_error_in_one_automatic_start_is_reported_and_the_other_group_still_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str

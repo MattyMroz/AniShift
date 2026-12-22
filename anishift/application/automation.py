@@ -665,6 +665,17 @@ _SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
 _SOURCE_REFUSED: Final[str] = "Auto nie może ułożyć planu, sprawdź go w Ręcznym"
 """Polish cause of a source whose blocking plan problem has no phrase of its own."""
 
+_LIBRARY_OUTAGE: Final[NotificationKey] = ("library", "unreadable", "")
+"""Notification key of a library that keeps refusing its reads, held until one read succeeds."""
+
+_LIBRARY_OUTAGE_READS: Final[int] = 3
+"""Failed library reads in a row after which the owner is told."""
+
+_OUTAGES: Final[Mapping[NotificationKey, str]] = MappingProxyType(
+    {_LIBRARY_OUTAGE: "Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min"}
+)
+"""Polish message of each outage that holds every episode at once, reported once until it ends."""
+
 _CHECK_NOTICES: Final[frozenset[str]] = frozenset({"no_admissible", "threshold", "pending", "sources_down"})
 """Notice reasons a subscription check publishes itself, with the counts only it knows."""
 
@@ -1482,7 +1493,7 @@ class AutomationOwner:
         if workspace is None:
             self._retry_inspection()
         else:
-            self._inspection_failures = 0
+            self._settle_inspection()
         if workspace is not None:
             self._library = workspace
             self._report_missing_subtitles(workspace)
@@ -1669,6 +1680,26 @@ class AutomationOwner:
         delays: tuple[float, ...] = (self._scan_interval_s, *self._step_delays())
         self._inspection_at = time.monotonic() + delays[min(self._inspection_failures, len(delays) - 1)]
         self._inspection_failures += 1
+        if self._inspection_failures >= _LIBRARY_OUTAGE_READS:
+            self._report_outage(_LIBRARY_OUTAGE)
+
+    def _settle_inspection(self) -> None:
+        self._inspection_failures = 0
+        self._settle_outage(_LIBRARY_OUTAGE)
+
+    def _report_outage(self, outage: NotificationKey) -> None:
+        """Tell the owner once about one outage, also when a refused state write delays the notice."""
+        if outage in self._state.notified:
+            return
+        if not self._save(replace(self._state, notified=self._state.notified | {outage})):
+            return
+        logger.warning("A lasting outage was reported", outage=outage[0])
+        self._publish_notification(_ATTENTION_TITLE, _OUTAGES[outage], None)
+
+    def _settle_outage(self, outage: NotificationKey) -> None:
+        """Let the next outage of the same kind be reported again."""
+        if outage in self._state.notified:
+            self._save(replace(self._state, notified=self._state.notified - {outage}))
 
     def _inspect_journal(
         self, request: ProcessingRequest, previous: tuple[ProcessingRequest, RunJournal] | None
@@ -1724,7 +1755,7 @@ class AutomationOwner:
         if groups is None:
             self._retry_inspection()
         else:
-            self._inspection_failures = 0
+            self._settle_inspection()
             self._project_ready(groups)
             self._publish_state()
         self._inspect_changes()
