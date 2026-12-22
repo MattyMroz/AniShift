@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
 from anishift.services.catalog.anilist import (
@@ -20,7 +19,7 @@ from anishift.services.catalog.anilist import (
     read_library,
     read_schedule,
 )
-from anishift.services.catalog.errors import TitleCatalogError
+from anishift.services.catalog.errors import TitleCatalogError, TitleNotFoundError
 from anishift.services.catalog.saved import SavedAnswers
 from anishift.utils.logger import get_logger
 
@@ -90,6 +89,8 @@ class SavedAniListCatalog(AniListCatalog):
         """Return every entry airing before *candidate*, from its saved graph when AniList fails."""
         try:
             return super().prequel_episodes(candidate)
+        except TitleNotFoundError:
+            raise
         except TitleCatalogError:
             graph: FranchiseGraph | None = self._saved_franchise(candidate.anilist_id)
             if graph is None:
@@ -104,6 +105,8 @@ class SavedAniListCatalog(AniListCatalog):
         try:
             return super().franchise(anilist_id, cancel=cancel)
         except TitleCatalogError:
+            if not self._paused() and self._removed(anilist_id):
+                raise
             saved = self._saved_franchise(anilist_id)
             if saved is None:
                 raise
@@ -132,6 +135,8 @@ class SavedAniListCatalog(AniListCatalog):
 
         try:
             schedule: SeasonAiring = read_schedule(anilist_id, read)
+        except TitleNotFoundError:
+            raise
         except TitleCatalogError:
             saved = self.saved_schedule(anilist_id)
             if saved is None:
@@ -179,10 +184,22 @@ class SavedAniListCatalog(AniListCatalog):
         return data
 
     def _request_failed(self, failure: _CatalogFailure, status: int | None) -> TitleCatalogError:
-        # AniList answers 404 for one unknown entry while it serves every other one.
-        if status != HTTPStatus.NOT_FOUND:
-            self._paused_until = self._clock() + OUTAGE_PAUSE_S
+        self._paused_until = self._clock() + OUTAGE_PAUSE_S
         return super()._request_failed(failure, status)
+
+    def _entry_missing(self) -> TitleNotFoundError:
+        self._paused_until = 0.0
+        return super()._entry_missing()
+
+    def _removed(self, anilist_id: int) -> bool:
+        # A franchise page answers 200 without a removed entry, just like a faulty page; only a single read names it.
+        try:
+            self._media(anilist_id)
+        except TitleNotFoundError:
+            return True
+        except TitleCatalogError:
+            return False
+        return False
 
     def _media_page(self, anilist_ids: Sequence[int]) -> Mapping[str, Any]:
         data: Mapping[str, Any] = super()._media_page(anilist_ids)

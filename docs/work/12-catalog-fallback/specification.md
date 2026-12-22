@@ -43,7 +43,9 @@ wszystkie subskrypcje na co najmniej 4,5 godziny, choć ani.zip, arm-server, Kit
   nowsza zastępuje starszą tego samego rodzaju i wpisu.
 - **W2.** Gdy żądanie AniList o graf albo harmonogram kończy się błędem `TITLE_CATALOG_FAILED` (także przy cooldownie
   dostawcy i wyczerpanym budżecie żądań), katalog zwraca zapisaną odpowiedź tego wpisu wraz z chwilą jej zapisu.
-  Bez zapisu błąd jest taki jak dziś.
+  Bez zapisu błąd jest taki jak dziś. Wyjątek: gdy AniList działa i odpowiada, że nie zna wpisu (404 z `Media: null`,
+  wpis usunięty albo scalony), kopia nie jest używana, błąd jest taki jak bez kopii, a panel nie mówi „AniList nie
+  odpowiada”.
 - **W3.** Graf w trybie awaryjnym pochodzi z zapisu tego wpisu, a gdy go brak — z zapisanego grafu innego wpisu,
   który zawiera ten wpis i nie ma nierozwiniętego łańcucha.
 - **W4.** Wyszukiwanie tytułu w trybie awaryjnym zwraca kandydatów z zapisanych grafów, których tytuł zawiera hasło.

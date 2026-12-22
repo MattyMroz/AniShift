@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -390,6 +390,46 @@ def test_an_empty_live_schedule_is_saved_when_no_dates_are(world: _World) -> Non
     world.server.schedules[387] = SeasonAiring(387, TitleStatus.FINISHED, 13, ())
     world.catalog().airing_schedule(387)
     assert world.restarted_in_an_outage().airing_schedule(387).status is TitleStatus.FINISHED
+
+
+@pytest.mark.parametrize("read", ["schedule", "prequels", "franchise"])
+def test_an_entry_removed_from_a_working_anilist_fails_as_without_a_copy(world: _World, read: str) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    candidate: TitleCandidate = _candidate(_S4, world.server.nodes)
+    reads: dict[str, Callable[[], object]] = {
+        "schedule": lambda: catalog.airing_schedule(_S4),
+        "prequels": lambda: catalog.prequel_episodes(candidate),
+        "franchise": lambda: catalog.franchise(_S4),
+    }
+    catalog.franchise(_S4)
+    catalog.airing_schedule(_S4)
+    del world.server.schedules[_S4]
+    if read == "franchise":
+        del world.server.nodes[_S4]
+    if read == "prequels":
+        del world.server.nodes[candidate.prequel_ids[0]]
+    with pytest.raises(TitleCatalogError):
+        reads[read]()
+    assert catalog.franchise(_S1).as_of is None
+
+
+def test_a_404_that_names_no_entry_is_an_outage(world: _World) -> None:
+    world.catalog().airing_schedule(_S4)
+    catalog: SavedAniListCatalog = world.restarted_in_an_outage(404)
+    assert catalog.airing_schedule(_S4).as_of == _MOMENT
+    assert catalog.airing_schedule(_S4).as_of == _MOMENT
+    assert len(world.server.asked) == 1
+
+
+def test_an_unknown_entry_ends_the_pause_because_anilist_answered(world: _World) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    catalog.franchise(_S1)
+    world.server.failure = 403
+    assert catalog.franchise(_S1).as_of == _MOMENT
+    world.server.failure = None
+    with pytest.raises(TitleCatalogError):
+        catalog.airing_schedule(5)
+    assert catalog.franchise(_S1).as_of is None
 
 
 def test_a_malformed_live_answer_keeps_the_saved_one(world: _World) -> None:

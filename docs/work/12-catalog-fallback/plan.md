@@ -149,8 +149,12 @@ search, prequel_episodes, library_graph: zawsze najpierw żądanie, po porażce 
 
 - Przerwa zastępuje „zapamiętaj kopię na 900 s” z pierwszej wersji planu. Bez niej runda 20 subskrypcji przy
   milczącym AniList czeka 40 razy po 20 s, a kopia w pamięci blokowałaby dodanie subskrypcji długo po powrocie AniList.
-- Przerwy nie zaczyna odpowiedź 404 (jeden nieznany wpis) ani odmowa, przy której żądanie nie wyszło (cooldown,
-  wyczerpany budżet); kopia służy wtedy tylko temu odczytowi (W2).
+- Odpowiedź 404 z `Media: null` znaczy, że AniList działa i nie zna wpisu: kończy przerwę i nie sięga po kopię. Strona
+  franczyzy pomija usunięty wpis bez błędu, więc jej brak rozstrzyga jedno pytanie o sam wpis. Każde inne 404 to awaria.
+- Odmowa, przy której żądanie nie wyszło (cooldown, wyczerpany budżet), nie zaczyna przerwy; kopia służy wtedy tylko
+  temu odczytowi (W2).
+- Dobrej kopii nie zastępuje brak danych: `null` powstaje tylko tam, gdzie kopii nie ma, a harmonogram bez odcinków nie
+  nadpisuje zapisanych dat.
 - Graf wpisu bez własnego pliku: najniższy zapisany wpis, którego drzewo go zawiera i z którego łańcuch rozwija się do
   końca (W3).
 - `as_of` to najstarsza chwila zapisu wśród użytych plików.

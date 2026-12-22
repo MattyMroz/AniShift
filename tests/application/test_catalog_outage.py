@@ -65,6 +65,7 @@ from anishift.services.catalog import (
     SavedAniListCatalog,
     SeasonAiring,
     TitleCandidate,
+    TitleCatalogError,
     TitleStatus,
 )
 
@@ -304,6 +305,19 @@ def test_a_list_without_a_saved_schedule_keeps_the_warning_and_the_status_of_the
     listing: EpisodeListing = outage.service(tmp_path).episodes(_S4)
     assert (listing.schedule_warning, listing.catalog_as_of) == ("TITLE_CATALOG_FAILED", _SAVED)
     assert listing.status == outage.server.nodes[_S4]["status"]
+
+
+def test_an_entry_removed_from_a_working_anilist_has_no_saved_data_in_its_list(tmp_path: Path, outage: _Outage) -> None:
+    outage.service(tmp_path).read_listing(_S4)
+    del outage.server.schedules[_S4]
+    gone: AcquisitionService = outage.service(tmp_path)
+    listing: EpisodeListing = gone.episodes(_S4)
+    assert (listing.schedule_warning, listing.catalog_as_of) == ("TITLE_CATALOG_FAILED", None)
+    del outage.server.nodes[_S4]
+    removed: AcquisitionService = outage.service(tmp_path)
+    assert removed.episodes(_S4).catalog_as_of is None
+    with pytest.raises(TitleCatalogError):
+        removed.franchise(_S4)
 
 
 def test_a_blocked_anilist_gives_the_saved_schedule_without_asking_the_catalog(tmp_path: Path, outage: _Outage) -> None:

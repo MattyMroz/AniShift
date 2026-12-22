@@ -15,7 +15,7 @@ import httpx
 
 from anishift.application.episode_selection import FranchiseGraph, JsonObject, LibraryGraph, franchise_traversal
 from anishift.errors import ErrorCode, ErrorContext
-from anishift.services.catalog.errors import TitleCatalogError
+from anishift.services.catalog.errors import TitleCatalogError, TitleNotFoundError
 from anishift.services.catalog.types import (
     EpisodeAiring,
     PrequelEntry,
@@ -325,6 +325,8 @@ class AniListCatalog:
         except httpx.HTTPError as error:
             raise self._request_failed(_CatalogFailure.UNREACHABLE, None) from error
         status: int = response.status_code
+        if status == HTTPStatus.NOT_FOUND and _names_no_entry(response):
+            raise self._entry_missing()
         if status != HTTPStatus.OK:
             raise self._request_failed(_CatalogFailure.REJECTED, status)
         try:
@@ -341,6 +343,13 @@ class AniListCatalog:
     def _request_failed(self, failure: _CatalogFailure, status: int | None) -> TitleCatalogError:
         logger.warning("AniList request failed", provider="anilist", reason=failure.value, status=status)
         return _catalog_error(failure)
+
+    def _entry_missing(self) -> TitleNotFoundError:
+        failure: _CatalogFailure = _CatalogFailure.REJECTED
+        logger.warning(
+            "AniList request failed", provider="anilist", reason=failure.value, status=int(HTTPStatus.NOT_FOUND)
+        )
+        return TitleNotFoundError(context=_catalog_error(failure).context)
 
 
 def read_franchise(
@@ -727,6 +736,15 @@ def _shorten_words(text: str) -> str | None:
     if shortened == words:
         return None
     return " ".join(shortened)
+
+
+def _names_no_entry(response: httpx.Response) -> bool:
+    try:
+        body: object = response.json()
+    except ValueError:
+        return False
+    data: object = body.get("data") if isinstance(body, Mapping) else None
+    return isinstance(data, Mapping) and "Media" in data and data["Media"] is None
 
 
 def _catalog_error(failure: _CatalogFailure) -> TitleCatalogError:
