@@ -481,6 +481,34 @@ def test_unsaved_pair_gives_way_to_a_newer_file_and_to_a_sign_out() -> None:
         mal.client.account_id()
 
 
+@pytest.mark.parametrize("early", [True, False])
+def test_pair_renewed_by_another_session_is_taken_from_the_file(*, early: bool) -> None:
+    server: RotatingServer = RotatingServer()
+    newer: MalToken = MalToken("access-other", "refresh-other", NOW + MONTH_S)
+    server.access, server.refresh = newer.access, newer.refresh
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == TOKEN_PATH:
+            mal.store.token = newer
+        return server(request)
+
+    mal: FakeMal = FakeMal(respond, token=_expiring() if early else None)
+    assert mal.client.account_id() == 77
+    assert (server.issued, mal.store.token) == (0, newer)
+
+
+def test_pair_of_another_session_refused_as_well_requires_a_sign_in() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == TOKEN_PATH:
+            mal.store.token = MalToken("access-other", "refresh-other", NOW + MONTH_S)
+        return httpx.Response(401)
+
+    mal: FakeMal = FakeMal(respond)
+    with pytest.raises(MalLoginRequiredError):
+        mal.client.account_id()
+    assert len(mal.sent) == 3
+
+
 @pytest.mark.parametrize("status", [403, 429])
 @pytest.mark.parametrize(("headers", "pause"), [({}, 60.0), ({"Retry-After": "120"}, 120.0)])
 def test_pause_by_mal_carries_its_end_and_stops_every_request(

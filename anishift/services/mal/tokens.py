@@ -8,6 +8,7 @@ import string
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
+from uuid import uuid4
 
 from anishift.platform.private_dir import PrivateDirectoryError, restrict_directory
 from anishift.platform.protected import ProtectedDataError, protect, unprotect
@@ -72,16 +73,19 @@ class MalTokenStore:
             "refresh": token.refresh,
             "expires_at": token.expires_at,
         }
-        temporary: Path = self._path.with_name(f"{self._path.name}.tmp")
+        temporary: Path = self._path.with_name(f"{self._path.name}.{uuid4().hex}.tmp")
         try:
             data: bytes = protect(json.dumps(document).encode())
             self._path.parent.mkdir(parents=True, exist_ok=True)
             restrict_directory(self._path.parent)
-            with temporary.open("wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            safe_replace(temporary, self._path)
+            try:
+                with temporary.open("wb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                safe_replace(temporary, self._path)
+            finally:
+                temporary.unlink(missing_ok=True)
         except (OSError, ProtectedDataError, PrivateDirectoryError) as error:
             logger.warning("MAL sign-in could not be saved", reason=type(error).__name__)
             raise _storage_error("saved") from error

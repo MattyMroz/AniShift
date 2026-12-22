@@ -226,9 +226,16 @@ class MalSession:
             self._unsaved = None
 
     def _renewed(self, token: MalToken) -> MalToken:
-        renewed: MalToken = self._issued(
-            {"grant_type": "refresh_token", "refresh_token": token.refresh}, refused=_login_required()
-        )
+        try:
+            renewed: MalToken = self._issued(
+                {"grant_type": "refresh_token", "refresh_token": token.refresh}, refused=_login_required()
+            )
+        except MalLoginRequiredError:
+            known: MalToken | None = self._known()
+            if known is None or known == token:
+                raise
+            logger.info("MAL token renewed by another session taken from its file")
+            return known
         self._unsaved = _Unsaved(renewed, token if self._unsaved is None else self._unsaved.replaced)
         self._save_renewed()
         logger.info("MAL token renewed")

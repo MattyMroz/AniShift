@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,38 @@ def test_token_file_save_failure_keeps_the_previous_token(tmp_path: Path, monkey
     with pytest.raises(MalStorageError):
         store.save(MalToken("other", "other", NOW))
     assert store.load() == MalToken(ACCESS, REFRESH, NOW)
+
+
+def test_two_stores_saving_at_once_leave_one_whole_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path: Path = tmp_path / "token.bin"
+    staged: list[Path] = []
+    both_written: threading.Barrier = threading.Barrier(2, timeout=10)
+    turn: threading.Lock = threading.Lock()
+
+    def replace(source: Path, target: Path) -> Path:
+        staged.append(source)
+        both_written.wait()
+        with turn:
+            return source.replace(target)
+
+    monkeypatch.setattr(tokens, "safe_replace", replace)
+    pairs: list[MalToken] = [MalToken(name, name, NOW) for name in ("one", "two")]
+    with ThreadPoolExecutor(2) as pool:
+        for future in [pool.submit(MalTokenStore(path).save, pair) for pair in pairs]:
+            future.result()
+    assert MalTokenStore(path).load() in pairs
+    assert len(set(staged)) == 2
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_token_file_locked_leaves_no_temporary_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(_source: Path, _target: Path) -> Path:
+        raise PermissionError
+
+    monkeypatch.setattr(tokens, "safe_replace", refuse)
+    with pytest.raises(MalStorageError):
+        MalTokenStore(tmp_path / "token.bin").save(MalToken(ACCESS, REFRESH, NOW))
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("value", ["", "two words", "line\nbreak", "zażółć"])
