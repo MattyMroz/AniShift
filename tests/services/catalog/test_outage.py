@@ -432,6 +432,18 @@ def test_an_unknown_entry_ends_the_pause_because_anilist_answered(world: _World)
     assert catalog.franchise(_S1).as_of is None
 
 
+def test_a_title_the_disk_encoding_refuses_reaches_the_caller_and_the_copy(tmp_path: Path) -> None:
+    body: str = (
+        '{"data":{"Page":{"media":[{"id":7,"type":"ANIME","format":"TV",'
+        '"title":{"romaji":"\\ud800"},"relations":{"edges":[]}}]}}}'
+    )
+    answers: list[httpx.Response] = [httpx.Response(200, text=body), httpx.Response(403)]
+    with httpx.Client(transport=httpx.MockTransport(lambda request: answers.pop(0))) as http:
+        live: FranchiseGraph = SavedAniListCatalog(http, tmp_path).franchise(7)
+        saved: FranchiseGraph = SavedAniListCatalog(http, tmp_path).franchise(7)
+    assert live.nodes == saved.nodes
+
+
 def test_a_malformed_live_answer_keeps_the_saved_one(world: _World) -> None:
     catalog: SavedAniListCatalog = world.catalog()
     catalog.franchise(387)

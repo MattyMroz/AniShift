@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -122,6 +124,66 @@ def test_a_refused_replace_keeps_the_former_answer_and_never_raises(
     assert _value(store.read(5)) == "former"
     assert [path.name for path in tmp_path.iterdir()] == ["franchise-5.json"]
     assert [(item["failed"], item["error_classes"]) for item in logged] == [(1, ["PermissionError"])]
+
+
+@pytest.mark.parametrize("error", [ValueError("encoding"), RecursionError("depth"), TypeError("shape")])
+def test_an_answer_that_cannot_be_encoded_never_raises_and_keeps_the_former_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    store: SavedAnswers = _store(tmp_path)
+    store.save({5: "former"})
+
+    def refuse(*args: object, **kwargs: object) -> str:
+        raise error
+
+    with monkeypatch.context() as patched:
+        patched.setattr(json, "dumps", refuse)
+        store.save({5: "newer"})
+    assert _value(store.read(5)) == "former"
+
+
+def test_a_refused_stat_never_raises_while_old_files_are_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store: SavedAnswers = _store(tmp_path, limit=1)
+    real: Callable[..., os.stat_result] = Path.stat
+
+    def refuse(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self.name == "franchise-5.json":
+            raise PermissionError(13, "held")
+        return real(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", refuse)
+    store.save({5: 5, 6: 6, 7: 7})
+    assert _value(store.read(5)) == 5
+    assert len(store.ids()) == 2
+
+
+def test_files_abandoned_by_a_killed_process_are_deleted_at_the_start(tmp_path: Path) -> None:
+    abandoned: Path = tmp_path / "franchise-5.ab_c1x2.tmp"
+    written: Path = tmp_path / "franchise-6.zzzz1111.tmp"
+    foreign: tuple[Path, ...] = (tmp_path / "schedule-5.abcd1234.tmp", tmp_path / "notes.tmp")
+    for path in (abandoned, written, *foreign):
+        path.write_bytes(b"{")
+    old: float = time.time() - 3600
+    for path in (abandoned, *foreign):
+        os.utime(path, (old, old))
+    _store(tmp_path)
+    assert {path.name for path in tmp_path.iterdir()} == {written.name, *(path.name for path in foreign)}
+
+
+def test_an_abandoned_file_that_cannot_be_deleted_never_stops_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    abandoned: Path = tmp_path / "franchise-5.abcd1234.tmp"
+    abandoned.write_bytes(b"{")
+    os.utime(abandoned, (1_700_000_000, 1_700_000_000))
+
+    def refuse(self: Path, *, missing_ok: bool = False) -> None:
+        raise PermissionError(13, "held")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    assert _store(tmp_path).ids() == ()
 
 
 def test_two_processes_worth_of_writers_leave_a_whole_file_and_no_leftovers(tmp_path: Path) -> None:

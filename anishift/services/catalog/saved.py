@@ -32,6 +32,9 @@ SAVED_ANSWERS: Final[int] = 256
 _PROVIDER: Final[str] = "saved_catalog"
 """Provider name of the copy in diagnostics."""
 
+_ABANDONED_AFTER_S: Final[float] = 60.0
+"""Age of a temporary file no live process still writes, because one write takes milliseconds."""
+
 
 # ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -59,7 +62,7 @@ class SavedAnswers:
         limit: int = SAVED_ANSWERS,
         clock: Callable[[], float] = time.time,
     ) -> None:
-        """Bind one kind to *directory*; an answer to another *query* text counts as absent."""
+        """Bind one kind to *directory* and delete abandoned writes; an answer to another *query* counts as absent."""
         self._directory: Path = directory
         self._kind: str = kind
         self._query: str = hashlib.sha256(query.encode()).hexdigest()[:16]
@@ -67,6 +70,7 @@ class SavedAnswers:
         self._clock: Callable[[], float] = clock
         self._name: re.Pattern[str] = re.compile(rf"{re.escape(kind)}-([1-9]\d*)\.json")
         self._lock: threading.Lock = threading.Lock()
+        self._sweep()
 
     def save(self, answers: Mapping[int, object]) -> None:
         """Replace the saved answers of the given entries, then delete the oldest files over the limit."""
@@ -77,7 +81,7 @@ class SavedAnswers:
                 document: dict[str, object] = {"query": self._query, "saved_at": moment, "answer": answer}
                 try:
                     self._write(anilist_id, document)
-                except OSError as error:
+                except (OSError, ValueError, TypeError, RecursionError) as error:
                     failures.append(type(error).__name__)
             failures.extend(self._prune())
         if failures:
@@ -147,7 +151,7 @@ class SavedAnswers:
             answer: SavedAnswer = SavedAnswer(
                 document["answer"], datetime.fromisoformat(document["saved_at"]).astimezone(UTC)
             )
-        except (ValueError, KeyError, TypeError, OverflowError) as error:
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
             self._unreadable(error)
             return None
         return answer if query == self._query else None
@@ -159,7 +163,7 @@ class SavedAnswers:
 
     def _write(self, anilist_id: int, document: Mapping[str, object]) -> None:
         self._directory.mkdir(parents=True, exist_ok=True)
-        body: bytes = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+        body: bytes = json.dumps(document, separators=(",", ":")).encode()
         descriptor, name = tempfile.mkstemp(prefix=f"{self._kind}-{anilist_id}.", suffix=".tmp", dir=self._directory)
         temporary: Path = Path(name)
         try:
@@ -172,6 +176,34 @@ class SavedAnswers:
                 temporary.unlink(missing_ok=True)
             raise
 
+    def _sweep(self) -> None:
+        name: re.Pattern[str] = re.compile(rf"{re.escape(self._kind)}-[1-9]\d*\.\w+\.tmp")
+        failures: list[str] = []
+        try:
+            written: list[Path] = [path for path in self._directory.iterdir() if name.fullmatch(path.name)]
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            self._unreadable(error)
+            return
+        for path in written:
+            try:
+                if time.time() - path.stat().st_mtime > _ABANDONED_AFTER_S:
+                    path.unlink()
+            except FileNotFoundError:
+                # Another process finished or deleted this file after the listing.
+                continue
+            except OSError as error:
+                failures.append(type(error).__name__)
+        if failures:
+            logger.warning(
+                "Abandoned AniList answers not deleted",
+                provider=_PROVIDER,
+                kind=self._kind,
+                failed=len(failures),
+                error_classes=sorted(set(failures)),
+            )
+
     def _prune(self) -> list[str]:
         files: dict[int, Path] = self._files()
         if len(files) <= self._limit:
@@ -179,9 +211,13 @@ class SavedAnswers:
         failures: list[str] = []
         ages: list[tuple[int, Path]] = []
         for path in files.values():
-            # Another process prunes the same directory, so a file may vanish between listing and this read.
-            with suppress(FileNotFoundError):
+            try:
                 ages.append((path.stat().st_mtime_ns, path))
+            except FileNotFoundError:
+                # Another process prunes the same directory, so the file is already gone.
+                continue
+            except OSError as error:
+                failures.append(type(error).__name__)
         for _, path in sorted(ages)[: max(0, len(ages) - self._limit)]:
             try:
                 path.unlink(missing_ok=True)
