@@ -51,6 +51,7 @@ from anishift.application.acquisition_staging import (
 )
 from anishift.application.artifacts import ArtifactKind, ArtifactLifetime, ArtifactState, create_group_id
 from anishift.application.cancellation import EventCancellationToken, NeverCancelledToken
+from anishift.application.catalog_outage import CatalogOutage
 from anishift.application.control import (
     ASSIGNMENT_STOPS,
     DELETION_BATCH,
@@ -740,6 +741,7 @@ _SUBSCRIPTION_REFUSALS: Final[Mapping[str, str]] = {
     "subscription_limit": "The subscription limit is reached",
     "subscription_not_airing": "This entry has no future episodes",
     "subscription_cut_unknown": "The episodes aired so far are unknown",
+    "subscription_catalog_saved": "AniList does not answer and its saved data cannot start a subscription",
     "source_failed": "The catalogue could not be read",
     "acquisition_unavailable": "No acquisition service is configured",
     "target_not_waiting": "This episode no longer waits for Polish subtitles",
@@ -1167,6 +1169,7 @@ class AutomationOwner:
         self._client_silence: _Silence | None = None
         self._transfers_delay: float = TRANSFER_CHECK_INTERVAL_S
         self._subscriptions_problem: str | None = None
+        self._catalog_outage: CatalogOutage = CatalogOutage()
         self._files_lock: threading.Lock = threading.Lock()
         self._changed_paths: set[Path] = set()
         self._reconcile: bool = False
@@ -4516,6 +4519,7 @@ class AutomationOwner:
                 self._state, frozenset(item.anilist_id for item in self._state.subscriptions)
             )
             disk: _DiskInventory = self._disk_inventory()
+            as_of: datetime | None = self._catalog_outage.oldest(self._state.subscriptions)
             return ControlResponse.succeeded(
                 {
                     "subscriptions": [
@@ -4529,6 +4533,7 @@ class AutomationOwner:
                     ],
                     "shadow": not self._admits,
                     "problem": self._subscriptions_problem,
+                    "catalog_as_of": None if as_of is None else as_of.isoformat(),
                 }
             )
         if request.kind == "subscription_restore":
@@ -4623,6 +4628,8 @@ class AutomationOwner:
         except (AniShiftError, OSError, ValueError) as error:
             logger.warning("Subscription source read failed", error_class=type(error).__name__)
             return _subscription_refused(EpisodeReason.SOURCE_FAILED)
+        if read.listing.catalog_as_of is not None or franchise.as_of is not None:
+            return _subscription_refused("subscription_catalog_saved")
         entry: FranchiseEntry | None = next((item for item in franchise.entries if item.anilist_id == anilist_id), None)
         draft: SubscriptionRecord | str = _subscription_draft(read, entry, now)
         if isinstance(draft, str):
@@ -4709,7 +4716,7 @@ class AutomationOwner:
         self._subscriptions_at = time.monotonic() + max(0.0, (min(moments) - now).total_seconds()) if moments else None
 
     def _subscription_due(self, record: SubscriptionRecord, now: datetime) -> datetime | None:
-        moment: datetime | None = next_check_at(record, now)
+        moment: datetime | None = self._catalog_outage.next_check(record, next_check_at(record, now))
         retry: tuple[int, datetime] | None = self._subscription_retries.get(record.subscription_id)
         return moment if moment is None or retry is None else max(moment, retry[1])
 
@@ -4771,6 +4778,7 @@ class AutomationOwner:
     def _subscriptions_checked(self, identifiers: tuple[str, ...]) -> None:
         self._active_io -= 1
         self._subscription_checks.difference_update(identifiers)
+        self._catalog_outage.report(identifiers)
         self._schedule_subscriptions()
 
     def _subscription_snapshot(
@@ -4869,6 +4877,7 @@ class AutomationOwner:
         if current is None:
             logger.info("Subscription check dropped", subscription_id=identifier)
             return
+        self._catalog_outage.record(identifier, None if result is None else result.read)
         now: datetime = self._clock() if result is None else result.checked_at
         evidence: list[tuple[str, dict[str, object]]] = []
         chosen: list[tuple[int, RankedCandidate, dict[str, object]]] = []

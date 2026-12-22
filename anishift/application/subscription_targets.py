@@ -506,12 +506,13 @@ def merge_listing(
     if read.live and _catalog_changed(record, read):
         return replace(record, problem=SubscriptionProblem.CATALOG_CONFLICT)
     reviewing: bool = record.review_pending
-    if record.anilist_id is None or (reviewing and not (read.live and read.listing.schedule_warning is None)):
+    answered: bool = read.listing.schedule_warning is None and read.listing.catalog_as_of is None
+    if record.anilist_id is None or (reviewing and not (read.live and answered)):
         return record
     scopes: tuple[LegacyScope, ...] = tuple(legacy) if reviewing else ()
     known: dict[int, SubscriptionTarget] = {item.number: item for item in record.targets}
     listed: frozenset[int] = frozenset(episode.number for episode in read.listing.episodes)
-    trusted: bool = read.live and read.listing.schedule_warning is None and bool(listed)
+    trusted: bool = read.live and answered and bool(listed)
     targets: dict[int, SubscriptionTarget] = {
         number: item for number, item in known.items() if not (trusted and number not in listed and _untouched(item))
     }
@@ -523,7 +524,7 @@ def merge_listing(
         elif is_target(episode, subscribed, record.cut):
             targets[episode.number] = _new_target(record, episode, now, scopes)
     updated: SubscriptionRecord = replace(record, targets=tuple(targets[number] for number in sorted(targets)))
-    if read.listing.schedule_warning is None:
+    if answered:
         updated = replace(updated, catalog_status=read.listing.status, episode_count=read.listing.episode_count)
     if read.live:
         updated = replace(

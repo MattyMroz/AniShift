@@ -93,13 +93,13 @@ def _acquisition_service(context: AppContext, *, managed_torrents: bool = False)
 
     from anishift.application.acquisition import AcquisitionService, TorrentClient  # noqa: PLC0415
     from anishift.application.episode_search import EpisodeSearch  # noqa: PLC0415
-    from anishift.paths import torrent_profile_dir  # noqa: PLC0415
+    from anishift.paths import saved_catalog_dir, torrent_profile_dir  # noqa: PLC0415
     from anishift.platform.qbittorrent_process import ManagedQBittorrent  # noqa: PLC0415
     from anishift.services.catalog import (  # noqa: PLC0415
-        AniListCatalog,
         AniZipCatalog,
         ArmCatalog,
         KitsuCatalog,
+        SavedAniListCatalog,
         TvMazeCatalog,
     )
     from anishift.services.http_requests import RequestControl  # noqa: PLC0415
@@ -136,13 +136,15 @@ def _acquisition_service(context: AppContext, *, managed_torrents: bool = False)
     client: TorrentClient = managed if managed is not None else external
     nyaa: NyaaSource = NyaaSource()
     torrentio: TorrentioSource = TorrentioSource(http)
+    anilist: SavedAniListCatalog = SavedAniListCatalog(http, saved_catalog_dir())
     anizip: AniZipCatalog = AniZipCatalog(http)
     return AcquisitionService(
         source=nyaa,
         client=client,
         workspace_root=context.workspace_root,
         parse_name=parse_release_name,
-        title_catalog=AniListCatalog(http),
+        title_catalog=anilist,
+        saved_schedule=anilist.saved_schedule,
         request_control=request_control,
         torrent_management=managed,
         episode_catalog=anizip,
