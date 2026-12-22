@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from anishift.config.settings import Settings
-from anishift.paths import config_dir, env_path
+from anishift.paths import env_path, mal_dir
 from anishift.services.http_requests import RequestControl
 from anishift.services.mal import (
     MalAnswer,
@@ -28,7 +28,7 @@ def test_signed_in_owner_reads_the_account_both_lists_and_the_search() -> None:
     control: RequestControl = RequestControl(httpx.HTTPTransport(retries=0))
     with httpx.Client(transport=control) as http:
         session: MalSession = MalSession(
-            MalConnection(http, control), client_id, MalTokenStore(config_dir() / "mal" / "token.bin")
+            MalConnection(http, control), client_id, MalTokenStore(mal_dir() / "token.bin")
         )
         if not client_id or not session.signed_in():
             pytest.skip("no MyAnimeList sign-in on this machine")

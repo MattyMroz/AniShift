@@ -345,6 +345,7 @@ def run_resident(  # noqa: PLR0913 - every resident timing seam stays an explici
             subscription_shadow=service.current_settings().subscription_shadow,
             media_probe=service.media_probe,
             cover_directory=cover_dir,
+            mal_list=service.mal_list,
         )
         endpoint: str = control_endpoint(state_dir)
         clear_endpoint(endpoint)

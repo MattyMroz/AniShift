@@ -28,6 +28,7 @@ __all__ = [
     "external_dir",
     "log_path",
     "logs_dir",
+    "mal_dir",
     "quality_dir",
     "ready_dir",
     "relocation_journal_dir",
@@ -133,6 +134,11 @@ def watch_dir() -> Path:
 def elevenreader_dir() -> Path:
     """Return the ElevenReader browser profile and session-check root."""
     return config_dir() / "elevenreader"
+
+
+def mal_dir() -> Path:
+    """Return the private directory of the MyAnimeList sign-in, list copy and waiting changes."""
+    return config_dir() / "mal"
 
 
 def covers_dir() -> Path:

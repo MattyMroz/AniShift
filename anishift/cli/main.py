@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Final, NoReturn
 import typer
 
 from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSED, run_exit_code
+from anishift.cli.mal_list import list_app
 from anishift.errors import AniShiftError
 from anishift.paths import covers_dir
 from anishift.setup.doctor import CheckResult, CheckStatus, run_doctor
@@ -50,6 +51,7 @@ app.add_typer(watch_app, name="watch")
 app.add_typer(autostart_app, name="autostart")
 app.add_typer(qbit_app, name="qbit")
 app.add_typer(subs_app, name="subs")
+app.add_typer(list_app, name="list")
 
 logger = get_logger(__name__)
 

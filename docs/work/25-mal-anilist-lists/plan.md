@@ -59,13 +59,20 @@ Katalog `config/mal/` (poza gitem, prywatny):
 klawisz -> polecenie list_change (wpis, zmiana: +1, -1 albo wartość)
 -> MalList liczy wynik od aktualnej wartości wpisu, dokłada status przy pełnej liczbie odcinków
 -> kolejka na dysku -> kopia robocza -> zdarzenie z numerem rewizji -> panel pobiera zmienione wpisy
--> wątek MAL: odczyt wpisu, gdy pozycja jest starsza niż minuta -> porównanie -> zapis
+-> wątek MAL: odczyt wpisu -> porównanie -> zapis -> odczyt, co MAL zapisał
 ```
 
 - `+` i `−` idą jako przyrost, bo dwa szybkie naciśnięcia z wartością bezwzględną dałyby jeden odcinek.
-- Pozycja kolejki należy do jednego wpisu i ma: numer rewizji, wartości docelowe, wartości sprzed zmiany, `updated_at`
-  wpisu z chwili zmiany i rodzaj (zmiana, dodanie, usunięcie). Usunięcie i ponowne dodanie to jedna pozycja „zmiana” z
-  wartościami dodania.
+- Pozycja kolejki należy do jednego wpisu i ma: numer rewizji, edycje, wpis sprzed zmiany z jego `updated_at` i ostatnią
+  próbę wysłania. Rodzaj (zmiana, dodanie, usunięcie) wynika z edycji i z wpisu sprzed zmiany. Usunięcie i ponowne dodanie
+  to jedna pozycja „zmiana” z wartościami dodania.
+- Edycja to pola ustawione razem i ich czas. Pole stoi tylko w ostatniej edycji, która je ustawiła, więc późniejsza ocena
+  nie odmładza wcześniejszej liczby odcinków.
+- Próba to wartości i czas zapisane na dysku tuż przed zapytaniem. Dzięki niej zapis, na który odpowiedź nie wróciła, nie
+  wygląda jak zmiana z telefonu.
+- Każda zmiana czyta wpis tuż przed zapisem, bo kopia może nie znać zmiany z telefonu sprzed chwili. Jedna zmiana to trzy
+  zapytania w tle; panel odpowiada z kolejki. Wpis przeczytany przez wyszukiwarkę też trafia do kopii, żeby `+1` liczyło
+  od liczby, którą widać.
 - Sukces zdejmuje pozycję tylko w wysłanej rewizji. Nowsza zmiana, zrobiona w trakcie wysyłania, zostaje.
 - Trwała odmowa (400, 404) przywraca wartości sprzed zmiany i mówi dlaczego. 401, 403, 429, 5xx i brak sieci zostawiają
   pozycję w kolejce.
@@ -82,14 +89,18 @@ klawisz -> polecenie list_change (wpis, zmiana: +1, -1 albo wartość)
 2. Czyta wszystkie strony z `nsfw=true`, w kolejności tytułów, bo kolejność po dacie zmiany przesuwa się w trakcie
    czytania. Błąd którejkolwiek strony kończy odświeżenie bez zmian w kopii.
 3. Wpis bez pozycji w kolejce przyjmuje wartości z MAL.
-4. Wpis z pozycją (tak samo przed wysłaniem): `updated_at` równe zapamiętanemu oznacza brak konfliktu; inne, ale wartości
-   już zgodne z pozycją, oznacza, że zapis doszedł przed przerwaniem; inne z innymi wartościami to konflikt. Dopiero
-   konflikt porównuje czasy, z poprawką zegara z nagłówka `Date`, a przegrana zmiana ma komunikat i wpis w logu.
+4. Wpis z pozycją (tak samo przed wysłaniem): wartości już zgodne z pozycją zamykają ją; `updated_at` równe zapamiętanemu
+   oznacza brak konfliktu. Własny zapis bez odpowiedzi rozpoznają trzy rzeczy naraz: wartości próby, `updated_at`
+   najwyżej 180 sekund po niej i brak zmian w innych polach. Reszta to konflikt: czasy edycji, z poprawką zegara z
+   nagłówka `Date`, porównuje się z `updated_at`. Starsze edycje odpadają, nowsze idą dalej. Komunikat i wpis w logu
+   mówią, czy przepadła całość, część, czy zastąpiona została wartość z MAL. Zmiana innego pola w telefonie, starsza od
+   edycji, zostaje i nie ma komunikatu.
 5. Wpis, którego nie ma w pełnym odczycie, jest sprawdzany osobnym zapytaniem. Potwierdzony brak usuwa go z kopii, a jego
    czekająca zmiana przepada z komunikatem. Czekające usunięcie nie wraca z odczytu na listę.
 6. Jedno zapytanie naraz, najwyżej jedno na sekundę. 403 i 429 wstrzymują zapytania na czas z nagłówka albo 60 sekund, z
    odliczaniem w panelu. 401 odświeża token raz, a potem prosi o ponowne zalogowanie. `http_requests.py` dostaje dla
    `api.myanimelist.net` własny odstęp i to wstrzymanie.
+7. Zmiany, które czekają na logowanie albo należą do innego konta, dają jedno powiadomienie, także po restarcie.
 
 ### Pobrane, a niezaznaczone
 
