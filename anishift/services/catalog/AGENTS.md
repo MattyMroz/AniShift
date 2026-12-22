@@ -11,6 +11,8 @@ statusu na polski; te decyzje należą do warstwy aplikacyjnej.
 - `anilist.py` — `AniListCatalog`: title search, prequels, airing schedules, full franchise graphs, the batched
   `library_graph` of many entries, `cover_urls` (`coverImage.extraLarge`, 50 IDs per request) and `cover`
   (only `https://s4.anilist.co`, no redirects, at most `MAX_COVER_BYTES`)
+- `saved.py` trzyma ostatnie surowe odpowiedzi AniList, a `outage.py` (`SavedAniListCatalog`) używa ich tylko po nieudanym
+  żądaniu i przez `OUTAGE_PAUSE_S` po nim; kopię czyta ten sam parser co odpowiedź na żywo, a wynik z kopii ma `as_of`
 - `covers.py` — `store_cover` (Pillow verify, RGB JPEG, temporary file and replace), `stored_covers` and `prune_covers`;
   file names come only from `paths.cover_name(anilist_id)` and `paths.cover_payload_name`
 - `anizip.py` — `AniZipCatalog.mapping`, `mapping_by_anidb` and `parse_mapping`: episode metadata with raw identity fields
