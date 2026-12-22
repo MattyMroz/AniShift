@@ -9788,7 +9788,7 @@ class AutomationOwner:
         choice: EpisodeChoice = assignment.choice
         title: str | None = (
             self._followed_title(assignment)
-            or episode_entry(DownloadedEpisode(choice.anilist_id, choice.number), self._series, None).entry_title
+            or episode_entry(ordered_episode(choice), self._series, None, choice.reference.release).entry_title
         )
         if title:
             return f"{title} E{choice.number}"

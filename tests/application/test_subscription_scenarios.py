@@ -1910,6 +1910,24 @@ def test_a_send_the_client_never_received_closes_its_attempt_and_takes_the_next_
     assert _attempts_noted(world) == [("never_received", 1)]
 
 
+@pytest.mark.parametrize("known", [False, True])
+def test_a_stopped_manual_order_without_a_subscription_is_reported_under_its_title(
+    world: _World, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=False)
+    if not known:
+        monkeypatch.setattr(world.season, "library_graph", lambda _entries: LibraryGraph({}, frozenset()))
+    with _running(world, WatchState()) as owner:
+        assert owner.admit_episode("admit-1", _choice(3)).ok
+        _until(lambda: bool(adds) and bool(owner._series) is known)
+        monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0)
+        _until(lambda: bool(messages))
+
+    title: str = "Neko to Ryuu E3" if known else "Neko to Ryuu - 03"
+    assert messages == [f"{title}: klient pobierania nie przyjął wydania"]
+
+
 def _hide(world: _World, monkeypatch: pytest.MonkeyPatch, info_hash: str) -> set[str]:
     hidden: set[str] = {info_hash}
     listed: Callable[[str], tuple[TorrentInfo, ...]] = world.network.torrents
