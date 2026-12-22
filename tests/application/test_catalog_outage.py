@@ -44,6 +44,7 @@ from test_subscription_owner import (
 from anishift.application.acquisition import AcquisitionService, ListingRead, SeasonContext, named_season
 from anishift.application.catalog_outage import RECHECK_AFTER, CatalogOutage
 from anishift.application.control import AutomationPolicy, WatchState
+from anishift.application.control_views import decode_view, encode_view
 from anishift.application.episode_selection import EpisodeListing, EpisodeName, Franchise, LibraryGraph
 from anishift.application.library import LibrarySeries, episode_file_stem, library_series
 from anishift.application.subscription_targets import (
@@ -280,6 +281,8 @@ def test_a_list_on_saved_data_has_its_dates_and_moment_and_no_missing_dates_warn
     assert (live.catalog_as_of, live.schedule_warning) == (None, None)
     assert saved == replace(live, catalog_as_of=_SAVED)
     assert franchise.as_of == _SAVED
+    assert decode_view(EpisodeListing, encode_view(saved)) == saved
+    assert decode_view(Franchise, encode_view(franchise)) == franchise
 
 
 def test_a_list_without_a_saved_schedule_keeps_the_warning_and_the_status_of_the_saved_franchise(
