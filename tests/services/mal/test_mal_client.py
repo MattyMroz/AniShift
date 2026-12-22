@@ -292,6 +292,22 @@ def test_delete_refused_by_mal_is_an_error() -> None:
         FakeMal(scripted(httpx.Response(400))).client.delete(MalKind.ANIME, 11)
 
 
+@pytest.mark.parametrize("status", [201, 204, 304, 402, 405, 408, 409, 423, 451])
+def test_unexpected_answer_is_not_a_permanent_refusal(status: int) -> None:
+    mal: FakeMal = FakeMal(scripted(httpx.Response(status), httpx.Response(status)))
+    with pytest.raises(MalUnavailableError):
+        mal.client.save(MalKind.ANIME, 11, MalChange(score=5))
+    with pytest.raises(MalUnavailableError):
+        mal.client.delete(MalKind.ANIME, 11)
+
+
+@pytest.mark.parametrize("status", [404, 409])
+def test_unexpected_renewal_answer_is_not_a_refusal_of_the_change(status: int) -> None:
+    mal: FakeMal = FakeMal(scripted(httpx.Response(401), httpx.Response(status)))
+    with pytest.raises(MalUnavailableError):
+        mal.client.save(MalKind.ANIME, 11, MalChange(score=5))
+
+
 def test_search_manga_returns_a_light_novel_and_its_list_state() -> None:
     rows: list[dict[str, object]] = [
         {"node": {"id": 31, "title": "Hon no Mushi", "media_type": "light_novel"}},

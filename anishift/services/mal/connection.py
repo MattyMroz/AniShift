@@ -45,7 +45,7 @@ class MalConnection:
         form: Mapping[str, str] | None = None,
         access_token: str | None = None,
     ) -> httpx.Response:
-        """Return a 2xx or 4xx answer; raise when MAL paused, failed or was not reached."""
+        """Return the answer of MAL with its status unchecked; raise when MAL paused or was not reached."""
         headers: dict[str, str] = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         if access_token is not None:
             headers["Authorization"] = f"Bearer {access_token}"
@@ -68,10 +68,7 @@ class MalConnection:
         if response.status_code in _PAUSE_STATUSES:
             logger.warning("MAL paused the requests", method=method, status=response.status_code)
             raise self._paused()
-        if response.is_redirect or response.is_server_error:
-            logger.warning("MAL request failed", method=method, status=response.status_code)
-            message = f"MyAnimeList answered with HTTP {response.status_code}"
-            raise MalUnavailableError(message)
+
         return response
 
     def _paused(self) -> MalError:

@@ -13,6 +13,8 @@ Rozmowa z API MyAnimeList v2: logowanie właściciela, odczyt jego list anime i 
 - Błąd albo zły kształt którejkolwiek strony listy to błąd całego odczytu, bo brakująca strona wygląda jak usunięte wpisy.
 - Atrapa MAL w testach ma tylko pola potwierdzone prawdziwym odczytem albo dokumentacją (`docs/work/25-mal-anilist-lists/`).
 
+- `MalRefusedError` to tylko 400 i 404; każdy inny nieoczekiwany kod jest `MalUnavailableError`, bo po trwałej odmowie wywołujący cofa zmianę właściciela.
+
 ## Zachowanie MAL
 
 - Średniej, sezonu, dat, okładki i liczby odcinków brakuje w pojedynczych wpisach; 0 odcinków znaczy „nieznane” i daje `None`.

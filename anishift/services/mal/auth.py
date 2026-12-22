@@ -50,6 +50,9 @@ _STATE_BYTES: Final[int] = 32
 _RENEWAL_MARGIN_S: Final[float] = 14 * 86400.0
 """Remaining life of the access token that starts its renewal; the refresh token lives only about as long as it."""
 
+_REFUSAL_STATUSES: Final[frozenset[int]] = frozenset({HTTPStatus.BAD_REQUEST, HTTPStatus.NOT_FOUND})
+"""Only answers that settle a request for good; any other one may differ next time."""
+
 _RENEWAL_RETRY_S: Final[float] = 3600.0
 """Wait after a failed early renewal, during which the still valid access token stays in use."""
 
@@ -139,9 +142,10 @@ class MalSession:
                 response = self._connection.send(method, url, params=params, form=form, access_token=token.access)
         if response.status_code == HTTPStatus.UNAUTHORIZED:
             raise _login_required()
-        if response.status_code != HTTPStatus.OK:
+        if response.status_code in _REFUSAL_STATUSES:
             logger.warning("MAL refused a request", method=method, status=response.status_code)
             raise MalRefusedError(response.status_code)
+        _check_ok(response, method)
         return response
 
     def _browser_code(
@@ -200,8 +204,7 @@ class MalSession:
         if response.status_code in {HTTPStatus.BAD_REQUEST, HTTPStatus.UNAUTHORIZED}:
             logger.warning("MAL refused to issue a token", status=response.status_code)
             raise refused
-        if response.status_code != HTTPStatus.OK:
-            raise MalRefusedError(response.status_code)
+        _check_ok(response, "POST")
         match json_object(response):
             case {
                 "access_token": str() as access,
@@ -213,6 +216,13 @@ class MalSession:
                 except ValueError:
                     pass
         message: str = "MyAnimeList returned an unusable token"
+        raise MalUnavailableError(message)
+
+
+def _check_ok(response: httpx.Response, method: str) -> None:
+    if response.status_code != HTTPStatus.OK:
+        logger.warning("Unexpected MAL answer", method=method, status=response.status_code)
+        message: str = f"MyAnimeList answered with HTTP {response.status_code}"
         raise MalUnavailableError(message)
 
 
