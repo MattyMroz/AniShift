@@ -14,6 +14,7 @@ from anishift.cli.resident import WORKSPACE_CHANGING_REASON
 from anishift.platform.local_control import ControlError, ControlErrorCode
 
 __all__ = [
+    "ANILIST_DOWN",
     "LIBRARY_FROM_NAME",
     "LIBRARY_PROBLEMS",
     "LIBRARY_READY",
@@ -23,6 +24,7 @@ __all__ = [
     "PendingRestore",
     "batch_deletions",
     "clock_time",
+    "date_time",
     "deleted_sets",
     "deleting_sets",
     "refusal_text",
@@ -87,6 +89,9 @@ _STYLES: Final[Mapping[str, str]] = MappingProxyType(
     {word: style for word, style in STATES.values() if style is not None}
 )
 """Style of each state word that has its own colour."""
+
+ANILIST_DOWN: Final[str] = "AniList nie odpowiada"
+"""Beginning of every sentence about an AniList outage."""
 
 _RETRY_PROBLEMS: Final[dict[str, str]] = {
     "retry_source_missing": "Brak lokalnego źródła; usuniętej treści nie można odtworzyć",
@@ -158,6 +163,7 @@ _SUBSCRIPTION_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         "subscription_limit": "Osiągnięto limit subskrypcji; usuń jedną, aby dodać lub przywrócić",
         "subscription_not_airing": "Nie można zasubskrybować · seria już wyszła w całości",
         "subscription_cut_unknown": "Nie wiadomo, ile odcinków już wyemitowano · spróbuj później",
+        "subscription_catalog_saved": f"{ANILIST_DOWN} · nową subskrypcję dodasz po powrocie AniList",
         "source_failed": "Nie udało się odczytać katalogu · spróbuj ponownie",
         "target_not_waiting": "Ten odcinek już nie czeka na polskie napisy",
     }
@@ -335,6 +341,11 @@ def refusal_text(problem: BaseException) -> str:
 def clock_time(moment: str) -> str:
     """Return the local hour and minute of one ISO moment."""
     return f"{datetime.fromisoformat(moment).astimezone():%H:%M}"
+
+
+def date_time(moment: datetime) -> str:
+    """Return the local day, month, hour and minute of one moment."""
+    return f"{moment.astimezone():%d.%m %H:%M}"
 
 
 def safe_text(value: object) -> str:

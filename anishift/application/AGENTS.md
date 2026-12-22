@@ -268,6 +268,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   (`OWN_SEASON` w celu H1), a po jego skróceniu nazwa pliku (`_name_numbering`).
 - `AniZipMapping` zapisany w subskrypcji i `ListingRead.mapping` zostają surowe, bo zmiana `seasonNumber` między
   odczytami daje `CATALOG_CONFLICT`; numer lokalny nakładasz dopiero na listę odcinków i cel.
+- Danych z `as_of`/`catalog_as_of` (kopia z czasu awarii AniList) nie zapamiętujesz jako świeżych i nie utrwalasz z nich
+  punktu odcięcia, wycofania celu, statusu katalogu ani końca przeglądu.
 - `SeasonContext.index` nie dowodzi numeru sezonu, bo „Part 2” w angielskim tytule 2. sezonu zaniża go o jeden.
 - `suggestion` nigdy nie bierze niepewnego wiersza z innym numerem odcinka w nazwie (`RankedCandidate.other_episode`).
 - Subskrypcje żyją w `WatchState.subscriptions`; wiersze, limit `MAX_SUBSCRIPTIONS`, kolejność, cele i terminy mają

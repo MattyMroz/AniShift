@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Final
 
 from anishift.application import AdmissionConflict, EpisodeReason
 from anishift.application.events import sanitize_event_message
-from anishift.cli.interactive.state_texts import STATES, refusal_text, state_word
+from anishift.cli.interactive.state_texts import ANILIST_DOWN, STATES, date_time, refusal_text, state_word
 from anishift.errors import AniShiftError, ErrorCode
 from anishift.platform.local_control import ControlError, ControlErrorCode
 
@@ -15,11 +16,13 @@ __all__ = [
     "IN_PROGRESS_HINT",
     "REPEATABLE_REASONS",
     "RETRY_HINT",
+    "SAVED_TITLES",
     "UNAVAILABLE",
     "episode_state",
     "error_code",
     "refused_result",
     "safe",
+    "saved_data",
     "stated",
 ]
 
@@ -47,6 +50,9 @@ _REPEATABLE_REFUSALS: Final[dict[str, str]] = {
 REPEATABLE_REASONS: Final[frozenset[str]] = frozenset(_REPEATABLE_REFUSALS)
 """Owner refusal reasons an explicit repeat (P) overrides."""
 
+SAVED_TITLES: Final[str] = f"{ANILIST_DOWN} · wyniki tylko z zapisanych tytułów"
+"""Notice of a title search answered from saved AniList data."""
+
 UNAVAILABLE: Final[str] = "Pobieranie jest niedostępne w tej sesji"
 """Sentence shown when the session was built without an acquisition boundary."""
 
@@ -59,7 +65,7 @@ _PROBLEM_TEXTS: Final[dict[ErrorCode, tuple[str, str]]] = {
         "Sprawdź login i hasło Web UI w pliku .env",
     ),
     ErrorCode.TORRENT_CLIENT_REFUSED: ("qBittorrent odrzucił żądanie", "Sprawdź ustawienia Web UI i spróbuj ponownie"),
-    ErrorCode.TITLE_CATALOG_FAILED: ("AniList nie odpowiada", "Spróbuj ponownie za chwilę"),
+    ErrorCode.TITLE_CATALOG_FAILED: (ANILIST_DOWN, "Spróbuj ponownie za chwilę"),
 }
 """Polish sentence and hint of every failure this screen can meet."""
 
@@ -97,6 +103,11 @@ def stated(problem: AniShiftError | OSError | ValueError) -> tuple[str, str]:  #
             return texts[0], "Sprawdź qBittorrenta AniShift i log"
         return texts
     return (refusal_text(problem), "") if isinstance(problem, ControlError) else ("Nie udało się wykonać operacji", "")
+
+
+def saved_data(as_of: datetime | None) -> str:
+    """Return the notice naming the moment of the saved AniList data shown, empty for live data."""
+    return "" if as_of is None else f"{ANILIST_DOWN} · dane z {date_time(as_of)}"
 
 
 def refused_result(reason: str) -> tuple[str, str]:

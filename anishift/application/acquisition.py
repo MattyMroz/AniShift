@@ -670,6 +670,7 @@ class AcquisitionService:
         anidb_catalog: AnidbCatalog | None = None,
         kitsu_catalog: KitsuLookup | None = None,
         episode_titles: EpisodeTitleCatalog | None = None,
+        saved_schedule: Callable[[int], SeasonAiring | None] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._source: TorrentSource = source
@@ -687,6 +688,7 @@ class AcquisitionService:
         self._anidb_catalog: AnidbCatalog | None = anidb_catalog
         self._kitsu_catalog: KitsuLookup | None = kitsu_catalog
         self._episode_titles: EpisodeTitleCatalog | None = episode_titles
+        self._saved_schedule: Callable[[int], SeasonAiring | None] | None = saved_schedule
         self._clock: Callable[[], float] = clock
         self._memory: OrderedDict[int, _Remembered] = OrderedDict()
         self._memory_lock: threading.Lock = threading.Lock()
@@ -988,10 +990,14 @@ class AcquisitionService:
             fetched: FranchiseGraph = self._titles().franchise(anilist_id, cancel=cancel)
             with self._memory_lock:
                 entry = self._remembered(anilist_id)
-                if fetched.complete or entry.graph is None or not entry.graph.complete:
-                    entry.graph = fetched
-                entry.graph_at = now
-                graph = entry.graph
+                if fetched.as_of is not None:
+                    entry.graph = entry.graph or fetched
+                    return fetched
+                kept: FranchiseGraph | None = entry.graph
+                if fetched.complete or kept is None or not kept.complete or kept.as_of is not None:
+                    kept = fetched
+                entry.graph, entry.graph_at = kept, now
+                graph = kept
         return graph
 
     def episodes(self, anilist_id: int) -> EpisodeListing:
@@ -1074,6 +1080,9 @@ class AcquisitionService:
         schedule, failed = self._schedule(anilist_id, now)
         failed = failed or graph_movie is None
         retry: float = self.blocked_until(("anilist",)) if failed else 0.0
+        saved_moments: list[datetime] = [
+            item.as_of for item in (graph, schedule) if item is not None and item.as_of is not None
+        ]
         listing: EpisodeListing = episode_listing(
             anilist_id,
             mapping,
@@ -1085,6 +1094,7 @@ class AcquisitionService:
             datetime.fromtimestamp(now, UTC),
             schedule_warning=_SCHEDULE_WARNING if failed else None,
             schedule_retry_at=datetime.fromtimestamp(retry, UTC) if retry > now else None,
+            catalog_as_of=min(saved_moments, default=None),
         )
         source: str = "anidb" if from_anidb else "anilist" if mapping.episodes else "none"
         known: FranchiseGraph | None = graph if graph is not None else self._remembered_graph(anilist_id)
@@ -1438,7 +1448,8 @@ class AcquisitionService:
             if entry.schedule is not None and entry.fresh(entry.schedule_at, now):
                 return entry.schedule, False
         if self.blocked_until(("anilist",)) > now:
-            return None, True
+            saved: SeasonAiring | None = None if self._saved_schedule is None else self._saved_schedule(anilist_id)
+            return saved, saved is None
         try:
             schedule: SeasonAiring = self._titles().airing_schedule(anilist_id)
         except AniShiftError as error:
@@ -1446,6 +1457,8 @@ class AcquisitionService:
                 raise
             logger.warning("Airing schedule unavailable", provider="anilist", code=error.context.code)
             return None, True
+        if schedule.as_of is not None:
+            return schedule, False
         with self._memory_lock:
             entry = self._remembered(anilist_id)
             entry.schedule, entry.schedule_at = schedule, now

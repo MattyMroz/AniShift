@@ -281,6 +281,7 @@ class StateController:
         self._subscriptions: list[Mapping[str, object]] = []
         self._subscriptions_problem: str = ""
         self._subscriptions_shadow: bool = False
+        self._subscriptions_as_of: datetime | None = None
         self._subscription_checks: dict[str, tuple[str, str, datetime]] = {}
         self._subscription_target: str | None = None
         self._runs: dict[str, tuple[str, RichRunProgress]] = {}
@@ -1452,6 +1453,8 @@ class StateController:
         self._subscriptions = subscriptions
         self._subscriptions_problem = str(listing.get("problem") or "")
         self._subscriptions_shadow = listing.get("shadow") is True
+        as_of: object = listing.get("catalog_as_of")
+        self._subscriptions_as_of = datetime.fromisoformat(as_of) if isinstance(as_of, str) else None
         if self._subscription_target is not None:
             self._select_subscription_target()
         if self._anime is not None:
@@ -1882,7 +1885,11 @@ class StateController:
             AnimeScreen.SUBSCRIPTIONS,
             subscription_rows(self._subscriptions, self._subscription_checks, self._clock()),
             self._notice.rstrip("."),
-            subscription_warning(problem=bool(self._subscriptions_problem), shadow=self._subscriptions_shadow),
+            subscription_warning(
+                problem=bool(self._subscriptions_problem),
+                catalog_as_of=self._subscriptions_as_of,
+                shadow=self._subscriptions_shadow,
+            ),
             covers=tuple(item.get("anilist_id") for item in self._subscriptions),
         )
 

@@ -43,6 +43,8 @@ class SeasonAiring:
     episode_count: int | None
     episodes: tuple[EpisodeAiring, ...]
     start_date: date | None = None
+    as_of: datetime | None = None
+    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 def is_cour_title(*names: str | None) -> bool:
@@ -76,6 +78,8 @@ class TitleCandidate:
     start: date | None = None
     country: str | None = None
     cover_url: str | None = None
+    as_of: datetime | None = None
+    """Moment the saved answers were read from AniList, None for a live answer."""
 
     def aliases(self) -> tuple[str, ...]:
         """Return the Latin-script names of this title, in catalog order, without repeats."""
