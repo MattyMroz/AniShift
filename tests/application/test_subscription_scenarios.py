@@ -1993,6 +1993,32 @@ def test_a_torrent_that_appears_after_its_send_was_closed_is_taken_or_reported_o
     )
 
 
+@pytest.mark.parametrize("ending", ["paused", "removed"])
+def test_a_late_torrent_nobody_waits_for_is_neither_taken_nor_blamed_on_another_order(
+    world: _World, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0)
+    monkeypatch.setattr(automation_module, "LATE_SEND_CHECK_S", 0.01)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    hidden: set[str] = _hide(world, monkeypatch, _FIRST)
+    world.season.offered[3] = _offered(_FIRST)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(_attempts(owner.state)) and _failed(owner, _FIRST)())
+        if ending == "paused":
+            _command(owner, "subscription_pause", "pause-a", subscription_id="a")
+        else:
+            _command(owner, "subscription_remove", "remove-a", subscription_id="a")
+        hidden.clear()
+        key: tuple[str, str, str] = automation_module._late_send_key(_transfer(owner, _FIRST))
+        _until(lambda: key in owner.state.notified or _transfer(owner, _FIRST).state is AcquisitionState.ACCEPTED)
+        settled: AcquisitionState = _transfer(owner, _FIRST).state
+
+    assert settled is AcquisitionState.FAILED
+    assert adds == [_FIRST]
+    assert not [item for item in messages if "qBittorrent" in item]
+
+
 def _target_row_of(state: WatchState) -> SubscriptionTarget:
     return next(item for item in state.subscriptions[0].targets if item.number == 3)
 
@@ -2126,7 +2152,7 @@ def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures
         refused.append(len(refused) < failures)
         if refused[-1] and step == "disk":
             raise OSError(28, "No space left on device")
-        if refused[-1] and step == "denied":
+        if refused[-1] and step in {"denied", "folder"}:
             raise PermissionError(13, "Access is denied")
         if refused[-1] and step == "silent":
             raise _refused()
@@ -2135,7 +2161,7 @@ def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures
                 context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_REFUSED, message="Refused for a moment")
             )
 
-    if step in {"select", "silent"}:
+    if step in {"select", "silent", "folder"}:
         world.network.before_select = refuse
     if step in {"disk", "denied"}:
 
@@ -2213,6 +2239,7 @@ def test_a_download_step_that_keeps_failing_closes_the_attempt_and_takes_the_nex
         ("disk", "brak miejsca na dysku, próbuję dalej co 30 min"),
         ("denied", "nie udało się zapisać odcinka w bibliotece, próbuję dalej co 30 min"),
         ("silent", "klient pobierania nie odpowiada, próbuję dalej co 5 min"),
+        ("folder", "błąd plików na tym komputerze, próbuję dalej co 5 min"),
     ],
 )
 def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_it(
@@ -2225,7 +2252,7 @@ def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_i
     world.season.offered[3] = _offered(_FIRST, _SECOND)
     with _running(world, _following(policy=_impatient())) as owner:
         _reaches(owner, TargetState.ATTEMPTING)
-        if step == "silent":
+        if step in {"silent", "folder"}:
             _until(lambda: bool(world.network.metadata_added))
             world.network.deliver(_FIRST, tuple(_files(3)))
         else:
@@ -2233,7 +2260,7 @@ def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_i
         _until(lambda: len(refused) >= 9)
         _check(owner, "while-refused")
         open_target: SubscriptionTarget = _target(owner)
-        if step == "silent":
+        if step in {"silent", "folder"}:
             _download(world, owner, _FIRST)
         _reaches(owner, TargetState.SATISFIED)
         saved: WatchState = _stored(owner, world)

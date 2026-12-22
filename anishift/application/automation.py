@@ -594,6 +594,9 @@ PUBLICATION_RETRY_S: Final[float] = 1800.0
 _CLIENT_SILENT: Final[str] = "client_silent"
 """Reason of a selection step the client keeps leaving without an answer."""
 
+_COMPUTER_FAULT: Final[str] = "computer_fault"
+"""Reason of a selection step the files of this computer keep refusing."""
+
 _SEND_UNCONFIRMED: Final[str] = "The client does not show this download; resume it to check again"
 """Problem recorded when the client kept not listing a transfer whose submission was not confirmed."""
 
@@ -7127,7 +7130,7 @@ class AutomationOwner:
                 self._owned(partial(self._settle_late_send, item.operation_id))
 
     def _settle_late_send(self, operation_id: str) -> None:
-        """Take a torrent that appeared after its send was closed, or report it once when its episode moved on."""
+        """Take a torrent that appeared after its closed send, or report it once when another order has its episode."""
         current: AcquisitionConfirmation | None = self._confirmation(operation_id)
         if current is None or not self._observed_transfer(current):
             return
@@ -7147,20 +7150,36 @@ class AutomationOwner:
                 logger.info("A torrent that appeared after its closed send is taken over")
                 self._publish_state()
             return
-        if self._save(replace(self._state, notified=self._state.notified | {_late_send_key(current)})):
-            self._notify_stop(current.assignments[0], _LATE_SEND)
+        if not self._save(replace(self._state, notified=self._state.notified | {_late_send_key(current)})):
+            return
+        replaced: EpisodeAssignment | None = next(
+            (
+                row
+                for row in current.assignments
+                if (newer := self._newer_order(row)) is not None and newer.state is not AcquisitionState.FAILED
+            ),
+            None,
+        )
+        if replaced is None:
+            logger.info("A torrent that appeared after its closed send is left alone, because nothing waits for it")
+            return
+        self._notify_stop(replaced, _LATE_SEND)
+
+    def _newer_order(self, assignment: EpisodeAssignment) -> AcquisitionConfirmation | None:
+        """Return the transfer of the newest order for the episode of *assignment* when it is another order."""
+        key: EpisodeKey = EpisodeKey(assignment.choice.anilist_id, assignment.choice.number)
+        orders: tuple[tuple[AcquisitionConfirmation, EpisodeAssignment], ...] = self._episode_assignments(key)
+        return orders[-1][0] if orders and orders[-1][1].admission_id != assignment.admission_id else None
 
     def _still_wanted(self, assignment: EpisodeAssignment) -> bool:
-        """Whether no newer order and no closed target took the episode of a send that was given up."""
-        choice: EpisodeChoice = assignment.choice
-        latest: EpisodeAssignment = self._episode_assignments(EpisodeKey(choice.anilist_id, choice.number))[-1][1]
-        if latest.admission_id != assignment.admission_id:
+        """Whether the episode of a send that was given up has no newer order and no closed or paused target."""
+        if self._newer_order(assignment) is not None:
             return False
         return assignment.source is not AdmissionSource.SUBSCRIPTION or any(
             item.admission_id == assignment.admission_id
             and item.state in {TargetState.DUE, TargetState.AWAITING_AIRING, TargetState.EXHAUSTED}
             for record in self._state.subscriptions
-            if record.subscription_id == assignment.subscription_id
+            if record.subscription_id == assignment.subscription_id and not record.paused
             for item in record.targets
         )
 
@@ -7217,12 +7236,14 @@ class AutomationOwner:
             self._settle_step(item)
             return replace(item, problem=str(problem))
         wait: float | None
-        if isinstance(problem, OSError) or client_unreachable(problem):
+        silent: bool = client_unreachable(problem)
+        if silent or isinstance(problem, OSError):
             wait = self._step_retries.again(
                 _client_step(item), self._step_delays(), then_every_s=TRANSFER_BACKOFF_CEILING_S
             )
             if wait is None:
-                self._owned(partial(self._report_silent_client, item.operation_id))
+                reason: str = _CLIENT_SILENT if silent else _COMPUTER_FAULT
+                self._owned(partial(self._report_waiting_step, item.operation_id, reason))
                 wait = TRANSFER_BACKOFF_CEILING_S
         else:
             wait = self._step_retries.again(item.operation_id, self._step_delays())
@@ -7239,13 +7260,13 @@ class AutomationOwner:
         self._step_retries.settle(item.operation_id)
         self._step_retries.settle(_client_step(item))
 
-    def _report_silent_client(self, operation_id: str) -> None:
+    def _report_waiting_step(self, operation_id: str, reason: str) -> None:
         current: AcquisitionConfirmation | None = self._confirmation(operation_id)
-        key: NotificationKey = (operation_id, _CLIENT_SILENT, "")
+        key: NotificationKey = (operation_id, reason, "")
         if current is None or not current.active_assignments or key in self._state.notified:
             return
         if self._save(replace(self._state, notified=self._state.notified | {key})):
-            self._notify_stop(current.active_assignments[0], _CLIENT_SILENT)
+            self._notify_stop(current.active_assignments[0], reason)
 
     def _settle_layout(
         self,
