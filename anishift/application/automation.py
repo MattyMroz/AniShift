@@ -259,6 +259,7 @@ from anishift.application.subscription_targets import (
 )
 from anishift.application.subscription_targets import completed as season_completed
 from anishift.application.transfers import (
+    CLIENT_SILENT_CODES,
     INSPECTION_FAILED,
     MetadataCheck,
     StepRetries,
@@ -671,8 +672,20 @@ _LIBRARY_OUTAGE: Final[NotificationKey] = ("library", "unreadable", "")
 _LIBRARY_OUTAGE_READS: Final[int] = 3
 """Failed library reads in a row after which the owner is told."""
 
+_CLIENT_OUTAGE: Final[NotificationKey] = ("downloads", "client_silent", "")
+"""Notification key of a client that keeps failing its reads under accepted downloads, held until one succeeds."""
+
+CLIENT_OUTAGE_NOTICE_S: Final[float] = 1800.0
+"""Time the client must keep failing every read under accepted downloads before the owner is told."""
+
+_CLIENT_OUTAGE_GAP_S: Final[float] = 900.0
+"""Longest wait between two failed client reads that still belong to one outage."""
+
 _OUTAGES: Final[Mapping[NotificationKey, str]] = MappingProxyType(
-    {_LIBRARY_OUTAGE: "Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min"}
+    {
+        _LIBRARY_OUTAGE: "Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min",
+        _CLIENT_OUTAGE: "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min",
+    }
 )
 """Polish message of each outage that holds every episode at once, reported once until it ends."""
 
@@ -890,6 +903,14 @@ class _ResumeScope:
     left: frozenset[str]
     """Unfinished groups that are gone, changed or taken over by a newer request."""
     changed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Silence:
+    """First and last failed client read of one unbroken outage."""
+
+    since: datetime
+    seen: datetime
 
 
 type _Planned = tuple[ExecutionPlan, tuple[InspectedSourceGroup, ...], RebuildRequest | None, ExecutionPlan | None]
@@ -1140,6 +1161,7 @@ class AutomationOwner:
         self._action_attempts: dict[str, tuple[str, int]] = {}
         self._transfers_problem: str | None = None
         self._transfers_failure: tuple[str, str] | None = None
+        self._client_silence: _Silence | None = None
         self._transfers_delay: float = TRANSFER_CHECK_INTERVAL_S
         self._subscriptions_problem: str | None = None
         self._files_lock: threading.Lock = threading.Lock()
@@ -8196,7 +8218,9 @@ class AutomationOwner:
                 self._refresh_automatic()
         if self._stalled_attempt() and self._save(self._state):
             self._publish_state()
-        self._report_unconfirmed()
+        self._watch_client(nature)
+        if self._client_silence is None:
+            self._report_unconfirmed()
         self._finish_pause_restore()
         pending: dict[str, str | None] = {
             item.info_hash: item.action_id for item in self._state.acquisitions if item.action_pending
@@ -8221,6 +8245,28 @@ class AutomationOwner:
         slow: float | None = self._slow_transfers()
         self._schedule_transfers(self._transfers_delay if slow is None else max(slow, self._transfers_delay))
         self._publish_state()
+
+    def _watch_client(self, nature: tuple[str, str] | None) -> None:
+        """Report one outage once the client failed every read under accepted downloads for too long."""
+        if nature is None:
+            self._client_silence = None
+            self._settle_outage(_CLIENT_OUTAGE)
+            return
+        if not any(
+            item.state is AcquisitionState.ACCEPTED and item.problem is None and self._working(item)
+            for item in self._state.acquisitions
+        ):
+            self._client_silence = None
+            return
+        if nature[1] not in CLIENT_SILENT_CODES:
+            return
+        now: datetime = self._clock()
+        known: _Silence | None = self._client_silence
+        lasting: bool = known is not None and (now - known.seen).total_seconds() <= _CLIENT_OUTAGE_GAP_S
+        since: datetime = known.since if known is not None and lasting else now
+        self._client_silence = _Silence(since, now)
+        if (now - since).total_seconds() >= CLIENT_OUTAGE_NOTICE_S:
+            self._report_outage(_CLIENT_OUTAGE)
 
     def _report_unconfirmed(self) -> None:
         """Tell the owner once about each transfer the client leaves unconfirmed for too long, still checking it."""

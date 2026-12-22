@@ -91,6 +91,11 @@ _ORDINAL_TAIL: Final[re.Pattern[str]] = re.compile(r" \[\d+\]$")
 INSPECTION_FAILED: Final[str] = "The files of this download could not be checked; resume it to try again"
 """Problem recorded when an answering client kept refusing the details of one transfer."""
 
+CLIENT_SILENT_CODES: Final[frozenset[ErrorCode]] = frozenset(
+    {ErrorCode.TORRENT_CLIENT_UNAVAILABLE, ErrorCode.TORRENT_CLIENT_UNAUTHORIZED}
+)
+"""Error codes of a client that gave no usable answer."""
+
 _PROMPT_RETRIES: Final[tuple[float, ...]] = (0.0, 0.0)
 """Waits between the inspections of one refused transfer when the caller spaces none."""
 
@@ -613,10 +618,7 @@ def _ready_file(directory: Path, file: TorrentFile) -> bool:
 
 def client_unreachable(problem: AniShiftError | OSError | ValueError) -> bool:
     """Whether *problem* says the client gave no usable answer, which proves nothing about one transfer."""
-    return isinstance(problem, AniShiftError) and problem.context.code in {
-        ErrorCode.TORRENT_CLIENT_UNAVAILABLE,
-        ErrorCode.TORRENT_CLIENT_UNAUTHORIZED,
-    }
+    return isinstance(problem, AniShiftError) and problem.context.code in CLIENT_SILENT_CODES
 
 
 def _updated(before: AcquisitionConfirmation, after: AcquisitionConfirmation) -> AcquisitionConfirmation:

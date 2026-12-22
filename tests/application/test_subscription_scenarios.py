@@ -2047,6 +2047,78 @@ def test_a_send_an_unreachable_client_cannot_settle_is_reported_once_and_stays_o
     ]
 
 
+_CLIENT_SILENT: str = "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min"
+
+
+def _wait_minutes(world: _World, minutes: int) -> None:
+    for _step in range(minutes // 10):
+        world.clock.now += 600
+        _polls(world, 10)
+
+
+def _two_downloads(world: _World, owner: AutomationOwner) -> None:
+    for number, info_hash in ((3, _FIRST), (4, _SECOND)):
+        assert owner.admit_episode(f"admit-{number}", _choice_on(number, info_hash)).ok
+        _started(world, info_hash, number)
+        _until(lambda info_hash=info_hash: _transfer(owner, info_hash).content_started)  # type: ignore[misc]
+
+
+def test_a_client_that_stays_down_under_two_downloads_is_reported_once_per_outage(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.01)
+    with _running(world, WatchState()) as owner:
+        _two_downloads(world, owner)
+        world.network.lose_metadata_response = True
+        world.network.unreachable = True
+        _polls(world)
+        assert owner.admit_episode("admit-2", _choice_on(2, _THIRD)).ok
+        _until(lambda: _transfer(owner, _THIRD).state is AcquisitionState.UNCERTAIN)
+        _wait_minutes(world, 20)
+        early: list[str] = list(messages)
+        _wait_minutes(world, 60)
+        _until(lambda: bool(messages))
+        first: list[str] = list(messages)
+        world.network.unreachable = False
+        _until(lambda: _transfer(owner, _THIRD).state is AcquisitionState.ACCEPTED)
+        _until(lambda: automation_module._CLIENT_OUTAGE not in owner.state.notified)
+        world.network.unreachable = True
+        _polls(world)
+        _wait_minutes(world, 20)
+        between: list[str] = list(messages)
+        _wait_minutes(world, 30)
+        _until(lambda: len(messages) == 2)
+    with _running(world) as owner:
+        _polls(world)
+        _wait_minutes(world, 60)
+
+    assert (early, first, between) == ([], [_CLIENT_SILENT], [_CLIENT_SILENT])
+    assert messages == [_CLIENT_SILENT] * 2
+
+
+def test_a_client_outage_is_measured_anew_after_two_hours_without_reads(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.01)
+    world.season.offered[3] = _offered(_FIRST)
+    with _running(world, _following()) as owner:
+        _started(world, _FIRST)
+        _until(lambda: _transfer(owner, _FIRST).content_started)
+        world.network.unreachable = True
+        _polls(world)
+        world.clock.now += 7200
+        _polls(world)
+        _wait_minutes(world, 20)
+        early: list[str] = [item for item in messages if "qBittorrent" in item]
+        _wait_minutes(world, 10)
+        _until(lambda: _CLIENT_SILENT in messages)
+
+    assert early == []
+    assert [item for item in messages if "qBittorrent" in item] == [_CLIENT_SILENT]
+
+
 def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures: int) -> list[bool]:
     refused: list[bool] = []
 
