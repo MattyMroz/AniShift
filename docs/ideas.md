@@ -54,10 +54,10 @@ Oglądanie tylko lokalnie na PC. Cel: zobaczyć obrazek, poznać tytuł, wybrać
 
 ## 3. Razem z API i grafiką
 
-- **Synchronizacja z MAL i AniList** — `potem`. Pełna wersja: import wszystkiego z MAL, synchronizacja z AniList, także listy mang i manhw, oba konta w Ustawieniach. Po drobnych naprawach, najpierw osobne ustalenia z właścicielem: [#160](https://github.com/MattyMroz/AniShift/issues/160).
-- **Lista obejrzanych i statystyki** — `kiedyś`. Własna lista w stylu MAL ze źródłem prawdy we własnej bazie.
+- **Lista MyAnimeList** — `potem`. Ustalona z właścicielem, tylko konto MAL: [specyfikacja](work/25-mal-anilist-lists/specification.md), [#160](https://github.com/MattyMroz/AniShift/issues/160).
+- **Szczegóły tytułów na stronę i podsumowania sezonów** — `kiedyś`. Obsada, opisy i zwiastuny pobierane dopiero wtedy, gdy użyje ich jakaś funkcja: [#192](https://github.com/MattyMroz/AniShift/issues/192).
 - **Agregator** — `kiedyś`. Harmonogram emisji, banery i newsy z wielu stron, z którego od razu zakłada się subskrypcję. AnimeSchedule odłożone, bo wymaga tokenu i atrybucji ([spec.md](work/08-acquisition/specification.md) §11).
-- **Spis sezonu** — `kiedyś`. Wszystkie anime jednego sezonu (zima, wiosna, lato, jesień) jak strona Seasonal na MAL: karty z okładką, tytułem i dniem emisji, przełączanie sezonów, z karty od razu subskrypcja albo pobranie. Wyszukiwarka już pyta AniList o typ `ANIME` (`anishift/application/acquisition.py`); zapytanie po sezonie i roku trzeba potwierdzić próbą na AniList. Bliski agregatorowi wyżej. [#161](https://github.com/MattyMroz/AniShift/issues/161).
+- **Spis sezonu** — `potem`, zaraz po Liście. Lista tytułów sezonu z jedną dużą okładką i zwiastunem pod klawiszem: [specyfikacja](work/25-mal-anilist-lists/specification.md), [#161](https://github.com/MattyMroz/AniShift/issues/161).
 - **API, agent, MCP** — `kiedyś`. Najpierw API, agent dopiero na nim; każda warstwa dokłada złożoności. Teraz bez REST API i strony WWW.
 
 ## 4. Lektor
