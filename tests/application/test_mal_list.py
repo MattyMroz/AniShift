@@ -439,6 +439,27 @@ def test_refresh_settles_a_conflict_the_same_way_as_a_send(world: World) -> None
     assert world.server.patches == []
 
 
+def test_refresh_alone_settles_a_conflict_the_send_cannot_reach(world: World) -> None:
+    world.read()
+    world.server.refuse["GET", SHOW[1]] = 500
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures == 1)
+    world.server.now += 30
+    world.server.phone(SHOW, num_episodes_watched=8)
+    world.read()
+    assert (world.notices(), world.list.waiting) == ([NoticeCode.MAL_WON], 0)
+    assert world.progress(SHOW) == 8
+
+
+def test_title_added_on_the_phone_and_found_by_an_addition_can_be_changed(world: World) -> None:
+    world.read()
+    world.server.phone(NEW, status="watching", num_episodes_watched=3)
+    assert _refusal(lambda: world.list.add(NEW, EntryEdit())) is ListRefusal.ALREADY_ON_LIST
+    world.list.change(NEW, _NEXT)
+    assert world.settled().notices == ()
+    assert world.server.progress(NEW) == 4
+
+
 def test_refresh_never_overrides_a_waiting_change(world: World) -> None:
     world.read()
     world.server.refuse["PATCH", SHOW[1]] = 500
