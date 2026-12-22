@@ -525,6 +525,29 @@ def test_stop_during_a_sign_in_and_a_waiting_read_ends_both(world: World) -> Non
     assert _refusal(lambda: world.list.change(SHOW, _NEXT)) is ListRefusal.STOPPING
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_command_before_the_start_waits_for_it_or_for_the_end(tmp_path: Path, *, started: bool) -> None:
+    world: World = World(tmp_path / "mal", started=False)
+    reasons: list[ListRefusal | None] = []
+
+    def read() -> None:
+        try:
+            world.read()
+            reasons.append(None)
+        except MalListError as refusal:
+            reasons.append(refusal.reason)
+
+    early: threading.Thread = threading.Thread(target=read)
+    early.start()
+    world.wait(lambda: len(world.list._jobs) == 1)
+    if started:
+        world.start()
+        early.join(WAIT_S)
+    world.list.close()
+    early.join(WAIT_S)
+    assert reasons == [None if started else ListRefusal.STOPPING]
+
+
 @pytest.mark.parametrize("content", [b"", b"{", b'{"schema_version": 2}', b"[]"])
 def test_damaged_copy_is_read_again_and_keeps_waiting_changes(world: World, content: bytes) -> None:
     world.read()

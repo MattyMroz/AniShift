@@ -144,6 +144,7 @@ class MalList:
         """Stop and wait a bounded time for the thread."""
         self.stop()
         if self._thread is None:
+            self._run()
             return
         self._thread.join(_CLOSE_S)
         if self._thread.is_alive():
@@ -394,7 +395,7 @@ class MalList:
         future: Future[T] = Future()
         with self._wake:
             self._load()
-            if self._stopping or self._thread is None:
+            if self._stopping:
                 raise MalListError(ListRefusal.STOPPING)
             if self._sign_in_cancel is not None and not signing_in:
                 raise MalListError(ListRefusal.LOGIN_RUNNING)
