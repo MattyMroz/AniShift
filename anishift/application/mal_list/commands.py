@@ -159,6 +159,7 @@ class ListCommands:
             "entry": None if row is None else encode_view(row),
             "revision": self._list.revision,
             "waiting": self._list.waiting,
+            "connection": self._list.connection.value,
         }
 
 

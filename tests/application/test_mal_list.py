@@ -63,7 +63,7 @@ def test_change_is_visible_and_on_disk_before_mal_answers(world: World) -> None:
     assert row.waiting
     assert row.listed is not None
     assert (row.listed.progress, world.progress(SHOW)) == (6, 6)
-    assert [item["target"]["progress"] for item in queued["items"]] == [6]
+    assert [edit["change"]["progress"] for item in queued["items"] for edit in item["edits"]] == [6]
     assert queued["items"][0]["before"]["listed"]["progress"] == 5
     world.server.gate.set()
     assert world.settled().notices == ()
@@ -213,6 +213,216 @@ def test_conflict_with_the_phone_goes_to_the_later_change_with_any_clock(
     assert world.server.progress(SHOW) == world.progress(SHOW) == (8 if phone_later else 6)
     assert world.server.listed[SHOW]["score"] == 7
     assert len(world.notifications) == 1
+
+
+def _offline(world: World) -> None:
+    world.server.down = True
+    world.list.change(OTHER, EntryEdit(score=1))
+    world.wait(lambda: world.list.status().connection is ListConnection.OFFLINE)
+
+
+def _failed_attempt(world: World) -> None:
+    world.server.refuse["PATCH", SHOW[1]] = 500
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures == 1)
+    assert len(world.server.patches) == 0
+    world.server.refuse.clear()
+
+
+def test_step_after_a_search_counts_from_the_number_the_search_showed(world: World) -> None:
+    world.read()
+    world.server.now += 200
+    world.server.phone(SHOW, num_episodes_watched=8)
+    world.server.now += 1
+    found = world.list.find(MalKind.ANIME, "Kuroi")[0]
+    assert found.listed is not None
+    assert (found.listed.progress, world.progress(SHOW)) == (8, 8)
+    world.list.change(SHOW, _NEXT)
+    assert world.settled().notices == ()
+    assert world.server.progress(SHOW) == 9
+
+
+def test_step_after_a_search_does_not_put_a_removed_title_back(world: World) -> None:
+    world.read()
+    del world.server.listed[SHOW]
+    assert world.list.find(MalKind.ANIME, "Kuroi")[0].listed is None
+    assert _refusal(lambda: world.list.change(SHOW, _NEXT)) is ListRefusal.NOT_ON_LIST
+    assert world.server.patches == []
+
+
+def test_step_seconds_after_a_read_does_not_put_a_removed_title_back(world: World) -> None:
+    world.read()
+    del world.server.listed[SHOW]
+    world.list.change(SHOW, _NEXT)
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.REMOVED_ON_MAL]
+    assert (world.row(SHOW), world.server.patches) == (None, [])
+
+
+def test_step_seconds_after_a_phone_change_tells_what_it_replaced(world: World) -> None:
+    world.read()
+    world.server.phone(SHOW, num_episodes_watched=8)
+    world.server.now += 1
+    world.list.change(SHOW, _NEXT)
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.YOURS_WON]
+    assert world.server.progress(SHOW) == 6
+
+
+def test_search_leaves_the_conflict_of_a_waiting_change_to_the_send(world: World) -> None:
+    world.read()
+    world.server.refuse["GET", SHOW[1]] = 500
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures == 1)
+    world.server.now += 30
+    world.server.phone(SHOW, num_episodes_watched=8)
+    shown = world.list.find(MalKind.ANIME, "Kuroi")[0]
+    assert shown.waiting
+    assert (world.progress(SHOW), world.list.waiting) == (6, 1)
+    world.server.refuse.clear()
+    world.restart()
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.MAL_WON]
+    assert world.server.progress(SHOW) == world.progress(SHOW) == 8
+
+
+def test_later_score_does_not_make_an_older_step_newer(world: World) -> None:
+    world.read()
+    _offline(world)
+    world.list.change(SHOW, _NEXT)
+    world.server.now += _HOUR_S
+    world.server.phone(SHOW, num_episodes_watched=8)
+    world.server.now += _HOUR_S
+    world.list.change(SHOW, EntryEdit(score=7))
+    world.server.down = False
+    world.restart()
+    assert [notice.code.value for notice in world.settled().notices] == ["partly_lost"]
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (8, 7)
+    assert world.progress(SHOW) == 8
+
+
+def test_later_step_does_not_make_an_older_score_newer(world: World) -> None:
+    world.read()
+    _offline(world)
+    world.list.change(SHOW, EntryEdit(score=4))
+    world.server.now += _HOUR_S
+    world.server.phone(SHOW, score=9)
+    world.server.now += _HOUR_S
+    world.list.change(SHOW, _NEXT)
+    world.server.down = False
+    world.restart()
+    assert [notice.code.value for notice in world.settled().notices] == ["partly_lost"]
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (6, 9)
+
+
+def test_phone_change_of_another_field_replaces_nothing_and_needs_no_notice(world: World) -> None:
+    world.read()
+    world.server.phone(SHOW, score=9)
+    world.server.now += 30
+    world.list.change(SHOW, _NEXT)
+    assert world.settled().notices == ()
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (6, 9)
+
+
+def test_phone_setting_the_values_of_a_failed_attempt_is_not_our_own_write(world: World) -> None:
+    world.read()
+    _failed_attempt(world)
+    world.server.now += 120
+    world.server.down = True
+    world.list.change(SHOW, EntryEdit(score=9))
+    world.wait(lambda: world.list._failures == 2)
+    world.server.now += 600
+    world.server.phone(SHOW, num_episodes_watched=6, score=7)
+    world.server.now += 120
+    world.server.down = False
+    world.restart()
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.MAL_WON]
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (6, 7)
+
+
+def test_own_write_that_arrived_after_a_newer_edit_is_known_as_own(world: World) -> None:
+    world.read()
+
+    def lose_the_answer(name: str) -> None:
+        if name == "before PATCH":
+            world.server.now += 20
+            world.list.change(SHOW, EntryEdit(score=9))
+            world.server.now += 20
+        if name == "after PATCH":
+            world.server.step = lambda _: None
+            message: str = "lost"
+            raise httpx.ReadTimeout(message)
+
+    world.server.step = lose_the_answer
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures == 1)
+    assert (world.server.progress(SHOW), world.list.waiting) == (6, 1)
+    world.server.now += _HOUR_S
+    world.restart()
+    assert world.settled().notices == ()
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (6, 9)
+
+
+def test_newer_edit_survives_the_refusal_of_an_older_one(world: World) -> None:
+    world.read()
+
+    def edit_and_refuse(name: str) -> None:
+        if name == "before PATCH":
+            world.list.change(SHOW, EntryEdit(score=9))
+            world.server.refuse["PATCH", SHOW[1]] = 400
+        if name == "after PATCH":
+            world.server.step = lambda _: None
+            world.server.refuse.clear()
+
+    world.server.step = edit_and_refuse
+    world.list.change(SHOW, _NEXT)
+    assert world.settled().notices == ()
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (6, 9)
+    assert [method for method, _ in world.server.calls].count("PATCH") == 2
+
+
+def test_change_after_a_silently_lost_sign_in_asks_once_for_a_new_one(world: World) -> None:
+    world.read()
+    world.server.answers = [httpx.Response(401), httpx.Response(400)] * 2
+    assert _refusal(world.read) is ListRefusal.LOGIN_REQUIRED
+    assert world.notifications == []
+    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _NEXT)
+    world.list.change(OTHER, _NEXT)
+    assert world.notifications == ["Zaloguj się ponownie do MyAnimeList · czekające zmiany: 1"]
+
+
+def test_changes_of_another_account_are_told_again_after_a_restart(world: World) -> None:
+    world.read()
+    _offline(world)
+    world.server.down = False
+    world.server.account = 78
+    for _ in range(2):
+        world.notifications.clear()
+        world.restart()
+        world.wait(lambda: world.list.status().connection is ListConnection.OTHER_ACCOUNT)
+        assert _refusal(world.read) is ListRefusal.OTHER_ACCOUNT
+        assert world.notifications == ["Czekają zmiany z innego konta MyAnimeList · nic nie jest wysyłane: 1"]
+
+
+@pytest.mark.parametrize("seconds", ["10000000", "99999999999999"])
+def test_very_long_pause_holds_the_change_and_leaves_the_list_working(world: World, seconds: str) -> None:
+    world.read()
+    world.server.answers = [httpx.Response(429, headers={"Retry-After": seconds})]
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures == 1)
+    assert world.list.status().connection is ListConnection.PAUSED
+    assert _refusal(world.read) is ListRefusal.PAUSED
+    sent: int = len(world.server.calls)
+    assert world.progress(SHOW) == 6
+    assert (len(world.server.calls), world.list.waiting) == (sent, 1)
+
+
+def test_titles_seen_by_one_account_are_forgotten_with_a_new_sign_in(world: World) -> None:
+    assert world.list.find(MalKind.ANIME, "Kuroi")[0].listed is not None
+    world.server.account = 78
+    world.server.listed.clear()
+    world.list.sign_in()
+    world.list.add(SHOW, EntryEdit())
+    world.settled()
+    assert world.server.listed[SHOW]["status"] == "plan_to_watch"
 
 
 def test_refresh_settles_a_conflict_the_same_way_as_a_send(world: World) -> None:
@@ -491,6 +701,7 @@ def test_sign_out_needs_the_number_of_waiting_changes(world: World) -> None:
     world.list.sign_out(discard=1)
     status: ListStatus = world.list.status()
     assert (status.connection, status.waiting) == (ListConnection.SIGNED_OUT, 0)
+    assert world.notifications == []
     assert list(world.directory.iterdir()) == []
     assert world.tokens.token is None
     assert _refusal(world.read) is ListRefusal.SIGNED_OUT

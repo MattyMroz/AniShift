@@ -5,10 +5,11 @@ from typing import Final
 
 import pytest
 
-from anishift.application.mal_list.merge import Comparison, compared, rebased, rows
-from anishift.application.mal_list.rules import added, edited, has_exactly, holds, matches, merged
+from anishift.application.mal_list.merge import ARRIVAL_LIMIT, Comparison, compared, rebased, rows
+from anishift.application.mal_list.rules import added, edited, has_exactly, holds, matches, with_edit
 from anishift.application.mal_list.types import (
     Attempt,
+    Edit,
     EntryEdit,
     ListRefusal,
     ListRow,
@@ -17,7 +18,7 @@ from anishift.application.mal_list.types import (
     Pending,
     PendingAction,
 )
-from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus, MalTitle
+from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus, MalTitle, connection
 
 pytestmark = pytest.mark.unit
 
@@ -40,8 +41,8 @@ def _entry(
     return MalEntry(title, MalListed(status=status, score=score, progress=progress, updated_at=at))
 
 
-def _pending(target: MalChange | None, before: MalEntry | None = None, attempt: Attempt | None = None) -> Pending:
-    return Pending(1, target, before or _entry(), _NOON, attempt)
+def _pending(change: MalChange | None, before: MalEntry | None = None, attempt: Attempt | None = None) -> Pending:
+    return Pending(1, (Edit(change, _NOON),), before or _entry(), attempt)
 
 
 @pytest.mark.parametrize(
@@ -104,9 +105,20 @@ def test_added_writes_every_field_over_old_values() -> None:
     )
 
 
-def test_merged_keeps_older_fields_and_takes_a_zero() -> None:
-    older: MalChange = MalChange(status=MalStatus.CURRENT, score=8)
-    assert merged(older, MalChange(score=0, progress=6)) == MalChange(status=MalStatus.CURRENT, score=0, progress=6)
+def test_with_edit_moves_a_field_to_its_newest_edit() -> None:
+    first: Edit = Edit(MalChange(status=MalStatus.COMPLETED, progress=13), _THEN)
+    second: Edit = Edit(MalChange(score=8), _THEN + timedelta(hours=1))
+    zero: Edit = Edit(MalChange(score=0), _NOON)
+    step: Edit = Edit(MalChange(progress=12), _NOON)
+    assert with_edit((first, second), zero) == (first, zero)
+    assert with_edit((first,), step) == (Edit(MalChange(status=MalStatus.COMPLETED), _THEN), step)
+
+
+def test_with_edit_forgets_everything_older_than_a_removal() -> None:
+    removal: Edit = Edit(None, _THEN)
+    addition: Edit = Edit(MalChange(status=MalStatus.PLANNED, score=0, progress=0), _NOON)
+    assert with_edit((addition,), removal) == (removal,)
+    assert with_edit((removal,), addition) == (addition,)
 
 
 @pytest.mark.parametrize("text", ["kuroi", "BLACK", " 時計 "])
@@ -125,7 +137,7 @@ def test_holds_accepts_what_mal_cuts_and_completes() -> None:
 
 
 def test_compared_same_update_time_keeps_the_change() -> None:
-    item: Pending = _pending(MalChange(progress=6), attempt=Attempt(MalChange(progress=6)))
+    item: Pending = _pending(MalChange(progress=6), attempt=Attempt(MalChange(progress=6), _NOON))
     assert compared(item, _entry(), _NO_ERROR) == Comparison(rebased(item, _entry()))
 
 
@@ -134,10 +146,49 @@ def test_compared_values_already_on_mal_close_the_change() -> None:
     assert compared(_pending(MalChange(progress=6)), _entry(progress=6, at=late), _NO_ERROR) == Comparison(None)
 
 
-def test_compared_own_older_attempt_is_not_a_conflict() -> None:
-    current: MalEntry = _entry(progress=6, at=_NOON + timedelta(hours=1))
-    item: Pending = _pending(MalChange(progress=7), attempt=Attempt(MalChange(progress=6)))
-    assert compared(item, current, _NO_ERROR) == Comparison(rebased(item, current))
+@pytest.mark.parametrize("clock_error", [timedelta(hours=3), timedelta(), timedelta(hours=-3)])
+@pytest.mark.parametrize(
+    ("after_s", "score", "own"), [(0, 0, True), (170, 0, True), (-60, 0, False), (400, 0, False), (10, 7, False)]
+)
+def test_compared_knows_its_own_attempt_by_values_time_and_untouched_fields(
+    clock_error: timedelta, after_s: int, score: int, *, own: bool
+) -> None:
+    sent_at: datetime = _NOON - timedelta(seconds=100)
+    current: MalEntry = _entry(progress=6, score=score, at=sent_at + clock_error + timedelta(seconds=after_s))
+    attempt: Attempt = Attempt(MalChange(progress=6), sent_at)
+    edits: tuple[Edit, ...] = (Edit(MalChange(progress=7), _NOON - timedelta(days=1)),)
+    item: Pending = Pending(2, edits, _entry(), attempt)
+    result: Comparison = compared(item, current, clock_error)
+    assert result == (Comparison(rebased(item, current)) if own else Comparison(None, NoticeCode.MAL_WON))
+
+
+def test_arrival_limit_covers_every_phase_of_one_request() -> None:
+    assert timedelta(seconds=3 * connection._TIMEOUT_S) == ARRIVAL_LIMIT
+
+
+def test_compared_sends_only_the_edits_newer_than_the_phone() -> None:
+    older: Edit = Edit(MalChange(status=MalStatus.COMPLETED, progress=13), _NOON - timedelta(hours=2))
+    newer: Edit = Edit(MalChange(score=7), _NOON)
+    current: MalEntry = _entry(progress=8, at=_NOON - timedelta(hours=1))
+    item: Pending = Pending(2, (older, newer), _entry())
+    kept: Pending = rebased(Pending(2, (newer,), _entry()), current)
+    assert compared(item, current, _NO_ERROR) == Comparison(kept, NoticeCode.PARTLY_LOST)
+
+
+def test_compared_older_edit_with_the_value_of_the_phone_is_not_lost() -> None:
+    older: Edit = Edit(MalChange(progress=8), _NOON - timedelta(hours=2))
+    newer: Edit = Edit(MalChange(score=7), _NOON)
+    current: MalEntry = _entry(progress=8, at=_NOON - timedelta(hours=1))
+    kept: Pending = Pending(2, (newer,), current)
+    assert compared(Pending(2, (older, newer), _entry()), current, _NO_ERROR) == Comparison(kept)
+
+
+def test_compared_removal_goes_to_the_later_change_too() -> None:
+    late: MalEntry = _entry(progress=8, at=_NOON + timedelta(hours=1))
+    early: MalEntry = _entry(progress=8, at=_NOON - timedelta(hours=1))
+    removal: Pending = _pending(None)
+    assert compared(removal, late, _NO_ERROR) == Comparison(None, NoticeCode.MAL_WON)
+    assert compared(removal, early, _NO_ERROR) == Comparison(rebased(removal, early), NoticeCode.YOURS_WON)
 
 
 @pytest.mark.parametrize("clock_error", [timedelta(hours=3), timedelta(), timedelta(hours=-3)])
@@ -161,7 +212,7 @@ def test_compared_removal_on_mal_wins_over_a_change_but_not_over_an_addition() -
 
 def test_compared_own_removal_before_a_new_addition_is_not_a_removal_on_mal() -> None:
     gone: MalEntry = MalEntry(_ANIME, None)
-    item: Pending = _pending(MalChange(status=MalStatus.PLANNED, progress=0), attempt=Attempt(None))
+    item: Pending = _pending(MalChange(status=MalStatus.PLANNED, progress=0), attempt=Attempt(None, _NOON))
     assert item.action is PendingAction.CHANGE
     result: Pending | None = compared(item, gone, _NO_ERROR).item
     assert result is not None

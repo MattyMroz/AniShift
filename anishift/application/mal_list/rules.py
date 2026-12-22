@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import fields, replace
 from typing import Any, Final
 
-from anishift.application.mal_list.types import EntryEdit, ListRefusal, MalListError, Pending
+from anishift.application.mal_list.types import Edit, EntryEdit, ListRefusal, MalListError, Pending
 from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus, MalTitle
 
-__all__ = ["added", "applied", "edited", "has_exactly", "holds", "matches", "merged"]
+__all__ = ["added", "applied", "edited", "has_exactly", "holds", "matches", "target", "with_edit", "written"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -48,9 +48,29 @@ def added(title: MalTitle, edit: EntryEdit) -> MalChange:
     )
 
 
-def merged(older: MalChange | None, newer: MalChange) -> MalChange:
-    """Return *older* with every field that *newer* writes."""
-    return newer if older is None else replace(older, **_written(newer))
+def with_edit(edits: tuple[Edit, ...], newest: Edit) -> tuple[Edit, ...]:
+    """Return *edits* with the *newest* one, which takes over its fields; nothing older outlives a removal."""
+    if newest.change is None:
+        return (newest,)
+    taken: dict[str, None] = dict.fromkeys(written(newest.change))
+    older: list[Edit] = []
+    for edit in edits:
+        if edit.change is None:
+            continue
+        rest: MalChange = replace(edit.change, **taken)
+        if rest != MalChange():
+            older.append(replace(edit, change=rest))
+    return (*older, newest)
+
+
+def target(item: Pending) -> MalChange | None:
+    """Return the values all edits of *item* give the entry, ``None`` when it is to be removed."""
+    values: dict[str, Any] = {}
+    for edit in item.edits:
+        if edit.change is None:
+            return None
+        values |= written(edit.change)
+    return MalChange(**values)
 
 
 def _check(title: MalTitle, edit: EntryEdit) -> None:
@@ -95,9 +115,10 @@ def _partial(title: MalTitle, change: MalChange) -> bool:
 
 def applied(item: Pending) -> MalListed | None:
     """Return the list state of a waiting entry as the owner sees it, ``None`` for a removed one."""
-    if item.target is None:
+    change: MalChange | None = target(item)
+    if change is None:
         return None
-    return replace(item.before.listed or MalListed(), updated_at=item.changed_at, **_written(item.target))
+    return replace(item.before.listed or MalListed(), updated_at=item.edits[-1].at, **written(change))
 
 
 def matches(title: MalTitle, text: str) -> bool:
@@ -109,31 +130,32 @@ def matches(title: MalTitle, text: str) -> bool:
 # ── Comparison ────────────────────────────────────────────────────────────────
 
 
-def holds(target: MalChange | None, entry: MalEntry) -> bool:
-    """Return whether MAL already keeps *target*, as far as the known length of the title lets it."""
-    if target is None:
+def holds(change: MalChange | None, entry: MalEntry) -> bool:
+    """Return whether MAL already keeps *change*, as far as the known length of the title lets it."""
+    if change is None:
         return entry.listed is None
-    completed: bool = target.status is MalStatus.COMPLETED
+    completed: bool = change.status is MalStatus.COMPLETED
     kept: MalChange = replace(
-        target,
-        progress=_kept(target.progress, entry.title.parts, completed=completed),
-        volumes=_kept(target.volumes, entry.title.volumes, completed=completed),
+        change,
+        progress=_kept(change.progress, entry.title.parts, completed=completed),
+        volumes=_kept(change.volumes, entry.title.volumes, completed=completed),
     )
     return has_exactly(kept, entry)
 
 
-def has_exactly(target: MalChange, entry: MalEntry) -> bool:
-    """Return whether every field that *target* writes has that value in *entry*, where a missing number is 0."""
+def has_exactly(change: MalChange, entry: MalEntry) -> bool:
+    """Return whether every field that *change* writes has that value in *entry*, where a missing number is 0."""
     listed: MalListed | None = entry.listed
-    return listed is not None and all((getattr(listed, name) or 0) == value for name, value in _written(target).items())
+    return listed is not None and all((getattr(listed, name) or 0) == value for name, value in written(change).items())
+
+
+def written(change: MalChange) -> dict[str, Any]:
+    """Return the fields that *change* writes, by name."""
+    values: dict[str, Any] = {item.name: getattr(change, item.name) for item in fields(change)}
+    return {name: value for name, value in values.items() if value is not None}
 
 
 def _kept(value: int | None, limit: int | None, *, completed: bool) -> int | None:
     if value is None or limit is None:
         return value
     return limit if completed else min(value, limit)
-
-
-def _written(change: MalChange) -> dict[str, Any]:
-    values: dict[str, Any] = {item.name: getattr(change, item.name) for item in fields(change)}
-    return {name: value for name, value in values.items() if value is not None}

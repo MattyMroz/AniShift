@@ -14,6 +14,7 @@ from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalSt
 
 __all__ = [
     "Attempt",
+    "Edit",
     "EntryEdit",
     "EntryKey",
     "KindStatus",
@@ -119,10 +120,21 @@ class PendingAction(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Edit:
+    """Fields set together by one edit; ``None`` removes the entry."""
+
+    change: MalChange | None
+    at: datetime
+    """Moment of the edit by the clock of this computer."""
+
+
+@dataclass(frozen=True, slots=True)
 class Attempt:
     """Values already sent to MAL without a confirmed outcome; ``None`` stands for a removal."""
 
     target: MalChange | None
+    sent_at: datetime
+    """Moment just before the request by the clock of this computer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,12 +143,10 @@ class Pending:
 
     revision: int
     """Grows with each edit of the waiting entry, so an accepted older edit does not close a newer one."""
-    target: MalChange | None
-    """Values the entry should have; ``None`` removes it from the list."""
+    edits: tuple[Edit, ...]
+    """Edits from the oldest to the newest, where every field stands only in the last edit that set it."""
     before: MalEntry
     """Entry as MAL last had it, with its own ``updated_at``; a title outside the list has no list state."""
-    changed_at: datetime
-    """Moment of the last edit by the clock of this computer."""
     attempt: Attempt | None = None
 
     @property
@@ -146,8 +156,8 @@ class Pending:
 
     @property
     def action(self) -> PendingAction:
-        """Kind of the change, which follows from the target and the state on MAL."""
-        if self.target is None:
+        """Kind of the change, which follows from the last edit and the state on MAL."""
+        if self.edits[-1].change is None:
             return PendingAction.REMOVE
         return PendingAction.ADD if self.before.listed is None else PendingAction.CHANGE
 
@@ -157,6 +167,7 @@ class NoticeCode(StrEnum):
 
     REFUSED = "refused"
     MAL_WON = "mal_won"
+    PARTLY_LOST = "partly_lost"
     YOURS_WON = "yours_won"
     REMOVED_ON_MAL = "removed_on_mal"
     ADJUSTED = "adjusted"
