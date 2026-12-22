@@ -10,7 +10,10 @@ the code:
 - `watch/` stores resident control state, including subscriptions in
   `watch/state.json`, and its local endpoint credentials. `watch/recognition.json`
   caches the AniList entry found (or not found) for each hand-added Library title;
-  deleting it only makes the resident search those titles again;
+  deleting it only makes the resident search those titles again. `watch/catalog/` keeps the last raw AniList
+  answers about the entries AniShift itself read, `franchise-<anilist_id>.json` and `schedule-<anilist_id>.json`,
+  at most 256 of each kind. They are used only while AniList fails; deleting them loses no state, but an outage
+  then stops subscription checks until AniList answers again;
 - `qbittorrent/` stores the resident's private client profile, process
   receipt and credentials. The executable is in `external/bin/qbittorrent/`;
 - `elevenreader/` stores the ElevenReader browser profile in `chrome-profile/`

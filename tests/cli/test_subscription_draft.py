@@ -848,14 +848,23 @@ def test_a_subscribed_entry_offers_its_subscription_instead_of_a_second_one(
     assert "Subskrypcje \u203a Alpha" in _frame(panel)
 
 
-def test_a_refused_add_keeps_the_draft_and_names_the_reason(panel: StateController, owner: _Owner) -> None:
-    owner.refusal = "subscription_limit"
+@pytest.mark.parametrize(
+    ("refusal", "text"),
+    [
+        ("subscription_limit", "Osiągnięto limit subskrypcji; usuń jedną, aby dodać lub przywrócić"),
+        ("subscription_catalog_saved", "AniList nie odpowiada · nową subskrypcję dodasz po powrocie AniList"),
+    ],
+)
+def test_a_refused_add_keeps_the_draft_and_names_the_reason(
+    panel: StateController, owner: _Owner, refusal: str, text: str
+) -> None:
+    owner.refusal = refusal
     _titles(panel)
     _keys(panel, "down", "text:s", "enter")
 
     assert _anime(panel)._screen is _Screen.DRAFT
     assert panel._tab == _Tab.ANIME
-    assert "Osiągnięto limit subskrypcji; usuń jedną, aby dodać lub przywrócić" in _frame(panel)
+    assert text in _frame(panel)
 
 
 def test_a_finished_entry_explains_that_it_cannot_be_subscribed(panel: StateController, owner: _Owner) -> None:

@@ -9,6 +9,21 @@ baseline: main @ 4365a51
 
 Linie odnoszą się do `main` @ `4365a51`. Mapa obejmuje kod w `anishift/`, stan rezydenta i log awarii.
 
+## Zmiany od 4365a51
+
+Sprawdzone z `main` @ `bb03252a` (2026-12-22). Numery linii niżej są historyczne; nazwy funkcji nadal obowiązują, poza
+wymienionymi tutaj.
+
+- `AniListCatalog` ma nowe operacje: `library_graph` (franczyzy wielu wpisów po 50 na żądanie), `search_many`,
+  `cover_urls` i `cover`. Węzeł franczyzy ma też `synonyms` i `countryOfOrigin`.
+- Nazwę serii i numer sezonu w Bibliotece i Przetwarzaniu daje `library_series(library_graph(...))`
+  (`automation._read_series`), nie `_series_title`. Nieudany odczyt nie wraca do restartu rezydenta.
+- Nazwę pobranego pliku daje `AcquisitionService.episode_name` z grafu i listy odcinków; bez grafu odcinek czeka
+  („Czeka na AniList”).
+- Numer późniejszego sezonu liczą `named_season` (tytuły i synonimy wpisu oraz jego łańcucha) i `own_season`.
+- Stan rezydenta ma schemat 7. Sprawdzenie subskrypcji i dodanie są w `automation._read_subscription` i
+  `_add_subscription`, a scalenie listy w `subscription_targets.merge_listing`.
+
 ## 1. Odpowiedź w skrócie
 
 - Jedynym klientem AniList jest `AniListCatalog` (`anishift/services/catalog/anilist.py:131`). Woła on jeden endpoint

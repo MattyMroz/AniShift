@@ -72,11 +72,15 @@ class DeadlineExceeded(httpx.TimeoutException):
     """The caller's operation deadline expired without cancelling a shared physical request."""
 
 
-class ProviderCooldown(httpx.TransportError):
+class RequestNotSent(httpx.TransportError):
+    """Admission refused a request before it reached its provider."""
+
+
+class ProviderCooldown(RequestNotSent):
     """A provider's shared retry deadline prevents sending a request."""
 
 
-class BudgetExhausted(httpx.TransportError):
+class BudgetExhausted(RequestNotSent):
     """An operation has already sent its allowed number of requests to this provider."""
 
 

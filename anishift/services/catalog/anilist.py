@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from datetime import UTC, date, datetime
 from enum import StrEnum
@@ -15,7 +15,7 @@ import httpx
 
 from anishift.application.episode_selection import FranchiseGraph, JsonObject, LibraryGraph, franchise_traversal
 from anishift.errors import ErrorCode, ErrorContext
-from anishift.services.catalog.errors import TitleCatalogError
+from anishift.services.catalog.errors import TitleCatalogError, TitleNotFoundError
 from anishift.services.catalog.types import (
     EpisodeAiring,
     PrequelEntry,
@@ -24,6 +24,7 @@ from anishift.services.catalog.types import (
     TitleStatus,
     is_cour_title,
 )
+from anishift.services.http_requests import RequestNotSent
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -32,10 +33,19 @@ if TYPE_CHECKING:
 __all__ = [
     "ANILIST_URL",
     "DEFAULT_SEARCH_LIMIT",
+    "DEFAULT_TIMEOUT_S",
+    "FRANCHISE_QUERY",
     "MAX_PREQUEL_HOPS",
     "OFFSET_FORMATS",
+    "SCHEDULE_QUERY",
     "AniListCatalog",
+    "candidate_from_node",
+    "franchise_nodes",
+    "graph_prequels",
     "parse_franchise_page",
+    "read_franchise",
+    "read_library",
+    "read_schedule",
 ]
 
 logger = get_logger(__name__)
@@ -137,6 +147,10 @@ def _franchise_query() -> str:
     return f"query ($ids: [Int]) {{ {page} }}"
 
 
+FRANCHISE_QUERY: Final[str] = _franchise_query()
+"""Depth-three franchise request of up to fifty entries."""
+
+
 class _CatalogFailure(StrEnum):
     """Ways one AniList request or body can be unusable."""
 
@@ -208,18 +222,9 @@ class AniListCatalog:
     def franchise(self, anilist_id: int, *, cancel: CancellationToken | None = None) -> FranchiseGraph:
         """Fetch the depth-three anime graph, expanding missing chain frontiers at most four times."""
         started: float = perf_counter()
-        graph: FranchiseGraph = FranchiseGraph(anilist_id, {}, frozenset(), False)
-        pending: list[int] = [anilist_id]
+        graph: FranchiseGraph
         try:
-            for _ in range(_MAX_FRANCHISE_REQUESTS):
-                if cancel is not None:
-                    cancel.raise_if_cancelled()
-                data: Mapping[str, Any] = self._post(_franchise_query(), {"ids": pending})
-                graph = parse_franchise_page(data, anilist_id, frozenset(pending), graph)
-                if graph.complete:
-                    break
-                _, _, missing = franchise_traversal(anilist_id, graph.nodes, graph.queried)
-                pending = sorted(missing)
+            graph = read_franchise(anilist_id, self._media_page, cancel=cancel)
         except TitleCatalogError:
             logger.warning("Franchise lookup failed", provider="anilist", code=ErrorCode.TITLE_CATALOG_FAILED)
             raise
@@ -236,19 +241,9 @@ class AniListCatalog:
     def library_graph(self, anilist_ids: Collection[int]) -> LibraryGraph:
         """Fetch the graphs of many entries fifty per request, expanding missing chain nodes at most four times."""
         started: float = perf_counter()
-        nodes: dict[int, JsonObject] = {}
-        queried: frozenset[int] = frozenset()
-        pending: list[int] = sorted(set(anilist_ids))
-        requests: int = 0
+        graph: LibraryGraph
         try:
-            for _ in range(_MAX_FRANCHISE_REQUESTS):
-                for page in batched(pending, _PAGE_SIZE, strict=False):
-                    _merge_page(self._post(_franchise_query(), {"ids": list(page)}), nodes)
-                    requests += 1
-                queried |= frozenset(pending)
-                pending = sorted(_missing_chain_nodes(anilist_ids, nodes, queried))
-                if not pending:
-                    break
+            graph = read_library(anilist_ids, self._media_page)
         except TitleCatalogError:
             logger.warning("Library graph lookup failed", provider="anilist", code=ErrorCode.TITLE_CATALOG_FAILED)
             raise
@@ -257,12 +252,12 @@ class AniListCatalog:
             provider="anilist",
             operation="library_graph",
             entries=len(set(anilist_ids)),
-            count=len(nodes),
-            requests=requests,
-            complete=not pending,
+            count=len(graph.nodes),
+            queried=len(graph.queried),
+            complete=not _missing_chain_nodes(anilist_ids, graph.nodes, graph.queried),
             elapsed_s=perf_counter() - started,
         )
-        return LibraryGraph(nodes, queried)
+        return graph
 
     def cover_urls(self, anilist_ids: Collection[int]) -> dict[int, str]:
         """Return the extra-large cover address of each entry AniList knows, fifty entries per request."""
@@ -289,27 +284,7 @@ class AniListCatalog:
 
     def airing_schedule(self, anilist_id: int) -> SeasonAiring:
         """Read all available episode dates for that season without inventing missing history."""
-        episodes: dict[int, EpisodeAiring] = {}
-        for page in range(1, MAX_SCHEDULE_PAGES + 1):
-            data: Mapping[str, Any] = self._post(SCHEDULE_QUERY, {"id": anilist_id, "page": page})
-            media: object = data.get("Media")
-            if not isinstance(media, Mapping) or media.get("id") != anilist_id:
-                raise _catalog_error(_CatalogFailure.MALFORMED)
-            entries: tuple[EpisodeAiring, ...]
-            more: bool
-            entries, more = _schedule_page(media.get("airingSchedule"), page)
-            if any(entry.episode in episodes and episodes[entry.episode] != entry for entry in entries):
-                raise _catalog_error(_CatalogFailure.MALFORMED)
-            episodes.update((entry.episode, entry) for entry in entries)
-            if not more:
-                return SeasonAiring(
-                    anilist_id,
-                    _status(media.get("status")),
-                    _episodes(media),
-                    tuple(episodes[number] for number in sorted(episodes)),
-                    _start_date(media.get("startDate")),
-                )
-        raise _catalog_error(_CatalogFailure.MALFORMED)
+        return read_schedule(anilist_id, lambda page: self._schedule_answer(anilist_id, page))
 
     def _search_once(self, text: str, limit: int) -> tuple[TitleCandidate, ...]:
         """Send one search request and read its media list."""
@@ -331,6 +306,12 @@ class AniListCatalog:
             return None
         return media
 
+    def _media_page(self, anilist_ids: Sequence[int]) -> Mapping[str, Any]:
+        return self._post(FRANCHISE_QUERY, {"ids": list(anilist_ids)})
+
+    def _schedule_answer(self, anilist_id: int, page: int) -> Mapping[str, Any]:
+        return self._post(SCHEDULE_QUERY, {"id": anilist_id, "page": page})
+
     def _post(self, query: str, variables: Mapping[str, object]) -> Mapping[str, Any]:
         """Send one GraphQL request and return its ``data`` object."""
         try:
@@ -339,20 +320,103 @@ class AniListCatalog:
                 json={"query": query, "variables": dict(variables)},
                 timeout=self._timeout_s,
             )
-        except httpx.HTTPError as error:
+        except RequestNotSent as error:
             raise _catalog_error(_CatalogFailure.UNREACHABLE) from error
-        if response.status_code != HTTPStatus.OK:
-            raise _catalog_error(_CatalogFailure.REJECTED)
+        except httpx.HTTPError as error:
+            raise self._request_failed(_CatalogFailure.UNREACHABLE, None) from error
+        status: int = response.status_code
+        if status == HTTPStatus.NOT_FOUND and _names_no_entry(response):
+            raise self._entry_missing()
+        if status != HTTPStatus.OK:
+            raise self._request_failed(_CatalogFailure.REJECTED, status)
         try:
             body: object = response.json()
         except ValueError as error:
-            raise _catalog_error(_CatalogFailure.MALFORMED) from error
+            raise self._request_failed(_CatalogFailure.MALFORMED, status) from error
         if isinstance(body, Mapping) and body.get("errors"):
-            raise _catalog_error(_CatalogFailure.REJECTED)
+            raise self._request_failed(_CatalogFailure.REJECTED, status)
         data: object = body.get("data") if isinstance(body, Mapping) else None
         if not isinstance(data, Mapping):
-            raise _catalog_error(_CatalogFailure.MALFORMED)
+            raise self._request_failed(_CatalogFailure.MALFORMED, status)
         return data
+
+    def _request_failed(self, failure: _CatalogFailure, status: int | None) -> TitleCatalogError:
+        logger.warning("AniList request failed", provider="anilist", reason=failure.value, status=status)
+        return _catalog_error(failure)
+
+    def _entry_missing(self) -> TitleNotFoundError:
+        failure: _CatalogFailure = _CatalogFailure.REJECTED
+        logger.warning(
+            "AniList request failed", provider="anilist", reason=failure.value, status=int(HTTPStatus.NOT_FOUND)
+        )
+        return TitleNotFoundError(context=_catalog_error(failure).context)
+
+
+def read_franchise(
+    anilist_id: int,
+    read_page: Callable[[Sequence[int]], Mapping[str, Any]],
+    *,
+    start: int | None = None,
+    cancel: CancellationToken | None = None,
+) -> FranchiseGraph:
+    """Build the graph of *anilist_id* from at most four pages, beginning with the entry *start* that holds it."""
+    graph: FranchiseGraph = FranchiseGraph(anilist_id, {}, frozenset(), False)
+    pending: list[int] = [anilist_id if start is None else start]
+    for _ in range(_MAX_FRANCHISE_REQUESTS):
+        if cancel is not None:
+            cancel.raise_if_cancelled()
+        graph = parse_franchise_page(read_page(pending), anilist_id, frozenset(pending), graph)
+        if graph.complete:
+            break
+        _, _, missing = franchise_traversal(anilist_id, graph.nodes, graph.queried)
+        pending = sorted(missing)
+    return graph
+
+
+def read_library(anilist_ids: Collection[int], read_page: Callable[[Sequence[int]], Mapping[str, Any]]) -> LibraryGraph:
+    """Build the shared graph of many entries, fifty per page, expanding missing chain nodes at most four times."""
+    nodes: dict[int, JsonObject] = {}
+    queried: frozenset[int] = frozenset()
+    pending: list[int] = sorted(set(anilist_ids))
+    for _ in range(_MAX_FRANCHISE_REQUESTS):
+        for page in batched(pending, _PAGE_SIZE, strict=False):
+            _merge_page(read_page(page), nodes)
+        queried |= frozenset(pending)
+        pending = sorted(_missing_chain_nodes(anilist_ids, nodes, queried))
+        if not pending:
+            break
+    return LibraryGraph(nodes, queried)
+
+
+def read_schedule(anilist_id: int, read_page: Callable[[int], Mapping[str, Any]]) -> SeasonAiring:
+    """Join the schedule pages of one season, refusing pages that contradict each other."""
+    episodes: dict[int, EpisodeAiring] = {}
+    for page in range(1, MAX_SCHEDULE_PAGES + 1):
+        media: object = read_page(page).get("Media")
+        if not isinstance(media, Mapping) or media.get("id") != anilist_id:
+            raise _catalog_error(_CatalogFailure.MALFORMED)
+        entries: tuple[EpisodeAiring, ...]
+        more: bool
+        entries, more = _schedule_page(media.get("airingSchedule"), page)
+        if any(entry.episode in episodes and episodes[entry.episode] != entry for entry in entries):
+            raise _catalog_error(_CatalogFailure.MALFORMED)
+        episodes.update((entry.episode, entry) for entry in entries)
+        if not more:
+            return SeasonAiring(
+                anilist_id,
+                _status(media.get("status")),
+                _episodes(media),
+                tuple(episodes[number] for number in sorted(episodes)),
+                _start_date(media.get("startDate")),
+            )
+    raise _catalog_error(_CatalogFailure.MALFORMED)
+
+
+def franchise_nodes(data: object) -> dict[int, JsonObject]:
+    """Return every anime node of one franchise page in answer order, refusing a malformed page."""
+    nodes: dict[int, JsonObject] = {}
+    _merge_page(data, nodes)
+    return nodes
 
 
 def parse_franchise_page(
@@ -672,6 +736,15 @@ def _shorten_words(text: str) -> str | None:
     if shortened == words:
         return None
     return " ".join(shortened)
+
+
+def _names_no_entry(response: httpx.Response) -> bool:
+    try:
+        body: object = response.json()
+    except ValueError:
+        return False
+    data: object = body.get("data") if isinstance(body, Mapping) else None
+    return isinstance(data, Mapping) and "Media" in data and data["Media"] is None
 
 
 def _catalog_error(failure: _CatalogFailure) -> TitleCatalogError:

@@ -15,13 +15,14 @@ import pytest
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.cancellation import CancellationToken, EventCancellationToken
 from anishift.application.episode_search import EpisodeRequest, SearchOutcome, SourceSwitches
-from anishift.application.episode_selection import EpisodeKey
+from anishift.application.episode_selection import EpisodeKey, Franchise
 from anishift.application.service import AppService
 from anishift.bootstrap import AppContext, _acquisition_service, bootstrap, create_app_service
 from anishift.config.env_file import update_env_value
 from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError
+from anishift.paths import ENV_CONFIG_DIR
 from anishift.platform import binaries
 from anishift.platform.binaries import Binary
 from anishift.services.http_requests import RequestControl
@@ -71,6 +72,35 @@ def test_acquisition_sources_are_exactly_five(tmp_path: Path) -> None:
         assert hosts == {"nyaa.si", "api.tsukihime.org", "torrentio.strem.fun", "api.knaben.org", "nekobt.to"}
     finally:
         control.close()
+
+
+@pytest.mark.integration
+def test_the_composed_acquisition_saves_anilist_answers_beside_the_watch_state_and_uses_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node: dict[str, object] = {
+        "id": 5,
+        "type": "ANIME",
+        "format": "TV",
+        "status": "RELEASING",
+        "title": {"romaji": "Neko"},
+        "relations": {"edges": []},
+    }
+    answers: list[httpx.Response] = [
+        httpx.Response(200, json={"data": {"Page": {"media": [node]}}}),
+        httpx.Response(403),
+    ]
+    control: RequestControl = RequestControl(httpx.MockTransport(lambda request: answers.pop(0)))
+    http: httpx.Client = httpx.Client(transport=control, follow_redirects=True)
+    monkeypatch.setenv(ENV_CONFIG_DIR, str(tmp_path / "config"))
+    context: AppContext = AppContext(Settings(_env_file=None), UserSettings(), tmp_path)
+    try:
+        live: Franchise = _acquisition_service(context, http, control).franchise(5)
+        saved: Franchise = _acquisition_service(context, http, control).franchise(5)
+    finally:
+        control.close()
+    assert [path.name for path in (tmp_path / "config/watch/catalog").iterdir()] == ["franchise-5.json"]
+    assert (live.as_of, saved.as_of is None, saved.entries) == (None, False, live.entries)
 
 
 def test_bootstrap_reloads_changed_dotenv_without_injecting_process_env(

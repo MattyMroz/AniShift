@@ -71,10 +71,12 @@ from anishift.cli.interactive.anime_texts import (
     COMMAND_FAILED,
     IN_PROGRESS_HINT,
     REPEATABLE_REASONS,
+    SAVED_TITLES,
     UNAVAILABLE,
     error_code,
     refused_result,
     safe,
+    saved_data,
     stated,
 )
 from anishift.cli.interactive.anime_view import WIDE_COLUMNS, highlighted_row, overflows, shown_rows
@@ -1027,6 +1029,8 @@ class AnimeController:
         if screen is AnimeScreen.RELEASES and self._offer_view is not None and self._offers_running:
             pending: str = ", ".join(self._offer_view.offer.pending) or "uzupełnienia spisów"
             self._view.global_status = f"szukam jeszcze: {pending}"
+        if not self._notice:
+            self._view.notice = " · ".join(note for note in (self._saved_note(), self._view.notice) if note)
         if self._details_open:
             item: AnimeRow | None = self._view.items[self._view.cursor] if self._view.items else None
             self._view.screen = AnimeScreen.DETAILS
@@ -1041,6 +1045,15 @@ class AnimeController:
             )
             self._view.cursor = min(previous_cursor, max(len(self._view.items) - 1, 0))
             self._view.controls = footer_segments(ScreenActions(_COPY), more=False)
+
+    def _saved_note(self) -> str:
+        if self._screen is _Screen.TITLES:
+            return SAVED_TITLES if any(item.as_of is not None for item in self._candidates) else ""
+        if self._screen is _Screen.ENTRIES and self._franchise is not None:
+            return saved_data(self._franchise.as_of)
+        if self._screen is _Screen.EPISODES and self._listing is not None:
+            return saved_data(self._listing.catalog_as_of)
+        return ""
 
     def _screen_actions(self) -> ScreenActions:
         actions: ScreenActions = self._base_actions()

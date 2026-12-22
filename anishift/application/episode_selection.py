@@ -287,6 +287,8 @@ class Franchise:
     entries: tuple[FranchiseEntry, ...]
     relations: tuple[FranchiseRelation, ...]
     complete: bool
+    as_of: datetime | None = None
+    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +299,8 @@ class FranchiseGraph:
     nodes: Mapping[int, JsonObject]
     queried: frozenset[int]
     complete: bool
+    as_of: datetime | None = None
+    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +309,8 @@ class LibraryGraph:
 
     nodes: Mapping[int, JsonObject]
     queried: frozenset[int]
+    as_of: datetime | None = None
+    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,6 +378,8 @@ class EpisodeListing:
     aired: int | None
     schedule_warning: str | None
     schedule_retry_at: datetime | None
+    catalog_as_of: datetime | None = None
+    """Moment the saved AniList answers behind this list were read, None when AniList answered now."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -489,6 +497,7 @@ def franchise_view(graph: FranchiseGraph, selected_id: int) -> Franchise:
         entries=tuple(entries),
         relations=_relations(graph.nodes),
         complete=not missing,
+        as_of=graph.as_of,
     )
 
 
@@ -667,6 +676,7 @@ def episode_listing(  # noqa: PLR0913, PLR0917
     *,
     schedule_warning: str | None = None,
     schedule_retry_at: datetime | None = None,
+    catalog_as_of: datetime | None = None,
 ) -> EpisodeListing:
     """Join ani.zip episodes with the AniList schedule and fill numbers up to the known episode count."""
     count: int | None = episode_count
@@ -700,6 +710,7 @@ def episode_listing(  # noqa: PLR0913, PLR0917
         aired=aired,
         schedule_warning=schedule_warning,
         schedule_retry_at=schedule_retry_at,
+        catalog_as_of=catalog_as_of,
     )
 
 
