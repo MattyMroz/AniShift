@@ -140,6 +140,11 @@ def covers_dir() -> Path:
     return config_dir() / "covers"
 
 
+def saved_catalog_dir() -> Path:
+    """Return the last AniList answers the application uses while AniList fails."""
+    return watch_dir() / "catalog"
+
+
 def cover_name(anilist_id: int) -> str:
     """Return the file name of the cached cover of one AniList entry."""
     return f"{anilist_id}.jpg"

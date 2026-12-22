@@ -8,7 +8,7 @@ from typing import Final
 
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions
 from anishift.cli.interactive.anime_state import AnimeRow
-from anishift.cli.interactive.state_texts import safe_text
+from anishift.cli.interactive.state_texts import ANILIST_DOWN, date_time, safe_text
 from anishift.cli.interactive.subscription_texts import (
     CHECK_SHOWN_S,
     SubscriptionState,
@@ -103,10 +103,12 @@ def subscription_actions(row: Mapping[str, object] | None, *, loaded: bool) -> S
     return ScreenActions((*details, (_ADD_KEYS, "dodaj"), toggle), (("R", "sprawdź teraz"), ("Del", "usuń"), *undo))
 
 
-def subscription_warning(*, problem: bool, shadow: bool) -> str:
-    """Return the status row above the list: a monitoring problem or shadow mode."""
+def subscription_warning(*, problem: bool, catalog_as_of: datetime | None, shadow: bool) -> str:
+    """Return the status row above the list: a monitoring problem, saved AniList data or shadow mode."""
     if problem:
         return "Monitoring nie działa: nie można zapisać stanu"
+    if catalog_as_of is not None:
+        return f"{ANILIST_DOWN} · subskrypcje działają na danych z {date_time(catalog_as_of)}"
     return _SHADOW_WARNING if shadow else ""
 
 

@@ -349,6 +349,33 @@ def test_the_status_row_names_why_monitoring_does_not_progress(
 
 
 @pytest.mark.parametrize(
+    ("problem", "as_of", "shadow", "warning"),
+    [
+        (None, True, False, "saved"),
+        (None, True, True, "saved"),
+        ("save_failed", True, True, "Monitoring nie działa: nie można zapisać stanu"),
+        (None, False, True, "Tryb próbny · subskrypcje niczego nie pobierają"),
+    ],
+)
+def test_the_status_row_names_saved_anilist_data_after_a_problem_and_before_the_shadow_mode(
+    panel: StateController, problem: str | None, as_of: bool, shadow: bool, warning: str
+) -> None:
+    moment: datetime = datetime(2026, 10, 21, 15, 14, tzinfo=UTC)
+    listing: dict[str, object] = {
+        "problem": problem,
+        "shadow": shadow,
+        "catalog_as_of": moment.isoformat() if as_of else None,
+    }
+    panel._adopt_subscriptions(listing, panel._subscriptions)
+    saved: str = f"AniList nie odpowiada · subskrypcje działają na danych z {moment.astimezone():%d.%m %H:%M}"
+
+    assert _warning(_frame(panel).splitlines()) == (saved if warning == "saved" else warning)
+
+    panel._adopt_subscriptions({}, panel._subscriptions)
+    assert "AniList nie odpowiada" not in _frame(panel)
+
+
+@pytest.mark.parametrize(
     ("snapshot", "status"),
     [
         ({"auto_enabled": False, "pausing": True}, "Automat: zatrzymywanie · O włącz"),
