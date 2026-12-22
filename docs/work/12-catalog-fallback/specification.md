@@ -1,7 +1,7 @@
 ---
 kind: specification
-status: draft
-updated: 2026-10-25
+status: accepted
+updated: 2026-12-22
 ---
 
 # Specyfikacja: katalog AniList odporny na awarię
@@ -76,14 +76,16 @@ wszystkie subskrypcje na co najmniej 4,5 godziny, choć ani.zip, arm-server, Kit
 
 ## Inwarianty
 
-- Schemat `config/watch/state.json` (wersja 5) się nie zmienia.
+- Schemat `config/watch/state.json` (`WATCH_STATE_SCHEMA_VERSION`) się nie zmienia.
 - Golden i przypadki regresji H1 (`tests/fixtures/acquisition/identity-regressions.json`) pozostają bez zmian.
 - Pamięć `_Remembered` i jej świeżość działają jak dziś.
 - Panel i rezydent z tego samego checkoutu rozumieją te same widoki IPC; nowe pola mają wartości domyślne.
 
 ## Ograniczenia
 
-- Python 3.14, Windows, bez nowej zależności.
+- Python 3.15, Windows, bez nowej zależności.
+- Kopia zachowuje wszystkie pola, z których powstaje numer późniejszego sezonu (`named_season`, `own_season`: tytuły i
+  synonimy całego grafu), więc odcinek pobrany w awarii dostaje tę samą nazwę co na żywo.
 - Regulamin AniList zakazuje używania API jako kopii zapasowej i masowego zbierania danych (research.md, §4.1).
   Kopia obejmuje więc tylko wpisy, które aplikacja sama odczytała dla użytkownika.
 - Reguły logowania z root `AGENTS.md`: bez `ErrorContext.details`, payloadów i ścieżek absolutnych.
@@ -136,9 +138,9 @@ wszystkie subskrypcje na co najmniej 4,5 godziny, choć ani.zip, arm-server, Kit
 - Właściciel w panelu widzi poprawny tekst statusu na liście odcinków i w Subskrypcjach (scenariusz w plan.md, §9).
 - Bramki jakości z root `AGENTS.md` przechodzą.
 
-## Nierozstrzygnięte
+## Decyzje D1–D6
 
-Decyzje właściciela. Każda zmienia zakres albo zachowanie.
+Rekomendacje przyjęte 2026-12-22.
 
 - **D1. Lokalna kopia odpowiedzi AniList a regulamin.** Regulamin zakazuje „backup or data storage service” i
   masowego zbierania. Rekomendacja: **akceptować** kopię ograniczoną do wpisów odczytanych przez aplikację, z limitem
@@ -157,4 +159,4 @@ Decyzje właściciela. Każda zmienia zakres albo zachowanie.
   - lista odcinków i widok wpisów: „AniList nie odpowiada · dane z 21.10 17:14”;
   - Subskrypcje: „AniList nie odpowiada · subskrypcje działają na danych z 21.10 17:14”;
   - wyszukiwanie: „AniList nie odpowiada · wyniki tylko z zapisanych tytułów”.
-  Rekomendacja: przyjąć i ocenić na checkpoincie w panelu.
+  Teksty przyjęte; właściciel ocenia je jeszcze na checkpoincie w panelu.
