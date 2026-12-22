@@ -201,6 +201,7 @@ def test_library_label_text_joins_the_title_and_the_episode(label: LibraryLabel,
     ("name", "expected"),
     [
         ("Attack on Titan - S01E05 - First Battle.pl.mkv", LibraryLabel("Attack on Titan", 1, Decimal(5))),
+        ("Show - The Long Way - S04E05 - Day 2 - S1.mkv", LibraryLabel("Show - The Long Way", 4, Decimal(5))),
         (
             "That Time I Got Reincarnated as a Slime - S04E03 - The Demon Lord.pl.mkv",
             LibraryLabel("That Time I Got Reincarnated as a Slime", 4, Decimal(3)),

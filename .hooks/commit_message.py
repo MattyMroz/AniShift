@@ -1,4 +1,4 @@
-"""Check commit messages in the commit-msg hook, the pre-push hook and CI; print "<rule>: <what>: <fix>" errors."""
+"""Check commit messages in the commit-msg hook, the pre-push hook and CI, because history is the repository memory."""
 
 import argparse
 import os
@@ -21,138 +21,140 @@ TYPES: Final[tuple[str, ...]] = (
     "ci",
     "revert",
 )
-"""The nine allowed types."""
+"""Commit types that a header may use."""
 
 PROBLEM: Final[str] = "Problem:"
-"""The label of the section that states the problem."""
+"""Label of the section that states the problem."""
 
 CHANGE: Final[str] = "Change:"
-"""The label of the section that lists the decisions of the change."""
+"""Label of the section that lists the decisions."""
 
 VERIFICATION: Final[str] = "Verification:"
-"""The label of the section that lists the checks of the change."""
+"""Label of the section that lists the checks."""
 
 LABELS: Final[tuple[str, ...]] = (PROBLEM, CHANGE, VERIFICATION)
-"""The section labels in their required order."""
+"""Section labels in the required order."""
 
 REPO_SCOPE: Final[str] = "repo"
-"""The scope of a change that is not inside one part of the program, valid in every repository."""
+"""Scope of a change that is not inside one part of the program; every repository accepts it."""
 
 FINAL_VARIABLE: Final[str] = "COMMIT_MESSAGE_FINAL"
-"""The variable that, set to 1, marks a message that lands on the default branch as it is, such as a squash message."""
+"""Environment variable that, set to 1, marks a message that lands on the default branch as it is."""
 
 BREAKING_KEY: Final[str] = "BREAKING-CHANGE:"
-"""The trailer key of a breaking change."""
+"""Key of the trailer that announces a breaking change."""
 
 SCISSORS: Final[str] = "# ------------------------ >8 ------------------------"
-"""The line below which git ignores an edited message in scissors cleanup mode."""
+"""Line below which git ignores the text of an edited message in scissors cleanup mode."""
 
 GIT_COMMENTS: Final[tuple[str, ...]] = (SCISSORS, "# Conflicts:")
-"""The lines of the comment block git adds after a conflict, which a commit without an editor stores as text."""
+"""Comment lines that git adds after a conflict and that a commit without an editor stores as text."""
 
 NO_EDITOR: Final[str] = ":"
-"""The GIT_EDITOR value that git gives a hook when the message is not edited in an editor."""
+"""Value of GIT_EDITOR that git passes to a hook when no editor edits the message."""
 
 GIT_SPACE: Final[str] = " \t\r"
-"""The characters git strips from the end of a message line: other whitespace, such as U+00A0, stays text."""
+"""Characters that git strips from the end of a message line; other whitespace, such as U+00A0, stays text."""
 
 SKILL_HINT: Final[str] = "use the commit skill: load it and write the message again by its rules"
-"""The last line of every rejection, because an agent that skipped the skill repeats the same errors."""
+"""Last line of every rejection, because an agent that skipped the commit skill repeats the same errors."""
 
 ZERO_SHA: Final[str] = "0" * 40
-"""The SHA that git puts in the pre-push input for a ref that does not exist."""
+"""SHA that git writes in the pre-push input for a ref that does not exist."""
 
 DEFAULT_BRANCH: Final[str] = "main"
-"""The default branch name when origin/HEAD is not set."""
+"""Default branch name when origin/HEAD is not set."""
 
 DEFAULT_REMOTE: Final[str] = "origin"
-"""The remote name when prek does not give one."""
+"""Remote name when prek does not pass one."""
 
 NO_PUSH_INPUT: Final[str] = (
     "pre-push: the hook got no push input on stdin and no PRE_COMMIT_TO_REF: "
     "run it as the git pre-push hook or through prek"
 )
-"""The refusal when neither git nor prek gives the hook the pushed refs."""
+"""Refusal when neither git nor prek passes the pushed refs to the hook."""
 
 FIELD_SEPARATOR: Final[str] = "\x1f"
-"""The separator between the fields of one commit in the git log output."""
+"""Separator between the fields of one commit in the git log output."""
 
 RECORD_SEPARATOR: Final[str] = "\x1e"
-"""The separator between commits in the git log output."""
+"""Separator between the commits in the git log output."""
 
 LOG_FORMAT: Final[str] = "--format=" + FIELD_SEPARATOR.join(("%H", "%P", "%an <%ae>", "%B")) + RECORD_SEPARATOR
-"""The git log format: sha, parents, author and message of each commit."""
+"""Format of git log with the sha, parents, author and message of each commit."""
 
 HEADS: Final[str] = "refs/heads/"
-"""The ref prefix of a branch."""
+"""Ref prefix of a branch."""
 
 SHORT_SHA: Final[int] = 12
-"""The number of SHA characters that name a commit in an error."""
+"""Number of SHA characters that name a commit in an error."""
 
 HEADER: Final[re.Pattern[str]] = re.compile(
     r"(?P<type>[^\s():!]+)(?:\((?P<scope>[^()]*)\))?(?P<bang>!)?: (?P<summary>.*)"
 )
-"""The header shape <type>(<scope>)!: <summary>."""
+"""Shape of a header: <type>(<scope>)!: <summary>."""
 
 SQUASH_SUFFIX: Final[re.Pattern[str]] = re.compile(r" \(#\d+\)$")
-"""The pull request number GitHub appends to a squash header."""
+"""Pull request number that GitHub appends to a squash header."""
 
 SCOPE_NAME: Final[re.Pattern[str]] = re.compile(r"[a-z0-9-]+")
-"""A valid scope name."""
+"""Shape of a scope name: lowercase letters, digits and hyphens."""
 
 SUMMARY_START: Final[re.Pattern[str]] = re.compile(r"[a-z]")
-"""The first character of a summary: a lowercase letter a-z."""
+"""First character of a summary: a lowercase letter a-z."""
 
 BULLET: Final[str] = "- "
-"""The start of every section item."""
+"""Start of every section item."""
 
 UNSAFE_STARTS: Final[tuple[str, ...]] = ("#", "---", "diff -", "Index: ")
-"""Line starts that git drops on edit or where git am cuts the message."""
+"""Line starts that git drops on edit or at which git am cuts the message."""
 
 BREAKING_MARK: Final[re.Pattern[str]] = re.compile(r"(?:\* |- )?breaking[ -]change\s*:", re.IGNORECASE)
-"""A breaking change marker that changelog tools read anywhere in the body."""
+"""Breaking change marker that changelog tools read anywhere in the body."""
 
 ISSUE_TRAILER: Final[re.Pattern[str]] = re.compile(r"(?:Closes|Refs): (?:#\d+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+)")
-"""The Closes and Refs trailers."""
+"""Shape of the Closes and Refs trailers."""
 
 BREAKING_TRAILER: Final[re.Pattern[str]] = re.compile(r"BREAKING-CHANGE: \S.*")
-"""The BREAKING-CHANGE trailer."""
+"""Shape of the BREAKING-CHANGE trailer."""
 
 SIGNOFF_TRAILER: Final[re.Pattern[str]] = re.compile(
     r"Signed-off-by: (?P<person>[^<>\s](?:[^<>]*[^<>\s])? <[^<>\s@]+@[^<>\s@]+>)"
 )
-"""The Signed-off-by trailer with the name and email of a person."""
+"""Shape of the Signed-off-by trailer with the name and email of a person."""
 
 ATTRIBUTION: Final[re.Pattern[str]] = re.compile(
     r"\s*(?:-\s+)?(?:(?:co-authored|assisted|generated)-by:|(?:\U0001F916\s*)?generated (?:with|by) \[)",
     re.IGNORECASE,
 )
-"""A line, also a list item, that credits a co-author or tool: Co-authored-by, Assisted-by, Generated-by or a footer."""
+"""Line or list item that credits a co-author or tool: Co-authored-by, Assisted-by, Generated-by or a footer."""
 
 TRAILER_START: Final[re.Pattern[str]] = re.compile(r"[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*: ")
-"""A line start shaped like a git trailer key, such as 'Signed-off-by: '."""
+"""Start of a line shaped like a git trailer key, such as 'Signed-off-by: '."""
 
 CHERRY_PICK: Final[re.Pattern[str]] = re.compile(r"\(cherry picked from commit (?:[0-9a-f]{40}|[0-9a-f]{64})\)")
-"""The line git cherry-pick -x appends."""
+"""Line that git cherry-pick -x appends."""
 
 REVERT_LINE: Final[re.Pattern[str]] = re.compile(r"- revert commit (?:[0-9a-f]{40}|[0-9a-f]{64})")
-"""The first item of Change: in a revert."""
+"""First item of Change: in a revert."""
 
 ALLOWED_TRAILERS: Final[str] = (
     "Closes: #<number>, Refs: #<number>, BREAKING-CHANGE: <text>, Signed-off-by: <name> <email> or the cherry-pick line"
 )
-"""The trailer list quoted in trailers errors."""
+"""Trailer list quoted in trailer errors."""
+
+# ── Types ─────────────────────────────────────────────────────────────────────
 
 
 class GitError(Exception):
-    """git could not read the commits to check."""
+    """Raised when git cannot read the commits to check."""
 
 
 # ── Message ───────────────────────────────────────────────────────────────────
 
 
 def normalize(raw: str, *, scissors: bool = False) -> list[str]:
-    """Return the message lines as git stores them, keeping # lines; scissors cuts at the scissors line."""
+    """Return the message lines as git stores them, keeping # lines; with scissors, cut at the scissors line."""
     lines: list[str] = []
     for line in raw.split("\n"):
         line = line.rstrip(GIT_SPACE)
@@ -166,7 +168,7 @@ def normalize(raw: str, *, scissors: bool = False) -> list[str]:
 
 
 def paragraphs(lines: list[str]) -> list[list[str]]:
-    """Split normalized lines into paragraphs separated by one empty line."""
+    """Split normalized lines into paragraphs at the empty lines."""
     result: list[list[str]] = [[]]
     for line in lines:
         if line:
@@ -177,7 +179,7 @@ def paragraphs(lines: list[str]) -> list[list[str]]:
 
 
 def check_summary(summary: str) -> list[str]:
-    """Check the summary after the squash suffix is cut."""
+    """Return the errors of a summary whose squash suffix is already cut."""
     if not summary:
         return ["summary: the summary is empty: write an imperative verb and what changes after ': '"]
     errors: list[str] = []
@@ -192,7 +194,7 @@ def check_summary(summary: str) -> list[str]:
 
 
 def check_header(header: str, scopes: tuple[str, ...]) -> tuple[list[str], re.Match[str] | None]:
-    """Check the header line and return its match."""
+    """Return the errors of the header line and its match."""
     header = SQUASH_SUFFIX.sub("", header)
     match: re.Match[str] | None = HEADER.fullmatch(header)
     if not match:
@@ -220,7 +222,7 @@ def check_header(header: str, scopes: tuple[str, ...]) -> tuple[list[str], re.Ma
 
 
 def list_items(lines: list[str]) -> list[str]:
-    """Join each list item with the lines that continue it."""
+    """Return the list items, each joined with the lines that continue it."""
     items: list[str] = []
     for line in lines:
         if line.startswith(BULLET) or not items:
@@ -231,7 +233,7 @@ def list_items(lines: list[str]) -> list[str]:
 
 
 def check_items(label: str, lines: list[str]) -> list[str]:
-    """Check that the lines of a section form list items without a final period."""
+    """Return the errors of section lines that are not list items or end with a period."""
     errors: list[str] = []
     for index, line in enumerate(lines):
         if line in LABELS:
@@ -264,7 +266,7 @@ def check_items(label: str, lines: list[str]) -> list[str]:
 
 
 def check_attribution(lines: list[str]) -> list[str]:
-    """Reject lines, also text after a line break that git keeps inside one, that credit a co-author or a tool."""
+    """Return an error for each line that credits a co-author or tool, also after an inner line break."""
     return [
         f"attribution: {line!r} credits a co-author or a generating tool, and a commit has one author and no AI "
         "attribution: remove the line"
@@ -274,7 +276,7 @@ def check_attribution(lines: list[str]) -> list[str]:
 
 
 def check_comments(lines: list[str]) -> list[str]:
-    """Reject the comment block git adds after a conflict, which a commit without an editor keeps as text."""
+    """Return an error when the message keeps the comment block that git adds after a conflict."""
     found: list[str] = [line for line in lines if line in GIT_COMMENTS]
     if not found:
         return []
@@ -290,12 +292,12 @@ def check_comments(lines: list[str]) -> list[str]:
 
 
 def inner_lines(lines: list[str]) -> list[str]:
-    """Return the text after a line break that git keeps inside one line, such as a lone CR or U+2028."""
+    """Return the parts that follow a line break inside one line, such as a lone CR or U+2028."""
     return [part for line in lines for part in line.splitlines()[1:]]
 
 
 def check_sections(body: list[list[str]]) -> tuple[list[str], dict[str, list[str]]]:
-    """Check the sections of LABELS and return their lines by label."""
+    """Return the errors of the sections in LABELS and their lines by label."""
     errors: list[str] = []
     sections: dict[str, list[str]] = {}
     order: str = ", ".join(LABELS)
@@ -342,7 +344,7 @@ def check_sections(body: list[list[str]]) -> tuple[list[str], dict[str, list[str
 
 
 def check_verification(lines: list[str]) -> list[str]:
-    """Check that every Verification: list item is '- <check>: <result>'."""
+    """Return the errors of Verification: items that are not '- <check>: <result>'."""
     errors: list[str] = []
     for item in list_items(lines):
         if not item.startswith(BULLET):
@@ -357,7 +359,7 @@ def check_verification(lines: list[str]) -> list[str]:
 
 
 def git_trailers(message: str) -> list[str]:
-    """Return the trailers git finds in the message."""
+    """Return the trailers that git interpret-trailers finds in the message."""
     run: subprocess.CompletedProcess[bytes] = subprocess.run(
         ["git", "interpret-trailers", "--parse", "--no-divider"],
         input=message.encode("utf-8"),
@@ -368,7 +370,7 @@ def git_trailers(message: str) -> list[str]:
 
 
 def check_trailers(trailers: list[str], author_message: str) -> list[str]:
-    """Check the trailer paragraph and how git reads it."""
+    """Return the errors of the trailer paragraph and of how git reads it."""
     errors: list[str] = []
     for line in trailers:
         if not any(
@@ -394,7 +396,7 @@ def check_trailers(trailers: list[str], author_message: str) -> list[str]:
 
 
 def check_breaking(trailers: list[str], other_lines: list[str], *, bang: bool) -> list[str]:
-    """Check that '!' and the BREAKING-CHANGE trailer go together."""
+    """Return the errors of '!' and BREAKING-CHANGE trailers that do not go together."""
     errors: list[str] = []
     count: int = sum(line.startswith(BREAKING_KEY) for line in trailers)
     if bang and not count:
@@ -419,7 +421,7 @@ def check_breaking(trailers: list[str], other_lines: list[str], *, bang: bool) -
 
 
 def check_header_lines(paragraph: list[str]) -> list[str]:
-    """Check that the header paragraph is one line."""
+    """Return an error when the header paragraph has more than one line."""
     if len(paragraph) == 1:
         return []
     return [
@@ -433,7 +435,7 @@ def check_header_lines(paragraph: list[str]) -> list[str]:
 def check(
     raw: str, scopes: tuple[str, ...] = (), *, scissors: bool = False, final: bool = False, comments: bool = True
 ) -> list[str]:
-    """Return the errors of a message: header, attribution, git comments, and with final the full form."""
+    """Return the errors of a message: the header, attribution and git comments, and with final the full form."""
     lines: list[str] = normalize(raw, scissors=scissors)
     if not lines:
         return ["header: the message is empty: write the header '<type>(<scope>): <summary>'"]
@@ -471,13 +473,13 @@ def check(
 
 
 def git_output(*args: str) -> str:
-    """Return the stripped output of a git command, or '' when it fails."""
+    """Return the stripped output of a git command, or an empty string when it fails."""
     run: subprocess.CompletedProcess[bytes] = subprocess.run(["git", *args], capture_output=True, check=False)
     return run.stdout.decode("utf-8", errors="replace").strip() if run.returncode == 0 else ""
 
 
 def commits(*rev_args: str) -> list[tuple[str, int, str, str]]:
-    """Return sha, parent count, author and message of each commit in the revision range."""
+    """Return the sha, parent count, author and message of each commit in the revision range."""
     run: subprocess.CompletedProcess[bytes] = subprocess.run(
         ["git", "log", "--reverse", LOG_FORMAT, *rev_args], capture_output=True, check=False
     )
@@ -496,7 +498,7 @@ def commits(*rev_args: str) -> list[tuple[str, int, str, str]]:
 
 
 def is_commit(sha: str) -> bool:
-    """Tell whether the local repository has the commit."""
+    """Return whether the local repository has the commit."""
     run: subprocess.CompletedProcess[bytes] = subprocess.run(
         ["git", "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True, check=False
     )
@@ -504,7 +506,7 @@ def is_commit(sha: str) -> bool:
 
 
 def is_ancestor(sha: str, commit: str) -> bool:
-    """Tell whether sha is in the history of commit."""
+    """Return whether sha is in the history of commit."""
     run: subprocess.CompletedProcess[bytes] = subprocess.run(
         ["git", "merge-base", "--is-ancestor", sha, commit], capture_output=True, check=False
     )
@@ -512,7 +514,7 @@ def is_ancestor(sha: str, commit: str) -> bool:
 
 
 def check_revert_target(message: str, commit: str = "HEAD") -> list[str]:
-    """Check that every '- revert commit <SHA>' line names a commit in the history of the given commit."""
+    """Return an error for each '- revert commit <SHA>' line whose commit is not in the history of the given commit."""
     errors: list[str] = []
     for line in normalize(message):
         if not REVERT_LINE.fullmatch(line):
@@ -528,7 +530,7 @@ def check_revert_target(message: str, commit: str = "HEAD") -> list[str]:
 
 
 def check_signoffs(message: str, author: str) -> list[str]:
-    """Return the errors of the Signed-off-by lines that name another person than the author of the commit."""
+    """Return an error for each Signed-off-by line that names a person other than the author."""
     errors: list[str] = []
     for line in normalize(message):
         match: re.Match[str] | None = SIGNOFF_TRAILER.fullmatch(line)
@@ -542,7 +544,7 @@ def check_signoffs(message: str, author: str) -> list[str]:
 
 
 def check_commit(sha: str, parents: int, author: str, message: str, scopes: tuple[str, ...]) -> list[str]:
-    """Return the errors of one commit on the default branch."""
+    """Return the errors of one commit that lands on the default branch."""
     header: str = message.split("\n", 1)[0]
     errors: list[str]
     if parents > 1:
@@ -560,7 +562,7 @@ def check_commit(sha: str, parents: int, author: str, message: str, scopes: tupl
 
 
 def check_range(rev_args: list[str], scopes: tuple[str, ...]) -> list[str]:
-    """Return the errors of every commit that the revision arguments select for the default branch."""
+    """Return the errors of each commit that the revision arguments select for the default branch."""
     errors: list[str] = []
     for sha, parents, author, message in commits(*rev_args):
         errors += check_commit(sha, parents, author, message, scopes)
@@ -568,7 +570,7 @@ def check_range(rev_args: list[str], scopes: tuple[str, ...]) -> list[str]:
 
 
 def check_branch_signoffs(rev_args: list[str]) -> list[str]:
-    """Return the sign-off errors of every commit that the revision arguments select for another branch."""
+    """Return the sign-off errors of each commit that the revision arguments select for another branch."""
     errors: list[str] = []
     for sha, _parents, author, message in commits(*rev_args):
         errors += [f"{error} (commit {sha[:SHORT_SHA]})" for error in check_signoffs(message, author)]
@@ -576,13 +578,13 @@ def check_branch_signoffs(rev_args: list[str]) -> list[str]:
 
 
 def default_branch() -> str:
-    """Return the default branch name from origin/HEAD, or main."""
+    """Return the name of the default branch from origin/HEAD, or main when it is not set."""
     ref: str = git_output("symbolic-ref", "--short", f"refs/remotes/{DEFAULT_REMOTE}/HEAD")
     return ref.split("/", 1)[1] if "/" in ref else DEFAULT_BRANCH
 
 
 def pre_push_input(stdin: str) -> str | None:
-    """Return the pre-push lines from stdin or prek variables: empty under prek without a target, None without input."""
+    """Return the pre-push lines from stdin or prek variables, "" for prek without a target, None without input."""
     if stdin.strip():
         return stdin
     to_ref: str = os.environ.get("PRE_COMMIT_TO_REF", "")
@@ -606,14 +608,15 @@ def pre_push_input(stdin: str) -> str | None:
 
 
 def check_pre_push(stdin: str, scopes: tuple[str, ...]) -> list[str]:
-    """Check every rule on the commits a push sends to the default branch and the sign-offs on other branches."""
+    """Return the errors of the commits sent to the default branch and of the sign-offs on other branches."""
     target: str = HEADS + default_branch()
     errors: list[str] = []
     for line in stdin.splitlines():
         parts: list[str] = line.split()
         if len(parts) != 4 or not parts[2].startswith(HEADS) or set(parts[1]) == {"0"}:
             continue
-        local, remote = parts[1], parts[3]
+        local: str = parts[1]
+        remote: str = parts[3]
         if parts[2] == target:
             rev_args: list[str] = [local, "--not", "--remotes"] if set(remote) == {"0"} else [f"{remote}..{local}"]
             errors += check_range(rev_args, scopes)
@@ -624,18 +627,18 @@ def check_pre_push(stdin: str, scopes: tuple[str, ...]) -> list[str]:
 
 
 def in_progress(head: str) -> bool:
-    """Tell whether the git state file, such as MERGE_HEAD, exists."""
+    """Return whether the git state file, such as MERGE_HEAD, exists."""
     path: str = git_output("rev-parse", "--git-path", head)
     return bool(path) and Path(path).is_file()
 
 
 def merge_in_progress() -> bool:
-    """Tell whether the commit concludes a merge."""
+    """Return whether a merge is in progress."""
     return in_progress("MERGE_HEAD")
 
 
 def pick_in_progress() -> bool:
-    """Tell whether the commit concludes a cherry-pick or a revert, whose --continue strips git's comments."""
+    """Return whether a cherry-pick or a revert is in progress; their --continue strips the comments of git."""
     return in_progress("CHERRY_PICK_HEAD") or in_progress("REVERT_HEAD")
 
 
@@ -643,7 +646,7 @@ def pick_in_progress() -> bool:
 
 
 def check_message_file(message_file: str, scopes: tuple[str, ...]) -> list[str]:
-    """Return the errors of the message file of the commit-msg hook, in the mode that the environment sets."""
+    """Return the errors of the commit-msg message file, in the mode that the environment sets."""
     raw: str = Path(message_file).read_bytes().decode("utf-8", errors="replace")
     edited: bool = os.environ.get("GIT_EDITOR") != NO_EDITOR
     final: bool = os.environ.get(FINAL_VARIABLE) == "1"
@@ -669,7 +672,7 @@ def check_message_file(message_file: str, scopes: tuple[str, ...]) -> list[str]:
 
 
 def check_push(stdin: str, scopes: tuple[str, ...]) -> list[str]:
-    """Return the errors of the push that the pre-push hook gets on stdin or from prek."""
+    """Return the errors of the push that the pre-push hook receives on stdin or from prek."""
     push: str | None = pre_push_input(stdin)
     if push is None:
         return [NO_PUSH_INPUT]
@@ -680,7 +683,7 @@ def check_push(stdin: str, scopes: tuple[str, ...]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Check a message file or a push; return 1 on any error."""
+    """Check a message file or a push and return 1 on any error, 0 otherwise."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         description="Check commit messages.",
         epilog=(

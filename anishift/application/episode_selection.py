@@ -67,6 +67,7 @@ __all__ = [
     "SeasonDates",
     "StreamCandidate",
     "confidence_text",
+    "continues_season_one",
     "entry_title",
     "episode_listing",
     "fill_episode_titles",
@@ -76,7 +77,10 @@ __all__ = [
     "identity_target",
     "lacks_english_title",
     "list_order",
+    "local_episode",
     "numbering_gap",
+    "own_season",
+    "own_season_numbering",
     "premiere_order",
     "quality_text",
     "rank_candidates",
@@ -430,7 +434,7 @@ class CandidateNumbering:
 
 @dataclass(frozen=True, slots=True)
 class RankedCandidate:
-    """One release row assessed on its representative file, with quality, confidence and usability."""
+    """One release row assessed on its representative file; *other_episode* says its name prints another number."""
 
     stream: StreamCandidate
     identity: IdentityAssessment
@@ -444,6 +448,7 @@ class RankedCandidate:
     files: tuple[str, ...]
     numbering: CandidateNumbering | None = None
     pack: bool = False
+    other_episode: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -495,8 +500,12 @@ def identity_target(  # noqa: PLR0913 - the airing clock and the numbering stay 
     *,
     now: datetime,
     numbering: bool = True,
+    short_titles: Sequence[str] = (),
 ) -> dict[str, object]:
-    """Build one episode's H1 target; a releasing entry airs until *now*, no *numbering* leaves episodes empty."""
+    """Build one episode's H1 target; a releasing entry airs until *now*, no *numbering* leaves episodes empty.
+
+    Titles of *short_titles* join the aliases unless another series of the graph carries them.
+    """
     nodes: Mapping[int, JsonObject] = graph.nodes
     chain, _, missing = _walk(selected_id, nodes, graph.queried)
     members: frozenset[int] = frozenset(chain)
@@ -520,6 +529,13 @@ def identity_target(  # noqa: PLR0913 - the airing clock and the numbering stay 
         if selected["format"] == MOVIE_FORMAT
         else {year for node in earlier for year in _airing_years(node, now.year)}
     )
+    other_series: list[str] = list(
+        dict.fromkeys(
+            title for identifier, node in nodes.items() if identifier not in members for title in _titles(node)
+        )
+    )
+    taken: frozenset[str] = frozenset(title.casefold() for title in other_series)
+    titles.extend(title for title in short_titles if title.casefold() not in taken)
     return {
         "aliases": list(dict.fromkeys(titles)),
         "years": sorted(years),
@@ -530,11 +546,7 @@ def identity_target(  # noqa: PLR0913 - the airing clock and the numbering stay 
         "episode": episode.get("episodeNumber"),
         "absolute": episode.get("absoluteEpisodeNumber"),
         "episode_title": _episode_title(episode),
-        "other_series": list(
-            dict.fromkeys(
-                title for identifier, node in nodes.items() if identifier not in members for title in _titles(node)
-            )
-        ),
+        "other_series": other_series,
         "other_episode_titles": [
             title for other, value in mapping.raw_episodes.items() if other != key and (title := _episode_title(value))
         ],
@@ -551,6 +563,36 @@ def first_season_numbering(mapping: AniZipMapping, number: int) -> AniZipMapping
         "absoluteEpisodeNumber": number,
     }
     return replace(mapping, raw_episodes={**mapping.raw_episodes, key: episode})
+
+
+def continues_season_one(season: int | None, episode: int | Decimal | None, number: int) -> bool:
+    """Return whether local episode *number* is counted on inside season one after the entries before it."""
+    return season == 1 and episode is not None and episode > number
+
+
+def own_season(mapping: AniZipMapping, named: int | None) -> int | None:
+    """Return the season *named* of an entry whose every mapped regular episode continues season one, else None."""
+    regular: list[ListedEpisode] = [
+        episode for episode in mapping.episodes if episode.season and episode.episode is not None
+    ]
+    continued: bool = all(continues_season_one(item.season, item.episode, item.number) for item in regular)
+    return named if regular and continued else None
+
+
+def local_episode(episode: ListedEpisode, season: int) -> ListedEpisode:
+    """Return *episode* numbered locally in *season*; a special keeps its mapped number."""
+    return episode if episode.season == 0 else replace(episode, season=season, episode=episode.number)
+
+
+def own_season_numbering(mapping: AniZipMapping, number: int, season: int | None) -> AniZipMapping:
+    """Return *mapping* numbering local episode *number* inside its own *season*, with its absolute number kept."""
+    key: str = str(number)
+    episode: JsonObject = mapping.raw_episodes.get(key) or {}
+    pair: tuple[int, int] | None = _season_episode(episode)
+    if season is None or pair is None or pair[0] == 0:
+        return mapping
+    numbered: dict[str, object] = {**episode, "seasonNumber": season, "episodeNumber": number}
+    return replace(mapping, raw_episodes={**mapping.raw_episodes, key: numbered})
 
 
 def numbering_gap(mapping: AniZipMapping, number: int, tvdb_season: int | None, *, movie: bool) -> str | None:
@@ -582,12 +624,7 @@ def tvdb_show_id(mapping: AniZipMapping) -> int | None:
 
 def lacks_english_title(mapping: AniZipMapping, episode: ListedEpisode, tvdb_season: int | None) -> bool:
     """Return whether *episode* has no English title but a certain ``(season, episode)`` pair to look one up."""
-    return (
-        episode.title_en is None
-        and episode.season is not None
-        and episode.episode is not None
-        and numbering_gap(mapping, episode.number, tvdb_season, movie=False) is None
-    )
+    return episode.title_en is None and numbering_gap(mapping, episode.number, tvdb_season, movie=False) is None
 
 
 def fill_episode_titles(
@@ -605,9 +642,10 @@ def fill_episode_titles(
 def _titled(
     episode: ListedEpisode, mapping: AniZipMapping, titles: Mapping[tuple[int, int], str], tvdb_season: int | None
 ) -> ListedEpisode:
-    if episode.season is None or episode.episode is None or not lacks_english_title(mapping, episode, tvdb_season):
+    pair: tuple[int, int] | None = _season_episode(mapping.raw_episodes.get(str(episode.number)))
+    if pair is None or not lacks_english_title(mapping, episode, tvdb_season):
         return episode
-    title: str | None = titles.get((episode.season, episode.episode))
+    title: str | None = titles.get(pair)
     return episode if title is None else replace(episode, title_en=title)
 
 
@@ -619,7 +657,7 @@ def _season_episode(episode: JsonObject | None) -> tuple[int, int] | None:
     return (season, number) if type(season) is int and type(number) is int else None
 
 
-def episode_listing(  # noqa: PLR0913
+def episode_listing(  # noqa: PLR0913, PLR0917
     anilist_id: int,
     mapping: AniZipMapping,
     status: str,
@@ -697,9 +735,9 @@ def rank_candidates(
     *,
     donghua: bool,
     dates: SeasonDates | None = None,
-    single: Callable[[str], bool] | None = None,
+    single: Callable[[str], Decimal | None] | None = None,
 ) -> tuple[RankedCandidate, ...]:
-    """Assess every release, apply the offer rules, size each episode file, order; *single* admits release sizes."""
+    """Assess every release, apply the offer rules, size each file, order; *single* reads a one-episode name."""
     assessed: tuple[tuple[RankedCandidate, IdentityEvidence], ...] = tuple(
         _ranked(target, release, donghua=donghua) for release in releases
     )
@@ -710,7 +748,11 @@ def rank_candidates(
         group for row, evidence in assessed if _local_match(row, evidence) and (group := _release_group(row))
     )
     ruled: tuple[RankedCandidate, ...] = tuple(
-        _offer_rule(row, evidence, dates, marking=marking, local=local) for row, evidence in assessed
+        replace(
+            _offer_rule(row, evidence, dates, marking=marking, local=local),
+            other_episode=_other_episode(row, evidence, single),
+        )
+        for row, evidence in assessed
     )
     return list_order(_sized(_same_checksum(ruled), single))
 
@@ -773,7 +815,7 @@ def visible(candidates: Sequence[RankedCandidate], keep: int | None = None) -> t
 def suggestion(
     candidates: Sequence[RankedCandidate], *, numbering: bool, match_only: bool = False
 ) -> tuple[int | None, bool]:
-    """Return the first seeded usable shown row, a match when usable and not small first, and whether uncertain."""
+    """Return the first seeded usable shown row, a match first and never another episode, and whether uncertain."""
     shadowed: frozenset[int] = _shadowed(candidates)
     usable: list[tuple[int, RankedCandidate]] = [
         (position, candidate)
@@ -781,7 +823,9 @@ def suggestion(
         if _suggestible(candidate) and candidate.traits.seeders != 0 and position not in shadowed
     ]
     matches: list[int] = [position for position, item in usable if item.identity.verdict is IdentityVerdict.MATCH]
-    pool: list[int] = matches if match_only or matches else [position for position, _item in usable]
+    pool: list[int] = (
+        matches if match_only or matches else [position for position, item in usable if not item.other_episode]
+    )
     index: int | None = _full_first(candidates, pool)
     if not numbering or index is None:
         return None, False
@@ -1003,6 +1047,19 @@ def _ranked(
         pack=release.pack,
     )
     return row, evidence
+
+
+def _other_episode(
+    row: RankedCandidate, evidence: IdentityEvidence, single: Callable[[str], Decimal | None] | None
+) -> bool:
+    if not evidence.target_season or evidence.episode is None or (row.release_name_only and row.pack):
+        return False
+    anchored: Decimal | None = evidence.number if evidence.anchor else None
+    printed: Decimal | None = single(row.stream.file_name) if single and row.stream.file_name else None
+    bare: Decimal | None = evidence.number if evidence.residual_ok else None
+    released: Decimal | None = single(row.stream.release) if single and not row.pack else None
+    number: Decimal | None = next((found for found in (anchored, printed, bare, released) if found is not None), None)
+    return number is not None and number not in (evidence.local, evidence.episode, evidence.absolute)
 
 
 def _release_group(row: RankedCandidate) -> str | None:
@@ -1292,7 +1349,9 @@ def _full_first(candidates: Sequence[RankedCandidate], pool: Sequence[int]) -> i
     )
 
 
-def _sized(rows: Sequence[RankedCandidate], single: Callable[[str], bool] | None) -> tuple[RankedCandidate, ...]:
+def _sized(
+    rows: Sequence[RankedCandidate], single: Callable[[str], Decimal | None] | None
+) -> tuple[RankedCandidate, ...]:
     sizes: list[int | None] = [_episode_bytes(row, single) for row in rows]
     levels: list[_Level] = [resolution_class(row.traits.resolution) for row in rows]
     shown: frozenset[int] = _shown_positions(rows)
@@ -1339,9 +1398,9 @@ def _size_anchors(sizes: Sequence[int]) -> list[int]:
     return anchors
 
 
-def _episode_bytes(row: RankedCandidate, single: Callable[[str], bool] | None) -> int | None:
+def _episode_bytes(row: RankedCandidate, single: Callable[[str], Decimal | None] | None) -> int | None:
     if row.stream.file_size is not None:
         return row.stream.file_size
-    if single is None or row.pack or not single(row.stream.release or row.stream.file_name or ""):
+    if single is None or row.pack or single(row.stream.release or row.stream.file_name or "") is None:
         return None
     return size_bytes(row.stream.size_text or "")

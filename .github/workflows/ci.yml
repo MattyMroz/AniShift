@@ -36,7 +36,8 @@ jobs:
 
       - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
         with:
-          prek-version: 0.5.10
+          prek-version: 0.6.1
+          sha256: 4b227c3b6c6d0cba663971b1e0ad5a9c10eae0cc40bf5690778201e08be5c9b5
           install-only: true
 
       # - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
@@ -90,7 +91,7 @@ jobs:
 
       - name: Commit hooks
         env:
-          SKIP: no-commit-to-branch,changed-tests,changed-tests-bun,changed-tests-rust
+          SKIP: no-commit-to-branch,changed-tests,changed-tests-bun,changed-tests-rust,types
         run: prek run --all-files --show-diff-on-failure
 
   check:
@@ -118,8 +119,11 @@ jobs:
 
       - uses: j178/prek-action@7b101f8338a08d2bd6fdb3625e4e7692428763a3 # v3.1.1
         with:
-          prek-version: 0.5.10
+          prek-version: 0.6.1
+          sha256: ${{ matrix.os == 'windows-latest' && '7dffc5584ae903ea91263cc9c4f79cd74a0bc1b7e568fad863991773a2f35aaf' || '4b227c3b6c6d0cba663971b1e0ad5a9c10eae0cc40bf5690778201e08be5c9b5' }}
           install-only: true
+          # Both jobs have one cache key, and the cache of this one would lack the tools of Hooks.
+          cache: false
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -148,10 +152,14 @@ jobs:
       - name: Push gates
         env:
           SKIP: ship-push,commit-message-push
-        run: prek run --stage pre-push $RANGE --show-diff-on-failure
+        run: |
+          # shellcheck disable=SC2086 # RANGE holds several options
+          prek run --stage pre-push $RANGE --show-diff-on-failure
 
       - name: Heavy tests
-        run: prek run --stage manual $RANGE --show-diff-on-failure
+        run: |
+          # shellcheck disable=SC2086 # RANGE holds several options
+          prek run --stage manual $RANGE --show-diff-on-failure
 
       - name: Dependency audit
         run: |

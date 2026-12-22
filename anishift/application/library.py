@@ -7,7 +7,7 @@ import re
 import stat
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING, Final
 
 from natsort import os_sorted
 
-from anishift.application.acquisition import normalize_series
+from anishift.application.acquisition import OWN_SEASON, named_season, normalize_series
 from anishift.application.artifacts import SourceGroup
 from anishift.application.control import (
     AcquisitionConfirmation,
+    EpisodeChoice,
     LegacyScope,
     ProductConfirmation,
     ReadyGroup,
@@ -34,21 +35,26 @@ from anishift.application.episode_selection import (
     JsonObject,
     LibraryGraph,
     ListedEpisode,
+    continues_season_one,
     entry_title,
     franchise_traversal,
+    local_episode,
+    own_season,
 )
 from anishift.application.products import episode_stem, main_product
 from anishift.application.workflows import WorkflowRoute, WorkflowTarget, WorkspacePlace
 from anishift.paths import READY_DIRECTORY
 from anishift.services.torrents.names import (
-    before_season,
+    SERIES_YEAR,
     episode_range,
     parse_release_name,
     season_hint,
+    series_title,
     strip_season,
 )
 
 if TYPE_CHECKING:
+    from anishift.application.episode_selection import AniZipMapping
     from anishift.application.subscription_targets import SubscriptionRecord
     from anishift.services.catalog.types import TitleCandidate
     from anishift.services.torrents.types import ReleaseName
@@ -82,15 +88,15 @@ TITLE_EDGE: Final[str] = " -–:,"
 """Characters left dangling at the end of a title once its tail is cut off."""
 NUMBERED_PARTS: Final[frozenset[str]] = frozenset({"movie", "film", "part", "case", "chapter", "vol", "ova"})
 """Words whose trailing number belongs to the title rather than to an episode."""
+READY_NAME: Final[re.Pattern[str]] = re.compile(r"^(?P<series>[^\[(].*?) - S\d{1,3}E\d{1,4}(?= - |$|\.)")
+"""Read the whole series title of a name AniShift gave, which may hold " - " itself."""
 LABEL_CACHE_SIZE: Final[int] = 4096
 """Bound the labels kept for Library names read again on every panel frame."""
-SERIES_PART: Final[re.Pattern[str]] = re.compile(r"(?i)\s+(?:part|cour)\s*\d+$")
-"""Find the trailing part or cour number of a catalogue title, which numbers a broadcast block, not a series."""
+
 _UNRECORDED: Final[str] = "unrecorded:"
 """Prefix keeping set IDs of groups outside every ready record apart from Library set IDs."""
 
-SERIES_YEAR: Final[re.Pattern[str]] = re.compile(r"\s*\((?:19|20)\d{2}\)")
-"""Find a parenthesised year of a catalogue title, which tells remakes apart, not seasons."""
+
 _UNKNOWN_DATE_PART: Final[int] = 9999
 """Sort value of a missing start year, month or day, placing an undated entry after every dated one."""
 
@@ -127,9 +133,11 @@ def library_label(name: str) -> LibraryLabel:
     release: ReleaseName = parse_release_name(text)
     span: tuple[Decimal, Decimal] | None = episode_range(text)
     episode: Decimal | None = span[0] if span is not None else release.episode
-    hint: int | None = season_hint(release.series)
+    ready: re.Match[str] | None = READY_NAME.match(text)
+    named: str = release.series if ready is None else ready["series"]
+    hint: int | None = season_hint(named)
     season: int | None = release.season if release.season is not None else hint
-    series: str = strip_season(release.series) if hint is not None else release.series
+    series: str = strip_season(named) if hint is not None else named
     joined: ReleaseName | None = _subtitled(release, text) if episode is None and release.season is None else None
     if joined is not None:
         release, series = joined, joined.series
@@ -142,12 +150,6 @@ def library_label(name: str) -> LibraryLabel:
         episode,
         None if span is None else span[1],
     )
-
-
-def series_title(title: str) -> str:
-    """Return a catalogue title without its season, what follows it, its part or its year, shared by every season."""
-    base: str = SERIES_PART.sub("", SERIES_YEAR.sub("", before_season(title))).removesuffix(" -").removesuffix(" :")
-    return base or " ".join(title.split())
 
 
 def episode_file_stem(name: EpisodeName) -> str:
@@ -203,10 +205,17 @@ def _number(value: Decimal) -> str:
 
 @dataclass(frozen=True, slots=True)
 class DownloadedEpisode:
-    """AniList entry, and its local episode when known, one completed set was downloaded as."""
+    """AniList entry, and its local episode and proven own season when known, one completed set was downloaded as."""
 
     anilist_id: int
     number: int | None
+    season: int | None = None
+
+
+def ordered_episode(choice: EpisodeChoice) -> DownloadedEpisode:
+    """Return the episode of one order with the own season its H1 target proved."""
+    season: object = choice.target.get(OWN_SEASON)
+    return DownloadedEpisode(choice.anilist_id, choice.number, season if isinstance(season, int) else None)
 
 
 def assigned_files(acquisition: AcquisitionConfirmation) -> frozenset[str]:
@@ -220,7 +229,7 @@ def downloaded_episodes(state: WatchState) -> dict[str, DownloadedEpisode]:
     sources: dict[str, DownloadedEpisode] = {}
     for acquisition in state.acquisitions:
         groups.update(
-            (item.group_id, DownloadedEpisode(item.choice.anilist_id, item.choice.number))
+            (item.group_id, ordered_episode(item.choice))
             for item in acquisition.assignments
             if item.group_id is not None
         )
@@ -241,11 +250,12 @@ def downloaded_episodes(state: WatchState) -> dict[str, DownloadedEpisode]:
 
 @dataclass(frozen=True, slots=True)
 class LibrarySeries:
-    """Catalogue series one AniList entry belongs to, with the entry's own title for its season."""
+    """Catalogue series one AniList entry belongs to, with the entry's own title and proven later season."""
 
     series_id: int
     title: str
     entry_title: str
+    named_season: int | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,16 +279,21 @@ def library_entries(state: WatchState) -> frozenset[int]:
 
 
 def episode_entry(
-    episode: DownloadedEpisode, series: Mapping[int, LibrarySeries], record: SubscriptionRecord | None
+    episode: DownloadedEpisode, series: Mapping[int, LibrarySeries], record: SubscriptionRecord | None, name: str
 ) -> EpisodeEntry:
-    """Name one downloaded episode after its series and entry, keeping only the entry while the series is unknown."""
+    """Name one downloaded episode after its series and entry, only its entry while the series is unknown.
+
+    Without a followed mapping the order or the file or release *name* proves the own season of an entry.
+    """
     known: LibrarySeries | None = series.get(episode.anilist_id)
     if known is None:
         return EpisodeEntry(episode.anilist_id)
     numbering: tuple[int, int] | None = (
         None
         if episode.number is None
-        else _numbering(known.entry_title, record, episode.number, first=known.series_id == episode.anilist_id)
+        else _numbering(known, record, episode.number, first=known.series_id == episode.anilist_id)
+        or (None if episode.season is None else (episode.season, episode.number))
+        or _name_numbering(name, episode.number, known.named_season)
     )
     return EpisodeEntry(
         episode.anilist_id,
@@ -304,7 +319,7 @@ def library_series(graph: LibraryGraph, entries: Iterable[int]) -> dict[int, Lib
         title: str = series_title(_node_title(first))
         if title:
             result.update(
-                (entry, LibrarySeries(first["id"], title, _node_title(graph.nodes[entry])))
+                (entry, LibrarySeries(first["id"], title, _node_title(graph.nodes[entry]), named_season(graph, entry)))
                 for entry in known
                 if entry in chain
             )
@@ -359,8 +374,9 @@ def recognize(candidates: Sequence[TitleCandidate], title: str, season: int, epi
     for candidate in candidates:
         if episode is not None and candidate.episodes is not None and candidate.episodes < episode:
             continue
-        for alias in candidate.aliases():
-            if (season_hint(alias) or 1) != season:
+        hints: dict[str, int | None] = {alias: season_hint(alias) for alias in candidate.aliases()}
+        for alias, hint in hints.items():
+            if season not in ({1, *hints.values()} if hint is None else {hint}):
                 continue
             base: str = strip_season(alias)
             if normalize_series(base) == wanted:
@@ -388,7 +404,7 @@ def name_series(
         if episode is None:
             named.append(_recognized_set(item, series, recognized))
             continue
-        entry: EpisodeEntry = episode_entry(episode, series, followed.get(episode.anilist_id))
+        entry: EpisodeEntry = episode_entry(episode, series, followed.get(episode.anilist_id), item.name)
         named.append(
             replace(
                 item,
@@ -403,12 +419,28 @@ def name_series(
     return tuple(named)
 
 
-def _numbering(title: str, record: SubscriptionRecord | None, number: int, *, first: bool) -> tuple[int, int] | None:
-    mapped: tuple[ListedEpisode, ...] = () if record is None or record.mapping is None else record.mapping.episodes
-    listed: ListedEpisode = next((item for item in mapped if item.number == number), ListedEpisode(number))
-    if listed.season is None and season_hint(title) is None and not first:
+def _numbering(
+    known: LibrarySeries, record: SubscriptionRecord | None, number: int, *, first: bool
+) -> tuple[int, int] | None:
+    mapping: AniZipMapping | None = None if record is None else record.mapping
+    listed: ListedEpisode = ListedEpisode(number)
+    if mapping is not None:
+        listed = next((item for item in mapping.episodes if item.number == number), listed)
+        season: int | None = own_season(mapping, known.named_season)
+        if season is not None:
+            listed = local_episode(listed, season)
+    if listed.season is None and season_hint(known.entry_title) is None and not first:
         return None
-    return episode_numbering(listed, title, film=False)
+    return episode_numbering(listed, known.entry_title, film=False)
+
+
+def _name_numbering(name: str, number: int, season: int | None) -> tuple[int, int] | None:
+    label: LibraryLabel = library_label(name)
+    if season is None or label.episode is None or label.last is not None:
+        return None
+    counted: bool = continues_season_one(label.season, label.episode, number)
+    own: bool = label.season == season and label.episode == number
+    return (season, number) if counted or own else None
 
 
 def _recognized_set(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
@@ -44,13 +45,16 @@ from anishift.application.acquisition import (
     series_directory_name,
     target_episode_name,
 )
+from anishift.application.acquisition_decisions import target_view
 from anishift.application.cancellation import CancellationToken
+from anishift.application.control import EpisodeChoice, TorrentioReference
 from anishift.application.control_views import decode_view, encode_view
-from anishift.application.episode_identity import IdentityVerdict
+from anishift.application.episode_identity import IdentityVerdict, classify
 from anishift.application.episode_releases import EpisodeRelease
-from anishift.application.episode_search import SourceSwitches
+from anishift.application.episode_search import EpisodeRequest, SourceSwitches
 from anishift.application.episode_selection import (
     AniZipMapping,
+    CandidateNumbering,
     EntryGroup,
     EpisodeKey,
     EpisodeListing,
@@ -69,6 +73,8 @@ from anishift.application.episode_selection import (
     season_dates,
     suggestion,
 )
+from anishift.application.library import episode_file_stem
+from anishift.application.transfers import episode_files, metadata_check
 from anishift.errors import ErrorCode, ErrorContext, FatalError
 from anishift.services.catalog import (
     EpisodeAiring,
@@ -1095,7 +1101,7 @@ def test_two_complete_graphs_holding_the_entry_give_the_same_target_and_reasons_
         *,
         donghua: bool,
         dates: SeasonDates | None = None,
-        single: Callable[[str], bool] | None = None,
+        single: Callable[[str], Decimal | None] | None = None,
     ) -> tuple[RankedCandidate, ...]:
         targets.append(target)
         return rank_candidates(target, releases, donghua=donghua, dates=dates, single=single)
@@ -1128,7 +1134,7 @@ def test_offer_ranks_against_the_listing_air_dates_and_only_the_anilist_episode_
         *,
         donghua: bool,
         dates: SeasonDates | None = None,
-        single: Callable[[str], bool] | None = None,
+        single: Callable[[str], Decimal | None] | None = None,
     ) -> tuple[RankedCandidate, ...]:
         seen.append(dates)
         return rank_candidates(target, releases, donghua=donghua, dates=dates, single=single)
@@ -2119,3 +2125,305 @@ def test_target_episode_name_reads_the_h1_target_numbering(
         film,
     )
     assert name.episode.title is None
+
+
+_BOOKWORM: Final[int] = 171110
+
+_BOOKWORM_KITSU: Final[int] = 48293
+
+_BOOKWORM_TVDB: Final[int] = 366263
+
+_BOOKWORM_TITLE: Final[str] = "Ascendance of a Bookworm: Adopted Daughter of an Archduke"
+
+_BOOKWORM_SYNONYMS: Final[tuple[str, ...]] = (
+    "Ascendance of a Bookworm Season 4",
+    "Honzuki no Gekokujou: Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen 4th Season",
+)
+
+_BOOKWORM_MATCHES: Final[tuple[str, ...]] = (
+    "[SubsPlease] Honzuki no Gekokujou S4 - 09 (1080p) [FCFCBAD8].mkv",
+    "[Erai-raws] Honzuki no Gekokujou S4 - 09 [1080p CR WEB-DL AVC AAC][MultiSub][92812D62].mkv",
+    "Honzuki.no.Gekokujou.S04E09.1080p.CR.WEB-DL.AAC2.0.H.264-ToonsHub.mkv",
+    "[GJM] Ascendance of a Bookworm (Honzuki no Gekokujou) - 45 (S04E09) (WEB 1080p) [73F346F2].mkv",
+)
+
+
+def _prequel_edge(identifier: int) -> dict[str, Any]:
+    return {"relationType": "PREQUEL", "node": {"id": identifier, "type": "ANIME", "format": "TV"}}
+
+
+def _bookworm_graph(
+    *,
+    romaji: str = "Honzuki no Gekokujou: Ryoushu no Youjo",
+    title: str = _BOOKWORM_TITLE,
+    synonyms: Sequence[str] = _BOOKWORM_SYNONYMS,
+) -> FranchiseGraph:
+    base: str = "Honzuki no Gekokujou: Shisho ni Naru Tame ni wa Shudan wo Erandeiraremasen"
+    english: str = "Ascendance of a Bookworm"
+    titles: list[dict[str, str | None]] = [
+        {"romaji": base, "english": english},
+        {"romaji": f"{base} 2nd Season", "english": f"{english} Part 2"},
+        {"romaji": f"{base} 3rd Season", "english": f"{english} Season 3"},
+        {"romaji": romaji, "english": title},
+    ]
+    first: dict[str, Any] = _node(1, "TV", titles[0], year=2019, edges=[])
+    second: dict[str, Any] = _node(2, "TV", titles[1], year=2020, edges=[_prequel_edge(1)])
+    third: dict[str, Any] = _node(3, "TV", titles[2], year=2022, edges=[_prequel_edge(2)])
+    fourth: dict[str, Any] = _node(_BOOKWORM, "TV", titles[3], year=2026, edges=[_prequel_edge(3)])
+    return _graph({**fourth, "synonyms": list(synonyms)}, third, second, first, root_id=_BOOKWORM)
+
+
+def _numbered_mapping(
+    count: int, *, season: int = 1, shift: int = 0, extra: Mapping[str, Mapping[str, object]] | None = None
+) -> AniZipMapping:
+    raw: dict[str, Mapping[str, object]] = {
+        str(number): {
+            "tvdbShowId": _BOOKWORM_TVDB,
+            "seasonNumber": season,
+            "episodeNumber": number + shift,
+            "absoluteEpisodeNumber": number + shift,
+        }
+        for number in range(1, count + 1)
+    }
+    return parse_mapping({"episodes": {**raw, **(extra or {})}, "mappings": {"kitsu_id": _BOOKWORM_KITSU}})
+
+
+def _bookworm_service(
+    tmp_path: Path,
+    names: Sequence[str] = (),
+    *,
+    graph: FranchiseGraph | None = None,
+    mapping: AniZipMapping | None = None,
+    clock: _Clock | None = None,
+) -> AcquisitionService:
+    streams: tuple[StreamCandidate, ...] = tuple(_stream(name, release=name, seeders=50) for name in names)
+    return _episode_service(
+        tmp_path,
+        _TitleCatalog(graphs={_BOOKWORM: graph if graph is not None else _bookworm_graph()}),
+        _EpisodeCatalog({_BOOKWORM: mapping if mapping is not None else _numbered_mapping(24, shift=36)}),
+        _StreamSource({(_BOOKWORM_KITSU, 9): streams}),
+        clock=clock,
+    )
+
+
+def _listed_pairs(service: AcquisitionService) -> list[tuple[int | None, int | None]]:
+    return [(item.season, item.episode) for item in service.read_listing(_BOOKWORM).listing.episodes]
+
+
+@pytest.mark.parametrize("number", [1, 13, 24])
+@pytest.mark.parametrize(
+    "title",
+    [
+        _BOOKWORM_TITLE,
+        "Ascendance of a Bookworm Season 4",
+        "Ascendance of a Bookworm",
+        "Ascendance of a Bookworm (2026)",
+    ],
+)
+def test_later_season_counted_into_season_one_is_named_by_its_own_season(
+    tmp_path: Path, title: str, number: int
+) -> None:
+    service: AcquisitionService = _bookworm_service(tmp_path, graph=_bookworm_graph(title=title))
+    stem: str = episode_file_stem(service.episode_name(_BOOKWORM, number))
+    assert stem.endswith(f"S04E{number:02d}")
+    assert stem != episode_file_stem(EpisodeName("Ascendance of a Bookworm", ListedEpisode(number)))
+
+
+@pytest.mark.parametrize(
+    ("synonyms", "expected"), [(_BOOKWORM_SYNONYMS, (4, 9)), ((), (1, 45))], ids=["own-season", "mapped-season"]
+)
+def test_name_from_the_chosen_target_equals_the_name_from_the_catalogue(
+    tmp_path: Path, synonyms: tuple[str, ...], expected: tuple[int, int]
+) -> None:
+    service: AcquisitionService = _bookworm_service(tmp_path, graph=_bookworm_graph(synonyms=synonyms))
+    _offer, target = service.search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches())
+    saved: ListedEpisode = target_episode_name(_BOOKWORM_TITLE, 9, target).episode
+    listed: ListedEpisode = service.episode_name(_BOOKWORM, 9).episode
+    assert (saved.season, saved.episode) == (listed.season, listed.episode) == expected
+
+
+def test_later_season_counted_into_season_one_matches_season_local_and_absolute_names(tmp_path: Path) -> None:
+    other: str = "[Erai-raws] Honzuki no Gekokujou S4 - 21 [1080p CR WEB-DL AVC AAC][MultiSub][92812D63].mkv"
+    offer: EpisodeOffer = _bookworm_service(tmp_path, (other, *_BOOKWORM_MATCHES)).offer(EpisodeKey(_BOOKWORM, 9))
+    verdicts: dict[str, IdentityVerdict] = {row.stream.release: row.identity.verdict for row in offer.candidates}
+    assert {name for name, verdict in verdicts.items() if verdict is IdentityVerdict.MATCH} == set(_BOOKWORM_MATCHES)
+    assert offer.suggestion is not None
+    assert offer.candidates[offer.suggestion].stream.release in _BOOKWORM_MATCHES
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [({"title": {"en": "Unmapped"}}, (4, 9)), ({"seasonNumber": 0, "episodeNumber": 3}, (0, 3))],
+    ids=["unmapped", "special"],
+)
+def test_name_from_the_target_of_an_unnumbered_episode_keeps_the_own_season(
+    tmp_path: Path, extra: dict[str, object], expected: tuple[int, int]
+) -> None:
+    mapping: AniZipMapping = _numbered_mapping(8, shift=36, extra={"9": extra})
+    service: AcquisitionService = _bookworm_service(tmp_path, mapping=mapping)
+    _offer, target = service.search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches())
+    saved: ListedEpisode = target_episode_name(_BOOKWORM_TITLE, 9, json.loads(json.dumps(target))).episode
+    listed: ListedEpisode = service.episode_name(_BOOKWORM, 9).episode
+    assert (saved.season, saved.episode) == (listed.season, listed.episode) == expected
+
+
+_BOOKWORM_COUNTED: Final[tuple[str, ...]] = (
+    "[Group] Ascendance of a Bookworm Adopted Daughter of an Archduke - S01E45 [1080p].mkv",
+    "Ascendance.of.a.Bookworm.Adopted.Daughter.of.an.Archduke.S01E45.1080p.CR.WEB-DL.AAC2.0.H.264-VARYG.mkv",
+    "[Group] Honzuki no Gekokujou - Ryoushu no Youjo - S01E45 [1080p].mkv",
+)
+
+
+@pytest.mark.parametrize("name", _BOOKWORM_COUNTED)
+def test_later_season_matches_the_thetvdb_number_under_its_own_title(tmp_path: Path, name: str) -> None:
+    other: str = name.replace("S01E45", "S01E46")
+    offer: EpisodeOffer = _bookworm_service(tmp_path, (other, name)).offer(EpisodeKey(_BOOKWORM, 9))
+    verdicts: dict[str, IdentityVerdict] = {row.stream.release: row.identity.verdict for row in offer.candidates}
+    assert verdicts[name] is IdentityVerdict.MATCH
+    assert verdicts[other] is not IdentityVerdict.MATCH
+    assert offer.suggestion is not None
+    assert offer.candidates[offer.suggestion].stream.release == name
+
+
+@pytest.mark.parametrize("name", [name.replace("S01E45", "S01E46") for name in _BOOKWORM_COUNTED])
+def test_later_season_never_suggests_another_thetvdb_number(tmp_path: Path, name: str) -> None:
+    offer: EpisodeOffer = _bookworm_service(tmp_path, (name,)).offer(EpisodeKey(_BOOKWORM, 9))
+    assert offer.suggestion is None
+
+
+@pytest.mark.parametrize("name", [*_BOOKWORM_COUNTED, *_BOOKWORM_MATCHES])
+def test_later_season_target_finds_its_file_in_a_pack_and_after_the_metadata(tmp_path: Path, name: str) -> None:
+    _offer, built = _bookworm_service(tmp_path).search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches())
+    target: dict[str, object] = json.loads(json.dumps(built))
+    wanted: TorrentFile = TorrentFile(8, name, 1, 0.0, 1)
+    others: tuple[TorrentFile, ...] = tuple(
+        TorrentFile(index, name.replace("E45", f"E{index + 37}").replace("09", f"{index + 1:02d}"), 1, 0.0, 1)
+        for index in (0, 9)
+    )
+    assert episode_files((*others, wanted), TorrentioReference("a" * 40), target, name) == (wanted,)
+    choice: EpisodeChoice = EpisodeChoice(
+        _BOOKWORM, 9, TorrentioReference("a" * 40, release=name), target, IdentityVerdict.MATCH, "match"
+    )
+    assert metadata_check((wanted,), choice, ()).files == (wanted,)
+    assert classify(target_view(target), {"filename": name, "release": name}).verdict is IdentityVerdict.MATCH
+
+
+def test_target_uses_the_own_season_when_anilist_answers_only_after_the_listing(tmp_path: Path) -> None:
+    service: AcquisitionService = _bookworm_service(tmp_path, _BOOKWORM_MATCHES)
+    titles: _TitleCatalog = cast("_TitleCatalog", service._title_catalog)
+    service._title_catalog = _NoFranchise(graphs=titles.graphs)
+    read: ListingRead = service.read_listing(_BOOKWORM)
+    service._title_catalog = titles
+    offer, target = service.search_episode(EpisodeKey(_BOOKWORM, 9), SourceSwitches(), read=read)
+    assert (target["season"], target["episode"], target["absolute"]) == (4, 9, 45)
+    assert {row.identity.verdict for row in offer.candidates} == {IdentityVerdict.MATCH}
+
+
+@pytest.mark.parametrize(
+    "graph", [_bookworm_graph(), _bookworm_graph(synonyms=())], ids=["own-season", "mapped-season"]
+)
+def test_offer_of_only_another_episode_suggests_nothing(tmp_path: Path, graph: FranchiseGraph) -> None:
+    names: tuple[str, ...] = (
+        "[Erai-raws] Honzuki no Gekokujou S4 - 21 [1080p CR WEB-DL AVC AAC][MultiSub][92812D63].mkv",
+        "[Erai-raws] Honzuki no Gekokujou S4 - 24 [1080p CR WEB-DL AVC AAC][MultiSub][92812D64].mkv",
+    )
+    offer: EpisodeOffer = _bookworm_service(tmp_path, names, graph=graph).offer(EpisodeKey(_BOOKWORM, 9))
+    assert len(offer.candidates) == len(names)
+    assert offer.numbering
+    assert offer.suggestion is None
+
+
+def test_own_season_searches_its_own_season_marker_and_the_absolute_number(tmp_path: Path) -> None:
+    service: AcquisitionService = _bookworm_service(tmp_path)
+    read: ListingRead = service.read_listing(_BOOKWORM)
+    request: EpisodeRequest = service._episode_request(EpisodeKey(_BOOKWORM, 9), read, manual=True, tsukihime_id=None)
+    assert {phrase for phrase in request.phrases if phrase.startswith("Honzuki")} == {
+        "Honzuki no Gekokujou - 09",
+        "Honzuki no Gekokujou S04E09",
+        "Honzuki no Gekokujou - 45",
+    }
+
+
+def test_own_season_keeps_the_mapping_the_subscription_saves_unchanged(tmp_path: Path) -> None:
+    read: ListingRead = _bookworm_service(tmp_path).read_listing(_BOOKWORM)
+    assert read.mapping == _numbered_mapping(24, shift=36)
+    assert numbering_gap(read.mapping, 9, 1, movie=False) is None
+
+
+def test_own_season_numbers_an_episode_thetvdb_does_not_map_yet_without_target_numbering(tmp_path: Path) -> None:
+    mapping: AniZipMapping = _numbered_mapping(8, shift=36, extra={"9": {"title": {"en": "Unmapped"}}})
+    service: AcquisitionService = _bookworm_service(tmp_path, _BOOKWORM_MATCHES, mapping=mapping)
+    assert _listed_pairs(service) == [(4, number) for number in range(1, 10)]
+    assert not service.offer(EpisodeKey(_BOOKWORM, 9)).numbering
+
+
+def test_own_season_reads_the_english_title_of_the_thetvdb_episode(tmp_path: Path) -> None:
+    clock: _Clock = _Clock()
+    service: AcquisitionService = _bookworm_service(tmp_path, clock=clock)
+    aired: datetime = datetime.fromtimestamp(clock.now, UTC) - timedelta(days=1)
+    titles: _TitleCatalog = cast("_TitleCatalog", service._title_catalog)
+    titles.schedules[_BOOKWORM] = SeasonAiring(_BOOKWORM, TitleStatus.RELEASING, 24, (EpisodeAiring(9, aired),))
+    service._episode_titles = _EpisodeTitles({(1, 45): "Wilfried's Day", (1, 9): "Another Entry"})
+    episode: ListedEpisode = service.episodes(_BOOKWORM).episodes[8]
+    assert (episode.season, episode.episode, episode.title_en) == (4, 9, "Wilfried's Day")
+
+
+def test_own_season_survives_an_anilist_outage_after_the_graph_expired(tmp_path: Path) -> None:
+    clock: _Clock = _Clock()
+    service: AcquisitionService = _bookworm_service(tmp_path, clock=clock)
+    service.episode_name(_BOOKWORM, 9)
+    clock.now += 100_000
+    titles: _TitleCatalog = cast("_TitleCatalog", service._title_catalog)
+    service._title_catalog = _NoFranchise(graphs=titles.graphs)
+    name: EpisodeName = service.episode_name(_BOOKWORM, 9)
+    assert (name.episode.season, name.episode.episode) == (4, 9)
+
+
+@pytest.mark.parametrize(
+    ("graph", "mapping", "first"),
+    [
+        (_bookworm_graph(synonyms=()), _numbered_mapping(12, shift=12), (1, 13)),
+        (_bookworm_graph(romaji="Hoshi no Niwa Part 2"), _numbered_mapping(12, shift=12), (1, 13)),
+        (_bookworm_graph(synonyms=("Star Garden Season 4 Part 2",)), _numbered_mapping(12, shift=12), (1, 13)),
+        (_bookworm_graph(synonyms=("Star Garden Season 3",)), _numbered_mapping(12, shift=12), (1, 13)),
+        (_bookworm_graph(synonyms=(*_BOOKWORM_SYNONYMS, "Bookworm S5")), _numbered_mapping(12, shift=12), (1, 13)),
+        (_bookworm_graph(), _numbered_mapping(12, season=4), (4, 1)),
+        (_bookworm_graph(), _numbered_mapping(12, season=2, shift=12), (2, 13)),
+        (_bookworm_graph(), _numbered_mapping(12), (1, 1)),
+    ],
+    ids=[
+        "no-season-evidence",
+        "split-cour-title",
+        "split-cour-synonym",
+        "season-an-earlier-entry-names",
+        "conflicting-titles",
+        "correct-thetvdb-season",
+        "another-thetvdb-season",
+        "own-thetvdb-show",
+    ],
+)
+def test_numbering_without_proof_of_a_season_counted_into_season_one_stays_mapped(
+    tmp_path: Path, graph: FranchiseGraph, mapping: AniZipMapping, first: tuple[int, int]
+) -> None:
+    service: AcquisitionService = _bookworm_service(tmp_path, _BOOKWORM_MATCHES, graph=graph, mapping=mapping)
+    assert _listed_pairs(service) == [(item.season, item.episode) for item in mapping.episodes]
+    assert _listed_pairs(service)[0] == first
+    numbering: CandidateNumbering | None = service.offer(EpisodeKey(_BOOKWORM, 9)).candidates[0].numbering
+    assert numbering is not None
+    assert (numbering.target_season, numbering.episode) == (mapping.episodes[8].season, mapping.episodes[8].episode)
+
+
+@pytest.mark.parametrize("media_format", ["TV", "OVA", "SPECIAL", "MOVIE"])
+def test_first_entry_with_continuous_numbering_and_extras_keeps_its_mapped_numbers(
+    tmp_path: Path, media_format: str
+) -> None:
+    node: dict[str, Any] = _node(_BOOKWORM, media_format, {"romaji": "Hoshi no Niwa 4th Season"}, edges=[])
+    mapping: AniZipMapping = _numbered_mapping(30, shift=0 if media_format == "TV" else 36)
+    service: AcquisitionService = _bookworm_service(tmp_path, graph=_graph(node, root_id=_BOOKWORM), mapping=mapping)
+    assert _listed_pairs(service) == [(item.season, item.episode) for item in mapping.episodes]
+
+
+def test_special_inside_a_later_season_keeps_its_special_number(tmp_path: Path) -> None:
+    special: dict[str, object] = {"seasonNumber": 0, "episodeNumber": 3}
+    mapping: AniZipMapping = _numbered_mapping(12, shift=36, extra={"13": special})
+    assert _listed_pairs(_bookworm_service(tmp_path, mapping=mapping))[-2:] == [(4, 12), (0, 3)]

@@ -61,7 +61,7 @@ _RUN_CANCELLED: Final[str] = "The run was cancelled before it finished."
 _RUN_SUMMARY: Final[str] = "{succeeded} of {total} groups succeeded."
 """Closing line of every completed non-interactive report."""
 
-_STATUS_ICON: dict[CheckStatus, StatusType] = {
+_STATUS_ICON: Final[dict[CheckStatus, StatusType]] = {
     CheckStatus.OK: "success",
     CheckStatus.WARN: "warning",
     CheckStatus.FAIL: "error",
@@ -69,7 +69,7 @@ _STATUS_ICON: dict[CheckStatus, StatusType] = {
 }
 """Maps a check outcome to a ``rich_console`` status-icon name."""
 
-_OUTCOME_ICON: dict[str, StatusType] = {
+_OUTCOME_ICON: Final[dict[str, StatusType]] = {
     "installed": "success",
     "skipped": "info",
     "unavailable": "warning",

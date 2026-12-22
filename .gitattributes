@@ -1,22 +1,24 @@
 # ── Line endings ──────────────────────────────────────────────────────────────
-# Force LF everywhere regardless of core.autocrlf on the machine. Without this a
-# .sh checked out on Windows gets CRLF and dies on Linux: "bad interpreter: ^M".
-# After adding this file to an existing repo, run once: git add --renormalize .
+# Force LF everywhere, whatever core.autocrlf says on the machine. Without this,
+# a .sh file checked out on Windows gets CRLF and fails on Linux with the error
+# "bad interpreter: ^M". After adding this file to an existing repository, run
+# `git add --renormalize .` once.
 * text=auto eol=lf
 
-# Windows-only shells genuinely need CRLF. PowerShell is cross-platform now, so
-# it stays on LF — uncomment only for scripts that must run on Windows alone.
+# Windows-only shells need CRLF. PowerShell runs on every platform, so *.ps1
+# files stay on LF.
 *.bat text eol=crlf
 *.cmd text eol=crlf
-# *.ps1 text eol=crlf
 
-# ── Binary — never normalize, never diff, never text-merge ────────────────────
-# `binary` is shorthand for `-text -diff -merge`.
-# Mirrors the BINARY formats from universal.gitignore, so behaviour stays correct
-# when a project deliberately re-includes one of them. Text-based datasets are
-# deliberately absent: *.csv and *.tsv stay text and keep a readable diff.
+# ── Binary files ──────────────────────────────────────────────────────────────
+# The `binary` attribute is shorthand for `-text -diff -merge`, so git never
+# normalizes, diffs or text-merges these files. The lists match the binary
+# sections of .gitignore, so a file that a project re-includes keeps its bytes.
+# Fonts, PDF documents and git bundles are listed only here, because
+# repositories commit them on purpose and .gitignore does not ignore them. CSV
+# and TSV files are text, so they are absent here and keep a readable diff.
 
-# images
+# ── Binaries: images ──────────────────────────────────────────────────────────
 *.png binary
 *.jpg binary
 *.jpeg binary
@@ -29,12 +31,12 @@
 *.tiff binary
 *.ico binary
 *.heic binary
+*.heif binary
 *.psd binary
 *.xcf binary
 *.dng binary
-*.pdf binary
 
-# video
+# ── Binaries: video ───────────────────────────────────────────────────────────
 *.mp4 binary
 *.mkv binary
 *.avi binary
@@ -47,7 +49,7 @@
 *.mpeg binary
 *.m2ts binary
 
-# audio
+# ── Binaries: audio ───────────────────────────────────────────────────────────
 *.mp3 binary
 *.wav binary
 *.flac binary
@@ -59,7 +61,7 @@
 *.eac3 binary
 *.dts binary
 
-# ML models and weights
+# ── Binaries: ML models & weights ─────────────────────────────────────────────
 *.onnx binary
 *.safetensors binary
 *.ckpt binary
@@ -79,7 +81,7 @@
 *.joblib binary
 *.bin binary
 
-# datasets and serialized data
+# ── Binaries: datasets & serialized data ──────────────────────────────────────
 *.parquet binary
 *.feather binary
 *.arrow binary
@@ -90,7 +92,8 @@
 *.pkl binary
 *.dat binary
 
-# databases — the -wal/-shm/-journal suffix follows the db filename
+# ── Binaries: databases ───────────────────────────────────────────────────────
+# SQLite puts the -wal, -shm and -journal suffixes after the database file name.
 *.db binary
 *.db-* binary
 *.sqlite binary
@@ -98,7 +101,7 @@
 *.sqlite3 binary
 *.sqlite3-* binary
 
-# archives and installers
+# ── Binaries: archives & installers ───────────────────────────────────────────
 *.zip binary
 *.tar binary
 *.tar.* binary
@@ -115,7 +118,7 @@
 *.AppImage binary
 *.bundle binary
 
-# compiled objects
+# ── Binaries: compiled objects ────────────────────────────────────────────────
 *.exe binary
 *.dll binary
 *.dylib binary
@@ -125,31 +128,25 @@
 *.o binary
 *.obj binary
 
-# fonts
+# ── Binaries: fonts ───────────────────────────────────────────────────────────
 *.woff binary
 *.woff2 binary
 *.ttf binary
 *.otf binary
 
-# ── Generated files — collapse noisy diffs, keep them readable ────────────────
-# linguist-generated hides these in GitHub diffs and language stats BY DEFAULT,
-# but the diff can still be expanded — unlike `-diff`, which shows only
-# "Binary files differ" and hides which dependency actually changed.
-# Lockfiles stay committed and merge normally either way.
+# ── Binaries: documents ───────────────────────────────────────────────────────
+*.pdf binary
+
+# ── Generated files ───────────────────────────────────────────────────────────
+# GitHub collapses linguist-generated files in diffs and leaves them out of the
+# language stats, but the diff can still be expanded. A `-diff` attribute would
+# show only "Binary files differ" and hide which dependency changed. Lockfiles
+# stay committed and merge normally either way.
 uv.lock linguist-generated
 bun.lock linguist-generated
 Cargo.lock linguist-generated
 package-lock.json linguist-generated
 pnpm-lock.yaml linguist-generated
 yarn.lock linguist-generated
+# Bun writes bun.lockb in a binary format.
 bun.lockb binary
-
-# ── GitHub language stats — keep borrowed code out of the graph ───────────────
-# external/** linguist-vendored
-# docs/** linguist-documentation
-
-# ── Git LFS — off on purpose ──────────────────────────────────────────────────
-# The paired .gitignore blocks models, datasets and archives by default, so LFS
-# rules would never fire. Enable only in a repository that intentionally
-# versions large binaries; hosting quotas depend on provider and plan.
-#   *.safetensors filter=lfs diff=lfs merge=lfs -text

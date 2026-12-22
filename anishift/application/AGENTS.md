@@ -252,6 +252,16 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   `info_hash` casefold, pierwszy wygrywa. Testy: `test_acquisition.py`, `tests/integration/test_search_pipeline.py`.
 - Samodzielny 1. sezon bez S/E w ani.zip (`_first_season`) dostaje `first_season_numbering`; sugestią może być tylko
   wydanie zgodne (`EpisodeOffer.derived_numbering`).
+- Późniejszy sezon, który TheTVDB liczy dalej w sezonie 1 (`S01E45`), rozpoznaje wyłącznie `own_season` z sezonem z
+  `named_season` (tytuły wpisu, także `synonyms`). Cel H1 dostaje sezon wydań i numer lokalny (`S04E09`), zachowuje
+  numer absolutny i parę TheTVDB jako drugą poprawną numerację (`COUNTED_NUMBERING`), bo część wydań pisze `S01E45`.
+- Nazwa pliku, lista odcinków, Przetwarzanie i Biblioteka pokazują taki wpis tym samym sezonem i numerem lokalnym
+  (`S04E09`). Bez zapisanego mapowania (skończona subskrypcja, pojedyncze pobranie) sezon potwierdza zamówienie
+  (`OWN_SEASON` w celu H1), a po jego skróceniu nazwa pliku (`_name_numbering`).
+- `AniZipMapping` zapisany w subskrypcji i `ListingRead.mapping` zostają surowe, bo zmiana `seasonNumber` między
+  odczytami daje `CATALOG_CONFLICT`; numer lokalny nakładasz dopiero na listę odcinków i cel.
+- `SeasonContext.index` nie dowodzi numeru sezonu, bo „Part 2” w angielskim tytule 2. sezonu zaniża go o jeden.
+- `suggestion` nigdy nie bierze niepewnego wiersza z innym numerem odcinka w nazwie (`RankedCandidate.other_episode`).
 - Subskrypcje żyją w `WatchState.subscriptions`; wiersze, limit `MAX_SUBSCRIPTIONS`, kolejność, cele i terminy mają
   jedno źródło `subscription_targets.py`. Nieobsługiwany rodzaj `subscription*` to `UNKNOWN_COMMAND`; mutacja zapisuje
   receipt ze stanem. Fazę celu (emisja, wydanie, PL, brak pewnego wydania, wstrzymanie, wyczerpanie) liczy tylko

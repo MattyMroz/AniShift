@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from anishift.application.acquisition_decisions import offer_check, source_error
-from anishift.application.episode_identity import IdentityVerdict
+from anishift.application.episode_identity import COUNTED_NUMBERING, IdentityVerdict
 from anishift.application.episode_search import (
     TSUKIHIME_PAGES,
     EpisodeRequest,
@@ -43,7 +43,11 @@ from anishift.application.episode_selection import (
     franchise_view,
     identity_target,
     lacks_english_title,
+    local_episode,
     numbering_gap,
+    own_season,
+    own_season_numbering,
+    premiere_order,
     rank_candidates,
     season_dates,
     streams_releases,
@@ -94,6 +98,7 @@ __all__ = [
     "MAX_GROUP_QUERIES",
     "MAX_REQUESTS",
     "MIN_RESOLUTION",
+    "OWN_SEASON",
     "TITLE_SEARCH_LIMIT",
     "AcquisitionService",
     "AnidbCatalog",
@@ -118,6 +123,7 @@ __all__ = [
     "TorrentSource",
     "catalog_releases",
     "episode_read_timeout_s",
+    "named_season",
     "normalize_series",
     "order_groups",
     "read_episode",
@@ -180,6 +186,10 @@ _TVMAZE_CACHE_S: Final[int] = 3600
 
 _REMEMBERED_ENTRIES: Final[int] = 64
 """Entries the resident process keeps in memory before forgetting the least recently used one."""
+
+
+OWN_SEASON: Final[str] = "own_season"
+"""H1 target key naming the proven season an episode is shown with, also when ani.zip does not number it yet."""
 
 _SCHEDULE_WARNING: Final[str] = "TITLE_CATALOG_FAILED"
 """Listing warning code when the airing schedule is unavailable."""
@@ -470,7 +480,7 @@ class DownloadReceipt:
 
 @dataclass(frozen=True, slots=True)
 class ListingRead:
-    """One episode list with the mapping it was built from and its numbering facts."""
+    """One episode list with the raw mapping it was built from and its numbering facts."""
 
     listing: EpisodeListing
     mapping: AniZipMapping
@@ -528,8 +538,9 @@ class _Remembered:
 
 def target_episode_name(title: str, number: int, target: Mapping[str, object]) -> EpisodeName:
     """Return the name facts the H1 target of one chosen episode holds, which never include an episode title."""
-    season: object = target.get("season")
-    episode: object = target.get("episode")
+    own: object = target.get(OWN_SEASON)
+    season: object = target.get("season") if own is None else own
+    episode: object = target.get("episode") if own is None else number
     listed: ListedEpisode = (
         ListedEpisode(number, season=season, episode=episode)
         if isinstance(season, int) and isinstance(episode, int)
@@ -916,15 +927,7 @@ class AcquisitionService:
         try:
             graph = self._franchise_graph(anilist_id)
         except AniShiftError, OSError, ValueError:
-            with self._memory_lock:
-                remembered: FranchiseGraph | None = next(
-                    (
-                        item.graph
-                        for item in self._memory.values()
-                        if item.graph is not None and anilist_id in item.graph.nodes
-                    ),
-                    None,
-                )
+            remembered: FranchiseGraph | None = self._remembered_graph(anilist_id)
             if remembered is None:
                 raise
             logger.info("Remembered catalogue entry used", provider="anilist")
@@ -936,6 +939,17 @@ class AcquisitionService:
             msg = "The entry is absent from its own franchise"
             raise ValueError(msg)
         return entry
+
+    def _remembered_graph(self, anilist_id: int) -> FranchiseGraph | None:
+        with self._memory_lock:
+            return next(
+                (
+                    item.graph
+                    for item in self._memory.values()
+                    if item.graph is not None and anilist_id in item.graph.nodes
+                ),
+                None,
+            )
 
     def library_graph(self, anilist_ids: Collection[int]) -> LibraryGraph:
         """Read the relation graphs of the Library entries in shared catalog requests."""
@@ -1019,7 +1033,8 @@ class AcquisitionService:
     ) -> ListingRead:
         """Read the episode list with bridged numbering and saved mapping fallback."""
         now: float = self._clock()
-        graph_movie: bool | None = self._graph_movie(anilist_id, now)
+        graph: FranchiseGraph | None = self._listing_graph(anilist_id, now)
+        graph_movie: bool | None = None if graph is None else graph.nodes[anilist_id].get("format") == MOVIE_FORMAT
         remembered: bool = self._remembered_mapping(anilist_id, now) is not None
         empty: AniZipMapping = AniZipMapping(None, None, None, (), (), None, {})
         fresh: AniZipMapping | None
@@ -1072,6 +1087,10 @@ class AcquisitionService:
             schedule_retry_at=datetime.fromtimestamp(retry, UTC) if retry > now else None,
         )
         source: str = "anidb" if from_anidb else "anilist" if mapping.episodes else "none"
+        known: FranchiseGraph | None = graph if graph is not None else self._remembered_graph(anilist_id)
+        season: int | None = None if known is None else own_season(mapping, named_season(known, anilist_id))
+        if season is not None:
+            listing = replace(listing, episodes=tuple(local_episode(episode, season) for episode in listing.episodes))
         return ListingRead(
             listing,
             mapping,
@@ -1092,14 +1111,13 @@ class AcquisitionService:
             _bridge_failed("arm", error)
             return None
 
-    def _graph_movie(self, anilist_id: int, now: float) -> bool | None:
+    def _listing_graph(self, anilist_id: int, now: float) -> FranchiseGraph | None:
         try:
-            graph: FranchiseGraph = self._context_graph(anilist_id, now)
+            return self._context_graph(anilist_id, now)
         except (AniShiftError, OSError, ValueError) as error:
             code: ErrorCode | None = error.context.code if isinstance(error, AniShiftError) else None
             logger.warning("Listing franchise unavailable", provider="anilist", code=code)
             return None
-        return graph.nodes[anilist_id].get("format") == MOVIE_FORMAT
 
     def _anidb_numbering(self, mapping: AniZipMapping, ids: ArmIds | None) -> tuple[AniZipMapping, bool]:
         anidb: AniZipMapping | None = None
@@ -1259,6 +1277,8 @@ class AcquisitionService:
         target: dict[str, object]
         numbering: bool
         target, numbering = _numbered_target(graph, candidate, read, key.number, now)
+        context: SeasonContext = graph_season_context(graph, candidate)
+        season: int | None = own_season(read.mapping, named_season(graph, key.anilist_id))
         absolute: object = target.get("absolute")
         return EpisodeRequest(
             key,
@@ -1269,7 +1289,7 @@ class AcquisitionService:
             tsukihime_id,
             episode_phrases(
                 candidate,
-                graph_season_context(graph, candidate),
+                context if season is None else replace(context, index=season),
                 key.number,
                 manual=manual,
                 absolute=absolute if type(absolute) is int else None,
@@ -1559,6 +1579,35 @@ def graph_candidate(graph: FranchiseGraph, selected_id: int) -> TitleCandidate:
     return candidate
 
 
+def named_season(graph: FranchiseGraph | LibraryGraph, anilist_id: int) -> int | None:
+    """Return the one later season the entry titles name, None for a cour or a season an earlier entry reached."""
+    from anishift.services.catalog.anilist import OFFSET_FORMATS, candidate_from_node  # noqa: PLC0415
+    from anishift.services.catalog.types import is_cour_title  # noqa: PLC0415
+
+    candidate: TitleCandidate | None = candidate_from_node(graph.nodes[anilist_id])
+    if candidate is None or candidate.format not in OFFSET_FORMATS or is_cour_title(*candidate.aliases()):
+        return None
+    hints: frozenset[int] = _season_hints(candidate)
+    season: int = max(hints, default=1)
+    if season == 1 or len(hints) > 1:
+        return None
+    chain: frozenset[int] = franchise_traversal(anilist_id, graph.nodes, graph.queried)[0]
+    premiere: tuple[bool, int, int, int] = premiere_order(candidate.year, candidate.start)
+    earlier: list[TitleCandidate] = [
+        other
+        for identifier in chain - {anilist_id}
+        if (other := candidate_from_node(graph.nodes[identifier])) is not None
+        and other.format in OFFSET_FORMATS
+        and premiere_order(other.year, other.start) < premiere
+    ]
+    reached: int = max((hint for other in earlier for hint in _season_hints(other)), default=1)
+    return season if reached < season else None
+
+
+def _season_hints(candidate: TitleCandidate) -> frozenset[int]:
+    return frozenset(hint for title in candidate.aliases() if (hint := season_hint(title)) is not None)
+
+
 def graph_season_context(graph: FranchiseGraph, candidate: TitleCandidate) -> SeasonContext:
     """Calculate the same season context as catalog traversal using only fetched nodes."""
     from anishift.services.catalog.anilist import graph_prequels  # noqa: PLC0415
@@ -1576,8 +1625,27 @@ def _numbered_target(
     if gap == "none" and _first_season(graph, candidate, read):
         mapping, gap = first_season_numbering(mapping, number), None
     numbering: bool = gap is None
-    moment: datetime = datetime.fromtimestamp(now, UTC)
-    return identity_target(graph, candidate.anilist_id, mapping, number, now=moment, numbering=numbering), numbering
+    season: int | None = own_season(mapping, named_season(graph, candidate.anilist_id))
+    own: AniZipMapping = own_season_numbering(mapping, number, season)
+    target: dict[str, object] = identity_target(
+        graph,
+        candidate.anilist_id,
+        own,
+        number,
+        now=datetime.fromtimestamp(now, UTC),
+        numbering=numbering,
+        short_titles=() if season is None else _short_titles(candidate),
+    )
+    if numbering and own is not mapping:
+        counted: JsonObject = mapping.raw_episodes[str(number)]
+        target[COUNTED_NUMBERING] = [counted["seasonNumber"], counted["episodeNumber"]]
+    if season is not None and (mapping.raw_episodes.get(str(number)) or {}).get("seasonNumber") != 0:
+        target[OWN_SEASON] = season
+    return target, numbering
+
+
+def _short_titles(candidate: TitleCandidate) -> tuple[str, ...]:
+    return tuple(base for title in (candidate.english, candidate.romaji) if title and (base := base_title(title)))
 
 
 def _first_season(graph: FranchiseGraph, candidate: TitleCandidate, read: ListingRead) -> bool:

@@ -531,7 +531,7 @@ class AudioService:
             cancel=cancel,
         )
 
-    def _render_output(  # noqa: PLR0913
+    def _render_output(  # noqa: PLR0913, PLR0917
         self,
         request: AudioRenderRequest,
         repository: AudioResumeRepository,

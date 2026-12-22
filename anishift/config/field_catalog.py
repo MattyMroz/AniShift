@@ -86,7 +86,7 @@ __all__ = [
     "setting_catalog",
 ]
 
-type SettingValue = str | int | float | bool | None | tuple[str, ...] | tuple[CustomVoiceSetting, ...] | frozenset[str]
+type SettingValue = str | int | float | bool | tuple[str, ...] | tuple[CustomVoiceSetting, ...] | frozenset[str] | None
 """Immutable values represented by the settings catalog."""
 
 

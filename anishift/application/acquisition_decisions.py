@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from anishift.application.control_views import encode_view
+from anishift.application.episode_identity import COUNTED_NUMBERING
 from anishift.errors import AniShiftError
 from anishift.utils.logger import get_logger
 
@@ -29,6 +30,7 @@ _TARGET_FIELDS: Final[tuple[str, ...]] = (
     "season",
     "episode",
     "absolute",
+    COUNTED_NUMBERING,
     "episode_title",
     "other_series",
     "other_episode_titles",
