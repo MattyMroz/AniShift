@@ -41,12 +41,18 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   powtórki to `attempts - generation`: jawny start zrównuje oba pola, powtórka podnosi tylko `attempts`, a wznowienie
   po przerwaniu żadnego (liczbę przerwań niesie zdanie `with_interruptions`). Powiadomienie o niepowodzeniu wychodzi z
   `_record_completion`, gdy powtórki nie ma.
+- Grupa należy do ostatniego zlecenia na liście `WatchState.requests`, które ją wymienia. Miejsce pilnuje tylko
+  `record_request`: powtórka, wznowienie i koniec zostawiają zlecenie na miejscu, jawny start przesuwa je na koniec,
+  ale nie za nowsze zlecenie, które wzięło jego ukończoną grupę. Nie porównuj `accepted_at`, bo powtórka go odnawia.
 - Powtórka bierze tylko grupy nieudane, bez nowszego zlecenia i z tymi samymi plikami (`_resume_scope`). Grupa
   ukończona zostaje w zleceniu, ale gdy zniknęła, traci dowody plików w dzienniku i nie wchodzi do planu
   koordynatora. Porzucony plan powiadamia, gdy pliki nieudanej grupy nadal istnieją.
 - Odmowa zapisu stanu na końcu runu wraca przez `_retry_save`; do udanego zapisu run zostaje w `_pending`.
 - Nieudany odczyt biblioteki oddaje swoje pliki następnemu (`_return_changes`), a wyjątek przy automatycznym starcie
   jednej grupy nie przerywa pętli ownera ani pozostałych grup.
+- Awaria, która wstrzymuje wszystkie odcinki naraz, daje jedno powiadomienie (`_report_outage`): biblioteka po trzecim
+  nieudanym odczycie z rzędu, klient po `CLIENT_OUTAGE_NOTICE_S` nieudanych odczytów przy przyjętych pobraniach. Klucz
+  z `_OUTAGES` stoi w `notified` do pierwszego udanego odczytu, więc restart w trakcie awarii go nie powtarza.
 - Ponowienie (P) i wznowienie po restarcie to jedna droga: `AppService.replan` planuje zapisane intencje
   niedokończonych grup na bieżących ustawieniach (tylko z plików przyjętych w checkpoincie; grupa skończona zostaje z
   checkpointu), a `RunJournal.rebase` (`recovery.rebase_plan`) zostawia z listy `done` checkpointu tylko krok, który
@@ -203,7 +209,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   (wyjątek add → `UNCERTAIN`). `UNCERTAIN` młodszy niż `UNCONFIRMED_WINDOW_S` owner dalej uzgadnia z klientem: torrent
   na liście → `ACCEPTED`, `SEND_ABSENCE_S` udanych odczytów bez niego → `FAILED`; odczyt, który zawiódł, zaczyna ten
   czas od nowa. Torrent, który pojawi się do `LATE_SEND_WINDOW_S` po zamknięciu, owner przejmuje, a gdy odcinek ma już
-  nowsze zamówienie, zgłasza go raz (`_settle_late_send`). Przypisania z podniesionym `selection_revision` zapisuj PRZED `select_files`;
+  nowsze żywe zamówienie, zgłasza go raz (`_settle_late_send`); gdy nikt na niego nie czeka (subskrypcja wstrzymana albo
+  usunięta), zostaje tylko log. Przypisania z podniesionym `selection_revision` zapisuj PRZED `select_files`;
   `_apply_selection` odrzuca mapę o innej rewizji. Start wymaga potwierdzonej selekcji, niepustego zestawu, stanu
   stop i braku żądanego stop/cancel; wynik workera scala się tylko przy niezmienionym `_selection_basis`, a
   `_may_settle` odrzuca go po stop/cancel z rundy.
@@ -226,8 +233,9 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   dopiero potem zapisuje `problem`. Próbę subskrypcji zamyka tylko problem o stałej treści z `_DEAD_PROBLEMS` albo
   `_PUBLICATION_STOPS`; surowy komunikat w `problem` zostawiłby odcinek w miejscu na zawsze.
 - Usterka komputera albo klienta nie zamyka próby, bo następne wydanie trafi na to samo: publikacja z problemem z
-  `_PUBLICATION_WAITS` wraca co `PUBLICATION_RETRY_S`, a milczący klient (`client_unreachable`, `OSError`) nie zużywa
-  prób selekcji. `OSError` bez `errno` rzuca tylko nasz kod dla zmienionego pliku, więc to wina wydania.
+  `_PUBLICATION_WAITS` wraca co `PUBLICATION_RETRY_S`, a milczący klient (`client_unreachable`) i lokalny `OSError`
+  nie zużywają prób selekcji i mają osobne powody powiadomienia. `OSError` bez `errno` przy publikacji rzuca tylko nasz
+  kod dla zmienionego pliku, więc to wina wydania.
 - Zatrzymanie zamówionego odcinka ogłasza jedno miejsce: `_save` porównuje stan przed i po (`_stop_notices`), więc nowa
   ścieżka tylko zapisuje `problem`, a rekordy sprzed startu nie dają powiadomień.
 - Potwierdzony transfer nieobecny w udanym odczycie klienta → `FAILED` `removed_from_client`; `TransferInspector`
