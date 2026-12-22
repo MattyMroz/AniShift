@@ -83,6 +83,18 @@ co pobrał. Wynik jest dla jednej osoby, na jej komputerze.
   je z widocznym odliczaniem.
 - Każda odrzucona zmiana ma komunikat w panelu i wpis w logu.
 
+### Próba API MAL (2026-12-22, prawdziwe konto)
+
+- Pełna lista z wszystkimi kolumnami przychodzi stronami po 1000 wpisów, około 2 sekund na stronę. Średniej, sezonu, dat,
+  okładki albo liczby odcinków brakuje w pojedynczych wpisach, więc każde z tych pól może być puste.
+- Aplikacja typu `other` działa bez sekretu, z PKCE `plain`. Dostęp jest ważny 31 dni i odświeża się bez udziału
+  właściciela.
+- Pełna liczba odcinków nie zmienia statusu na `completed`, więc AniShift wysyła oba pola. `completed` samo ustawia pełną
+  liczbę odcinków, nawet gdy zapytanie podaje mniejszą.
+- Postęp większy niż liczba odcinków MAL po cichu przycina, a ocenę spoza 0–10 odrzuca kodem 400.
+- Usunięcie wpisu, którego nie ma, zwraca 200, więc można je bezpiecznie powtórzyć.
+- Wyszukiwarka mang zwraca też nowelki (`light_novel`).
+
 ### Jednorazowy porządek
 
 - Liczniki tytułów Oglądam, Odłożone i Porzucone zmniejszają się o jeden, bo właściciel wpisywał numer następnego odcinka.
@@ -124,7 +136,6 @@ co pobrał. Wynik jest dla jednej osoby, na jej komputerze.
 
 ## Otwarte
 
-- Czy API MAL przyjmuje i zwraca wszystko, czego wymagają ustalenia: rozstrzyga próba na prawdziwym koncie przed kodem.
 - Ostateczny wygląd Listy: ocenia właściciel na działającej wersji w swoim terminalu.
 - Obsada, opisy i materiał na podsumowania sezonów: [#192](https://github.com/MattyMroz/AniShift/issues/192), dopiero gdy
   będzie funkcja, która ich użyje.
