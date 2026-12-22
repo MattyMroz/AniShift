@@ -24,6 +24,11 @@ the code:
   payloads of those images, one per cover, cell size and encoding version; deleting them only makes the panel
   encode them again. The resident deletes the cover of a title no longer in the Library, processing,
   subscriptions or this session's search results, and payloads without their cover or of an older encoding.
+- `mal/` belongs to the MyAnimeList list and is restricted to the current account. `token.bin` holds the sign-in,
+  encrypted for the current Windows account. `list.json` is a copy of both lists; deleting it only makes the
+  resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and the last 20 notices;
+  deleting it loses those changes. A damaged queue is renamed to `queue-damaged-<number>.json`, never overwritten.
+  `anishift list logout` removes the sign-in, the copy and the queue.
 
 `ANISHIFT_CONFIG_DIR` replaces this directory entirely, so a test or a second
 account can keep its own preferences and watch state elsewhere.

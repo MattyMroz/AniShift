@@ -199,6 +199,7 @@ from anishift.application.library import (
     unrecorded_set,
     unrecorded_set_id,
 )
+from anishift.application.mal_list import LIST_PREFIX, ListCommands, MalList
 from anishift.application.planner import auto_group_products
 from anishift.application.planning import ExecutionPlan, PlanTask, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
@@ -1038,9 +1039,12 @@ class AutomationOwner:
         subscription_shadow: bool = False,
         media_probe: MediaProbe | None = None,
         cover_directory: Path | None = None,
+        mal_list: MalList | None = None,
     ) -> None:
         """Load the persisted state and prepare the owner thread and its pool."""
         self._service: AppService = service
+        self._mal_list: MalList | None = mal_list
+        self._list_commands: ListCommands | None = None if mal_list is None else ListCommands(mal_list)
         self._cover_directory: Path | None = cover_directory
         self._admits: bool = not subscription_shadow
         self._media_probe: MediaProbe | None = media_probe
@@ -1294,7 +1298,9 @@ class AutomationOwner:
         self._broadcast = broadcast
 
     def handle(self, request: ControlRequest) -> ControlResponse:
-        """Queue one command for the owner thread and wait for its answer."""
+        """Queue one command for the owner thread and wait for its answer; the MAL list answers its own commands."""
+        if self._list_commands is not None and request.kind.startswith(LIST_PREFIX):
+            return self._list_commands.handle(request)
         command = _Command(request=request, done=threading.Event())
         self._queue.put(command)
         if not command.done.wait(COMMAND_TIMEOUT_S):
@@ -1369,11 +1375,24 @@ class AutomationOwner:
         self._schedule_transfers()
         self._retry_ready()
         self._request_covers(listing=True)
+        self._start_mal_list()
         try:
             self._loop()
         finally:
             self._serving = False
+            if self._mal_list is not None:
+                self._mal_list.close()
             self._pool.shutdown(wait=True)
+
+    def _start_mal_list(self) -> None:
+        if self._mal_list is None:
+            return
+        self._mal_list.start(
+            publish=lambda revision: self._publish(
+                {"event": "list_changed", "payload": {"revision": revision}}, terminal=False
+            ),
+            notify=lambda title, message: self._queue.put(partial(self._publish_notification, title, message, None)),
+        )
 
     def _report_preflight(self) -> None:
         findings: tuple[PreflightFinding, ...] = preflight(self._state)
@@ -4498,6 +4517,8 @@ class AutomationOwner:
         self._subscriptions_at = None
         self._service.set_background_admission(False)
         self._service.drain()
+        if self._mal_list is not None:
+            self._mal_list.stop()
         logger.info(
             "The resident is shutting down: {reason}",
             reason=reason,
