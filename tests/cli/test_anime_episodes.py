@@ -3214,6 +3214,59 @@ def test_schedule_warning_survives_navigation_and_explicit_reentry_refreshes_onl
     assert "Brak terminów emisji" not in _frame(controller)
 
 
+_SAVED_AT: Final[datetime] = datetime(2026, 10, 21, 15, 14, tzinfo=UTC)
+
+_SAVED_NOTE: Final[str] = f"AniList nie odpowiada · dane z {_SAVED_AT.astimezone():%d.%m %H:%M}"
+
+
+@pytest.mark.unit
+def test_the_entries_and_the_episode_list_name_the_moment_of_saved_anilist_data() -> None:
+    catalog: _Catalog = _Catalog()
+    catalog.view = replace(catalog.view, as_of=_SAVED_AT)
+    catalog.listing = replace(catalog.listing, catalog_as_of=_SAVED_AT)
+    controller: AnimeController = _controller(catalog)
+    for key in ("text:/", "text:slime", "enter"):
+        _key(controller, key)
+    assert _at(controller) is _Screen.ENTRIES
+    assert _SAVED_NOTE in _frame(controller)
+    _key(controller, "enter")
+    assert _at(controller) is _Screen.EPISODES
+    assert _SAVED_NOTE in _frame(controller)
+    assert "Brak terminów emisji" not in _frame(controller)
+    catalog.view = replace(catalog.view, as_of=None)
+    catalog.listing = replace(catalog.listing, catalog_as_of=None)
+    for key in ("text:/", "text:slime", "enter"):
+        _key(controller, key)
+    assert "AniList nie odpowiada" not in _frame(controller)
+    _key(controller, "enter")
+    assert "AniList nie odpowiada" not in _frame(controller)
+
+
+@pytest.mark.unit
+def test_the_saved_moment_stands_before_the_missing_dates_warning_and_below_a_user_notice() -> None:
+    catalog: _Catalog = _Catalog()
+    catalog.listing = replace(catalog.listing, catalog_as_of=_SAVED_AT, schedule_warning="TITLE_CATALOG_FAILED")
+    controller: AnimeController = _controller(catalog)
+    _open(controller)
+    assert f"{_SAVED_NOTE} · Brak terminów emisji (AniList) · wróć i otwórz ponownie" in _frame(controller)
+    controller._notice = "Brak mapowania"
+    assert "Brak mapowania" in _frame(controller)
+    assert "AniList nie odpowiada" not in _frame(controller)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("saved", [True, False])
+def test_search_results_from_saved_titles_say_so(saved: bool) -> None:
+    catalog: _Catalog = _Catalog()
+    found: TitleCandidate = replace(_title(), as_of=_SAVED_AT if saved else None)
+    catalog.titles = (found, replace(found, anilist_id=77, romaji="Slime Diaries", english="Slime Diaries"))
+    controller: AnimeController = _controller(catalog)
+    for key in ("text:/", "text:slime", "enter"):
+        _key(controller, key)
+    assert _at(controller) is _Screen.TITLES
+    assert ("AniList nie odpowiada · wyniki tylko z zapisanych tytułów" in _frame(controller)) is saved
+
+
 @pytest.mark.unit
 def test_provider_locks_reach_anime_at_attachment_and_later_state_changed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)

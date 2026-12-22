@@ -21,7 +21,7 @@ from anishift.application import (
 )
 from anishift.application.events import sanitize_event_message
 from anishift.cli.interactive.anime_texts import episode_state
-from anishift.cli.interactive.state_texts import clock_time, state_word
+from anishift.cli.interactive.state_texts import clock_time, date_time, state_word
 
 __all__ = [
     "CHECK_SHOWN_S",
@@ -255,7 +255,7 @@ def _when(moment: datetime, now: datetime) -> str:
         return f"dziś {local:%H:%M}"
     if days == 1:
         return f"jutro {local:%H:%M}"
-    return f"{local:%d.%m %H:%M}"
+    return date_time(moment)
 
 
 def _span(first: int, last: int) -> str:
