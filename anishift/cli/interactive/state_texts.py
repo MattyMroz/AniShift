@@ -12,6 +12,7 @@ from anishift.application import AdmissionConflict, EpisodeReason, RefusalReason
 from anishift.application.events import sanitize_event_message
 from anishift.cli.resident import WORKSPACE_CHANGING_REASON
 from anishift.platform.local_control import ControlError, ControlErrorCode
+from anishift.text.plural import plural
 
 __all__ = [
     "ANILIST_DOWN",
@@ -22,6 +23,7 @@ __all__ = [
     "LIBRARY_UNRECOGNIZED",
     "STATES",
     "PendingRestore",
+    "StoppedDeletion",
     "batch_deletions",
     "clock_time",
     "date_time",
@@ -34,6 +36,8 @@ __all__ = [
     "settled_restores",
     "state_style",
     "state_word",
+    "stopped_deletions",
+    "stopped_notice",
     "undo_targets",
 ]
 
@@ -185,6 +189,8 @@ LIBRARY_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         "recycle_unsupported": "Kosz jest niedostępny dla tego środowiska",
         "recycle_unavailable": "Nie udało się potwierdzić dostępności operacji Kosza",
         "recycle_refused": "System odmówił przeniesienia pliku do Kosza",
+        "recycle_held": "Plik jest otwarty w innym programie",
+        "deletion_state_unsaved": "Nie udało się zapisać stanu programu",
         "recycle_timeout": "Upłynął limit operacji · jej wynik pozostaje niepewny",
         "recycle_cleanup_timeout": "Upłynął limit zamykania operacji · jej wynik pozostaje niepewny",
         "recycle_interrupted": "Operacja została przerwana · jej wynik pozostaje niepewny",
@@ -234,6 +240,42 @@ class PendingRestore:
 
     operation_id: str
     answered: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class StoppedDeletion:
+    """One accepted deletion that ended with files left on disk."""
+
+    left: int
+    total: int
+    reason: str
+
+
+def stopped_deletions(
+    snapshot: Mapping[str, object], accepted: Collection[str]
+) -> tuple[set[str], list[StoppedDeletion]]:
+    """Return the *accepted* operations the owner has not settled yet and those it settled with files left."""
+    entries: dict[str, Mapping[str, object]] = {
+        str(item.get("operation_id")): item for item in rows(snapshot.get("deletions"))
+    }
+    waiting: set[str] = {item for item in accepted if item not in entries or entries[item].get("active")}
+    return waiting, [
+        StoppedDeletion(int(str(item.get("remaining", 0))), int(str(item.get("total", 0))), str(item["problem"]))
+        for operation, item in entries.items()
+        if operation in accepted and operation not in waiting and item.get("problem")
+    ]
+
+
+def stopped_notice(stopped: Collection[StoppedDeletion]) -> str:
+    """Return how many files the stopped deletions left and why the first one stopped, or nothing without one."""
+    if not stopped:
+        return ""
+    left: int = sum(item.left for item in stopped)
+    total: int = sum(item.total for item in stopped)
+    reason: str = next(iter(stopped)).reason
+    text: str = LIBRARY_PROBLEMS.get(reason) or _REFUSAL_TEXTS.get(reason) or "Usuwanie przerwane"
+    kept: str = plural(left, "został", "zostały", "zostało")
+    return f"Nie usunięto wszystkiego · {kept} {left} z {total} {plural(total, 'pliku', 'plików', 'plików')} · {text}"
 
 
 def undo_targets(snapshot: Mapping[str, object]) -> list[Mapping[str, object]]:

@@ -278,6 +278,146 @@ def test_library_quick_deletes_remove_two_different_sets(monkeypatch: pytest.Mon
         _stop(owner, panel)
 
 
+def _stopped_deletion(name: str, left: int, problem: str) -> dict[str, object]:
+    return {
+        "operation_id": f"recycle-{name}",
+        "set_id": name,
+        "total": 4,
+        "recycled": 4 - left,
+        "remaining": left,
+        "problem": problem,
+    }
+
+
+def test_a_deletion_that_stopped_says_how_many_files_are_left_and_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    session: ResidentSession = cast("ResidentSession", owner)
+    try:
+        panel.handle_key("delete")
+        owner.release.set()
+        _until(lambda: "Usunięto · Ctrl+Z cofnij" in panel.render(120, 24).plain)
+        active: dict[str, object] = {**_stopped_deletion("Alpha", 4, ""), "active": True, "problem": None}
+        panel._receive(session, {"event": "state_changed", "payload": {"library": list(_SETS), "deletions": [active]}})
+        assert _shown(panel) == ["Beta", "Gamma"]
+        assert "Nie usunięto" not in panel.render(120, 24).plain
+        stopped: dict[str, object] = _stopped_deletion("Alpha", 2, "library_scope_changed")
+        panel._receive(session, {"event": "state_changed", "payload": {"library": list(_SETS), "deletions": [stopped]}})
+        assert _shown(panel) == ["Alpha", "Beta", "Gamma"]
+        frame: str = panel.render(120, 24).plain
+        assert "Nie usunięto wszystkiego · zostały 2 z 4 plików · Zestaw zmienił się" in frame
+        panel.handle_key("delete")
+        assert "zostały 2 z 4 plików" in panel.render(120, 24).plain
+        panel.handle_key("down")
+        assert "Nie usunięto" not in panel.render(120, 24).plain
+    finally:
+        _stop(owner, panel)
+
+
+def test_a_deletion_that_stopped_behind_another_tab_is_named_on_return(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    session: ResidentSession = cast("ResidentSession", owner)
+    owner.release.set()
+    try:
+        panel.handle_key("delete")
+        _until(lambda: "Usunięto · Ctrl+Z cofnij" in panel.render(120, 24).plain)
+        panel._switch_tab(module._Tab.SUBSCRIPTIONS)
+        stopped: dict[str, object] = _stopped_deletion("Alpha", 1, "library_source_held")
+        panel._receive(session, {"event": "state_changed", "payload": {"library": list(_SETS), "deletions": [stopped]}})
+        panel.handle_key("down")
+        assert "Nie usunięto" not in panel.render(120, 24).plain
+        panel.handle_key("tab")
+        assert "został 1 z 4 plików · Źródło czeka na zwolnienie" in panel.render(120, 24).plain
+    finally:
+        _stop(owner, panel)
+
+
+def test_a_set_refused_as_changed_is_deleted_when_every_file_stayed_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    owner.release.set()
+    delete: Callable[[DeletionPreview, str], str] = owner.delete_set
+    asked: list[str] = []
+
+    def changed(preview: DeletionPreview, batch: str) -> str:
+        asked.append(preview.set_id)
+        if len(asked) == 1:
+            raise ControlError("changed", reason="library_scope_changed", answered=True)
+        return delete(preview, batch)
+
+    monkeypatch.setattr(owner, "delete_set", changed)
+    try:
+        panel.handle_key("delete")
+        _until(lambda: owner.deleted == ["Alpha"])
+        assert asked == ["Alpha", "Alpha"]
+    finally:
+        _stop(owner, panel)
+
+
+def test_a_set_whose_files_changed_before_the_start_is_never_deleted_on_a_second_look(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    looks: list[str] = []
+
+    def preview(set_id: str) -> DeletionPreview:
+        looks.append(set_id)
+        file: LibraryFileIdentity = LibraryFileIdentity("ready/01.txt", len(looks), 2, 3, 4)
+        return DeletionPreview("preview", "instance", set_id, set_id, (file,))
+
+    def changed(preview: DeletionPreview, batch: str) -> str:
+        raise ControlError("changed", reason="library_scope_changed", answered=True)
+
+    monkeypatch.setattr(owner, "preview_deletion", preview)
+    monkeypatch.setattr(owner, "delete_set", changed)
+    try:
+        panel.handle_key("delete")
+        _until(lambda: "Zestaw zmienił się" in panel.render(120, 24).plain)
+        assert looks == ["Alpha", "Alpha"]
+        assert _shown(panel) == ["Alpha", "Beta", "Gamma"]
+    finally:
+        _stop(owner, panel)
+
+
+def test_del_misses_a_row_the_owner_took_from_under_the_cursor_before_the_next_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    session: ResidentSession = cast("ResidentSession", owner)
+    owner.release.set()
+    try:
+        panel.render(80, 24)
+        panel._receive(session, {"event": "state_changed", "payload": {"library": list(_SETS[1:])}})
+        panel.handle_key("delete")
+        assert panel._hidden == {}
+        panel.render(80, 24)
+        panel.handle_key("delete")
+        assert list(panel._hidden) == ["Beta"]
+    finally:
+        _stop(owner, panel)
+
+
+def test_a_held_del_ends_with_the_open_title_and_never_reaches_another_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    panel._snapshot = {"library": [*_SETS, {"set_id": "show", "name": "[Grp] Show - 01"}]}
+    try:
+        for _press in range(6):
+            panel.handle_key("delete")
+            panel.render(80, 24)
+        assert panel._library_title is None
+        assert list(panel._hidden) == ["Alpha", "Beta", "Gamma"]
+        assert "Lista się zmieniła" in panel.render(80, 24).plain
+        monkeypatch.setattr(module, "_DELETE_BURST_S", 0.0)
+        panel.handle_key("delete")
+        assert list(panel._hidden) == ["Alpha", "Beta", "Gamma", "show"]
+    finally:
+        _stop(owner, panel)
+
+
 def test_library_refused_delete_returns_the_row_with_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner(refuse=True)
     panel: StateController = _deleting_panel(monkeypatch, owner)
@@ -771,6 +911,7 @@ def test_several_deletes_run_in_one_worker_one_session_and_one_batch(monkeypatch
         owner.release.set()
         _until(lambda: len(owner.deleted) == 3)
         panel._hidden.clear()
+        panel.handle_key("home")
         panel.handle_key("delete")
         _until(lambda: len(owner.deleted) == 4)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from rich.console import Console
 from rich.text import Text
 
 from anishift.application import (
+    DeletionPreview,
     EpisodeListing,
     HistoryEvent,
     LibraryFile,
@@ -127,6 +129,7 @@ from anishift.cli.interactive.state_subscriptions import (
 )
 from anishift.cli.interactive.state_texts import (
     PendingRestore,
+    StoppedDeletion,
     batch_deletions,
     refusal_text,
     restoring_rows,
@@ -134,6 +137,8 @@ from anishift.cli.interactive.state_texts import (
     safe_text,
     settled_restores,
     state_word,
+    stopped_deletions,
+    stopped_notice,
     undo_targets,
 )
 from anishift.cli.interactive.text_input import TextInput
@@ -214,6 +219,15 @@ _TAB_KEYS: Final[frozenset[str]] = frozenset(
 _MOVE_KEYS: Final[frozenset[str]] = frozenset({"up", "down", "pageup", "pagedown", "home", "end"})
 """Keys moving a list cursor or scrolling a help block."""
 
+_DELETE_BURST_S: Final[float] = 0.7
+"""Longest gap between presses of one held or hammered Del, longer than the slowest keyboard repeat delay."""
+
+_LIST_REPLACED: Final[str] = "Lista się zmieniła · puść Del i naciśnij ponownie, aby usuwać dalej"
+"""Notice of a Del still pressed after its last row closed the list, so it never reaches the list under it."""
+
+_PREVIEW_ATTEMPTS: Final[int] = 3
+"""Looks at one set whose deletion the owner refused as changed though every file of it stayed the same."""
+
 
 def tab_key(index: int) -> str:
     """Return the key a click on tab ``index`` sends, so it switches exactly like Tab."""
@@ -276,6 +290,10 @@ class StateController:
         self._episodes_asked: set[int] = set()
         self._known_sets: dict[str, Mapping[str, object]] = {}
         self._hidden: dict[str, str] = {}
+        self._deletions: set[str] = set()
+        self._stopped: list[StoppedDeletion] = []
+        self._row_replaced: bool = False
+        self._delete_pressed: tuple[int, float] = (0, 0.0)
         self._restoring: dict[str, PendingRestore] = {}
         self._snapshot: Mapping[str, object] = {}
         self._subscriptions: list[Mapping[str, object]] = []
@@ -422,6 +440,7 @@ class StateController:
             logged: StateResult | None = None if self._log is None else self._log_key(key)
             if logged is not None:
                 return logged
+            self._forget_deletes(key)
             self._library_target = None
             if self._tab in {_Tab.FILES, _Tab.SUBSCRIPTIONS} and key in {
                 *_MOVE_KEYS,
@@ -443,7 +462,7 @@ class StateController:
                 return self._anime_key(key)
             if self._help:
                 return self._help_key(key)
-            if key == "undo" and (self._tab == _Tab.FILES or (self._tab == _Tab.PROGRESS and not self._history_open)):
+            if key == "undo" and self._acts_on_rows():
                 self._undo_now()
                 self._invalidate()
                 return StateResult.CONTINUE
@@ -452,6 +471,30 @@ class StateController:
             if self._history_navigation(key):
                 return StateResult.CONTINUE
             return self._list_key(key)
+
+    def _forget_deletes(self, key: str) -> None:
+        """End the run of Del presses at any other key, which also reads the notice of the deletions that stopped."""
+        if key == "delete":
+            return
+        self._row_replaced = False
+        self._delete_pressed = (0, 0.0)
+        if self._tab in {_Tab.FILES, _Tab.PROGRESS}:
+            self._stopped.clear()
+
+    def _delete_misses(self) -> bool:
+        """Answer whether this Del aimed at a row that has just left the list or the title from under the cursor."""
+        view, pressed_at = self._delete_pressed
+        now: float = time.monotonic()
+        level: int = self._viewport()
+        if self._tab == _Tab.FILES and now - pressed_at < _DELETE_BURST_S and view != level:
+            self._delete_pressed = (view, now)
+            self._notify(_LIST_REPLACED)
+            self._notice_persistent = True
+            return True
+        self._delete_pressed = (level, now)
+        replaced: bool = self._row_replaced
+        self._row_replaced = False
+        return replaced
 
     def _help_key(self, key: str) -> StateResult:
         if key in {"text:?", "escape", "backspace", "interrupt"}:
@@ -524,8 +567,8 @@ class StateController:
         elif key in _TAB_KEYS:
             self._view_generation += 1
             self._details = None
-            self._switch_tab(_tab_target(self._tab, key))
             self._notify("")
+            self._switch_tab(_tab_target(self._tab, key))
             if self._tab == _Tab.FILES:
                 self._work(lambda session: session.library())
         elif key in _MOVE_KEYS:
@@ -537,16 +580,25 @@ class StateController:
             self._open_title()
         elif key == "enter" and self._tab == _Tab.FILES:
             self._file_action("open")
-        elif key == "delete" and self._tab == _Tab.FILES and self._library_title is None:
-            self._delete_title()
-        elif key in {"delete", "space"} and self._tab == _Tab.FILES:
-            self._file_action(key)
-        elif key == "delete" and self._tab == _Tab.PROGRESS and not self._history_open:
-            self._processing_action("delete")
+        elif key in {"delete", "space"} and self._acts_on_rows():
+            self._row_key(key)
         elif key.startswith("text:"):
             return self._action_key(key.removeprefix("text:").casefold())
         self._invalidate()
         return StateResult.CONTINUE
+
+    def _acts_on_rows(self) -> bool:
+        return self._tab == _Tab.FILES or (self._tab == _Tab.PROGRESS and not self._history_open)
+
+    def _row_key(self, key: str) -> None:
+        if key == "delete" and self._delete_misses():
+            return
+        if self._tab == _Tab.PROGRESS:
+            self._processing_action(key)
+        elif self._library_title is not None:
+            self._file_action(key)
+        elif key == "delete":
+            self._delete_title()
 
     def _subscription_key(self, key: str) -> None:
         if key == "undo":
@@ -653,7 +705,7 @@ class StateController:
                 return self._list_key(key)
         elif letter in {"o", "m", "u", "k", "l"}:
             return self._action_key(letter)
-        elif key == "delete" and details is not None:
+        elif key == "delete" and details is not None and not self._delete_misses():
             self._details = None
             self._selected = self._detail_selection
             self._delete_now((details.set_id,))
@@ -723,6 +775,7 @@ class StateController:
             self._anime.reread_episode_states()
         if tab == _Tab.PROGRESS:
             self._load_processing_episodes()
+        self._show_stopped()
 
     def _viewport(self) -> int:
         if self._details is not None:
@@ -1141,9 +1194,16 @@ class StateController:
         self._selected = min(self._selected, max(len(self._deletable_ids()) - 1, 0))
         self._settle_title()
         self._notify("")
+        self._show_stopped()
         threading.Thread(
             target=self._delete_hidden, args=(set_ids,), name="anishift-library-delete", daemon=True
         ).start()
+
+    def _show_stopped(self, before: str = "") -> None:
+        """Name the deletions that stopped since the last key other than Del, after the notice they join."""
+        if self._stopped and self._tab in {_Tab.FILES, _Tab.PROGRESS}:
+            self._notify(" · ".join(part for part in (before, stopped_notice(self._stopped)) if part))
+            self._notice_persistent = True
 
     def _delete_hidden(self, set_ids: tuple[str, ...]) -> None:
         session: ResidentSession | None = None
@@ -1170,6 +1230,7 @@ class StateController:
             if self._tab in {_Tab.FILES, _Tab.PROGRESS} and not self._stop.is_set():
                 self._notify(notice)
                 self._notice_persistent = True
+                self._show_stopped(notice)
                 self._deletion_notice = deleted > 0
         self._invalidate()
 
@@ -1181,6 +1242,8 @@ class StateController:
             old: list[str] = self._deletable_ids()
             if operation:
                 self._hidden[set_id] = operation
+                self._deletions.add(operation)
+                self._note_stopped(self._snapshot)
             else:
                 self._hidden.pop(set_id, None)
             self._hidden = unsettled_deletions(self._snapshot, self._hidden)
@@ -1188,6 +1251,11 @@ class StateController:
                 self._selected = _kept(old, self._deletable_ids(), self._selected)
                 self._settle_title()
         self._invalidate()
+
+    def _note_stopped(self, snapshot: Mapping[str, object]) -> bool:
+        self._deletions, stopped = stopped_deletions(snapshot, self._deletions)
+        self._stopped.extend(stopped)
+        return bool(stopped)
 
     def _cancel_now(self, target: tuple[str, str]) -> None:
         self._cancelled.add(target)
@@ -1431,6 +1499,8 @@ class StateController:
                 if restore_problem and self._tab in {_Tab.FILES, _Tab.PROGRESS}:
                     self._notify(restore_problem)
                     self._notice_persistent = True
+                if self._note_stopped(payload):
+                    self._show_stopped()
                 self._cancelled = self._unsettled_cancels(payload)
                 if payload.get("shutting_down"):
                     self._finished = True
@@ -1515,6 +1585,7 @@ class StateController:
             position = self._positions.get(_Tab.PROGRESS, 0)
         if self._history_open:
             position = self._active_position
+        self._row_replaced |= self._tab == _Tab.PROGRESS and position < len(old) and old[position] not in new
         position = _kept(old, new, position)
         if self._history_open:
             self._active_position = position
@@ -1535,6 +1606,7 @@ class StateController:
         if moved is not None and self._library_title is None:
             old = [moved[1].key if key == moved[0] else key for key in old]
         new: list[str] = self._library_ids(payload)
+        self._row_replaced |= self._tab == _Tab.FILES and position < len(old) and old[position] not in new
         position = _kept(old, new, position)
         self._positions[_Tab.FILES] = position
         if self._tab != _Tab.FILES:
@@ -1600,6 +1672,7 @@ class StateController:
     def render(self, columns: int, rows: int, *, hovered: int | None = None) -> Text:
         """Pin heading and tabs to the top and the body's keys; the cover follows the hovered row, else the cursor."""
         with self._lock:
+            self._row_replaced = False
             self._cover_id = None
             self._hovered = hovered
             budget: int = max(rows - 1, 1)
@@ -2233,9 +2306,24 @@ def _execute_retry(session: ResidentSession, proposal: RetryProposal) -> None:
 
 def _recycle(session: ResidentSession, set_id: str, batch: str) -> tuple[str, str]:
     try:
-        return session.delete_set(session.preview_deletion(set_id), batch), ""
+        return _accepted_deletion(session, session.preview_deletion(set_id), batch), ""
     except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
         return "", refusal_text(error)
+
+
+def _accepted_deletion(session: ResidentSession, preview: DeletionPreview, batch: str) -> str:
+    """Start the shown scope, previewing it again while the owner calls exactly the same files changed."""
+    for _attempt in range(_PREVIEW_ATTEMPTS - 1):
+        try:
+            return session.delete_set(preview, batch)
+        except ControlError as error:
+            if error.reason != "library_scope_changed":
+                raise
+            again: DeletionPreview = session.preview_deletion(preview.set_id)
+            if again.files != preview.files:
+                raise
+            preview = again
+    return session.delete_set(preview, batch)
 
 
 def _listed_episodes(session: ResidentSession, anilist_id: int) -> dict[int, tuple[str | None, datetime | None]] | None:
