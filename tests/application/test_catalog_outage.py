@@ -45,7 +45,12 @@ from anishift.application.acquisition import AcquisitionService, ListingRead, Se
 from anishift.application.catalog_outage import RECHECK_AFTER, CatalogOutage
 from anishift.application.control import AutomationPolicy, WatchState
 from anishift.application.control_views import decode_view, encode_view
-from anishift.application.episode_selection import EpisodeListing, EpisodeName, Franchise, LibraryGraph
+from anishift.application.episode_selection import (
+    EpisodeListing,
+    EpisodeName,
+    Franchise,
+    LibraryGraph,
+)
 from anishift.application.library import LibrarySeries, episode_file_stem, library_series
 from anishift.application.subscription_targets import (
     PauseReason,
@@ -55,7 +60,13 @@ from anishift.application.subscription_targets import (
     merge_listing,
 )
 from anishift.platform.local_control import ControlErrorCode, ControlResponse
-from anishift.services.catalog import EpisodeAiring, SavedAniListCatalog, SeasonAiring, TitleCandidate, TitleStatus
+from anishift.services.catalog import (
+    EpisodeAiring,
+    SavedAniListCatalog,
+    SeasonAiring,
+    TitleCandidate,
+    TitleStatus,
+)
 
 _S2: int = 108511
 

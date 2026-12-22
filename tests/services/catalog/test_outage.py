@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -17,6 +18,7 @@ from anishift.errors import ErrorCode
 from anishift.services.catalog.anilist import AniListCatalog
 from anishift.services.catalog.errors import TitleCatalogError
 from anishift.services.catalog.outage import OUTAGE_PAUSE_S, SavedAniListCatalog
+from anishift.services.catalog.saved import SavedAnswer
 from anishift.services.catalog.types import EpisodeAiring, PrequelEntry, SeasonAiring, TitleCandidate, TitleStatus
 from anishift.services.http_requests import RequestControl, request_scope
 
@@ -312,6 +314,82 @@ def test_a_damaged_copy_behaves_like_an_absent_one(world: _World, name: str, ans
     with pytest.raises(TitleCatalogError):
         outage.franchise(_S1)
     assert outage.airing_schedule(_S1).as_of == _MOMENT
+
+
+@pytest.mark.parametrize("read", ["franchise", "library"])
+def test_an_answer_without_the_asked_entries_never_replaces_their_copies(world: _World, read: str) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    live: dict[int, FranchiseGraph] = {item: catalog.franchise(item) for item in (_S1, _S4)}
+    world.server.withheld = set(world.server.nodes)
+    world.clock.now += 100
+    if read == "library":
+        assert catalog.library_graph((_S1, _S4)).nodes == {}
+    else:
+        assert [catalog.franchise(item).nodes for item in (_S1, _S4)] == [live[item].nodes for item in (_S1, _S4)]
+    outage: SavedAniListCatalog = world.restarted_in_an_outage()
+    for item, graph in live.items():
+        saved: FranchiseGraph = outage.franchise(item)
+        assert (saved.nodes, saved.as_of) == (graph.nodes, _MOMENT)
+
+
+def test_a_node_without_its_relations_never_replaces_the_copy(world: _World) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    live: FranchiseGraph = catalog.franchise(387)
+    node: dict[str, Any] = {key: value for key, value in world.server.nodes[387].items() if key != "relations"}
+    bare: httpx.MockTransport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"data": {"Page": {"media": [node]}}})
+    )
+    with httpx.Client(transport=bare) as http:
+        SavedAniListCatalog(http, world.directory, clock=world.clock).library_graph((387,))
+    assert world.restarted_in_an_outage().franchise(387).nodes == live.nodes
+
+
+def test_an_entry_anilist_does_not_list_is_saved_as_absent_only_without_a_copy(world: _World) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    catalog.library_graph((5, 387))
+    absent: SavedAnswer | None = catalog._nodes.read(5)
+    assert absent is not None
+    assert absent.value is None
+    world.server.withheld = {387}
+    catalog.library_graph((5, 387))
+    kept: SavedAnswer | None = catalog._nodes.read(387)
+    assert kept is not None
+    assert kept.value["id"] == 387
+
+
+def test_an_empty_live_schedule_is_returned_but_never_replaces_saved_dates(world: _World) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    dated: SeasonAiring = catalog.airing_schedule(_S4)
+    world.server.schedules[_S4] = replace(dated, episodes=())
+    assert catalog.airing_schedule(_S4).episodes == ()
+    assert world.restarted_in_an_outage().airing_schedule(_S4).episodes == dated.episodes
+
+
+def test_a_copy_that_cannot_be_opened_now_is_never_replaced_by_missing_data(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog: SavedAniListCatalog = world.catalog()
+    catalog.franchise(387)
+    dated: SeasonAiring = catalog.airing_schedule(_S4)
+
+    def refuse(self: Path) -> bytes:
+        raise PermissionError(13, "held")
+
+    world.server.withheld = {387}
+    world.server.schedules[_S4] = replace(dated, episodes=())
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", refuse)
+        catalog.library_graph((387,))
+        catalog.airing_schedule(_S4)
+    outage: SavedAniListCatalog = world.restarted_in_an_outage()
+    assert outage.franchise(387).as_of == _MOMENT
+    assert outage.airing_schedule(_S4).episodes == dated.episodes
+
+
+def test_an_empty_live_schedule_is_saved_when_no_dates_are(world: _World) -> None:
+    world.server.schedules[387] = SeasonAiring(387, TitleStatus.FINISHED, 13, ())
+    world.catalog().airing_schedule(387)
+    assert world.restarted_in_an_outage().airing_schedule(387).status is TitleStatus.FINISHED
 
 
 def test_a_malformed_live_answer_keeps_the_saved_one(world: _World) -> None:

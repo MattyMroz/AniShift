@@ -94,6 +94,18 @@ class SavedAnswers:
         raw: bytes | None = self._bytes(anilist_id)
         return None if raw is None else self._decoded(raw)
 
+    def absent(self, anilist_id: int) -> bool:
+        """Return whether no usable answer of one entry exists, False for a file that only cannot be opened now."""
+        try:
+            with self._lock:
+                raw: bytes = self._path(anilist_id).read_bytes()
+        except FileNotFoundError:
+            return True
+        except OSError as error:
+            self._unreadable(error)
+            return False
+        return self._decoded(raw) is None
+
     def ids(self, mentioning: int | None = None) -> tuple[int, ...]:
         """Return the saved entries in ascending order, only those whose answer holds the node *mentioning*."""
         found: list[int] = sorted(self._files())

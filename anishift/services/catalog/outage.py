@@ -137,11 +137,18 @@ class SavedAniListCatalog(AniListCatalog):
             if saved is None:
                 raise
             return saved
-        self._schedules.save({anilist_id: pages})
+        if schedule.episodes or not self._keeps_dates(anilist_id):
+            self._schedules.save({anilist_id: pages})
         return schedule
 
     def saved_schedule(self, anilist_id: int) -> SeasonAiring | None:
         """Return the saved episode dates of one season without asking AniList."""
+        schedule: SeasonAiring | None = self._replayed_schedule(anilist_id)
+        if schedule is not None and schedule.as_of is not None:
+            self._log_used("schedule", anilist_id, schedule.as_of)
+        return schedule
+
+    def _replayed_schedule(self, anilist_id: int) -> SeasonAiring | None:
         answer: SavedAnswer | None = self._schedules.read(anilist_id)
         if answer is None or not isinstance(answer.value, list):
             return None
@@ -157,8 +164,11 @@ class SavedAniListCatalog(AniListCatalog):
             schedule: SeasonAiring = read_schedule(anilist_id, read)
         except _NotSavedError, TitleCatalogError:
             return None
-        self._log_used("schedule", anilist_id, answer.saved_at)
         return replace(schedule, as_of=answer.saved_at)
+
+    def _keeps_dates(self, anilist_id: int) -> bool:
+        saved: SeasonAiring | None = self._replayed_schedule(anilist_id)
+        return not self._schedules.absent(anilist_id) if saved is None else bool(saved.episodes)
 
     def _paused(self) -> bool:
         return self._clock() < self._paused_until
@@ -177,8 +187,12 @@ class SavedAniListCatalog(AniListCatalog):
     def _media_page(self, anilist_ids: Sequence[int]) -> Mapping[str, Any]:
         data: Mapping[str, Any] = super()._media_page(anilist_ids)
         franchise_nodes(data)
-        answers: dict[int, object] = dict.fromkeys(anilist_ids)
-        answers.update((node["id"], node) for node in data["Page"]["media"] if node.get("id") in answers)
+        listed: dict[int, object] = {
+            node["id"]: node for node in data["Page"]["media"] if node["type"] == "ANIME" and "relations" in node
+        }
+        answers: dict[int, object] = {
+            item: listed.get(item) for item in anilist_ids if item in listed or self._nodes.absent(item)
+        }
         self._nodes.save(answers)
         return data
 

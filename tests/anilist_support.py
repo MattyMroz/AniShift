@@ -29,6 +29,7 @@ class FakeAniList:
         self.nodes: dict[int, Mapping[str, Any]] = dict(nodes)
         self.schedules: dict[int, SeasonAiring] = {item.anilist_id: item for item in schedules}
         self.found: list[int] = []
+        self.withheld: set[int] = set()
         self.failure: int | type[httpx.TransportError] | None = None
         self.asked: list[dict[str, Any]] = []
 
@@ -40,11 +41,14 @@ class FakeAniList:
         if self.failure is not None:
             return httpx.Response(self.failure, json=DISABLED)
         if "ids" in variables:
-            return _data({"Page": {"media": [self.media(item) for item in variables["ids"] if item in self.nodes]}})
+            known: list[int] = [item for item in variables["ids"] if item in self.nodes and item not in self.withheld]
+            return _data({"Page": {"media": [self.media(item) for item in known]}})
         if "search" in variables:
             return _data({"Page": {"media": [self.media(item) for item in self.found]}})
         if "page" in variables:
             return self._schedule(variables["id"], variables["page"])
+        if variables["id"] not in self.nodes:
+            return _not_found()
         return _data({"Media": self.media(variables["id"])})
 
     def media(self, identifier: int) -> dict[str, Any]:
@@ -60,7 +64,7 @@ class FakeAniList:
     def _schedule(self, identifier: int, page: int) -> httpx.Response:
         schedule: SeasonAiring | None = self.schedules.get(identifier)
         if schedule is None:
-            return httpx.Response(404, json={"data": {"Media": None}, "errors": [{"message": "Not Found."}]})
+            return _not_found()
         pages: list[Any] = list(batched(schedule.episodes, 25, strict=False)) or [()]
         start: date | None = schedule.start_date
         return _data(
@@ -107,6 +111,10 @@ def _nested(node: Mapping[str, Any], nodes: dict[int, Mapping[str, Any]]) -> Non
         nodes[node["id"]] = node
     for edge in node.get("relations", {"edges": []})["edges"]:
         _nested(edge["node"], nodes)
+
+
+def _not_found() -> httpx.Response:
+    return httpx.Response(404, json={"errors": [{"message": "Not Found.", "status": 404}], "data": {"Media": None}})
 
 
 def _data(data: object) -> httpx.Response:
