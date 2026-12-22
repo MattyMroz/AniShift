@@ -47,7 +47,9 @@ def _together(*commands: Callable[[], object]) -> None:
         start.wait(WAIT_S)
         command()
 
-    threads: list[threading.Thread] = [threading.Thread(target=run, args=(command,)) for command in commands]
+    threads: list[threading.Thread] = [
+        threading.Thread(target=run, args=(command,), daemon=True) for command in commands
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -389,6 +391,21 @@ def test_change_after_a_silently_lost_sign_in_asks_once_for_a_new_one(world: Wor
     assert world.notifications == ["Zaloguj się ponownie do MyAnimeList · czekające zmiany: 1"]
 
 
+def test_second_loss_of_a_sign_in_that_recovered_by_itself_is_told_again(world: World) -> None:
+    lost: list[httpx.Response] = [httpx.Response(401), httpx.Response(400)] * 2
+    world.read()
+    world.server.answers = [httpx.Response(500)]
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures == 1)
+    for _ in range(2):
+        world.server.answers = [*lost]
+        assert _refusal(world.read) is ListRefusal.LOGIN_REQUIRED
+        world.server.answers = [httpx.Response(401), httpx.Response(400), httpx.Response(200, json={"data": []})]
+        world.list.find(MalKind.ANIME, "Kuroi")
+        assert world.list.status().connection is ListConnection.READY
+    assert world.notifications == ["Zaloguj się ponownie do MyAnimeList · czekające zmiany: 1"] * 2
+
+
 def test_changes_of_another_account_are_told_again_after_a_restart(world: World) -> None:
     world.read()
     _offline(world)
@@ -409,7 +426,9 @@ def test_very_long_pause_holds_the_change_and_leaves_the_list_working(world: Wor
     world.list.change(SHOW, _NEXT)
     world.wait(lambda: world.list._failures == 1)
     assert world.list.status().connection is ListConnection.PAUSED
-    assert _refusal(world.read) is ListRefusal.PAUSED
+    refused: list[ListRefusal] = []
+    _together(lambda: refused.append(_refusal(world.read)))
+    assert refused == [ListRefusal.PAUSED]
     sent: int = len(world.server.calls)
     assert world.progress(SHOW) == 6
     assert (len(world.server.calls), world.list.waiting) == (sent, 1)

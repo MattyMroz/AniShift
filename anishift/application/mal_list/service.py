@@ -383,7 +383,9 @@ class MalList:
 
     def _tell_blocked(self) -> None:
         waiting: int = len(self._queue.items)
-        if not waiting:
+        # A check of another account passes through READY, so only a recovered sign-in allows the same words again.
+        recovered: bool = self._connection is ListConnection.READY and self._told is ListConnection.LOGIN_REQUIRED
+        if not waiting or recovered:
             self._told = None
         elif self._connection in _BLOCKED and self._connection is not self._told:
             self._told = self._connection
