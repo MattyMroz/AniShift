@@ -1,0 +1,756 @@
+"""The owner's MyAnimeList list in the resident: its copy, its waiting changes and the one thread that talks to MAL."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from concurrent.futures import Future
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from typing import Final
+
+from anishift.application.mal_list.merge import Comparison, compared, rebased, rows
+from anishift.application.mal_list.rules import added, edited, has_exactly, merged
+from anishift.application.mal_list.store import KindCopy, ListCopy, MalListStore, Queue
+from anishift.application.mal_list.texts import NOTIFICATION_TITLE, login_text, notice_text
+from anishift.application.mal_list.types import (
+    Attempt,
+    EntryEdit,
+    EntryKey,
+    KindStatus,
+    ListConnection,
+    ListPage,
+    ListRefusal,
+    ListRow,
+    ListStatus,
+    MalListError,
+    Notice,
+    NoticeCode,
+    Pending,
+)
+from anishift.services.mal import (
+    MalAnswer,
+    MalChange,
+    MalClient,
+    MalEntry,
+    MalError,
+    MalKind,
+    MalLoginRequiredError,
+    MalPausedError,
+    MalRefusedError,
+    MalSession,
+    MalSignInError,
+    MalStorageError,
+    MalUnavailableError,
+    MalUnconfirmedError,
+)
+from anishift.utils.logger import get_logger
+
+__all__ = ["RETRY_S", "STALE_S", "MalList"]
+
+logger = get_logger(__name__)
+
+# ── Constants ─────────────────────────────────────────────────────────────────
+
+STALE_S: Final[float] = 300.0
+"""Age of a list copy after which a command or a panel reads it again."""
+
+RETRY_S: Final[float] = 60.0
+"""First wait after a failed send; every next failure doubles it."""
+
+_RETRY_CEILING_S: Final[float] = 900.0
+"""Longest wait between two attempts to send a waiting change."""
+
+_FRESH_S: Final[float] = 60.0
+"""Age of an edit and of the known entry up to which the change is sent without reading the entry first."""
+
+_NOT_FOUND: Final[int] = 404
+"""Status with which MAL says that it does not have a title."""
+
+_THREAD_NAME: Final[str] = "anishift-mal-list"
+"""Name of the only thread that talks to MAL."""
+
+_CLOSE_S: Final[float] = 5.0
+"""Wait for a request in progress at the end of the resident; the queue on disk survives its loss."""
+
+_BLOCKED: Final[frozenset[ListConnection]] = frozenset(
+    {ListConnection.SIGNED_OUT, ListConnection.LOGIN_REQUIRED, ListConnection.OTHER_ACCOUNT}
+)
+"""Connections that only a new sign-in can change, so waiting changes do not wake the thread."""
+
+
+# ── List ──────────────────────────────────────────────────────────────────────
+
+
+class MalList:
+    """Answer every list command from memory and send the changes from one own thread."""
+
+    def __init__(
+        self,
+        client: MalClient,
+        session: MalSession,
+        store: MalListStore,
+        *,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        retry_s: float = RETRY_S,
+    ) -> None:
+        self._client: MalClient = client
+        self._session: MalSession = session
+        self._store: MalListStore = store
+        self._clock: Callable[[], datetime] = clock
+        self._retry_s: float = retry_s
+        self._publish: Callable[[int], None] = lambda _: None
+        self._notify: Callable[[str, str], None] = lambda _title, _message: None
+        self._wake: threading.Condition = threading.Condition()
+        self._thread: threading.Thread | None = None
+        self._jobs: deque[Callable[[], None]] = deque()
+        self._stopping: bool = False
+        self._loaded: bool = False
+        self._copy: ListCopy | None = None
+        self._queue: Queue = Queue()
+        self._account: int | None = None
+        self._seen: dict[EntryKey, tuple[MalEntry, datetime]] = {}
+        self._connection: ListConnection = ListConnection.SIGNED_OUT
+        self._paused_until: datetime | None = None
+        self._clock_error: timedelta = timedelta()
+        self._failures: int = 0
+        self._send_at: float = 0.0
+        self._revision: int = 0
+        self._reading: bool = False
+        self._sign_in_cancel: threading.Event | None = None
+
+    def start(self, publish: Callable[[int], None], notify: Callable[[str, str], None]) -> None:
+        """Start the thread; *publish* gets each new revision, *notify* the title and text of a notification."""
+        self._publish = publish
+        self._notify = notify
+        self._thread = threading.Thread(target=self._run, name=_THREAD_NAME, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Refuse new commands, cancel a sign-in and let the thread end after its current request."""
+        with self._wake:
+            self._stopping = True
+            if self._sign_in_cancel is not None:
+                self._sign_in_cancel.set()
+            self._wake.notify_all()
+
+    def close(self) -> None:
+        """Stop and wait a bounded time for the thread."""
+        self.stop()
+        if self._thread is None:
+            return
+        self._thread.join(_CLOSE_S)
+        if self._thread.is_alive():
+            logger.warning("The MAL list closed during a request")
+
+    # ── Reads ─────────────────────────────────────────────────────────────────
+
+    @property
+    def revision(self) -> int:
+        """Number that grows with every visible change."""
+        return self._revision
+
+    @property
+    def waiting(self) -> int:
+        """Number of changes MAL has not confirmed."""
+        return len(self._queue.items)
+
+    def status(self) -> ListStatus:
+        """Return the state of the connection, both lists and the waiting changes."""
+        with self._wake:
+            self._load()
+            now: datetime = self._clock()
+            paused: bool = self._paused_until is not None and self._paused_until > now
+            connection: ListConnection = self._connection
+            if connection is ListConnection.PAUSED and not paused:
+                connection = ListConnection.READY
+            return ListStatus(
+                connection=connection,
+                paused_until=self._paused_until if connection is ListConnection.PAUSED else None,
+                waiting=len(self._queue.items),
+                revision=self._revision,
+                reading=self._reading,
+                signing_in=self._sign_in_cancel is not None,
+                lists=tuple(
+                    KindStatus(kind, self._read_at(kind), self._stale(kind), len(self._rows(kind))) for kind in MalKind
+                ),
+                notices=self._queue.notices,
+            )
+
+    def show(self, kind: MalKind) -> ListPage:
+        """Return the list of *kind* with every waiting change applied."""
+        with self._wake:
+            self._load()
+            return ListPage(kind, self._revision, self._read_at(kind), self._stale(kind), self._rows(kind))
+
+    def refresh(self, kinds: tuple[MalKind, ...]) -> None:
+        """Read the lists of *kinds* from MAL and wait for the end; a failed read changes nothing."""
+        self._submit(partial(self._read_lists, kinds))
+
+    def find(self, kind: MalKind, text: str) -> tuple[ListRow, ...]:
+        """Search MAL for titles, each with its list state."""
+        return self._submit(partial(self._search, kind, text))
+
+    # ── Changes ───────────────────────────────────────────────────────────────
+
+    def change(self, key: EntryKey, edit: EntryEdit) -> ListRow:
+        """Apply *edit* to the current values of one entry, save it in the queue and return the entry."""
+        with self._wake:
+            self._check_changes()
+            row: ListRow | None = self._row(key)
+            if row is None:
+                raise self._absent()
+            change: MalChange = edited(MalEntry(row.title, row.listed), edit)
+            if change == MalChange():
+                return row
+            item: Pending | None = self._queue.find(key)
+            older: MalChange | None = None if item is None else item.target
+            return self._enqueue(self._before(key, row), merged(older, change))
+
+    def add(self, key: EntryKey, edit: EntryEdit) -> ListRow:
+        """Add one title, read from MAL when it is not known yet, and return its entry."""
+        with self._wake:
+            self._check_changes()
+            title: MalEntry | None = self._addable(key)
+        if title is None:
+            self._submit(partial(self._look_up, key))
+        with self._wake:
+            self._check_changes()
+            title = self._addable(key)
+            if title is None:
+                raise MalListError(ListRefusal.UNKNOWN_TITLE)
+            return self._enqueue(title, added(title.title, edit))
+
+    def remove(self, key: EntryKey) -> None:
+        """Remove one entry; a title added a moment ago and never sent only leaves the queue."""
+        with self._wake:
+            self._check_changes()
+            row: ListRow | None = self._row(key)
+            if row is None:
+                raise self._absent()
+            item: Pending | None = self._queue.find(key)
+            if item is not None and item.before.listed is None and item.attempt is None:
+                self._save(self._queue.without(key))
+                return
+            self._enqueue(self._before(key, row), None)
+
+    # ── Account ───────────────────────────────────────────────────────────────
+
+    def sign_in(self) -> None:
+        """Open the MAL page in the browser and wait for the owner's answer."""
+        cancel: threading.Event = threading.Event()
+        with self._wake:
+            if self._sign_in_cancel is not None:
+                raise MalListError(ListRefusal.LOGIN_RUNNING)
+            self._sign_in_cancel = cancel
+        try:
+            self._submit(partial(self._sign_in, cancel), signing_in=True)
+        finally:
+            with self._wake:
+                self._sign_in_cancel = None
+                self._changed()
+
+    def cancel_sign_in(self) -> None:
+        """End a sign-in that still waits for the browser."""
+        with self._wake:
+            if self._sign_in_cancel is not None:
+                self._sign_in_cancel.set()
+
+    def sign_out(self, discard: int) -> None:
+        """Forget the sign-in and the list, when no more than the *discard* changes the owner agreed to lose wait."""
+        self._submit(partial(self._sign_out, discard))
+
+    # ── State ─────────────────────────────────────────────────────────────────
+    # Every method of this part runs with the lock held.
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        try:
+            signed_in: bool = self._session.signed_in()
+            queue: Queue | None = self._store.load_queue()
+        except (OSError, MalStorageError) as error:
+            logger.warning("The MAL list files could not be read", reason=type(error).__name__)
+            raise MalListError(ListRefusal.STORAGE) from error
+        self._copy = self._store.load_copy()
+        self._connection = ListConnection.READY if signed_in else ListConnection.SIGNED_OUT
+        self._loaded = True
+        if queue is not None:
+            self._queue = queue
+            return
+        damaged: Notice = Notice(NoticeCode.QUEUE_DAMAGED, self._clock())
+        self._queue = Queue(notices=(damaged,))
+        self._notify(NOTIFICATION_TITLE, notice_text(damaged))
+        try:
+            self._store.save_queue(self._queue)
+        except OSError as error:
+            logger.warning("The notice of a damaged MAL queue was not saved", reason=type(error).__name__)
+
+    def _check_changes(self) -> None:
+        self._load()
+        if self._stopping:
+            raise MalListError(ListRefusal.STOPPING)
+        if self._connection is ListConnection.OTHER_ACCOUNT:
+            raise MalListError(ListRefusal.OTHER_ACCOUNT, waiting=len(self._queue.items))
+
+    def _absent(self) -> MalListError:
+        signed_out: bool = self._connection is ListConnection.SIGNED_OUT
+        return MalListError(ListRefusal.SIGNED_OUT if signed_out else ListRefusal.NOT_ON_LIST)
+
+    def _rows(self, kind: MalKind) -> tuple[ListRow, ...]:
+        return rows({} if self._copy is None else self._copy.entries(kind), self._queue.items, kind)
+
+    def _row(self, key: EntryKey) -> ListRow | None:
+        entry: MalEntry | None = self._copied(key)
+        item: Pending | None = self._queue.find(key)
+        known: dict[int, MalEntry] = {} if entry is None else {key[1]: entry}
+        return next(iter(rows(known, () if item is None else (item,), key[0])), None)
+
+    def _copied(self, key: EntryKey) -> MalEntry | None:
+        return None if self._copy is None else self._copy.entries(key[0]).get(key[1])
+
+    def _before(self, key: EntryKey, row: ListRow) -> MalEntry:
+        item: Pending | None = self._queue.find(key)
+        return MalEntry(row.title, row.listed) if item is None else item.before
+
+    def _addable(self, key: EntryKey) -> MalEntry | None:
+        if self._row(key) is not None:
+            raise MalListError(ListRefusal.ALREADY_ON_LIST)
+        item: Pending | None = self._queue.find(key)
+        if item is not None:
+            return item.before
+        known: tuple[MalEntry, datetime] | None = self._seen.get(key)
+        if known is not None and known[0].listed is not None:
+            raise MalListError(ListRefusal.ALREADY_ON_LIST)
+        return None if known is None else known[0]
+
+    def _read_at(self, kind: MalKind) -> datetime | None:
+        copy: KindCopy | None = None if self._copy is None else self._copy.lists.get(kind)
+        return None if copy is None else copy.read_at
+
+    def _stale(self, kind: MalKind) -> bool:
+        return not self._within(self._read_at(kind), STALE_S)
+
+    def _within(self, moment: datetime | None, limit_s: float) -> bool:
+        return moment is not None and timedelta() <= self._clock() - moment <= timedelta(seconds=limit_s)
+
+    def _enqueue(self, before: MalEntry, target: MalChange | None) -> ListRow:
+        key: EntryKey = (before.title.kind, before.title.mal_id)
+        older: Pending | None = self._queue.find(key)
+        item: Pending = Pending(
+            revision=1 if older is None else older.revision + 1,
+            target=target,
+            before=before,
+            changed_at=self._clock(),
+            attempt=None if older is None else older.attempt,
+        )
+        account: int | None = self._queue.account if self._queue.items else self._account
+        if account is None and self._copy is not None:
+            account = self._copy.account
+        self._save(replace(self._queue, account=account).with_item(item))
+        self._send_at = 0.0
+        self._wake.notify_all()
+        return self._row(key) or ListRow(before.title, None, waiting=True)
+
+    def _save(self, queue: Queue) -> None:
+        try:
+            self._commit(queue)
+        except OSError as error:
+            logger.warning("A MAL list change was not saved", reason=type(error).__name__)
+            raise MalListError(ListRefusal.STORAGE) from error
+
+    def _commit(self, queue: Queue, *notices: Notice) -> None:
+        for notice in notices:
+            queue = queue.with_notice(notice)
+        self._store.save_queue(queue)
+        self._queue = queue
+        for notice in notices:
+            logger.warning("A MAL list change ended differently than asked", outcome=notice.code)
+            self._notify(NOTIFICATION_TITLE, notice_text(notice))
+        self._changed()
+
+    def _changed(self) -> None:
+        self._revision += 1
+        self._publish(self._revision)
+
+    def _connect(self, connection: ListConnection, paused_until: datetime | None = None) -> None:
+        if (connection, paused_until) == (self._connection, self._paused_until):
+            return
+        self._connection, self._paused_until = connection, paused_until
+        logger.info("MAL list connection changed", connection=connection)
+        self._changed()
+
+    # ── Thread ────────────────────────────────────────────────────────────────
+
+    def _submit[T](self, work: Callable[[], T], *, signing_in: bool = False) -> T:
+        future: Future[T] = Future()
+        with self._wake:
+            self._load()
+            if self._stopping or self._thread is None:
+                raise MalListError(ListRefusal.STOPPING)
+            if self._sign_in_cancel is not None and not signing_in:
+                raise MalListError(ListRefusal.LOGIN_RUNNING)
+            self._jobs.append(partial(self._perform, work, future))
+            self._wake.notify_all()
+        return future.result()
+
+    def _run(self) -> None:
+        while (job := self._next()) is not None:
+            job()
+        with self._wake:
+            abandoned: tuple[Callable[[], None], ...] = tuple(self._jobs)
+            self._jobs.clear()
+        for job in abandoned:
+            job()
+
+    def _next(self) -> Callable[[], None] | None:
+        with self._wake:
+            while not self._stopping:
+                if self._jobs:
+                    return self._jobs.popleft()
+                delay: float | None = self._send_delay()
+                if delay is not None and delay <= 0:
+                    return partial(self._perform, self._send_next, Future())
+                self._wake.wait(delay)
+            return None
+
+    def _send_delay(self) -> float | None:
+        if self._loaded and (not self._queue.items or self._connection in _BLOCKED):
+            return None
+        return self._send_at - time.monotonic()
+
+    def _perform[T](self, work: Callable[[], T], future: Future[T]) -> None:
+        if self._stopping:
+            future.set_exception(MalListError(ListRefusal.STOPPING))
+            return
+        try:
+            result: T = work()
+        except MalError as error:
+            future.set_exception(_refusal(error))
+        except MalListError as error:
+            future.set_exception(error)
+        except OSError as error:
+            logger.warning("The MAL list files could not be saved", reason=type(error).__name__)
+            future.set_exception(MalListError(ListRefusal.STORAGE))
+        except Exception as error:  # noqa: BLE001 - the only list thread must survive one faulty operation
+            logger.error("A MAL list operation failed", error_class=type(error).__name__)  # noqa: TRY400
+            with self._wake:
+                self._postpone(error)
+            future.set_exception(error)
+        else:
+            future.set_result(result)
+
+    def _ask[T](self, request: Callable[[], T]) -> T:
+        try:
+            try:
+                answer: T = request()
+            except MalLoginRequiredError:
+                logger.info("MAL asked for a sign-in; asking once more")
+                answer = request()
+        except MalError as error:
+            self._record_failure(error)
+            raise
+        with self._wake:
+            self._connect(ListConnection.READY)
+        return answer
+
+    def _record_failure(self, error: MalError) -> None:
+        with self._wake:
+            match _source(error):
+                case MalPausedError(until=until):
+                    self._connect(ListConnection.PAUSED, datetime.fromtimestamp(until, UTC))
+                case MalUnavailableError():
+                    self._connect(ListConnection.OFFLINE)
+                case MalLoginRequiredError() if not isinstance(error, MalUnconfirmedError):
+                    if self._queue.items and self._connection is not ListConnection.LOGIN_REQUIRED:
+                        self._notify(NOTIFICATION_TITLE, login_text(len(self._queue.items)))
+                    self._connect(ListConnection.LOGIN_REQUIRED)
+
+    def _postpone(self, error: Exception) -> None:
+        # The failed entry goes last, so one that MAL keeps failing on does not hold back the others.
+        self._queue = replace(self._queue, items=(*self._queue.items[1:], *self._queue.items[:1]))
+        self._failures += 1
+        delay: float = min(self._retry_s * 2 ** (self._failures - 1), _RETRY_CEILING_S)
+        source: BaseException = _source(error)
+        if isinstance(source, MalPausedError):
+            delay = max(0.0, source.until - self._clock().timestamp())
+        self._send_at = time.monotonic() + delay
+        logger.info("Waiting MAL changes postponed", count=len(self._queue.items), delay_s=round(delay))
+
+    def _reset_retries(self) -> None:
+        with self._wake:
+            self._failures = 0
+            self._send_at = 0.0
+
+    # ── Sending ───────────────────────────────────────────────────────────────
+
+    def _send_next(self) -> None:
+        try:
+            with self._wake:
+                self._load()
+                item: Pending | None = next(iter(self._queue.items), None)
+            if item is None:
+                return
+            self._verify_account()
+            self._send(item)
+        except (MalError, OSError, MalListError) as error:
+            with self._wake:
+                self._postpone(error)
+            return
+        self._reset_retries()
+
+    def _send(self, item: Pending) -> None:
+        kind, mal_id = item.key
+        current: MalEntry | None = None
+        try:
+            if item.attempt is not None or not self._fresh(item):
+                answer: MalAnswer[MalEntry] = self._ask(lambda: self._client.entry(kind, mal_id))
+                self._measure_clock(answer.server_time)
+                current = answer.value
+                self._keep(current)
+            sent: Pending | None = self._begin(item.key, current)
+            if sent is None:
+                return
+            item = sent
+            current = self._ask(partial(self._write, sent))
+        except MalRefusedError:
+            self._reject(item)
+            return
+        self._keep(current)
+        self._confirm(item, current)
+
+    def _fresh(self, item: Pending) -> bool:
+        with self._wake:
+            known: tuple[MalEntry, datetime] | None = self._seen.get(item.key)
+            moments: list[datetime | None] = [self._read_at(item.key[0]), None if known is None else known[1]]
+            return self._within(item.changed_at, _FRESH_S) and any(self._within(moment, _FRESH_S) for moment in moments)
+
+    def _begin(self, key: EntryKey, current: MalEntry | None) -> Pending | None:
+        with self._wake:
+            item: Pending | None = self._queue.find(key)
+            if item is None:
+                return None
+            notices: tuple[Notice, ...] = ()
+            if current is not None:
+                result: Comparison = compared(item, current, self._clock_error)
+                notices = self._notices(result, current)
+                if result.item is None:
+                    self._commit(self._queue.without(key), *notices)
+                    return None
+                item = result.item
+            # The attempt is on disk before the request, so after a crash the entry found on MAL is known as our own.
+            item = replace(item, attempt=Attempt(item.target))
+            self._commit(self._queue.with_item(item), *notices)
+            return item
+
+    def _write(self, item: Pending) -> MalEntry:
+        kind, mal_id = item.key
+        if item.target is None:
+            self._client.delete(kind, mal_id)
+            return replace(item.before, listed=None)
+        answer: MalAnswer[MalEntry] = self._client.save(kind, mal_id, item.target)
+        self._measure_clock(answer.server_time)
+        return answer.value
+
+    def _confirm(self, sent: Pending, current: MalEntry) -> None:
+        with self._wake:
+            item: Pending | None = self._queue.find(sent.key)
+            if item is None:
+                return
+            if item.revision != sent.revision:
+                self._commit(self._queue.with_item(rebased(item, current)))
+                return
+            exact: bool = sent.target is None or has_exactly(sent.target, current)
+            notices: tuple[Notice, ...] = () if exact else (self._notice(NoticeCode.ADJUSTED, current),)
+            self._commit(self._queue.without(sent.key), *notices)
+
+    def _reject(self, sent: Pending) -> None:
+        self._keep(sent.before)
+        with self._wake:
+            item: Pending | None = self._queue.find(sent.key)
+            if item is None:
+                return
+            if item.revision != sent.revision:
+                self._commit(self._queue.with_item(replace(item, attempt=None)))
+                return
+            self._commit(self._queue.without(sent.key), self._notice(NoticeCode.REFUSED, sent.before))
+
+    def _keep(self, entry: MalEntry) -> None:
+        key: EntryKey = (entry.title.kind, entry.title.mal_id)
+        copy: ListCopy | None = self._copy
+        if copy is not None and copy.entries(key[0]).get(key[1]) != (entry if entry.listed is not None else None):
+            copy = copy.with_entry(entry)
+            self._store.save_copy(copy)
+        with self._wake:
+            self._copy = copy
+            self._seen[key] = (entry, self._clock())
+
+    def _notices(self, result: Comparison, entry: MalEntry) -> tuple[Notice, ...]:
+        return () if result.notice is None else (self._notice(result.notice, entry),)
+
+    def _notice(self, code: NoticeCode, entry: MalEntry) -> Notice:
+        return Notice(code, self._clock(), entry.title)
+
+    def _measure_clock(self, server_time: datetime | None) -> None:
+        if server_time is not None:
+            self._clock_error = server_time - self._clock()
+
+    # ── Reading ───────────────────────────────────────────────────────────────
+
+    def _verify_account(self) -> None:
+        if self._connection is ListConnection.SIGNED_OUT:
+            raise MalListError(ListRefusal.SIGNED_OUT)
+        if self._account is not None:
+            return
+        account: int = self._ask(self._client.account_id)
+        with self._wake:
+            if self._queue.items and self._queue.account not in {None, account}:
+                self._connect(ListConnection.OTHER_ACCOUNT)
+                raise MalListError(ListRefusal.OTHER_ACCOUNT, waiting=len(self._queue.items))
+            if self._copy is not None and self._copy.account != account:
+                logger.info("The copy of another MAL account was dropped")
+                self._copy = None
+                self._changed()
+            self._account = account
+
+    def _read_lists(self, kinds: tuple[MalKind, ...]) -> None:
+        self._verify_account()
+        self._mark_reading(reading=True)
+        try:
+            for kind in kinds:
+                self._read_list(kind)
+        finally:
+            self._mark_reading(reading=False)
+        self._reset_retries()
+
+    def _mark_reading(self, *, reading: bool) -> None:
+        with self._wake:
+            self._reading = reading
+            self._changed()
+
+    def _read_list(self, kind: MalKind) -> None:
+        read_at: datetime = self._clock()
+        answer: MalAnswer[tuple[MalEntry, ...]] = self._ask(lambda: self._client.entries(kind))
+        self._measure_clock(answer.server_time)
+        entries: dict[int, MalEntry] = {entry.title.mal_id: entry for entry in answer.value}
+        for mal_id in self._missing(kind, entries):
+            if self._stopping:
+                raise MalListError(ListRefusal.STOPPING)
+            current: MalEntry | None = self._entry_or_none((kind, mal_id))
+            if current is not None and current.listed is not None:
+                entries[mal_id] = current
+        self._take_list(kind, KindCopy(read_at, entries))
+
+    def _missing(self, kind: MalKind, entries: dict[int, MalEntry]) -> tuple[int, ...]:
+        with self._wake:
+            known: set[int] = set() if self._copy is None else set(self._copy.entries(kind))
+            for item in self._queue.items:
+                if item.key[0] is kind and item.before.listed is not None:
+                    known.add(item.key[1])
+            return tuple(sorted(known - set(entries)))
+
+    def _entry_or_none(self, key: EntryKey) -> MalEntry | None:
+        try:
+            return self._ask(lambda: self._client.entry(*key)).value
+        except MalRefusedError as error:
+            if error.status != _NOT_FOUND:
+                raise
+            return None
+
+    def _take_list(self, kind: MalKind, read: KindCopy) -> None:
+        if self._account is None:
+            raise MalListError(ListRefusal.SIGNED_OUT)
+        copy: ListCopy = ListCopy(self._account, {**({} if self._copy is None else self._copy.lists), kind: read})
+        self._store.save_copy(copy)
+        with self._wake:
+            self._copy = copy
+            self._seen = {key: known for key, known in self._seen.items() if key[0] is not kind}
+            queue: Queue = self._queue
+            notices: list[Notice] = []
+            for item in queue.items:
+                if item.key[0] is not kind:
+                    continue
+                current: MalEntry = read.entries.get(item.key[1]) or replace(item.before, listed=None)
+                result: Comparison = compared(item, current, self._clock_error)
+                queue = queue.without(item.key) if result.item is None else queue.with_item(result.item)
+                notices.extend(self._notices(result, current))
+            self._commit(queue, *notices)
+
+    def _search(self, kind: MalKind, text: str) -> tuple[ListRow, ...]:
+        self._verify_account()
+        found: tuple[MalEntry, ...] = self._ask(lambda: self._client.search(kind, text))
+        with self._wake:
+            now: datetime = self._clock()
+            result: list[ListRow] = []
+            for entry in found:
+                key: EntryKey = (kind, entry.title.mal_id)
+                self._seen[key] = (entry, now)
+                if self._queue.find(key) is None:
+                    result.append(ListRow(entry.title, entry.listed))
+                else:
+                    result.append(self._row(key) or ListRow(entry.title, None, waiting=True))
+            return tuple(result)
+
+    def _look_up(self, key: EntryKey) -> None:
+        self._verify_account()
+        entry: MalEntry | None = self._entry_or_none(key)
+        if entry is None:
+            raise MalListError(ListRefusal.UNKNOWN_TITLE)
+        with self._wake:
+            self._seen[key] = (entry, self._clock())
+
+    # ── Sign-in ───────────────────────────────────────────────────────────────
+
+    def _sign_in(self, cancel: threading.Event) -> None:
+        self._session.sign_in(cancel)
+        with self._wake:
+            self._account = None
+            self._connect(ListConnection.READY)
+        self._reset_retries()
+        try:
+            self._verify_account()
+        except MalError as error:
+            logger.warning("The signed-in MAL account is not known yet", code=error.context.code)
+
+    def _sign_out(self, discard: int) -> None:
+        with self._wake:
+            waiting: int = len(self._queue.items)
+            if waiting > discard:
+                raise MalListError(ListRefusal.CHANGES_WAITING, waiting=waiting)
+            self._session.sign_out()
+            self._connect(ListConnection.SIGNED_OUT)
+            self._store.clear()
+            self._queue, self._copy, self._account = Queue(), None, None
+            self._seen.clear()
+            logger.info("MAL list forgotten", discarded=waiting)
+            self._changed()
+
+
+# ── Failures ──────────────────────────────────────────────────────────────────
+
+
+def _source(error: Exception) -> BaseException:
+    return error.__cause__ or error if isinstance(error, MalUnconfirmedError) else error
+
+
+def _refusal(error: MalError) -> MalListError:
+    match error:
+        case MalPausedError(until=until):
+            refusal: MalListError = MalListError(
+                ListRefusal.PAUSED, until=datetime.fromtimestamp(until, UTC).isoformat()
+            )
+        case MalLoginRequiredError():
+            refusal = MalListError(ListRefusal.LOGIN_REQUIRED)
+        case MalRefusedError(status=status):
+            refusal = MalListError(ListRefusal.REFUSED_BY_MAL, status=status)
+        case MalSignInError(reason=reason):
+            refusal = MalListError(ListRefusal.LOGIN_FAILED, cause=reason.value)
+        case MalStorageError():
+            refusal = MalListError(ListRefusal.STORAGE)
+        case _:
+            refusal = MalListError(ListRefusal.UNAVAILABLE)
+    refusal.__cause__ = error
+    return refusal
