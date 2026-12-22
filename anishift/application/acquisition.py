@@ -995,9 +995,9 @@ class AcquisitionService:
                     return fetched
                 kept: FranchiseGraph | None = entry.graph
                 if fetched.complete or kept is None or not kept.complete or kept.as_of is not None:
-                    entry.graph = fetched
-                entry.graph_at = now
-                graph = entry.graph
+                    kept = fetched
+                entry.graph, entry.graph_at = kept, now
+                graph = kept
         return graph
 
     def episodes(self, anilist_id: int) -> EpisodeListing:
