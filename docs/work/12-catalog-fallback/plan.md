@@ -164,8 +164,10 @@ search, prequel_episodes, library_graph: zawsze najpierw żądanie, po porażce 
 - `merge_listing` na kopii dodaje i przesuwa cele, ale niczego nie wycofuje, nie zmienia statusu katalogu i nie kończy
   przeglądu (W13).
 - `subscription_add` odmawia `subscription_catalog_saved`, gdy lista albo franczyza ma chwilę zapisu (D2).
-- `CatalogOutage` pamięta chwilę zapisu na subskrypcję (tylko w pamięci), oddaje najstarszą do `subscriptions_list` i
-  raz na rundę loguje „Subscriptions checked on saved AniList data”.
+- `CatalogOutage` pamięta chwilę zapisu na subskrypcję (tylko w pamięci), oddaje najstarszą wśród niewstrzymanych do
+  `subscriptions_list` i raz na rundę loguje „Subscriptions checked on saved AniList data”.
+- Subskrypcja sprawdzona na kopii wraca po `RECHECK_AFTER = 15 min`, nie po dobie, bo inaczej wiersz „AniList nie
+  odpowiada” stałby do doby po powrocie AniList.
 
 ### 8.5 Panel
 

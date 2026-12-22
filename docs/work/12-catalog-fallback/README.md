@@ -4,7 +4,7 @@ AniShift działa dalej, gdy AniList nie odpowiada: subskrypcje, lista odcinków,
 z zapisanej ostatniej odpowiedzi AniList, a panel mówi, z kiedy są dane.
 
 **Status:** decyzje D1–D6 przyjęte, plan sprawdzony z kodem i uproszczony 2026-12-22 (baseline `main` @ `bb03252a`),
-kod w toku na gałęzi `fix/anilist-outage`. Przeglądy w `reviews/` dotyczą pierwszej wersji planu z 2026-10-25.
+kod gotowy na gałęzi `fix/anilist-outage`, czeka na przegląd innego modelu i checkpoint właściciela. Przeglądy w `reviews/` dotyczą pierwszej wersji planu z 2026-10-25.
 
 Wniosek w jednym zdaniu: żaden darmowy serwis bez klucza nie zastępuje AniList (Jikan wyłączono 2026-10-01), więc
 najprostsza skuteczna droga to lokalna kopia ostatnich odpowiedzi AniList używana tylko w czasie awarii.
