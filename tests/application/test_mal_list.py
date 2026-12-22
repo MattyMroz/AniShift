@@ -133,7 +133,7 @@ def _crashed_change(
         world.wait(lambda: steps.crashed.is_set() or world.list.waiting == 0)
     except Crash:
         pass
-    world.restart()
+    world.list.close()
     return world, accepted, steps
 
 
@@ -153,6 +153,7 @@ def test_process_end_at_any_step_neither_loses_nor_repeats_an_accepted_change(
     before, after = outcomes
     for crash_at in range(100):
         world, accepted, steps = _crashed_change(tmp_path / str(crash_at), change, crash_at, age_s)
+        world.open()
         status: ListStatus = world.settled()
         world.list.close()
         assert status.notices == (), crash_at
@@ -169,8 +170,13 @@ def test_process_end_at_any_step_neither_loses_nor_repeats_an_accepted_change(
 def test_step_right_after_a_process_end_adds_to_the_interrupted_one(tmp_path: Path) -> None:
     for crash_at in range(100):
         world, accepted, steps = _crashed_change(tmp_path / str(crash_at), _step, crash_at, 0.0)
+        world.server.down = True
+        world.open()
         shown: int | None = world.progress(SHOW)
         world.list.change(SHOW, _NEXT)
+        world.server.now += 120
+        world.server.down = False
+        world.restart()
         status: ListStatus = world.settled()
         world.list.close()
         assert shown is not None
