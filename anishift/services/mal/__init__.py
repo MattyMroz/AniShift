@@ -11,6 +11,7 @@ from anishift.services.mal.errors import (
     MalSignInError,
     MalStorageError,
     MalUnavailableError,
+    MalUnconfirmedError,
     SignInFailure,
 )
 from anishift.services.mal.tokens import MalTokenStore
@@ -45,5 +46,6 @@ __all__ = [
     "MalTitle",
     "MalTokenStore",
     "MalUnavailableError",
+    "MalUnconfirmedError",
     "SignInFailure",
 ]

@@ -22,10 +22,12 @@ from mal_support import (
     scripted,
 )
 
+from anishift.errors import TransientError
 from anishift.services.mal import (
     MalAnswer,
     MalChange,
     MalEntry,
+    MalError,
     MalKind,
     MalListed,
     MalLoginRequiredError,
@@ -35,6 +37,7 @@ from anishift.services.mal import (
     MalStatus,
     MalTitle,
     MalUnavailableError,
+    MalUnconfirmedError,
 )
 from anishift.services.mal.tokens import MalToken
 
@@ -263,6 +266,28 @@ def test_save_impossible_change_is_not_sent(change: MalChange) -> None:
     with pytest.raises(ValueError, match=r"no field|no volumes"):
         mal.client.save(MalKind.ANIME, 11, change)
     assert mal.sent == []
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (httpx.Response(503),),
+        (httpx.Response(400),),
+        (httpx.Response(404),),
+        (httpx.Response(429),),
+        (httpx.Response(200, text="<html>"),),
+        (httpx.ConnectError("offline"),),
+        (httpx.Response(401), httpx.Response(400)),
+    ],
+)
+def test_save_accepted_but_not_read_back_is_told_from_a_refusal(
+    answers: tuple[httpx.Response | Exception, ...],
+) -> None:
+    mal: FakeMal = FakeMal(scripted(httpx.Response(200, json={}), *answers))
+    with pytest.raises(MalUnconfirmedError) as caught:
+        mal.client.save(MalKind.ANIME, 11, MalChange(score=5))
+    assert isinstance(caught.value, TransientError)
+    assert isinstance(caught.value.__cause__, MalError)
 
 
 def test_save_not_kept_by_mal_is_not_a_success() -> None:

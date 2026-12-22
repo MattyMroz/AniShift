@@ -15,6 +15,7 @@ __all__ = [
     "MalSignInError",
     "MalStorageError",
     "MalUnavailableError",
+    "MalUnconfirmedError",
     "SignInFailure",
 ]
 
@@ -73,6 +74,12 @@ class MalUnavailableError(MalError, TransientError):
     """MAL could not be reached or its answer was unusable; the outcome of a write is unknown."""
 
     error_code = ErrorCode.MAL_UNAVAILABLE
+
+
+class MalUnconfirmedError(MalError, TransientError):
+    """MAL accepted a change, but the entry could not be read back; the cause names the failure of that read."""
+
+    error_code = ErrorCode.MAL_UNCONFIRMED
 
 
 class MalSignInError(MalError, FatalError):

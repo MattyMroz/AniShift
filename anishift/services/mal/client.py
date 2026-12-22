@@ -13,7 +13,7 @@ import httpx
 
 from anishift.services.mal.auth import MalSession
 from anishift.services.mal.connection import json_object
-from anishift.services.mal.errors import MalRefusedError, MalUnavailableError
+from anishift.services.mal.errors import MalError, MalRefusedError, MalUnavailableError, MalUnconfirmedError
 from anishift.services.mal.types import (
     MalAnswer,
     MalChange,
@@ -150,7 +150,12 @@ class MalClient:
     def save(self, kind: MalKind, mal_id: int, change: MalChange) -> MalAnswer[MalEntry]:
         """Add or change one entry and return it as MAL keeps it, because MAL silently cuts too high progress."""
         self._session.send("PATCH", _entry_url(kind, mal_id), form=_form(kind, change))
-        answer: MalAnswer[MalEntry] = self.entry(kind, mal_id)
+        try:
+            answer: MalAnswer[MalEntry] = self.entry(kind, mal_id)
+        except MalError as error:
+            logger.warning("MAL entry saved but not read back", kind=kind, code=error.context.code)
+            message: str = "MyAnimeList accepted the change, but the entry could not be read back"
+            raise MalUnconfirmedError(message) from error
         if answer.value.listed is None:
             raise _unusable()
         logger.info("MAL entry saved", kind=kind)
