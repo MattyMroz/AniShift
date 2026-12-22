@@ -39,8 +39,11 @@ if TYPE_CHECKING:
     from anishift.services.torrents import TorrentFile, TorrentInfo
 
 __all__ = [
+    "INSPECTION_FAILED",
     "MetadataCheck",
+    "StepRetries",
     "TransferInspector",
+    "client_unreachable",
     "episode_files",
     "file_map_revision",
     "flat_layout",
@@ -85,8 +88,16 @@ _FIRST_ORDINAL: Final[int] = 2
 _ORDINAL_TAIL: Final[re.Pattern[str]] = re.compile(r" \[\d+\]$")
 """Collision ordinal a free core ends with."""
 
-_FAILURES_BEFORE_PROBLEM: Final[int] = 3
-"""Consecutive failed inspections of one transfer before its release stops with a visible problem."""
+INSPECTION_FAILED: Final[str] = "The files of this download could not be checked; resume it to try again"
+"""Problem recorded when an answering client kept refusing the details of one transfer."""
+
+CLIENT_SILENT_CODES: Final[frozenset[ErrorCode]] = frozenset(
+    {ErrorCode.TORRENT_CLIENT_UNAVAILABLE, ErrorCode.TORRENT_CLIENT_UNAUTHORIZED}
+)
+"""Error codes of a client that gave no usable answer."""
+
+_PROMPT_RETRIES: Final[tuple[float, ...]] = (0.0, 0.0)
+"""Waits between the inspections of one refused transfer when the caller spaces none."""
 
 _MISSING_BEFORE_TRANSITION: Final[int] = 3
 """Consecutive successful list reads missing a hash before its transfer becomes uncertain or removed."""
@@ -115,6 +126,39 @@ class _Progress:
     downloading: bool
 
 
+class StepRetries:
+    """Bounded, spaced repeats of steps that failed for a reason that may pass, kept for one owner session."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock: Callable[[], float] = clock
+        self._failed: dict[str, tuple[int, float]] = {}
+
+    def waiting(self, key: str) -> bool:
+        """Whether the last failure of *key* is still too fresh for another try."""
+        return key in self._failed and self._clock() < self._failed[key][1]
+
+    def again(self, key: str, delays: Sequence[float], *, then_every_s: float | None = None) -> float | None:
+        """Record a failure of *key* and return the wait before its next try, or nothing once *delays* are spent.
+
+        With *then_every_s* a spent step stays spent and still waits that long before every further try.
+        """
+        failures: int = self._failed.pop(key, (0, 0.0))[0]
+        if failures >= len(delays):
+            if then_every_s is not None:
+                self._failed[key] = (failures, self._clock() + then_every_s)
+            return None
+        self._failed[key] = (failures + 1, self._clock() + delays[failures])
+        return delays[failures]
+
+    def settle(self, key: str) -> None:
+        """Forget the failures of *key*, because it succeeded or a person asked for a new try."""
+        self._failed.pop(key, None)
+
+    def retain(self, keys: Collection[str]) -> None:
+        """Forget the failures of every step outside *keys*."""
+        self._failed = {key: value for key, value in self._failed.items() if key in keys}
+
+
 class TransferInspector:
     """Reconcile active transfers with their selected files and local readability."""
 
@@ -134,7 +178,7 @@ class TransferInspector:
         self._stalled: frozenset[str] = frozenset()
         self._snapshot: tuple[TorrentInfo, ...] = ()
         self._failures: frozenset[tuple[str, str]] = frozenset()
-        self._refused: dict[str, int] = {}
+        self._refused: StepRetries = StepRetries(clock)
         self._missing: dict[str, int] = {}
 
     def snapshot(self) -> tuple[TorrentInfo, ...]:
@@ -159,11 +203,12 @@ class TransferInspector:
         *,
         stall_after_s: float = float("inf"),
         held: frozenset[str] = frozenset(),
+        retry_delays: Sequence[float] = _PROMPT_RETRIES,
     ) -> tuple[AcquisitionConfirmation, ...]:
         """Read the client once and refresh the details of the selected files whenever the transfer moved bytes."""
         if not acquisitions:
             self._files.clear()
-            self._refused.clear()
+            self._refused.retain(())
             self._missing.clear()
             self._note_failures(frozenset(), None)
             return ()
@@ -187,7 +232,7 @@ class TransferInspector:
         )
         self._record_progress({key: value for key, value in transfers.items() if key in active}, stall_after_s, held)
         self._files = {key: value for key, value in self._files.items() if key in active}
-        self._refused = {key: value for key, value in self._refused.items() if key in active}
+        self._refused.retain(active)
         results: list[AcquisitionConfirmation] = []
         natures: set[tuple[str, str]] = set()
         reason: str | None = None
@@ -210,14 +255,22 @@ class TransferInspector:
             if acquisition.state is AcquisitionState.FAILED or acquisition.problem is not None:
                 results.append(acquisition)
                 continue
+            if self._refused.waiting(acquisition.info_hash):
+                natures.update(self._failures)
+                results.append(acquisition)
+                continue
             try:
                 result: AcquisitionConfirmation = self._inspect(acquisition, transfers.get(acquisition.info_hash))
             except (AniShiftError, OSError) as problem:
                 natures.add((type(problem).__name__, failure_code(problem)))
                 reason = reason or sanitize_event_message(str(problem))
-                result = acquisition if _client_unreachable(problem) else self._refused_inspection(acquisition, problem)
+                result = (
+                    acquisition
+                    if client_unreachable(problem)
+                    else self._refused_inspection(acquisition, problem, retry_delays)
+                )
             else:
-                self._refused.pop(acquisition.info_hash.casefold(), None)
+                self._refused.settle(acquisition.info_hash)
             results.append(result)
         self._note_failures(frozenset(natures), reason)
         return tuple(results)
@@ -226,19 +279,17 @@ class TransferInspector:
         self,
         acquisition: AcquisitionConfirmation,
         problem: AniShiftError | OSError,
+        retry_delays: Sequence[float],
     ) -> AcquisitionConfirmation:
-        key: str = acquisition.info_hash.casefold()
-        attempts: int = self._refused.get(key, 0) + 1
-        self._refused[key] = attempts
-        if attempts < _FAILURES_BEFORE_PROBLEM:
+        if self._refused.again(acquisition.info_hash, retry_delays) is not None:
             return acquisition
         logger.warning(
             "A transfer keeps failing inspection",
-            attempts=attempts,
+            attempts=len(retry_delays) + 1,
             error_class=type(problem).__name__,
             code=failure_code(problem),
         )
-        return replace(acquisition, problem=sanitize_event_message(str(problem)))
+        return replace(acquisition, problem=INSPECTION_FAILED)
 
     def _note_failures(self, natures: frozenset[tuple[str, str]], reason: str | None) -> None:
         previous: frozenset[tuple[str, str]] = self._failures
@@ -565,8 +616,9 @@ def _ready_file(directory: Path, file: TorrentFile) -> bool:
         return False
 
 
-def _client_unreachable(problem: AniShiftError | OSError) -> bool:
-    return isinstance(problem, AniShiftError) and problem.context.code is ErrorCode.TORRENT_CLIENT_UNAVAILABLE
+def client_unreachable(problem: AniShiftError | OSError | ValueError) -> bool:
+    """Whether *problem* says the client gave no usable answer, which proves nothing about one transfer."""
+    return isinstance(problem, AniShiftError) and problem.context.code in CLIENT_SILENT_CODES
 
 
 def _updated(before: AcquisitionConfirmation, after: AcquisitionConfirmation) -> AcquisitionConfirmation:

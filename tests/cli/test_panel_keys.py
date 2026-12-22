@@ -39,6 +39,7 @@ from anishift.application.control_views import (
     encode_view,
 )
 from anishift.application.intents import GroupIntent, ProductIntent, ProductKind, RunMode
+from anishift.application.transfers import INSPECTION_FAILED
 from anishift.cli.interactive import actions as actions_module
 from anishift.cli.interactive import app as interactive_app
 from anishift.cli.interactive import state as state_module
@@ -71,6 +72,7 @@ from anishift.cli.interactive.state import StateController, StateResult, _Tab
 from anishift.cli.interactive.state_library import UNRECOGNIZED_KEY, detail_actions
 from anishift.cli.interactive.state_processing import download_progress, history_actions
 from anishift.cli.interactive.state_subscriptions import subscription_actions
+from anishift.cli.interactive.state_texts import clock_time
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import ControlError, ControlErrorCode
@@ -1422,6 +1424,22 @@ def test_a_download_problem_names_its_cause_in_short(problem: str, label: str) -
     assert download_progress(item, {}, connected=True) == (label, None)
 
 
+def test_work_waiting_for_its_repeat_names_the_time_or_the_pause_and_can_be_cancelled() -> None:
+    moment: str = "2026-12-21T12:10:00+00:00"
+    item: dict[str, object] = {
+        "stage": "waiting",
+        "reason": "processing_failed",
+        "attention": True,
+        "retry_at": moment,
+        "run_id": "run",
+    }
+
+    assert download_progress(item, {}, connected=True) == (f"Ponowię o {clock_time(moment)}", None)
+    assert download_progress(item, {"paused": True}, connected=True) == ("Wstrzymane", None)
+    assert processing_module.cancel_target(item) == ("run_id", "run")
+    assert processing_module.cancel_target({**item, "set_id": "set"}) is None
+
+
 def test_every_short_download_problem_matches_an_owner_sentence() -> None:
     owner: set[str] = {
         automation_module._STATE_NOT_SAVED,
@@ -1431,6 +1449,8 @@ def test_every_short_download_problem_matches_an_owner_sentence() -> None:
         automation_module._SELECTION_MISMATCH,
         automation_module._SEND_UNCONFIRMED,
         automation_module._METADATA_STOPPED,
+        automation_module._SELECTION_FAILED,
+        INSPECTION_FAILED,
     }
 
     assert set(processing_module._DOWNLOAD_PROBLEMS) == owner

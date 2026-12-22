@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
 
+import deepl
+import httpx
 import pytest
 from conftest import requires_binaries
 from fakes import FakeMediaProbe
@@ -24,7 +26,7 @@ from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifet
 from anishift.application.audio_handler import AudioTaskHandler
 from anishift.application.cancellation import CancellationToken, NeverCancelledToken
 from anishift.application.composition_handler import CompositionTaskHandler
-from anishift.application.control import AutomationPolicy, RequestState, WatchState
+from anishift.application.control import TEMPORARY_FAILURES, AutomationPolicy, RequestState, WatchState
 from anishift.application.control_views import LibrarySet
 from anishift.application.events import RunEvent, RunEventKind, WorkerNotification
 from anishift.application.extraction_handler import LegacyExtractionAdapter
@@ -99,7 +101,13 @@ from anishift.services.subtitles import (
     split_subtitles,
 )
 from anishift.services.subtitles.text import visible_text, visible_verses
-from anishift.services.translation.protocols import TranslationCancellation, TranslationObserver
+from anishift.services.translation.config import TranslationConfig
+from anishift.services.translation.engines.deepl.config import DeeplConfig
+from anishift.services.translation.engines.deepl.service import DeeplService
+from anishift.services.translation.engines.google.api_backend import MobileTranslateClient
+from anishift.services.translation.engines.google.service import GoogleService
+from anishift.services.translation.protocols import TranslationCancellation, TranslationEngine, TranslationObserver
+from anishift.services.translation.service import TranslationService
 from anishift.services.translation.types import FileTranslation, TranslatedLine
 from anishift.services.tts import (
     AudioFormat,
@@ -499,6 +507,73 @@ def test_translation_handler_lays_out_with_the_fonts_of_its_optional_source_cont
     assert extracted == [(video.path, staging)]
     assert indexed == [(staging / "Episode.ttf",)]
     assert "PL Hello" in result.outputs[0].path.read_text(encoding="utf-8")
+
+
+class _RefusingDeepl:
+    def __init__(self, failure: Exception) -> None:
+        self.failure: Exception = failure
+
+    def translate_text(self, texts: list[str], *, target_lang: str, source_lang: str | None) -> list[object]:
+        del texts, target_lang, source_lang
+        raise self.failure
+
+
+def _refusing_engine(failure: int | Exception) -> TranslationEngine:
+    if isinstance(failure, deepl.DeepLException):
+        engine: DeeplService = DeeplService(DeeplConfig(api_key="key", max_retries=0))
+        engine._client = _RefusingDeepl(failure)
+        return engine
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if isinstance(failure, int):
+            return httpx.Response(failure, text="Sorry")
+        failure.request = request  # type: ignore[attr-defined]
+        raise failure
+
+    google: GoogleService = GoogleService(TranslationConfig(engine="google", max_retries=0))
+    google._client = MobileTranslateClient()
+    google._client._client = httpx.Client(transport=httpx.MockTransport(answer))
+    return google
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("failure", "code", "temporary"),
+    [
+        (429, "TRANSLATION_RATE_LIMITED", True),
+        (502, "NETWORK_ERROR", True),
+        (httpx.ConnectError("down"), "NETWORK_ERROR", True),
+        (httpx.ReadTimeout("slow"), "TIMEOUT", True),
+        (200, "TRANSLATION_FAILED", False),
+        (deepl.TooManyRequestsException("busy"), "TRANSLATION_RATE_LIMITED", True),
+        (deepl.ConnectionException("down"), "NETWORK_ERROR", True),
+        (deepl.DeepLException("busy", http_status_code=503), "NETWORK_ERROR", True),
+        (deepl.DeepLException("bad", http_status_code=400), "TRANSLATION_ENGINE_ERROR", False),
+        (deepl.QuotaExceededException("month"), "TRANSLATION_QUOTA_EXHAUSTED", False),
+        (deepl.AuthorizationException("key"), "TRANSLATION_AUTH_FAILED", False),
+    ],
+)
+def test_a_refused_translation_reaches_the_owner_with_the_code_of_its_cause(
+    tmp_path: Path, failure: int | Exception, code: str, *, temporary: bool
+) -> None:
+    source_path: Path = tmp_path / "episode.srt"
+    _write_srt(source_path)
+    source: Artifact = _ready("source", ArtifactKind.SOURCE_SUBTITLES, source_path)
+    output: Artifact = _output("full", ArtifactKind.FULL_PL, subtitle_format="srt")
+    service: TranslationService = TranslationService(
+        TranslationConfig(engine="any"), engine_factory=lambda _engine, _config: _refusing_engine(failure)
+    )
+
+    with pytest.raises(AniShiftError) as raised:
+        TranslationTaskHandler(service, run_root=tmp_path / "run").execute(
+            _task(TaskKind.TRANSLATE_SUBTITLES, ("source",), ("full",), (("output_format", "srt"),)),
+            ArtifactSnapshot({"source": source}, {"full": output}),
+            NeverCancelledToken(),
+            _ProgressSink(),
+        )
+
+    assert raised.value.context.code.value == code
+    assert (code in TEMPORARY_FAILURES) is temporary
 
 
 @pytest.mark.integration

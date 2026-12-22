@@ -122,14 +122,17 @@ class RunJournal:
         return journal
 
     @classmethod
-    def load(cls, path: Path) -> RunJournal:
-        """Reconcile an interrupted rename and reject changed or missing saved inputs."""
+    def load(cls, path: Path, *, idle: frozenset[str] = frozenset(), left: frozenset[str] = frozenset()) -> RunJournal:
+        """Reconcile an interrupted rename and reject changed or missing saved inputs.
+
+        Finished *idle* groups keep their place without any file proof, and *left* groups leave the graph.
+        """
         revision: tuple[int, int, int, int] = _revision(path)
         checkpoint: _Checkpoint = cached_adapter(_Checkpoint).validate_json(read_checkpoint(path), strict=True)
         if checkpoint.version != CHECKPOINT_VERSION:
             msg = "The saved run checkpoint has an unsupported version"
             raise ExecutionError(msg)
-        journal: RunJournal = cls(path, checkpoint)
+        journal: RunJournal = cls(path, _narrowed(checkpoint, idle, left) if idle | left else checkpoint)
         journal._revision = revision
         journal._reconcile_publication()
         journal.validate_inputs()
@@ -363,6 +366,49 @@ def _completed(checkpoint: _Checkpoint, result: TaskResult) -> _Checkpoint:
         staged=None,
         inflight=checkpoint.inflight - {result.task_id},
         done=(*checkpoint.done, replace(finished, depends_on=())),
+    )
+
+
+def without_groups(plan: ExecutionPlan, group_ids: frozenset[str]) -> ExecutionPlan:
+    """Return *plan* without the groups named by *group_ids* and everything that belongs to them."""
+    if not group_ids:
+        return plan
+    return replace(
+        plan,
+        groups=tuple(group for group in plan.groups if group.group_id not in group_ids),
+        artifacts=tuple(artifact for artifact in plan.artifacts if artifact.group_id not in group_ids),
+        tasks=tuple(task for task in plan.tasks if task.group_id not in group_ids),
+        problems=tuple(problem for problem in plan.problems if problem.group_id not in group_ids),
+    )
+
+
+def _narrowed(checkpoint: _Checkpoint, idle: frozenset[str], left: frozenset[str]) -> _Checkpoint:
+    kept: frozenset[Path | None] = frozenset(
+        path
+        for artifact in without_groups(checkpoint.plan, idle | left).artifacts
+        for path in (artifact.path, artifact.preserved_path)
+    )
+    dropped: frozenset[Path | None] = (
+        frozenset(
+            path
+            for artifact in checkpoint.plan.artifacts
+            if artifact.group_id in idle | left
+            for path in (artifact.path, artifact.preserved_path)
+        )
+        - kept
+    )
+    plan: ExecutionPlan = without_groups(checkpoint.plan, left)
+    tasks: frozenset[str] = frozenset(task.task_id for task in plan.tasks)
+    publishing: bool = checkpoint.pending is not None and checkpoint.pending.task_id in tasks
+    return replace(
+        checkpoint,
+        plan=plan,
+        inputs=tuple(item for item in checkpoint.inputs if item.path not in dropped),
+        outputs=tuple(item for item in checkpoint.outputs if item.path not in dropped),
+        pending=checkpoint.pending if publishing else None,
+        staged=checkpoint.staged if publishing else None,
+        inflight=checkpoint.inflight & tasks,
+        done=tuple(task for task in checkpoint.done if task.group_id not in left),
     )
 
 

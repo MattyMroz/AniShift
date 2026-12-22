@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import os
 import threading
@@ -53,6 +55,7 @@ from anishift.application.control import (
     ASSIGNMENT_STOPS,
     DELETION_BATCH,
     REMOVED_FROM_CLIENT,
+    TEMPORARY_FAILURES,
     VERIFICATION_REJECT,
     VERIFICATION_SKIPPED,
     AcquisitionConfirmation,
@@ -83,15 +86,18 @@ from anishift.application.control import (
     SourceSelection,
     TorrentioReference,
     WatchState,
+    WorkRetry,
     auto_admissible,
     choice_traits,
     compact_acquisition,
     deletion_batches,
     episode_conflict,
+    interruptions,
     latest_deletions,
     legacy_conflict,
     legacy_number,
     mark_manual_handled,
+    planned_retry,
     preflight,
     record_command,
     record_request,
@@ -100,6 +106,8 @@ from anishift.application.control import (
     restorable_deletions,
     restore_gone,
     retain_deletions,
+    with_interruptions,
+    with_planned_retry,
 )
 from anishift.application.control_payloads import decode_intent
 from anishift.application.control_views import (
@@ -156,7 +164,13 @@ from anishift.application.episode_selection import (
 )
 from anishift.application.events import RunEventKind, failure_code, sanitize_event_message
 from anishift.application.history import HistoryEvent, HistoryJournal, HistoryKind
-from anishift.application.inspection import EncodedWorkspace, InspectedWorkspace, encode_workspace, workspace_page
+from anishift.application.inspection import (
+    EncodedWorkspace,
+    InspectedWorkspace,
+    encode_workspace,
+    path_stamp,
+    workspace_page,
+)
 from anishift.application.intents import (
     AutoPreset,
     ExternalAudioRole,
@@ -189,7 +203,7 @@ from anishift.application.planner import auto_group_products
 from anishift.application.planning import ExecutionPlan, PlanTask, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
-from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint
+from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint, without_groups
 from anishift.application.release_quality import ResolutionClass, resolution, resolution_class
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE, GroupResult, GroupStatus, ProducedArtifact, RunResult
 from anishift.application.scheduler_runtime import TERMINAL_TASK_STATES
@@ -245,8 +259,12 @@ from anishift.application.subscription_targets import (
 )
 from anishift.application.subscription_targets import completed as season_completed
 from anishift.application.transfers import (
+    CLIENT_SILENT_CODES,
+    INSPECTION_FAILED,
     MetadataCheck,
+    StepRetries,
     TransferInspector,
+    client_unreachable,
     episode_files,
     file_map_revision,
     flat_layout,
@@ -352,6 +370,12 @@ _PANEL_START_GRACE_S: Final[float] = 5.0
 
 COMMAND_TIMEOUT_S: Final[float] = 300.0
 """Wait for one command before the connection is answered with an internal fault."""
+
+_HELD_RETRY_S: Final[float] = 60.0
+"""Wait before a due repeat of failed work looks again at a group someone still holds."""
+
+_SOURCE_VERSION_LENGTH: Final[int] = 16
+"""Digits of the source fingerprint digest naming one version of a group in a notification key."""
 
 _ID_BYTES: Final[int] = 8
 """Random bytes making one generated run, preview or command identifier unique."""
@@ -512,6 +536,29 @@ _SETTLING_SELECTION_STATES: Final[frozenset[str]] = frozenset(
 METADATA_TIMEOUT_S: Final[float] = 600.0
 """Working time a selective transfer may spend without its file list before it is reported (D-02)."""
 
+_REMOTE_INTERRUPTED: Final[str] = (
+    "A remote operation was interrupted without confirmation; saved products remain and an explicit resume is required"
+)
+"""Problem of a run whose remote step may already have been performed, so repeating it is the owner's decision."""
+
+_RECOVERY_EXHAUSTED: Final[str] = "Automatic recovery attempts are exhausted; select the files and explicitly resume"
+"""Problem of a run that was interrupted more often than the retry budget allows."""
+
+_RECOVERY_SOURCES_CHANGED: Final[str] = "The sources changed or are missing; inspect the files before resuming"
+"""Problem of an interrupted run whose source files are no longer the ones it accepted."""
+
+_RECOVERY_STOPS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        _REMOTE_INTERRUPTED: "przerwany razem z AniShift w trakcie pracy usługi, P dokończy pracę",
+        _RECOVERY_EXHAUSTED: "przerywany za każdym razem, P dokończy pracę",
+        _RECOVERY_SOURCES_CHANGED: "pliki zmieniły się albo zniknęły w trakcie pracy",
+    }
+)
+"""Polish cause of each interrupted run that is not resumed on its own, keyed by its problem."""
+
+_RECOVERY_REFUSED: Final[str] = "przerwanego zlecenia nie da się wznowić, uruchom je w Ręcznym"
+"""Polish cause of an interrupted run whose saved plan can no longer be read, planned or admitted."""
+
 _NO_FILE_LIST: Final[str] = "No file list was received for this download; resume it to keep waiting"
 """Problem recorded when a selective transfer did not deliver its metadata in time."""
 
@@ -521,11 +568,55 @@ _FILE_MAP_CHANGED: Final[str] = "The file list of this download changed after it
 _SELECTION_MISMATCH: Final[str] = "This download no longer matches its saved file selection or folder"
 """Problem recorded when the client location, file map or priorities differ from the applied selection."""
 
+_SELECTION_FAILED: Final[str] = "The client kept refusing the files of this download; resume it to try again"
+"""Problem recorded when the bounded retries of a file selection or of its start are spent."""
+
+_PUBLICATION_FAILED: Final[str] = "The downloaded episode could not be saved in the library; it is tried again later"
+"""Problem of a publication this computer keeps refusing, which another release would meet too."""
+
+_DISK_FULL: Final[str] = "The disk is too full for the downloaded episode; it is tried again later"
+"""Problem of a publication that keeps running out of disk space."""
+
+_UNPUBLISHABLE: Final[str] = "The downloaded files cannot be published as an episode"
+"""Problem of a publication refused for the downloaded files themselves after its bounded retries."""
+
+_PUBLICATION_WAITS: Final[Mapping[str, str]] = MappingProxyType(
+    {_PUBLICATION_FAILED: "publication_failed", _DISK_FULL: "disk_full"}
+)
+"""Publication problems of this computer, which keep the attempt and its files, keyed to the notice reason."""
+
+_PUBLICATION_STOPS: Final[Mapping[str, str]] = MappingProxyType({_UNPUBLISHABLE: "unpublishable"})
+"""Publication problems of the release that end a subscription attempt, keyed to the reason the attempt records."""
+
+PUBLICATION_RETRY_S: Final[float] = 1800.0
+"""Wait between further tries of a publication this computer keeps refusing."""
+
+_CLIENT_SILENT: Final[str] = "client_silent"
+"""Reason of a selection step the client keeps leaving without an answer."""
+
+_COMPUTER_FAULT: Final[str] = "computer_fault"
+"""Reason of a selection step the files of this computer keep refusing."""
+
 _SEND_UNCONFIRMED: Final[str] = "The client does not show this download; resume it to check again"
 """Problem recorded when the client kept not listing a transfer whose submission was not confirmed."""
 
 _SEND_CHECKS: Final[int] = 5
-"""Consecutive client reads a submitted selective transfer may be missing from before it is reported."""
+"""Fewest client reads a submitted selective transfer must miss before it is closed as never received."""
+
+SEND_ABSENCE_S: Final[float] = 300.0
+"""Time a submitted selective transfer must stay missing from an answering client before it is closed."""
+
+LATE_SEND_WINDOW_S: Final[float] = 3600.0
+"""Time after a send was closed as never received in which its torrent is still looked for in the client."""
+
+LATE_SEND_CHECK_S: Final[float] = 60.0
+"""Delay between client reads that only look for the torrent of a closed send."""
+
+UNCONFIRMED_NOTICE_S: Final[float] = 1800.0
+"""Age at which a transfer the client still cannot settle is reported once, while its checks go on."""
+
+UNCONFIRMED_WINDOW_S: Final[float] = 7 * 24 * 3600.0
+"""Age after which an unconfirmed transfer is history that no check, notice or new attempt touches."""
 
 _METADATA_STOPPED: Final[str] = "This download was stopped before its file list arrived and cannot resume safely"
 """Problem recorded when resuming a transfer without metadata would let the client fetch every file."""
@@ -539,6 +630,8 @@ _DEAD_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         _METADATA_STOPPED: "metadata_stopped",
         _FILE_MAP_CHANGED: "file_map_changed",
         _SELECTION_MISMATCH: "selection_mismatch",
+        _SELECTION_FAILED: "selection_failed",
+        INSPECTION_FAILED: "inspection_failed",
     }
 )
 """Transfer problems that end a subscription attempt, keyed to the reason the attempt records."""
@@ -548,6 +641,56 @@ _DEAD_FACTS: Final[frozenset[str]] = frozenset({"stalled", "metadata_timeout"})
 
 _REPLACED: Final[str] = "replaced"
 """Closing reason of an attempt an explicit order replaced, which is no failure."""
+
+_NEVER_RECEIVED: Final[str] = "never_received"
+"""Closing reason of an attempt whose transfer an answering client proved it does not hold."""
+
+_LATE_SEND: Final[str] = "late_send"
+"""Reason of a torrent that appeared in the client after another release took its episode."""
+
+_ATTENTION_TITLE: Final[str] = "Materiał do sprawdzenia"
+"""Title of a notification about material that stopped and may need the owner."""
+
+_UNREADABLE_VIDEO: Final[str] = "video_unreadable"
+"""Reason of a video whose bounded probe retries are spent."""
+
+_START_FAILED: Final[str] = "start_failed"
+"""Reason of a source whose automatic start failed before any request was recorded."""
+
+_SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        _START_FAILED: "Auto nie mogło zacząć pracy, szczegóły w logu",
+        _UNREADABLE_VIDEO: "nie da się odczytać pliku wideo",
+        "audio_source_missing": "brak ścieżki audio, więc nie ma czego zmiksować z lektorem",
+    }
+)
+"""Polish cause of each source Auto cannot take, keyed by its reason or its blocking plan problem."""
+
+_SOURCE_REFUSED: Final[str] = "Auto nie może ułożyć planu, sprawdź go w Ręcznym"
+"""Polish cause of a source whose blocking plan problem has no phrase of its own."""
+
+_LIBRARY_OUTAGE: Final[NotificationKey] = ("library", "unreadable", "")
+"""Notification key of a library that keeps refusing its reads, held until one read succeeds."""
+
+_LIBRARY_OUTAGE_READS: Final[int] = 3
+"""Failed library reads in a row after which the owner is told."""
+
+_CLIENT_OUTAGE: Final[NotificationKey] = ("downloads", "client_silent", "")
+"""Notification key of a client that keeps failing its reads under accepted downloads, held until one succeeds."""
+
+CLIENT_OUTAGE_NOTICE_S: Final[float] = 1800.0
+"""Time the client must keep failing every read under accepted downloads before the owner is told."""
+
+_CLIENT_OUTAGE_GAP_S: Final[float] = 900.0
+"""Longest wait between two failed client reads that still belong to one outage."""
+
+_OUTAGES: Final[Mapping[NotificationKey, str]] = MappingProxyType(
+    {
+        _LIBRARY_OUTAGE: "Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min",
+        _CLIENT_OUTAGE: "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min",
+    }
+)
+"""Polish message of each outage that holds every episode at once, reported once until it ends."""
 
 _CHECK_NOTICES: Final[frozenset[str]] = frozenset({"no_admissible", "threshold", "pending", "sources_down"})
 """Notice reasons a subscription check publishes itself, with the counts only it knows."""
@@ -747,6 +890,30 @@ class _Preview:
     recipe: RecipePreferences = field(default_factory=RecipePreferences)
     fresh: ExecutionPlan | None = None
     """Plan of a resumed run under the current settings, rebased onto its checkpoint again at admission."""
+    interruptions: int = 0
+    idle: frozenset[str] = frozenset()
+    """Finished groups of a resumed run that stay in its request but not in the plan handed to the coordinator."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ResumeScope:
+    """How the groups of one stopped run divide before it continues."""
+
+    groups: tuple[InspectedSourceGroup, ...]
+    unfinished: frozenset[str]
+    idle: frozenset[str]
+    """Finished groups that are gone, busy or taken over by a newer request."""
+    left: frozenset[str]
+    """Unfinished groups that are gone, changed or taken over by a newer request."""
+    changed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Silence:
+    """First and last failed client read of one unbroken outage."""
+
+    since: datetime
+    seen: datetime
 
 
 type _Planned = tuple[ExecutionPlan, tuple[InspectedSourceGroup, ...], RebuildRequest | None, ExecutionPlan | None]
@@ -980,7 +1147,8 @@ class AutomationOwner:
             TransferInspector(service.acquisition, service.workspace_root) if service.acquisition is not None else None
         )
         self._transfers_at: float | None = None
-        self._send_misses: dict[str, int] = {}
+        self._send_misses: dict[str, tuple[int, float]] = {}
+        self._step_retries: StepRetries = StepRetries()
         self._own_starts: dict[str, float] = {}
         self._wanted_restores: dict[str, tuple[int, int]] = {}
         self._unverified: frozenset[str] = frozenset()
@@ -996,6 +1164,7 @@ class AutomationOwner:
         self._action_attempts: dict[str, tuple[str, int]] = {}
         self._transfers_problem: str | None = None
         self._transfers_failure: tuple[str, str] | None = None
+        self._client_silence: _Silence | None = None
         self._transfers_delay: float = TRANSFER_CHECK_INTERVAL_S
         self._subscriptions_problem: str | None = None
         self._files_lock: threading.Lock = threading.Lock()
@@ -1004,9 +1173,14 @@ class AutomationOwner:
         self._files_queued: bool = False
         self._inspecting: bool = False
         self._inspection_at: float | None = None
+        self._inspection_failures: int = 0
         self._library: InspectedWorkspace | None = None
         self._discovered: tuple[InspectedWorkspace, dict[str, WorkflowTarget], EncodedWorkspace] | None = None
         self._subtitles_missing: frozenset[str] = frozenset()
+        self._work_retry_at: float | None = None
+        self._probe_retries: StepRetries = StepRetries()
+        self._probes_due: dict[Path, float] = {}
+        self._probes_spent: set[str] = set()
         self._ready_library: tuple[LibrarySet, ...] = ()
         self._ready_groups: tuple[SourceGroup, ...] = ()
         self._series: dict[int, LibrarySeries] = {}
@@ -1015,6 +1189,9 @@ class AutomationOwner:
         self._recognition_requested: set[tuple[str, int]] = set(self._recognized)
         self._recognition_retry_s: float = RECOGNITION_RETRY_S
         self._recognition_retry_at: float | None = None
+        self._unsaved: dict[str, Callable[[], object]] = {}
+        self._unsaved_at: float | None = None
+        self._unsaved_rounds: int = 0
         self._stopping: threading.Event = threading.Event()
         self._covers: set[int] = set()
         self._covers_requested: set[int] = set()
@@ -1272,6 +1449,9 @@ class AutomationOwner:
                         self._subscriptions_at,
                         self._ready_retry_at,
                         self._recognition_retry_at,
+                        self._unsaved_at,
+                        self._work_retry_at,
+                        min(self._probes_due.values(), default=None),
                     )
                     if deadline is not None
                 )
@@ -1284,6 +1464,9 @@ class AutomationOwner:
                 self._poll_subscriptions()
                 self._poll_ready()
                 self._poll_recognition()
+                self._poll_unsaved()
+                self._poll_probes()
+                self._poll_work_retries()
                 continue
             except KeyboardInterrupt:
                 item = _ShutdownRequested(_ShutdownReason.INTERRUPT)
@@ -1308,6 +1491,9 @@ class AutomationOwner:
             self._poll_subscriptions()
             self._poll_ready()
             self._poll_recognition()
+            self._poll_unsaved()
+            self._poll_probes()
+            self._poll_work_retries()
             if self._drained():
                 return
 
@@ -1329,9 +1515,14 @@ class AutomationOwner:
         self._inspected_journals = {
             request.request_id: (request, journal) for request, journal in journals if request in self._state.requests
         }
+        if workspace is None:
+            self._retry_inspection()
+        else:
+            self._settle_inspection()
         if workspace is not None:
             self._library = workspace
             self._report_missing_subtitles(workspace)
+            self._retry_unread(workspace)
             self._project_ready(tuple(group.source for group in workspace.groups))
             with self._files_lock:
                 self._fresh_sources.intersection_update(
@@ -1350,6 +1541,8 @@ class AutomationOwner:
                 self._state.policy.auto_enabled or any(item.manual for item in self._state.acquisitions)
             ):
                 self._inspection_at = time.monotonic() + self._scan_interval_s
+        elif self._library is not None:
+            self._retry_unread(self._library)
         self._inspect_changes()
 
     def _report_missing_subtitles(self, workspace: InspectedWorkspace) -> None:
@@ -1365,6 +1558,57 @@ class AutomationOwner:
                 group_id=group_id,
             )
         self._subtitles_missing = missing
+
+    def _retry_unread(self, workspace: InspectedWorkspace) -> None:
+        """Probe each unreadable video outside ``ready`` again after a growing wait, then report it once."""
+        unread: frozenset[Path] = frozenset(workspace.unread_paths)
+        found: dict[Path, InspectedSourceGroup] = {
+            artifact.path: group
+            for group in workspace.groups
+            if not in_ready(group.source.directory, self._service.workspace_root)
+            for artifact in group.artifacts
+            if artifact.path in unread
+        }
+        keys: dict[Path, str] = {path: str(path_stamp(path)) for path in found}
+        self._probe_retries.retain(keys.values())
+        self._probes_spent.intersection_update(keys.values())
+        self._probes_due = {path: due for path, due in self._probes_due.items() if path in found}
+        for path, key in keys.items():
+            if key in self._probes_spent or self._probe_retries.waiting(key):
+                continue
+            wait: float | None = self._probe_retries.again(key, self._step_delays())
+            logger.warning("A video could not be read", group_id=found[path].group_id, retry_in_s=wait)
+            if wait is not None:
+                self._probes_due[path] = time.monotonic() + wait
+                continue
+            self._probes_spent.add(key)
+            self._report_source(found[path], _UNREADABLE_VIDEO)
+
+    def _poll_probes(self) -> None:
+        if self._shutting_down:
+            self._probes_due.clear()
+        now: float = time.monotonic()
+        due: frozenset[Path] = frozenset(path for path, moment in self._probes_due.items() if moment <= now)
+        if not due:
+            return
+        for path in due:
+            del self._probes_due[path]
+        with self._files_lock:
+            self._changed_paths.update(due)
+        self._queue_inspection()
+
+    def _report_source(self, group: InspectedSourceGroup, reason: str) -> None:
+        """Tell the owner once per source version why Auto cannot take one group."""
+        version: str = hashlib.sha256(repr(_group_fingerprint(group)).encode()).hexdigest()[:_SOURCE_VERSION_LENGTH]
+        key: NotificationKey = (group.group_id, version, reason)
+        if key in self._state.notified or not self._save(replace(self._state, notified=self._state.notified | {key})):
+            return
+        logger.warning("Auto cannot take a source", group_id=group.group_id, reason=reason)
+        name: str = next(
+            (artifact.path.name for artifact in group.artifacts if artifact.path is not None), group.source.stem
+        )
+        message: str = f"{name}: {_SOURCE_STOPS.get(reason, _SOURCE_REFUSED)}"
+        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
 
     def _on_owner[T](self, action: Callable[[], T]) -> T:
         future: Future[T] = Future()
@@ -1429,7 +1673,7 @@ class AutomationOwner:
         workspace: InspectedWorkspace | None = None
         journals: list[tuple[ProcessingRequest, RunJournal]] = []
         try:
-            workspace = self._service.discover(changed_paths=paths)
+            found: InspectedWorkspace = self._service.discover(changed_paths=paths)
             latest: dict[str, ProcessingRequest] = {
                 group: request for request in requests for group in request.group_ids
             }
@@ -1441,10 +1685,46 @@ class AutomationOwner:
                 journal: RunJournal | None = self._inspect_journal(request, previous.get(request.request_id))
                 if journal is not None:
                     journals.append((request, journal))
-        except (AniShiftError, OSError) as problem:
+            workspace = found
+        except Exception as problem:  # noqa: BLE001 - a lost inspection must return its files whatever stopped it
             logger.warning("Library reconciliation failed", error_class=type(problem).__name__)
+            self._return_changes(paths)
         finally:
             self._queue.put(_Inspected(workspace, tuple(journals)))
+
+    def _return_changes(self, paths: tuple[Path, ...] | None) -> None:
+        """Keep the files of a failed inspection waiting for the next one."""
+        with self._files_lock:
+            if paths is None:
+                self._reconcile = True
+            else:
+                self._changed_paths.update(paths)
+
+    def _retry_inspection(self) -> None:
+        """Look at the returned files again after a wait that grows with every failure in a row."""
+        delays: tuple[float, ...] = (self._scan_interval_s, *self._step_delays())
+        self._inspection_at = time.monotonic() + delays[min(self._inspection_failures, len(delays) - 1)]
+        self._inspection_failures += 1
+        if self._inspection_failures >= _LIBRARY_OUTAGE_READS:
+            self._report_outage(_LIBRARY_OUTAGE)
+
+    def _settle_inspection(self) -> None:
+        self._inspection_failures = 0
+        self._settle_outage(_LIBRARY_OUTAGE)
+
+    def _report_outage(self, outage: NotificationKey) -> None:
+        """Tell the owner once about one outage, also when a refused state write delays the notice."""
+        if outage in self._state.notified:
+            return
+        if not self._save(replace(self._state, notified=self._state.notified | {outage})):
+            return
+        logger.warning("A lasting outage was reported", outage=outage[0])
+        self._publish_notification(_ATTENTION_TITLE, _OUTAGES[outage], None)
+
+    def _settle_outage(self, outage: NotificationKey) -> None:
+        """Let the next outage of the same kind be reported again."""
+        if outage in self._state.notified:
+            self._save(replace(self._state, notified=self._state.notified - {outage}))
 
     def _inspect_journal(
         self, request: ProcessingRequest, previous: tuple[ProcessingRequest, RunJournal] | None
@@ -1489,14 +1769,18 @@ class AutomationOwner:
         groups: tuple[SourceGroup, ...] | None = None
         try:
             groups = self._service.library_inventory(paths)
-        except (AniShiftError, OSError) as problem:
+        except Exception as problem:  # noqa: BLE001 - a lost inspection must return its files whatever stopped it
             logger.warning("Ready inventory reconciliation failed", error_class=type(problem).__name__)
+            self._return_changes(paths)
         finally:
             self._queue.put(lambda: self._record_ready_inventory(groups))
 
     def _record_ready_inventory(self, groups: tuple[SourceGroup, ...] | None) -> None:
         self._inspecting = False
-        if groups is not None:
+        if groups is None:
+            self._retry_inspection()
+        else:
+            self._settle_inspection()
             self._project_ready(groups)
             self._publish_state()
         self._inspect_changes()
@@ -1550,7 +1834,17 @@ class AutomationOwner:
         for group in eligible:
             if group.group_id not in ready:
                 continue
-            self._start_automatic(group, preset)
+            known: tuple[ProcessingRequest, ...] = self._state.requests
+            try:
+                self._start_automatic(group, preset)
+            except Exception as problem:  # noqa: BLE001 - one broken group must not stop the owner or the others
+                logger.warning(
+                    "The automatic start of one group failed",
+                    group_id=group.group_id,
+                    error_class=type(problem).__name__,
+                )
+                if self._state.requests == known:
+                    self._report_source(group, _START_FAILED)
 
     def _automatic_products(self, group: InspectedSourceGroup, preset: AutoPreset) -> frozenset[ProductKind]:
         return auto_group_products(group, preset.products, self._state.recipes).requested_products
@@ -1598,7 +1892,10 @@ class AutomationOwner:
             return
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         plan: ExecutionPlan = self._service.plan_auto((group.group_id,), preset, recipes=self._state.recipes)
-        if not plan.can_execute or not plan.tasks:
+        if not plan.can_execute:
+            self._report_source(group, next(item.code for item in plan.problems if item.is_blocking))
+            return
+        if not plan.tasks:
             return
         preview: _Preview = _Preview(
             preview_id=f"preview-{token_hex(_ID_BYTES)}",
@@ -1929,16 +2226,16 @@ class AutomationOwner:
                     for item in materials
                 ),
                 "waiting": sum(
-                    (item.get("stage") == "waiting" and not item.get("attention"))
+                    (item.get("stage") == "waiting" and (not item.get("attention") or "retry_at" in item))
                     or (item.get("stage") == "processing" and item.get("state") in {"accepted", "paused"})
                     for item in materials
                 ),
-                "attention": sum(item.get("attention") is True for item in materials),
+                "attention": sum(item.get("attention") is True and "retry_at" not in item for item in materials),
             },
             "recovery_problems": [
                 {"run_id": request.request_id, "group_ids": list(request.group_ids), "problem": request.problem}
                 for request in self._state.requests
-                if request.problem is not None
+                if request.problem is not None and planned_retry(request) is None and not interruptions(request)
             ],
             "auto_enabled": policy.auto_enabled,
             "paused": not policy.auto_enabled and not pausing and not incomplete,
@@ -2123,14 +2420,17 @@ class AutomationOwner:
                 run_id=request.request_id,
                 group_ids=list(request.group_ids),
                 active=request.state in _ACTIVE_STATES,
-                problem=request.problem,
+                problem=None if interruptions(request) else request.problem,
                 automatic=request.automatic,
             )
             if "anilist_id" not in row and group_id in ready:
                 row.update(self._entry_fields(ready[group_id], str(row["name"])))
             if group_id in failed:
+                retry: WorkRetry | None = planned_retry(request)
                 row.update(stage="waiting", reason="processing_failed", attention=True)
                 row.update(self._failure_fields(request, group_id))
+                if retry is not None:
+                    row.update(failure_code=retry.code, retry_at=retry.due.isoformat(), problem=None)
                 if self._outside_library(group_id):
                     row["set_id"] = unrecorded_set_id(group_id)
             materials[group_id] = row
@@ -3109,7 +3409,7 @@ class AutomationOwner:
         if self._state.policy.auto_enabled:
             return False
         if not any(
-            item.manual and (_polled(item, selective=self._selective_client()) or _transfer_action(item))
+            item.manual and (self._observed_transfer(item) or _transfer_action(item))
             for item in self._state.acquisitions
         ):
             return self._settling() or self._transfers_at is not None
@@ -3169,6 +3469,7 @@ class AutomationOwner:
 
     def _resume_work(self) -> None:
         """Take up exactly the work this pause stopped, without reviving separately disabled entries."""
+        self._step_retries.retain(())
         if self._transfers is not None:
             self._transfers.reset_clock()
         self._prepare_transfers()
@@ -3695,6 +3996,7 @@ class AutomationOwner:
             previous is None or previous.state is RequestState.SUCCEEDED or run_id in self._service.active_run_ids()
         ):
             return _refuse(RefusalReason.NOT_RESUMABLE)
+        finished: frozenset[str] = frozenset() if previous is None else self._succeeded_groups(previous)
         journal: RunJournal
         if previous is None:
             journal = RunJournal.create(
@@ -3708,22 +4010,28 @@ class AutomationOwner:
             if journal.plan.tasks != preview.plan.tasks:
                 return ControlResponse.refused(ControlErrorCode.STALE_PREVIEW, _STALE_PREVIEW)
             journal.persist()
+        generation: int = (
+            1 if previous is None else previous.generation if preview.recovering else previous.generation + 1
+        )
         accepted = ProcessingRequest(
             request_id=run_id,
-            generation=previous.generation + (0 if preview.recovering else 1) if previous is not None else 1,
+            generation=generation,
             group_ids=group_ids,
             fingerprints=dict(preview.fingerprints),
             origin=preview.origin,
             source_selection=preview.source_selection,
             rebuild=preview.rebuild,
             state=RequestState.ACCEPTED,
-            attempts=previous.attempts + (1 if preview.retry else 0) if previous is not None else 1,
+            attempts=previous.attempts + (1 if preview.retry else 0)
+            if previous is not None and preview.recovering
+            else generation,
             accepted_at=self._now(),
-            intents=tuple(group.intent for group in preview.plan.groups),
+            intents=tuple(group.intent for group in journal.plan.groups),
             automatic=preview.automatic,
             recipe=previous.recipe if previous is not None else preview.recipe,
         )
-        candidate: WatchState = record_request(self._state, accepted)
+        accepted = with_interruptions(accepted, preview.interruptions)
+        candidate: WatchState = record_request(self._state, accepted, finished=finished)
         for group_id in group_ids:
             candidate = release(candidate, group_id, client_id)
         outcome: dict[str, str | int | bool | None] = {"run_id": run_id, "groups": len(group_ids)}
@@ -3762,7 +4070,7 @@ class AutomationOwner:
         submitted: bool = False
         try:
             handle: RunHandle = self._service.submit_plan(
-                journal.plan,
+                without_groups(journal.plan, preview.idle),
                 _OwnerSink(self._publish_event),
                 origin=preview.origin,
                 run_id=run_id,
@@ -3775,16 +4083,12 @@ class AutomationOwner:
             if not submitted:
                 self._pending.pop(run_id, None)
                 self._run_groups.pop(run_id, None)
-                self._save(
-                    record_request(
-                        self._state,
-                        replace(
-                            accepted,
-                            state=RequestState.FAILED,
-                            problem="The accepted plan could not start; review its inputs and settings",
-                        ),
-                    )
+                unstarted: ProcessingRequest = replace(
+                    accepted,
+                    state=RequestState.FAILED,
+                    problem="The accepted plan could not start; review its inputs and settings",
                 )
+                self._notify_failure(unstarted, group_ids, TaskState.FAILED, cause="nie udało się uruchomić zlecenia")
         self._watch_run(run_id, handle)
         self._publish_state()
         return ControlResponse.succeeded(outcome)
@@ -3793,7 +4097,9 @@ class AutomationOwner:
         run_id: str | None = _text(request.payload, "run_id")
         if run_id is None:
             return _invalid("A cancellation needs a `run_id`")
-        cancelled: bool = run_id in self._service.active_run_ids()
+        cancelled: bool = run_id in self._service.active_run_ids() or any(
+            item.request_id == run_id for item, _due, _groups in self._work_retries()
+        )
         outcome: dict[str, str | int | bool | None] = {"run_id": run_id, "cancelled": cancelled}
         return self._accept_local_command(request, outcome)
 
@@ -3809,20 +4115,51 @@ class AutomationOwner:
 
         threading.Thread(target=wait, daemon=True).start()
 
+    def _retry_save(self, key: str, action: Callable[[], object]) -> bool:
+        """Repeat *action* later because its state write was refused, unless the resident is ending."""
+        if self._shutting_down:
+            return False
+        if not self._unsaved:
+            delays: tuple[int, ...] = self._state.policy.retry_delays_s
+            self._unsaved_at = time.monotonic() + delays[min(self._unsaved_rounds, len(delays) - 1)]
+            self._unsaved_rounds += 1
+        self._unsaved[key] = action
+        return True
+
+    def _poll_unsaved(self) -> None:
+        if self._unsaved_at is None or (self._unsaved_at > time.monotonic() and not self._shutting_down):
+            return
+        actions: tuple[Callable[[], object], ...] = tuple(self._unsaved.values())
+        self._unsaved = {}
+        self._unsaved_at = None
+        for action in actions:
+            action()
+        if not self._unsaved:
+            self._unsaved_rounds = 0
+            self._refresh_automatic()
+
     def _record_completion(self, completion: _Completion) -> None:
         self._inspected_journals.pop(completion.request_id, None)
         if completion.result is not None:
             self._run_results[completion.request_id] = completion.result
-        products: frozenset[ProductKind] = self._pending.pop(completion.request_id, frozenset())
+        products: frozenset[ProductKind] = self._pending.get(completion.request_id, frozenset())
         recorded: ProcessingRequest | None = next(
             (item for item in self._state.requests if item.request_id == completion.request_id),
             None,
         )
         if recorded is None:
+            self._pending.pop(completion.request_id, None)
             return
         finished: ProcessingRequest = replace(recorded, state=_request_state(completion.result))
+        if finished.state is not RequestState.PAUSED:
+            finished = with_interruptions(finished, 0)
+        failed: bool = finished.state in {RequestState.FAILED, RequestState.PARTIAL}
+        code: str | None = self._temporary_failure(completion.request_id)
+        if failed and code is not None:
+            finished = with_planned_retry(finished, code, self._clock())
+        retry: WorkRetry | None = planned_retry(finished)
         candidate: WatchState = record_request(self._state, finished)
-        artifacts: dict[str, Artifact] = self._run_products.pop(completion.request_id, {})
+        artifacts: dict[str, Artifact] = self._run_products.get(completion.request_id, {})
         if completion.result is not None:
             confirmations: tuple[ProductConfirmation, ...] = tuple(
                 ProductConfirmation(
@@ -3846,6 +4183,11 @@ class AutomationOwner:
         if finished.origin is RequestOrigin.USER and finished.state is not RequestState.PAUSED and products:
             candidate = _marked(candidate, finished, products, self._now())
         saved: bool = self._save(candidate)
+        if not saved and self._retry_save(completion.request_id, partial(self._record_completion, completion)):
+            logger.warning("A finished run waits for its state write", request_id=completion.request_id)
+            return
+        self._pending.pop(completion.request_id, None)
+        self._run_products.pop(completion.request_id, None)
         if saved:
             self._project_ready(self._ready_groups)
         self._ledger.mark_finished(recorded.group_ids)
@@ -3853,6 +4195,16 @@ class AutomationOwner:
         if saved and completion.result is not None:
             self._prepare_ready(completion.result, groups, finished.recipe, tuple(artifacts.values()))
             self._notify_ready_results(finished.group_ids, finished.request_id)
+        if retry is not None:
+            logger.info(
+                "Temporarily failed work waits for its automatic repeat",
+                request_id=finished.request_id,
+                error_code=retry.code,
+                due=retry.due.isoformat(),
+                repeats=finished.attempts - finished.generation,
+            )
+        elif failed:
+            self._notify_failure(finished, _failed_groups(finished, completion.result), TaskState.FAILED)
         self._publish_state()
         self._publish(
             {"event": "run_finished", "payload": {"run_id": completion.request_id}},
@@ -3860,6 +4212,127 @@ class AutomationOwner:
         )
         if finished.state is RequestState.PAUSED:
             self._restore_paused()
+
+    def _temporary_failure(self, run_id: str) -> str | None:
+        """Return the code of a run whose every failed task may pass on its own while Auto works, or nothing."""
+        if not self._state.policy.auto_enabled:
+            return None
+        with self._progress_lock:
+            codes: frozenset[str] = frozenset(self._failure_codes.get(run_id, {}).values())
+        return min(codes) if codes and codes <= TEMPORARY_FAILURES else None
+
+    def _work_retries(self) -> tuple[tuple[ProcessingRequest, datetime, tuple[str, ...]], ...]:
+        """Return each request waiting for its repeat, its due time and the unfinished groups still waiting for it."""
+        waiting: tuple[tuple[ProcessingRequest, WorkRetry], ...] = tuple(
+            (item, retry) for item in self._state.requests if (retry := planned_retry(item)) is not None
+        )
+        if not waiting:
+            return ()
+        latest: Mapping[str, str] = self._latest_requests()
+        found: list[tuple[ProcessingRequest, datetime, tuple[str, ...]]] = []
+        for item, retry in waiting:
+            succeeded: frozenset[str] = self._succeeded_groups(item)
+            owed: tuple[str, ...] = tuple(
+                group_id
+                for group_id in item.group_ids
+                if latest[group_id] == item.request_id and group_id not in succeeded
+            )
+            found.append((item, retry.due, owed))
+        return tuple(found)
+
+    def _latest_requests(self) -> Mapping[str, str]:
+        return {group_id: item.request_id for item in self._state.requests for group_id in item.group_ids}
+
+    def _schedule_work_retries(self) -> None:
+        self._work_retry_at = None
+        if self._shutting_down or not self._state.policy.auto_enabled:
+            return
+        now: datetime = self._clock()
+        waits: tuple[float, ...] = tuple(
+            max((due - now).total_seconds(), _HELD_RETRY_S if self._blocked(groups, self._instance_id) else 0.0)
+            if groups
+            else 0.0
+            for _item, due, groups in self._work_retries()
+        )
+        if waits:
+            self._work_retry_at = time.monotonic() + max(0.0, min(waits))
+
+    def _poll_work_retries(self) -> None:
+        if self._work_retry_at is None or self._work_retry_at > time.monotonic():
+            return
+        self._work_retry_at = None
+        if self._shutting_down or self._recovering or self._library is None:
+            return
+        now: datetime = self._clock()
+        due: tuple[ProcessingRequest, ...] = tuple(
+            item
+            for item, moment, groups in self._work_retries()
+            if not groups or (moment <= now and not self._blocked(groups, self._instance_id))
+        )
+        if not due:
+            self._schedule_work_retries()
+            return
+        self._recovering = True
+        self._active_io += 1
+        self._pool.submit(self._repeat_runs, due)
+
+    def _resume_scope(self, request: ProcessingRequest, plan: ExecutionPlan) -> _ResumeScope:
+        """Divide the groups of *request* by what its saved *plan* still owes them and what the library holds."""
+        library: dict[str, InspectedSourceGroup] = {
+            group.group_id: group for group in (() if self._library is None else self._library.groups)
+        }
+        latest: Mapping[str, str] = self._latest_requests()
+        finished: frozenset[str] = frozenset(group.group_id for group in plan.groups if not group.task_ids)
+        kept: dict[str, InspectedSourceGroup] = {
+            group_id: library[group_id]
+            for group_id in request.group_ids
+            if latest.get(group_id) == request.request_id
+            and group_id in library
+            and _accepted_sources(library[group_id], request)
+            and not (
+                group_id in finished and self._blocked((group_id,), self._instance_id, excluding=request.request_id)
+            )
+        }
+        lost: tuple[str, ...] = tuple(group_id for group_id in request.group_ids if group_id not in kept)
+        return _ResumeScope(
+            groups=tuple(kept.values()),
+            unfinished=frozenset(kept) - finished,
+            idle=frozenset(lost) & finished,
+            left=frozenset(lost) - finished,
+            changed=tuple(
+                group_id
+                for group_id in lost
+                if group_id not in finished and group_id in library and latest.get(group_id) == request.request_id
+            ),
+        )
+
+    def _continues(self, request: ProcessingRequest, scope: _ResumeScope) -> bool:
+        """Report the groups a repeat has to leave behind and answer whether any other group still needs it."""
+        if planned_retry(request) is None:
+            return True
+        if not self._can_restore(request):
+            return False
+        cause: str = _RECOVERY_STOPS[_RECOVERY_SOURCES_CHANGED]
+        if scope.unfinished:
+            self._notify_failure(request, scope.changed, TaskState.FAILED, cause=cause)
+            return True
+        logger.info("An automatic repeat was dropped", request_id=request.request_id, changed=len(scope.changed))
+        if not self._notify_failure(replace(request, problem=None), scope.changed, TaskState.FAILED, cause=cause):
+            self._retry_save(request.request_id, partial(self._continues, request, scope))
+        self._publish_state()
+        return False
+
+    def _repeat_runs(self, requests: tuple[ProcessingRequest, ...]) -> None:
+        try:
+            for request in requests:
+                self._restore_run(request)
+        finally:
+            self._queue.put(self._repeated_runs)
+
+    def _repeated_runs(self) -> None:
+        self._restored_runs()
+        if self._work_retry_at is not None:
+            self._work_retry_at = max(self._work_retry_at, time.monotonic() + _HELD_RETRY_S)
 
     def _updated_ready_results(
         self, state: WatchState, result: RunResult, request: ProcessingRequest, artifacts: tuple[Artifact, ...]
@@ -6419,6 +6892,7 @@ class AutomationOwner:
         self._transfers_delay = PANEL_TRANSFER_CHECK_INTERVAL_S if self._panels else TRANSFER_CHECK_INTERVAL_S
         if (
             self._transfers_at is not None
+            and self._slow_transfers() is None
             and any(self._working(item) for item in self._state.acquisitions)
             and not any(_transfer_action(item) for item in self._state.acquisitions)
         ):
@@ -6427,11 +6901,10 @@ class AutomationOwner:
     def _schedule_transfers(self, delay: float = 0.0) -> None:
         if self._shutting_down or self._transfers_inspecting:
             return
-        selective: bool = self._selective_client()
         active: bool = self._transfers is not None and (
             bool(self._unverified)
             or any(
-                (_polled(item, selective=selective) and self._working(item)) or _transfer_action(item)
+                (self._observed_transfer(item) and self._working(item)) or _transfer_action(item)
                 for item in self._state.acquisitions
             )
         )
@@ -6477,11 +6950,10 @@ class AutomationOwner:
     def _poll_transfers(self) -> None:
         if self._transfers_at is None or self._transfers_at > time.monotonic():
             return
-        selective: bool = self._selective_client()
         acquisitions: tuple[AcquisitionConfirmation, ...] = tuple(
             item
             for item in (() if self._transfers is None else self._state.acquisitions)
-            if (_polled(item, selective=selective) and self._working(item)) or _transfer_action(item)
+            if (self._observed_transfer(item) and self._working(item)) or _transfer_action(item)
         )
         checks: tuple[AcquisitionConfirmation, ...] = self._selection_checks()
         self._transfers_at = None
@@ -6493,7 +6965,7 @@ class AutomationOwner:
         held: frozenset[str] = frozenset(
             item.info_hash
             for item in self._state.acquisitions
-            if not self._shutting_down and _polled(item, selective=selective) and not self._working(item)
+            if not self._shutting_down and self._observed_transfer(item) and not self._working(item)
         )
         self._transfers_inspecting = True
         self._active_io += 1
@@ -6593,7 +7065,10 @@ class AutomationOwner:
                 basis = tuple(item for item in basis if item.operation_id not in restored)
                 results = acquisitions
                 results = self._transfers.inspect(
-                    acquisitions, stall_after_s=self._state.policy.transfer_stall_s, held=held
+                    acquisitions,
+                    stall_after_s=self._state.policy.transfer_stall_s,
+                    held=held,
+                    retry_delays=self._step_delays(),
                 )
                 results = tuple(
                     _unfinished_selection(self._unseen_send(before, after))
@@ -6603,6 +7078,7 @@ class AutomationOwner:
                     item.operation_id for item in checks if item.operation_id not in restored
                 )
                 results = self._settle_layouts(acquisition, results, reserved, checking)
+                self._look_for_late_sends(results)
             self._publish_episodes(results)
         except Exception as problem:  # noqa: BLE001
             failure = sanitize_event_message(str(problem))
@@ -6622,19 +7098,90 @@ class AutomationOwner:
         return tuple(item for item in updated if item.state is not AcquisitionState.ADMITTED)
 
     def _unseen_send(self, before: AcquisitionConfirmation, after: AcquisitionConfirmation) -> AcquisitionConfirmation:
-        """Keep checking a submitted selective transfer the client does not list yet, then report it for resume."""
-        if not before.selective or before.state is not AcquisitionState.PENDING_SEND:
+        """Keep checking a submitted transfer an answering client does not list, then close it as never received."""
+        if (
+            not before.selective
+            or before.client_confirmed
+            or before.state not in {AcquisitionState.PENDING_SEND, AcquisitionState.UNCERTAIN}
+        ):
             return after
-        if after.state is not AcquisitionState.UNCERTAIN:
+        if self._listed(before.info_hash) or after.state is not AcquisitionState.UNCERTAIN:
             self._send_misses.pop(before.operation_id, None)
             return after
-        misses: int = self._send_misses.get(before.operation_id, 0) + 1
-        if misses < _SEND_CHECKS:
-            self._send_misses[before.operation_id] = misses
+        now: float = time.monotonic()
+        previous, since = self._send_misses.get(before.operation_id, (0, now))
+        misses: int = previous + 1
+        if misses < _SEND_CHECKS or now - since < SEND_ABSENCE_S:
+            self._send_misses[before.operation_id] = (misses, since)
             return before
         self._send_misses.pop(before.operation_id, None)
         logger.warning("A submitted selective transfer stayed missing from the client", checks=misses)
-        return replace(after, problem=_SEND_UNCONFIRMED)
+        return replace(after, state=AcquisitionState.FAILED, problem=_SEND_UNCONFIRMED, updated_at=self._now())
+
+    def _listed(self, info_hash: str) -> bool:
+        return self._transfers is not None and any(
+            entry.info_hash.casefold() == info_hash for entry in self._transfers.snapshot()
+        )
+
+    def _look_for_late_sends(self, results: tuple[AcquisitionConfirmation, ...]) -> None:
+        now: datetime = self._clock()
+        for item in results:
+            if _closed_send(item, now) and self._listed(item.info_hash):
+                self._owned(partial(self._settle_late_send, item.operation_id))
+
+    def _settle_late_send(self, operation_id: str) -> None:
+        """Take a torrent that appeared after its closed send, or report it once when another order has its episode."""
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        if current is None or not self._observed_transfer(current):
+            return
+        if current.active_assignments and all(self._still_wanted(row) for row in current.active_assignments):
+            taken: AcquisitionConfirmation = replace(
+                current, state=AcquisitionState.ACCEPTED, problem=None, updated_at=self._now()
+            )
+            admissions: frozenset[str] = frozenset(row.admission_id for row in current.active_assignments)
+            subscriptions: tuple[SubscriptionRecord, ...] = tuple(
+                replace(record, targets=tuple(_reopened_target(item, admissions) for item in record.targets))
+                for record in self._state.subscriptions
+            )
+            acquisitions: tuple[AcquisitionConfirmation, ...] = tuple(
+                taken if row is current else row for row in self._state.acquisitions
+            )
+            if self._save(replace(self._state, acquisitions=acquisitions, subscriptions=subscriptions)):
+                logger.info("A torrent that appeared after its closed send is taken over")
+                self._publish_state()
+            return
+        if not self._save(replace(self._state, notified=self._state.notified | {_late_send_key(current)})):
+            return
+        replaced: EpisodeAssignment | None = next(
+            (
+                row
+                for row in current.assignments
+                if (newer := self._newer_order(row)) is not None and newer.state is not AcquisitionState.FAILED
+            ),
+            None,
+        )
+        if replaced is None:
+            logger.info("A torrent that appeared after its closed send is left alone, because nothing waits for it")
+            return
+        self._notify_stop(replaced, _LATE_SEND)
+
+    def _newer_order(self, assignment: EpisodeAssignment) -> AcquisitionConfirmation | None:
+        """Return the transfer of the newest order for the episode of *assignment* when it is another order."""
+        key: EpisodeKey = EpisodeKey(assignment.choice.anilist_id, assignment.choice.number)
+        orders: tuple[tuple[AcquisitionConfirmation, EpisodeAssignment], ...] = self._episode_assignments(key)
+        return orders[-1][0] if orders and orders[-1][1].admission_id != assignment.admission_id else None
+
+    def _still_wanted(self, assignment: EpisodeAssignment) -> bool:
+        """Whether the episode of a send that was given up has no newer order and no closed or paused target."""
+        if self._newer_order(assignment) is not None:
+            return False
+        return assignment.source is not AdmissionSource.SUBSCRIPTION or any(
+            item.admission_id == assignment.admission_id
+            and item.state in {TargetState.DUE, TargetState.AWAITING_AIRING, TargetState.EXHAUSTED}
+            for record in self._state.subscriptions
+            if record.subscription_id == assignment.subscription_id and not record.paused
+            for item in record.targets
+        )
 
     def _settle_layouts(
         self,
@@ -6653,7 +7200,7 @@ class AutomationOwner:
         self._own_starts = {key: at for key, at in self._own_starts.items() if now - at < START_RACE_WINDOW_S}
         for item in results:
             transfer: TorrentInfo | None = observed.get(item.info_hash)
-            if transfer is None or item.operation_id in checking:
+            if transfer is None or item.operation_id in checking or self._waits_for_step(item):
                 settled.append(item)
                 continue
             if self._lost_start(item, transfer, now):
@@ -6672,6 +7219,54 @@ class AutomationOwner:
                 taken.update(_reserved_stems(outcome))
             settled.append(outcome)
         return tuple(settled)
+
+    def _step_delays(self) -> tuple[float, ...]:
+        """Return the waits before each repeat of one failed download step under the retry policy."""
+        delays: tuple[int, ...] = self._state.policy.retry_delays_s
+        retries: int = self._state.policy.external_retry_budget - 1
+        return tuple(float(delays[min(index, len(delays) - 1)]) for index in range(retries))
+
+    def _refused_selection(
+        self, item: AcquisitionConfirmation, problem: AniShiftError | OSError | ValueError
+    ) -> AcquisitionConfirmation:
+        """Leave a refused selection step for a later round, or stop its transfer for a cause no repeat can pass."""
+        if not item.selective:
+            return replace(item, problem=sanitize_event_message(str(problem)))
+        if str(problem) in _DEAD_PROBLEMS:
+            self._settle_step(item)
+            return replace(item, problem=str(problem))
+        wait: float | None
+        silent: bool = client_unreachable(problem)
+        if silent or isinstance(problem, OSError):
+            wait = self._step_retries.again(
+                _client_step(item), self._step_delays(), then_every_s=TRANSFER_BACKOFF_CEILING_S
+            )
+            if wait is None:
+                reason: str = _CLIENT_SILENT if silent else _COMPUTER_FAULT
+                self._owned(partial(self._report_waiting_step, item.operation_id, reason))
+                wait = TRANSFER_BACKOFF_CEILING_S
+        else:
+            wait = self._step_retries.again(item.operation_id, self._step_delays())
+        if wait is None:
+            return replace(item, problem=_SELECTION_FAILED)
+        if item.content_started:
+            self._own_starts[item.operation_id] = time.monotonic() + wait
+        return item
+
+    def _waits_for_step(self, item: AcquisitionConfirmation) -> bool:
+        return self._step_retries.waiting(item.operation_id) or self._step_retries.waiting(_client_step(item))
+
+    def _settle_step(self, item: AcquisitionConfirmation) -> None:
+        self._step_retries.settle(item.operation_id)
+        self._step_retries.settle(_client_step(item))
+
+    def _report_waiting_step(self, operation_id: str, reason: str) -> None:
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        key: NotificationKey = (operation_id, reason, "")
+        if current is None or not current.active_assignments or key in self._state.notified:
+            return
+        if self._save(replace(self._state, notified=self._state.notified | {key})):
+            self._notify_stop(current.active_assignments[0], reason)
 
     def _settle_layout(
         self,
@@ -6756,8 +7351,9 @@ class AutomationOwner:
             restored: bool | None = self._restart_stopped(service, item, state)
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("A lost transfer start could not be repeated", error_class=type(problem).__name__)
-            return replace(item, problem=sanitize_event_message(str(problem)))
+            return self._refused_selection(item, problem)
         self._own_starts.pop(item.operation_id, None)
+        self._settle_step(item)
         if restored is not None:
             logger.info("A transfer start the client lost was repeated", state=state, selection_restored=restored)
         return item
@@ -6818,7 +7414,8 @@ class AutomationOwner:
             logger.warning(
                 "A selection the client finished early could not be applied again", error_class=type(problem).__name__
             )
-            return replace(item, problem=sanitize_event_message(str(problem)))
+            return self._refused_selection(item, problem)
+        self._settle_step(item)
         logger.info("A selection the client finished with nothing wanted was applied again", restores=restores + 1)
         return item
 
@@ -6957,7 +7554,8 @@ class AutomationOwner:
                 return replace(item, problem=_SELECTION_MISMATCH)
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("A selective transfer could not advance", error_class=type(problem).__name__)
-            return replace(item, problem=sanitize_event_message(str(problem)))
+            return self._refused_selection(item, problem)
+        self._settle_step(item)
         return item
 
     def _mismatched(self, service: AcquisitionService, item: AcquisitionConfirmation) -> bool:
@@ -7185,9 +7783,10 @@ class AutomationOwner:
                     self._publish_episode(item, assignment.admission_id)
 
     def _publish_episode(self, item: AcquisitionConfirmation, admission_id: str) -> None:
-        if not self._may_settle(item):
+        if self._step_retries.waiting(admission_id) or not self._may_settle(item):
             return
         root: Path = self._service.workspace_root
+        self._owned(partial(self._reopen_publication, item.operation_id, admission_id))
         passed, check = self._passed_check(item, admission_id)
         if not passed:
             return
@@ -7219,11 +7818,39 @@ class AutomationOwner:
                 return
             outcome: SetPublication = publish_set(root, private, publication.files)
         except (AniShiftError, OSError, ValueError) as problem:
-            logger.warning("An episode set could not be published", error_class=type(problem).__name__)
-            failed: EpisodePublication = replace(publication, problem=sanitize_event_message(str(problem)))
-            self._owned(partial(self._update_publication, item.operation_id, admission_id, publication, failed))
+            code: int | None = problem.errno if isinstance(problem, OSError) else None
+            # Only the system fills errno, so an OSError without it names a staged file that changed.
+            wait: float | None = self._step_retries.again(
+                admission_id, self._step_delays(), then_every_s=None if code is None else PUBLICATION_RETRY_S
+            )
+            logger.warning(
+                "An episode set could not be published",
+                error_class=type(problem).__name__,
+                errno=code,
+                retry_in_s=wait,
+            )
+            if wait is None:
+                cause: str = _UNPUBLISHABLE if code is None else _PUBLICATION_FAILED
+                failed: EpisodePublication = replace(publication, problem=_DISK_FULL if code == errno.ENOSPC else cause)
+                self._owned(partial(self._update_publication, item.operation_id, admission_id, publication, failed))
             return
+        self._step_retries.settle(admission_id)
         self._owned(partial(self._settle_publication, item.operation_id, admission_id, publication, outcome))
+
+    def _reopen_publication(self, operation_id: str, admission_id: str) -> None:
+        """Let a publication this computer refused before be tried again."""
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        assignments: tuple[EpisodeAssignment, ...] = () if current is None else current.assignments
+        reopened: tuple[EpisodeAssignment, ...] = tuple(
+            replace(row, publication=replace(row.publication, problem=None))
+            if row.admission_id == admission_id
+            and row.publication is not None
+            and row.publication.problem in _PUBLICATION_WAITS
+            else row
+            for row in assignments
+        )
+        if current is not None and reopened != assignments:
+            self._replace_acquisition(replace(current, assignments=reopened, updated_at=self._now()))
 
     def _episode_core(self, item: AcquisitionConfirmation, admission_id: str) -> str | None:
         """Return the catalogue stem of an unnamed episode set, or ``None`` when named or the series is unknown."""
@@ -7612,6 +8239,9 @@ class AutomationOwner:
                 self._refresh_automatic()
         if self._stalled_attempt() and self._save(self._state):
             self._publish_state()
+        self._watch_client(nature)
+        if self._client_silence is None:
+            self._report_unconfirmed()
         self._finish_pause_restore()
         pending: dict[str, str | None] = {
             item.info_hash: item.action_id for item in self._state.acquisitions if item.action_pending
@@ -7633,12 +8263,78 @@ class AutomationOwner:
             self._finalize_transfers()
         self._active_io -= 1
         self._transfers_inspecting = False
-        self._schedule_transfers(self._transfers_delay)
+        slow: float | None = self._slow_transfers()
+        self._schedule_transfers(self._transfers_delay if slow is None else max(slow, self._transfers_delay))
         self._publish_state()
+
+    def _watch_client(self, nature: tuple[str, str] | None) -> None:
+        """Report one outage once the client failed every read under accepted downloads for too long."""
+        if nature is None:
+            self._client_silence = None
+            self._settle_outage(_CLIENT_OUTAGE)
+            return
+        if not any(
+            item.state is AcquisitionState.ACCEPTED and item.problem is None and self._working(item)
+            for item in self._state.acquisitions
+        ):
+            self._client_silence = None
+            return
+        if nature[1] not in CLIENT_SILENT_CODES:
+            return
+        now: datetime = self._clock()
+        known: _Silence | None = self._client_silence
+        lasting: bool = known is not None and (now - known.seen).total_seconds() <= _CLIENT_OUTAGE_GAP_S
+        since: datetime = known.since if known is not None and lasting else now
+        self._client_silence = _Silence(since, now)
+        if (now - since).total_seconds() >= CLIENT_OUTAGE_NOTICE_S:
+            self._report_outage(_CLIENT_OUTAGE)
+
+    def _report_unconfirmed(self) -> None:
+        """Tell the owner once about each transfer the client leaves unconfirmed for too long, still checking it."""
+        now: datetime = self._clock()
+        overdue: dict[NotificationKey, EpisodeAssignment] = {
+            _unconfirmed_key(item): item.active_assignments[0]
+            for item in self._state.acquisitions
+            if _unconfirmed(item, now, UNCONFIRMED_WINDOW_S)
+            and not _unconfirmed(item, now, UNCONFIRMED_NOTICE_S)
+            and item.active_assignments
+            and self._working(item)
+            and _unconfirmed_key(item) not in self._state.notified
+        }
+        if not overdue or not self._save(replace(self._state, notified=self._state.notified | overdue.keys())):
+            return
+        for key, assignment in overdue.items():
+            self._notify_stop(assignment, key[1])
+
+    def _observed_transfer(self, item: AcquisitionConfirmation) -> bool:
+        """Whether the client still has to be asked about *item*, a closed send with a late torrent included."""
+        now: datetime = self._clock()
+        return _polled(item, selective=self._selective_client(), now=now) or (
+            _closed_send(item, now) and _late_send_key(item) not in self._state.notified
+        )
+
+    def _slow_transfers(self) -> float | None:
+        """Return the longer delay that suffices once only reported or closed sends are observed."""
+        now: datetime = self._clock()
+        waiting: tuple[AcquisitionConfirmation, ...] = tuple(
+            item for item in self._state.acquisitions if self._working(item) and self._observed_transfer(item)
+        )
+        delays: tuple[float | None, ...] = tuple(
+            LATE_SEND_CHECK_S
+            if _closed_send(item, now)
+            else TRANSFER_BACKOFF_CEILING_S
+            if item.state is AcquisitionState.UNCERTAIN and _unconfirmed_key(item) in self._state.notified
+            else None
+            for item in waiting
+        )
+        known: tuple[float, ...] = tuple(delay for delay in delays if delay is not None)
+        return min(known) if known and len(known) == len(delays) else None
 
     def _note_transfers(self, failure: str | None, nature: tuple[str, str] | None) -> None:
         previous: tuple[str, str] | None = self._transfers_failure
         self._transfers_failure = nature
+        if nature is not None:
+            self._send_misses.clear()
         if nature is None:
             self._transfers_delay = PANEL_TRANSFER_CHECK_INTERVAL_S if self._panels else TRANSFER_CHECK_INTERVAL_S
             if previous is not None:
@@ -7824,39 +8520,46 @@ class AutomationOwner:
                     continue
                 if request.state not in {RequestState.ACCEPTED, RequestState.RUNNING, RequestState.PAUSED}:
                     continue
-                if not self._on_owner(partial(self._can_restore, request)):
-                    continue
-                try:
-                    journal: RunJournal = RunJournal.load(self._store.run_path(request.request_id))
-                    self._on_owner(partial(self._resume_restored, request, journal))
-                except (AniShiftError, OSError, ValueError) as error:
-                    problem: str = sanitize_event_message(str(error)) or "The interrupted run needs manual recovery"
-                    self._on_owner(partial(self._failed_recovery, request, problem))
+                self._restore_run(request)
         finally:
             self._queue.put(self._restored_runs)
 
-    def _resume_restored(self, request: ProcessingRequest, journal: RunJournal) -> None:
+    def _restore_run(self, request: ProcessingRequest) -> None:
+        if not self._on_owner(partial(self._can_restore, request)):
+            return
+        path: Path = self._store.run_path(request.request_id)
+        try:
+            scope: _ResumeScope = self._on_owner(partial(self._resume_scope, request, _journal_plan(path)))
+            if not self._on_owner(partial(self._continues, request, scope)):
+                return
+            left: frozenset[str] = scope.left if planned_retry(request) is not None else frozenset()
+            journal: RunJournal = RunJournal.load(path, idle=scope.idle, left=left)
+            self._on_owner(partial(self._resume_restored, request, journal, scope))
+        except Exception as error:  # noqa: BLE001 - one broken run must not leave the next ones unfinished
+            problem: str = sanitize_event_message(str(error)) or "The interrupted run needs manual recovery"
+            self._on_owner(partial(self._failed_recovery, request, problem))
+
+    def _resume_restored(self, request: ProcessingRequest, journal: RunJournal, scope: _ResumeScope) -> None:
         if self._shutting_down or self._library is None or not self._can_restore(request):
             return
-        if journal.uncertain_remote_work:
-            self._failed_recovery(
-                request,
-                "A remote operation was interrupted without confirmation; "
-                "saved products remain and an explicit resume is required",
-            )
+        repeating: bool = planned_retry(request) is not None
+        if journal.uncertain_remote_work and not repeating:
+            self._failed_recovery(request, _REMOTE_INTERRUPTED)
             return
         paused: bool = request.state is RequestState.PAUSED
-        if journal.plan.tasks and not paused and request.attempts >= self._state.policy.external_retry_budget:
-            self._failed_recovery(
-                request, "Automatic recovery attempts are exhausted; select the files and explicitly resume"
-            )
+        if (
+            journal.plan.tasks
+            and not paused
+            and not repeating
+            and interruptions(request) + 1 >= self._state.policy.external_retry_budget
+        ):
+            self._failed_recovery(request, _RECOVERY_EXHAUSTED)
             return
-        groups: tuple[InspectedSourceGroup, ...] = tuple(
-            group for group in self._library.groups if group.group_id in request.group_ids
-        )
-        if len(groups) != len(request.group_ids) or not all(_accepted_sources(group, request) for group in groups):
-            self._failed_recovery(request, "The sources changed or are missing; inspect the files before resuming")
+        if scope.left and not repeating:
+            self._failed_recovery(request, _RECOVERY_SOURCES_CHANGED)
             return
+        groups: tuple[InspectedSourceGroup, ...] = scope.groups
+        remaining: tuple[str, ...] = tuple(item for item in request.group_ids if item not in scope.left)
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         try:
             fresh: ExecutionPlan = self._service.replan(
@@ -7866,12 +8569,14 @@ class AutomationOwner:
             self._failed_recovery(request, "The saved run cannot be planned again; explicitly resume it from Manual")
             return
         journal.rebase(fresh)
+        if scope.idle or scope.left:
+            journal.persist()
         preview: _Preview = _Preview(
             preview_id=f"recovery-{request.request_id}",
             client_id=self._instance_id,
-            plan=journal.plan,
+            plan=without_groups(journal.plan, scope.idle),
             groups=groups,
-            fingerprints=request.fingerprints,
+            fingerprints={item: request.fingerprints[item] for item in remaining},
             products=frozenset(
                 product for group in journal.plan.groups for product in group.intent.products.requested_products
             ),
@@ -7883,14 +8588,16 @@ class AutomationOwner:
             automatic=request.automatic,
             resume_run_id=request.request_id,
             recovering=True,
-            retry=not paused,
+            retry=repeating,
             recipe=request.recipe,
             fresh=fresh,
+            interruptions=0 if repeating else interruptions(request) + (0 if paused else 1),
+            idle=scope.idle,
         )
         response: ControlResponse = self._admit(
             ControlRequest(command_id=f"recovery-{request.request_id}-{request.attempts}", kind="start", payload={}),
             preview,
-            request.group_ids,
+            remaining,
             self._instance_id,
         )
         if not response.ok:
@@ -7899,10 +8606,28 @@ class AutomationOwner:
     def _failed_recovery(self, request: ProcessingRequest, problem: str) -> None:
         if not self._can_restore(request):
             return
-        current: ProcessingRequest = next(
-            (item for item in self._state.requests if item.request_id == request.request_id), request
+        recorded: frozenset[str] | None = self._journal_completed_groups(request)
+        done: frozenset[str] = (
+            frozenset(item.group_id for item in self._state.ready_groups) if recorded is None else recorded
         )
-        self._save(record_request(self._state, replace(current, state=RequestState.FAILED, problem=problem)))
+        stopped: tuple[str, ...] = tuple(item for item in request.group_ids if item not in done)
+        if planned_retry(request) is not None:
+            latest: Mapping[str, str] = self._latest_requests()
+            present: frozenset[str] = frozenset(
+                group.group_id for group in (() if self._library is None else self._library.groups)
+            )
+            stopped = tuple(item for item in stopped if latest[item] == request.request_id and item in present)
+        logger.warning(
+            "An interrupted run was not resumed",
+            request_id=request.request_id,
+            groups=len(stopped),
+            attempts=request.attempts,
+            reason=problem,
+        )
+        failed: ProcessingRequest = replace(request, state=RequestState.FAILED, problem=problem)
+        cause: str = _RECOVERY_STOPS.get(problem, _RECOVERY_REFUSED)
+        if not self._notify_failure(failed, stopped, TaskState.FAILED, cause=cause):
+            self._retry_save(request.request_id, partial(self._failed_recovery, request, problem))
         self._publish_state()
 
     def _can_restore(self, request: ProcessingRequest) -> bool:
@@ -7913,6 +8638,7 @@ class AutomationOwner:
     def _restored_runs(self) -> None:
         self._active_io -= 1
         self._recovering = False
+        self._schedule_work_retries()
         self._restore_paused()
         self._refresh_automatic()
         self._publish_state()
@@ -8237,6 +8963,9 @@ class AutomationOwner:
             outcome,
         )
         if refusal is None:
+            self._settle_step(current)
+            for row in current.assignments:
+                self._step_retries.settle(row.admission_id)
             self._schedule_transfers()
             self._publish_state()
         return refusal if refusal is not None else ControlResponse.succeeded(outcome)
@@ -8402,8 +9131,9 @@ class AutomationOwner:
                 candidate = replace(
                     candidate,
                     requests=tuple(
-                        replace(item, state=RequestState.CANCELLED)
-                        if item.request_id == run_id and item.state in _ACTIVE_STATES
+                        replace(item, state=RequestState.CANCELLED, problem=None)
+                        if item.request_id == run_id
+                        and (item.state in _ACTIVE_STATES or planned_retry(item) is not None)
                         else item
                         for item in candidate.requests
                     ),
@@ -8450,6 +9180,9 @@ class AutomationOwner:
         candidate, finished = self._settled_targets(candidate)
         if not candidate.policy.auto_enabled:
             candidate = self._pause_ownership(candidate)
+        stops: dict[NotificationKey, tuple[EpisodeAssignment, str]] = self._stop_notices(candidate)
+        if stops:
+            candidate = replace(candidate, notified=candidate.notified | stops.keys())
         acted: bool = candidate.acquisitions != requested
         try:
             self._store.save(candidate)
@@ -8462,8 +9195,11 @@ class AutomationOwner:
             self._subscriptions_revision += 1
         self._record_history(previous)
         self._observe_subscriptions(previous, finished)
+        for assignment, reason in stops.values():
+            self._notify_stop(assignment, reason)
         if acted:
             self._schedule_transfers()
+        self._schedule_work_retries()
         return True
 
     def _history_material(self, group_id: str) -> str:
@@ -9092,16 +9828,70 @@ class AutomationOwner:
             (item for item in self._state.requests if item.request_id == event.run_id),
             None,
         )
-        if request is None or event.group_id is None:
+        if request is None or event.group_id is None or event.state is None:
             return
-        with self._progress_lock:
-            view: RunProgressSnapshot | None = self._run_views.get(event.run_id)
-        key: tuple[str, str, str] = (event.group_id, f"{request.request_id}:{request.generation}", str(event.state))
-        if key in self._state.notified or not self._save(replace(self._state, notified=self._state.notified | {key})):
+        if event.state is TaskState.FAILED and self._temporary_failure(event.run_id) is not None:
             return
-        with self._progress_lock:
-            label: str = view.labels.get(event.group_id, event.group_id) if view is not None else event.group_id
-        self._publish_notification("Materiał do sprawdzenia", sanitize_event_message(label) or "Materiał", None)
+        self._notify_failure(request, (event.group_id,), event.state)
+
+    def _notify_failure(
+        self, request: ProcessingRequest, group_ids: Sequence[str], state: TaskState, *, cause: str | None = None
+    ) -> bool:
+        """Record *request* and tell the owner once per attempt about each named group, answering whether it saved."""
+        keys: dict[str, NotificationKey] = {
+            group_id: (group_id, f"{request.request_id}:{request.generation}", str(state)) for group_id in group_ids
+        }
+        fresh: tuple[str, ...] = tuple(group_id for group_id, key in keys.items() if key not in self._state.notified)
+        recorded: bool = request in self._state.requests
+        if not fresh and recorded:
+            return True
+        notified: frozenset[NotificationKey] = self._state.notified | {keys[group_id] for group_id in fresh}
+        candidate: WatchState = self._state if recorded else record_request(self._state, request)
+        if not self._save(replace(candidate, notified=notified)):
+            return False
+        for group_id in fresh:
+            name: str = self._processing_name(request, group_id)
+            message: str = name if cause is None else f"{name}: {cause}"
+            self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
+        return True
+
+    def _stop_notices(self, candidate: WatchState) -> dict[NotificationKey, tuple[EpisodeAssignment, str]]:
+        """Return the episodes *candidate* newly stops for a reason no subscription target reports."""
+        known: dict[str, AcquisitionConfirmation] = {item.operation_id: item for item in self._state.acquisitions}
+        found: dict[NotificationKey, tuple[EpisodeAssignment, str]] = {}
+        for item in candidate.acquisitions:
+            before: AcquisitionConfirmation | None = known.get(item.operation_id)
+            if before is None or before is item:
+                continue
+            stopped: frozenset[str] = frozenset(
+                row.admission_id for row in before.active_assignments if _stop_reason(before, row) is not None
+            )
+            for row in item.active_assignments:
+                reason: str | None = _stop_reason(item, row)
+                key: NotificationKey = (row.admission_id, reason or "", item.action_id or "")
+                if reason is not None and row.admission_id not in stopped and key not in candidate.notified:
+                    found[key] = (row, reason)
+        return found
+
+    def _notify_stop(self, assignment: EpisodeAssignment, reason: str) -> None:
+        logger.warning(
+            "An episode download stopped",
+            anilist_id=assignment.choice.anilist_id,
+            number=assignment.choice.number,
+            reason=reason,
+        )
+        message: str = f"{self._episode_label(assignment)}: {notice_text(TargetNotice(reason))}"
+        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
+
+    def _episode_label(self, assignment: EpisodeAssignment) -> str:
+        choice: EpisodeChoice = assignment.choice
+        title: str | None = (
+            self._followed_title(assignment)
+            or episode_entry(ordered_episode(choice), self._series, None, choice.reference.release).entry_title
+        )
+        if title:
+            return f"{title} E{choice.number}"
+        return Path(choice.reference.file_name or "").stem or choice.reference.release or "Materiał"
 
     def _notify_ready_results(self, group_ids: Sequence[str], request_id: str | None = None) -> None:
         recorded: set[str] = {item.group_id for item in self._state.ready_groups}
@@ -9171,16 +9961,15 @@ class AutomationOwner:
             for item in self._state.products
             if item.group_id == record.group_id and item.path in products
         }
-        return max(
+        return next(
             (
                 item
-                for item in self._state.requests
+                for item in reversed(self._state.requests)
                 if (request_id is None or item.request_id == request_id)
                 and (item.request_id, item.generation) in attempts
                 and {record.group_id, record.set_id}.intersection(item.group_ids)
             ),
-            key=lambda item: (item.accepted_at, item.generation),
-            default=None,
+            None,
         )
 
     def _notify_ready_result(
@@ -9481,15 +10270,77 @@ def _attempt_fact(found: tuple[AcquisitionConfirmation, EpisodeAssignment] | Non
     if found is None:
         return "missing"
     transfer, assignment = found
+    publication_stop: str | None = (
+        None if assignment.publication is None else _PUBLICATION_STOPS.get(assignment.publication.problem or "")
+    )
     checks: tuple[tuple[bool, str], ...] = (
         (_handed_off(assignment), ATTEMPT_SATISFIED),
         (assignment.replaced, "replaced"),
         (assignment.rejected, "rejected"),
         (assignment.stopped is not None, assignment.stopped or ""),
-        (transfer.state is AcquisitionState.FAILED, "failed"),
+        (publication_stop is not None, publication_stop or ""),
+        (
+            transfer.state is AcquisitionState.FAILED,
+            _NEVER_RECEIVED if transfer.problem == _SEND_UNCONFIRMED else "failed",
+        ),
         (transfer.info_hash in stalled, "stalled"),
     )
     return next((reason for hit, reason in checks if hit), _DEAD_PROBLEMS.get(transfer.problem or "", ATTEMPT_ACTIVE))
+
+
+def _stop_reason(transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> str | None:
+    """Return why an ordered episode stands still when no subscription target closes and reports it."""
+    if transfer.action_pending:
+        return None
+    waiting: str | None = (
+        None if assignment.publication is None else _PUBLICATION_WAITS.get(assignment.publication.problem or "")
+    )
+    if waiting is not None:
+        return waiting
+    fact: str = _attempt_fact((transfer, assignment), frozenset())
+    if fact == ATTEMPT_ACTIVE:
+        return None if transfer.problem is None else "failed"
+    if fact in {ATTEMPT_SATISFIED, _REPLACED} or assignment.source is AdmissionSource.SUBSCRIPTION:
+        return None
+    return fact
+
+
+def _unconfirmed(item: AcquisitionConfirmation, now: datetime, within_s: float) -> bool:
+    """Whether the client has left a selective transfer unconfirmed for less than *within_s*."""
+    return (
+        item.selective
+        and item.state is AcquisitionState.UNCERTAIN
+        and item.problem is None
+        and (now - datetime.fromisoformat(item.updated_at)).total_seconds() < within_s
+    )
+
+
+def _client_step(item: AcquisitionConfirmation) -> str:
+    return f"client:{item.operation_id}"
+
+
+def _unconfirmed_key(item: AcquisitionConfirmation) -> NotificationKey:
+    return item.operation_id, "unconfirmed", item.updated_at
+
+
+def _closed_send(item: AcquisitionConfirmation, now: datetime) -> bool:
+    """Whether a send was closed as never received so recently that its torrent may still appear."""
+    return (
+        item.selective
+        and item.state is AcquisitionState.FAILED
+        and item.problem == _SEND_UNCONFIRMED
+        and (now - datetime.fromisoformat(item.updated_at)).total_seconds() < LATE_SEND_WINDOW_S
+    )
+
+
+def _late_send_key(item: AcquisitionConfirmation) -> NotificationKey:
+    return item.operation_id, _LATE_SEND, ""
+
+
+def _reopened_target(target: SubscriptionTarget, admissions: frozenset[str]) -> SubscriptionTarget:
+    if target.admission_id not in admissions:
+        return target
+    return replace(target, state=TargetState.ATTEMPTING, reason=None)
 
 
 def _dead_resolution(choice: EpisodeChoice) -> ResolutionClass:
@@ -9612,11 +10463,12 @@ def _transfer_action(item: AcquisitionConfirmation) -> bool:
     return item.action_pending and item.state is not AcquisitionState.ADMITTED
 
 
-def _polled(item: AcquisitionConfirmation, *, selective: bool) -> bool:
+def _polled(item: AcquisitionConfirmation, *, selective: bool, now: datetime) -> bool:
     """Answer whether a working owner still has to observe, reconcile or, with a selective client, send it."""
     return (
         item.state is AcquisitionState.ACCEPTED
         or (item.selective and item.state is AcquisitionState.PENDING_SEND)
+        or _unconfirmed(item, now, UNCONFIRMED_WINDOW_S)
         or (
             selective
             and item.state is AcquisitionState.ADMITTED
@@ -9856,6 +10708,12 @@ def _fresh_transfer_states(
     if not any(item.action_pending and _pause_stop(item) for item in acquisitions):
         return {}
     return {item.info_hash.casefold(): item.state for item in service.transfers()}
+
+
+def _failed_groups(request: ProcessingRequest, result: RunResult | None) -> tuple[str, ...]:
+    if result is None:
+        return request.group_ids
+    return tuple(group.group_id for group in result.groups if group.status in {GroupStatus.FAILED, GroupStatus.PARTIAL})
 
 
 def _request_state(result: RunResult | None) -> RequestState:

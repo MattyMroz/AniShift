@@ -761,10 +761,13 @@ def test_a_transfer_without_metadata_in_time_is_reported_and_never_selected(
     assert setup.network.started == []
 
 
-def test_a_resume_before_the_verified_selection_never_starts_unselected_files(setup: _Setup) -> None:
+def test_a_resume_before_the_verified_selection_never_starts_unselected_files(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def refuse() -> None:
-        raise TorrentClientError(context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_UNAVAILABLE, message="Busy"))
+        raise TorrentClientError(context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_REFUSED, message="Busy"))
 
+    monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.0, 0.0))
     setup.network.before_select = refuse
     with _running(setup) as owner:
         assert owner.admit_episode("admit-1", _choice(3)).ok
@@ -1190,8 +1193,9 @@ def test_a_submission_the_client_briefly_does_not_list_is_rechecked_without_a_se
 
 
 def test_a_submission_the_client_keeps_not_listing_is_reported_and_resumed_without_a_second_add(
-    setup: _Setup,
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0)
     store: _RefusingStore = _RefusingStore(setup.root / WATCH_STATE_FILE_NAME)
     refusing: _Setup = replace(setup, store=store)
     refusing.network.hidden = True
@@ -1206,7 +1210,7 @@ def test_a_submission_the_client_keeps_not_listing_is_reported_and_resumed_witho
         )
         _until(_starts(refusing))
 
-    assert reported == AcquisitionState.UNCERTAIN.value
+    assert reported == AcquisitionState.FAILED.value
     assert answer.ok
     assert len(refusing.network.metadata_added) == 1
     assert refusing.network.unapproved_starts == []
@@ -1341,6 +1345,32 @@ def test_a_start_the_client_loses_right_away_is_repeated_once(setup: _Setup) -> 
     assert setup.network.tracked[_HASH].state == "downloading"
     assert setup.network.selections == [(_HASH, frozenset({0, 1}))]
     assert setup.network.unapproved_starts == []
+    assert _stored(setup).problem is None
+
+
+@pytest.mark.usefixtures("settled")
+def test_a_lost_start_whose_repeat_the_client_refuses_twice_is_still_repeated(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup.network.stops_after_start = 1
+    resume: Callable[[str], None] = setup.network.resume
+    calls: list[str] = []
+
+    def refuse_repeat(info_hash: str) -> None:
+        calls.append(info_hash)
+        if len(calls) in {2, 3}:
+            raise TorrentClientError(context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_UNAVAILABLE, message="Busy"))
+        resume(info_hash)
+
+    monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.0, 0.0))
+    monkeypatch.setattr(setup.network, "resume", refuse_repeat)
+    with _running(setup) as owner:
+        _start_content(setup, owner)
+        _until(_starts(setup, 2))
+        _polls(setup)
+
+    assert len(calls) == 4
+    assert setup.network.tracked[_HASH].state == "downloading"
     assert _stored(setup).problem is None
 
 

@@ -427,6 +427,24 @@ def test_invalid_media_is_retained_for_manual_diagnostics(tmp_path: Path) -> Non
     assert workspace.warnings[0].code == "media_invalid"
 
 
+def test_a_failed_probe_is_never_reused_as_the_result_of_an_unchanged_file(tmp_path: Path) -> None:
+    video = tmp_path / "1.mkv"
+    video.write_bytes(b"video")
+    probe: _FakeProbe = _FakeProbe(
+        {video: MediaCatalog(video, ContainerKind.MKV, 1_000_000, ())},
+        {video: MediaProbeError(context=ErrorContext(code=ErrorCode.TIMEOUT, message="slow"))},
+    )
+    inspector = WorkspaceInspector(probe)
+    failed = inspector.inspect(discover_groups(tmp_path), cancel=NeverCancelledToken())
+    probe.failures.clear()
+    read = [inspector.inspect(discover_groups(tmp_path), cancel=NeverCancelledToken()) for _ in range(2)]
+
+    assert [item.groups[0].artifacts[0].state for item in read] == [ArtifactState.READY] * 2
+    assert failed.unread_paths == (video,)
+    assert read[0].unread_paths == ()
+    assert len(probe.calls) == 2
+
+
 class _BarrierProbe:
     def __init__(self, catalogs: dict[Path, MediaCatalog], parties: int) -> None:
         self.catalogs: dict[Path, MediaCatalog] = catalogs

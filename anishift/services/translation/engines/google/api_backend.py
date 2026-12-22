@@ -15,7 +15,9 @@ from anishift.services.translation.engines.google.constants import (
 )
 from anishift.services.translation.errors import (
     TranslationEngineError,
+    TranslationNetworkError,
     TranslationRateLimitError,
+    TranslationTimeoutError,
 )
 
 _RESULT_PATTERN: Final[re.Pattern[str]] = re.compile(
@@ -27,7 +29,14 @@ _RESULT_PATTERN: Final[re.Pattern[str]] = re.compile(
 _RATE_LIMIT_STATUSES: Final[frozenset[int]] = frozenset({429, 503})
 """Statuses meaning "come back later" rather than "this request is wrong"."""
 
-TRANSIENT_ERRORS: Final[tuple[type[Exception], ...]] = (TranslationRateLimitError, httpx.HTTPError)
+_SERVER_FAILURE: Final[int] = 500
+"""First status saying the provider failed on its own side, whatever the request was."""
+
+TRANSIENT_ERRORS: Final[tuple[type[Exception], ...]] = (
+    TranslationRateLimitError,
+    TranslationNetworkError,
+    TranslationTimeoutError,
+)
 """Errors from this backend that another attempt can still resolve."""
 
 
@@ -46,13 +55,23 @@ class MobileTranslateClient:
 
     def translate(self, text: str, *, source_lang: str, target_lang: str) -> str:
         """Translate one string and return the page's translated text."""
-        response: httpx.Response = self._client.get(
-            BASE_URL,
-            params={"sl": source_lang, "tl": target_lang, "q": text},
-        )
+        try:
+            response: httpx.Response = self._client.get(
+                BASE_URL,
+                params={"sl": source_lang, "tl": target_lang, "q": text},
+            )
+        except httpx.TimeoutException as error:
+            msg = "Google Translate did not answer in time"
+            raise TranslationTimeoutError(msg) from error
+        except httpx.HTTPError as error:
+            msg = "Google Translate could not be reached"
+            raise TranslationNetworkError(msg) from error
         if response.status_code in _RATE_LIMIT_STATUSES:
             msg = f"Google Translate refused the request ({response.status_code})"
             raise TranslationRateLimitError(msg)
+        if response.status_code >= _SERVER_FAILURE:
+            msg = f"Google Translate failed on its side ({response.status_code})"
+            raise TranslationNetworkError(msg)
         if response.is_error:
             msg = f"Google Translate request failed ({response.status_code})"
             raise TranslationEngineError(msg)

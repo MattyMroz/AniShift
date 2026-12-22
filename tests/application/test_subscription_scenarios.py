@@ -20,7 +20,7 @@ from test_subscription_attempts import _Probe
 
 from anishift.application import automation as automation_module
 from anishift.application.acquisition import AcquisitionService, TorrentClient, TorrentManagement
-from anishift.application.acquisition_staging import copy_staged
+from anishift.application.acquisition_staging import SetPublication, copy_staged, publish_set
 from anishift.application.automation import AutomationOwner
 from anishift.application.cancellation import CancellationToken
 from anishift.application.control import (
@@ -33,6 +33,7 @@ from anishift.application.control import (
     EpisodeChoice,
     FileStamp,
     LegacyOrder,
+    PublishedFile,
     WatchState,
 )
 from anishift.application.control_views import decode_view, encode_view
@@ -71,7 +72,7 @@ from anishift.services.catalog import EpisodeAiring, SeasonAiring, TitleCatalogE
 from anishift.services.catalog.anizip import AniZipCatalog
 from anishift.services.catalog.types import PrequelEntry, TitleCandidate
 from anishift.services.media.probe import MediaProbe
-from anishift.services.torrents import TorrentClientError, TorrentFile, parse_release_name
+from anishift.services.torrents import TorrentClientError, TorrentFile, TorrentInfo, parse_release_name
 
 _WEEK: timedelta = timedelta(days=7)
 
@@ -1872,3 +1873,478 @@ def test_notice_each_failed_attempt_once_also_after_a_restart(world: _World, mon
     assert messages == ["Neko to Ryuu E3: wydanie stoi, szukam następnego"] * 2
     assert _attempts_noted(world) == [("stalled", 1), ("stalled", 2)]
     assert {("subscription:a:3", "stalled", "1"), ("subscription:a:3", "stalled", "2")} <= saved.notified
+
+
+def _refuse_adds(world: _World, monkeypatch: pytest.MonkeyPatch, *, received: bool, down: bool = False) -> list[str]:
+    adds: list[str] = []
+    original: Callable[..., None] = world.network.add_metadata
+
+    def add(info_hash: str, **details: object) -> None:
+        adds.append(info_hash)
+        if len(adds) > 1 or received:
+            original(info_hash, **details)
+        if len(adds) == 1:
+            world.network.unreachable = down
+            raise _refused()
+
+    monkeypatch.setattr(world.network, "add_metadata", add)
+    return adds
+
+
+def test_a_send_the_client_never_received_closes_its_attempt_and_takes_the_next_release(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.1)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=False)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(_attempts(owner.state)) and _failed(owner, _FIRST)())
+        _check(owner, "after-refusal")
+        _download(world, owner, _SECOND)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert adds == [_FIRST, _SECOND]
+    assert _closures(world) == [(1, "dead"), (2, "accepted")]
+    assert messages[0] == "Neko to Ryuu E3: klient pobierania nie przyjął wydania, szukam następnego"
+    assert _attempts_noted(world) == [("never_received", 1)]
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_stopped_manual_order_without_a_subscription_is_reported_under_its_title(
+    world: _World, monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=False)
+    if not known:
+        monkeypatch.setattr(world.season, "library_graph", lambda _entries: LibraryGraph({}, frozenset()))
+    with _running(world, WatchState()) as owner:
+        assert owner.admit_episode("admit-1", _choice(3)).ok
+        _until(lambda: bool(adds) and bool(owner._series) is known)
+        monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0)
+        _until(lambda: bool(messages))
+
+    title: str = "Neko to Ryuu E3" if known else "Neko to Ryuu - 03"
+    assert messages == [f"{title}: klient pobierania nie przyjął wydania"]
+
+
+def _hide(world: _World, monkeypatch: pytest.MonkeyPatch, info_hash: str) -> set[str]:
+    hidden: set[str] = {info_hash}
+    listed: Callable[[str], tuple[TorrentInfo, ...]] = world.network.torrents
+    monkeypatch.setattr(
+        world.network,
+        "torrents",
+        lambda category: tuple(item for item in listed(category) if item.info_hash not in hidden),
+    )
+    return hidden
+
+
+def test_a_send_missing_from_many_quick_reads_stays_open_until_its_torrent_appears(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    hidden: set[str] = _hide(world, monkeypatch, _FIRST)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(adds) and _transfer(owner, _FIRST).state is AcquisitionState.UNCERTAIN)
+        _polls(world, 50)
+        waiting: AcquisitionState = _transfer(owner, _FIRST).state
+        hidden.clear()
+        _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert waiting is AcquisitionState.UNCERTAIN
+    assert adds == [_FIRST]
+    assert _attempts_noted(world) == []
+
+
+@pytest.mark.parametrize("moved_on", [False, True])
+def test_a_torrent_that_appears_after_its_send_was_closed_is_taken_or_reported_once(
+    world: _World, monkeypatch: pytest.MonkeyPatch, moved_on: bool
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0, raising=False)
+    monkeypatch.setattr(automation_module, "LATE_SEND_CHECK_S", 0.01, raising=False)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    hidden: set[str] = _hide(world, monkeypatch, _FIRST)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    taken: str = _SECOND if moved_on else _FIRST
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(_attempts(owner.state)) and _failed(owner, _FIRST)())
+        if moved_on:
+            _check(owner, "next")
+            _until(lambda: len(adds) == 2)
+        hidden.clear()
+        if moved_on:
+            _until(lambda: any("qBittorrent" in item for item in messages))
+        _download(world, owner, taken)
+        _reaches(owner, TargetState.SATISFIED)
+    with _running(world) as owner:
+        _until(lambda: owner._on_owner(lambda: not owner._transfers_inspecting))
+        saved: WatchState = _stored(owner, world)
+
+    assert adds == ([_FIRST, _SECOND] if moved_on else [_FIRST])
+    assert _target_row_of(saved).admission_id == _attempts(saved)[-1].admission_id
+    assert _target_row_of(saved).attempts == len(adds)
+    assert [item for item in messages if "qBittorrent" in item] == (
+        ["Neko to Ryuu E3: odrzucone wydanie pojawiło się w qBittorrent, choć odcinek bierze już inne"]
+        if moved_on
+        else []
+    )
+
+
+@pytest.mark.parametrize("ending", ["paused", "removed"])
+def test_a_late_torrent_nobody_waits_for_is_neither_taken_nor_blamed_on_another_order(
+    world: _World, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "SEND_ABSENCE_S", 0.0)
+    monkeypatch.setattr(automation_module, "LATE_SEND_CHECK_S", 0.01)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    hidden: set[str] = _hide(world, monkeypatch, _FIRST)
+    world.season.offered[3] = _offered(_FIRST)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(_attempts(owner.state)) and _failed(owner, _FIRST)())
+        if ending == "paused":
+            _command(owner, "subscription_pause", "pause-a", subscription_id="a")
+        else:
+            _command(owner, "subscription_remove", "remove-a", subscription_id="a")
+        hidden.clear()
+        key: tuple[str, str, str] = automation_module._late_send_key(_transfer(owner, _FIRST))
+        _until(lambda: key in owner.state.notified or _transfer(owner, _FIRST).state is AcquisitionState.ACCEPTED)
+        settled: AcquisitionState = _transfer(owner, _FIRST).state
+
+    assert settled is AcquisitionState.FAILED
+    assert adds == [_FIRST]
+    assert not [item for item in messages if "qBittorrent" in item]
+
+
+def _target_row_of(state: WatchState) -> SubscriptionTarget:
+    return next(item for item in state.subscriptions[0].targets if item.number == 3)
+
+
+def test_a_send_whose_answer_was_lost_continues_with_the_torrent_the_client_holds(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(adds))
+        _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert adds == [_FIRST]
+    assert _attempts_noted(world) == []
+    assert not [item for item in messages if "klient" in item]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_send_an_unreachable_client_cannot_settle_is_reported_once_and_stays_open(
+    world: _World, monkeypatch: pytest.MonkeyPatch, restart: bool
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    adds: list[str] = _refuse_adds(world, monkeypatch, received=True, down=True)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.01)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following()) as owner:
+        _until(lambda: bool(adds) and _transfer(owner, _FIRST).state is AcquisitionState.UNCERTAIN)
+        _polls(world, 20)
+        early: tuple[AcquisitionState, list[str]] = (_transfer(owner, _FIRST).state, list(messages))
+        world.clock.now += automation_module.UNCONFIRMED_NOTICE_S
+        _until(lambda: bool(messages))
+        if not restart:
+            _polls(world, 20)
+            world.network.unreachable = False
+            _download(world, owner, _FIRST)
+            _reaches(owner, TargetState.SATISFIED)
+    if restart:
+        with _running(world) as owner:
+            _polls(world, 20)
+            world.network.unreachable = False
+            _download(world, owner, _FIRST)
+            _reaches(owner, TargetState.SATISFIED)
+
+    assert early == (AcquisitionState.UNCERTAIN, [])
+    assert adds == [_FIRST]
+    assert _attempts_noted(world) == []
+    assert [item for item in messages if "klient" in item] == [
+        "Neko to Ryuu E3: klient pobierania nie potwierdza wydania, sprawdzam dalej"
+    ]
+
+
+_CLIENT_SILENT: str = "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min"
+
+
+def _wait_minutes(world: _World, minutes: int) -> None:
+    for _step in range(minutes // 10):
+        world.clock.now += 600
+        _polls(world, 10)
+
+
+def _two_downloads(world: _World, owner: AutomationOwner) -> None:
+    for number, info_hash in ((3, _FIRST), (4, _SECOND)):
+        assert owner.admit_episode(f"admit-{number}", _choice_on(number, info_hash)).ok
+        _started(world, info_hash, number)
+        _until(lambda info_hash=info_hash: _transfer(owner, info_hash).content_started)  # type: ignore[misc]
+
+
+def test_a_client_that_stays_down_under_two_downloads_is_reported_once_per_outage(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.01)
+    with _running(world, WatchState()) as owner:
+        _two_downloads(world, owner)
+        world.network.lose_metadata_response = True
+        world.network.unreachable = True
+        _polls(world)
+        assert owner.admit_episode("admit-2", _choice_on(2, _THIRD)).ok
+        _until(lambda: _transfer(owner, _THIRD).state is AcquisitionState.UNCERTAIN)
+        _wait_minutes(world, 20)
+        early: list[str] = list(messages)
+        _wait_minutes(world, 60)
+        _until(lambda: bool(messages))
+        first: list[str] = list(messages)
+        world.network.unreachable = False
+        _until(lambda: _transfer(owner, _THIRD).state is AcquisitionState.ACCEPTED)
+        _until(lambda: automation_module._CLIENT_OUTAGE not in owner.state.notified)
+        world.network.unreachable = True
+        _polls(world)
+        _wait_minutes(world, 20)
+        between: list[str] = list(messages)
+        _wait_minutes(world, 30)
+        _until(lambda: len(messages) == 2)
+    with _running(world) as owner:
+        _polls(world)
+        _wait_minutes(world, 60)
+
+    assert (early, first, between) == ([], [_CLIENT_SILENT], [_CLIENT_SILENT])
+    assert messages == [_CLIENT_SILENT] * 2
+
+
+def test_a_client_outage_is_measured_anew_after_two_hours_without_reads(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.01)
+    world.season.offered[3] = _offered(_FIRST)
+    with _running(world, _following()) as owner:
+        _started(world, _FIRST)
+        _until(lambda: _transfer(owner, _FIRST).content_started)
+        world.network.unreachable = True
+        _polls(world)
+        world.clock.now += 7200
+        _polls(world)
+        _wait_minutes(world, 20)
+        early: list[str] = [item for item in messages if "qBittorrent" in item]
+        _wait_minutes(world, 10)
+        _until(lambda: _CLIENT_SILENT in messages)
+
+    assert early == []
+    assert [item for item in messages if "qBittorrent" in item] == [_CLIENT_SILENT]
+
+
+def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures: int) -> list[bool]:
+    refused: list[bool] = []
+
+    def refuse() -> None:
+        refused.append(len(refused) < failures)
+        if refused[-1] and step == "disk":
+            raise OSError(28, "No space left on device")
+        if refused[-1] and step in {"denied", "folder"}:
+            raise PermissionError(13, "Access is denied")
+        if refused[-1] and step == "silent":
+            raise _refused()
+        if refused[-1]:
+            raise TorrentClientError(
+                context=ErrorContext(code=ErrorCode.TORRENT_CLIENT_REFUSED, message="Refused for a moment")
+            )
+
+    if step in {"select", "silent", "folder"}:
+        world.network.before_select = refuse
+    if step in {"disk", "denied"}:
+
+        def publish(root: Path, private: Path, files: tuple[PublishedFile, ...]) -> SetPublication:
+            refuse()
+            return publish_set(root, private, files)
+
+        monkeypatch.setattr(automation_module, "publish_set", publish)
+    if step == "inspect":
+        read: Callable[[str], tuple[TorrentFile, ...]] = world.network.files
+
+        def files(info_hash: str) -> tuple[TorrentFile, ...]:
+            if world.network.per_hash.get(info_hash):
+                refuse()
+            return read(info_hash)
+
+        monkeypatch.setattr(world.network, "files", files)
+    return refused
+
+
+def _impatient() -> AutomationPolicy:
+    return AutomationPolicy(auto_enabled=True, transfer_stall_s=_STALL_S, retry_delays_s=(0,))
+
+
+@pytest.mark.parametrize("step", ["select", "disk", "inspect"])
+def test_a_download_step_that_fails_twice_finishes_the_same_release_without_a_notice(
+    world: _World, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    refused: list[bool] = _failing(monkeypatch, world, step, 2)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following(policy=_impatient())) as owner:
+        _reaches(owner, TargetState.ATTEMPTING)
+        _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+        saved: WatchState = _stored(owner, world)
+
+    assert refused[:3] == [True, True, False]
+    assert _hashes(_attempts(saved)) == [_FIRST]
+    assert _attempts_noted(world) == []
+    assert not [item for item in messages if "E3:" in item]
+
+
+@pytest.mark.parametrize(
+    ("step", "reason", "text"),
+    [
+        ("select", "selection_failed", "klient pobierania nie przyjął wyboru plików"),
+        ("inspect", "inspection_failed", "nie da się odczytać plików wydania"),
+    ],
+)
+def test_a_download_step_that_keeps_failing_closes_the_attempt_and_takes_the_next_release(
+    world: _World, monkeypatch: pytest.MonkeyPatch, step: str, reason: str, text: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    refused: list[bool] = _failing(monkeypatch, world, step, 3)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following(policy=_impatient())) as owner:
+        _reaches(owner, TargetState.ATTEMPTING)
+        _until(lambda: bool(world.network.metadata_added))
+        world.network.deliver(_FIRST, tuple(_files(3)))
+        _until(_failed(owner, _FIRST))
+        _check(owner, "after-failure")
+        _download(world, owner, _SECOND)
+        _reaches(owner, TargetState.SATISFIED)
+
+    assert refused[:3] == [True, True, True]
+    assert (_FIRST, "cancel") in world.network.actions
+    assert _attempts_noted(world) == [(reason, 1)]
+    assert [item for item in messages if "E3:" in item] == [f"Neko to Ryuu E3: {text}, szukam następnego"]
+
+
+@pytest.mark.parametrize(
+    ("step", "text"),
+    [
+        ("disk", "brak miejsca na dysku, próbuję dalej co 30 min"),
+        ("denied", "nie udało się zapisać odcinka w bibliotece, próbuję dalej co 30 min"),
+        ("silent", "klient pobierania nie odpowiada, próbuję dalej co 5 min"),
+        ("folder", "błąd plików na tym komputerze, próbuję dalej co 5 min"),
+    ],
+)
+def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_it(
+    world: _World, monkeypatch: pytest.MonkeyPatch, step: str, text: str
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(automation_module, "PUBLICATION_RETRY_S", 0.02, raising=False)
+    monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.02)
+    refused: list[bool] = _failing(monkeypatch, world, step, 12)
+    world.season.offered[3] = _offered(_FIRST, _SECOND)
+    with _running(world, _following(policy=_impatient())) as owner:
+        _reaches(owner, TargetState.ATTEMPTING)
+        if step in {"silent", "folder"}:
+            _until(lambda: bool(world.network.metadata_added))
+            world.network.deliver(_FIRST, tuple(_files(3)))
+        else:
+            _download(world, owner, _FIRST)
+        _until(lambda: len(refused) >= 9)
+        _check(owner, "while-refused")
+        open_target: SubscriptionTarget = _target(owner)
+        if step in {"silent", "folder"}:
+            _download(world, owner, _FIRST)
+        _reaches(owner, TargetState.SATISFIED)
+        saved: WatchState = _stored(owner, world)
+
+    assert (open_target.state, open_target.attempts) == (TargetState.ATTEMPTING, 1)
+    assert _hashes(_attempts(saved)) == [_FIRST]
+    assert (_FIRST, "cancel") not in world.network.actions
+    assert [item for item in messages if "E3:" in item] == [f"Neko to Ryuu E3: {text}"]
+
+
+def test_a_manual_order_whose_file_cannot_be_saved_is_reported_once_and_resumes_on_request(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    refused: list[bool] = _failing(monkeypatch, world, "disk", 1000)
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    listing: tuple[TorrentFile, ...] = (TorrentFile(0, "Neko to Ryuu - 01.mkv", 400, 0.0, 1),)
+    state: WatchState = _following(_record(targets=()), policy=_impatient())
+    world.season.offered[3] = ()
+    with _running(world, state) as owner:
+        _order(owner, 1, "d-1")
+        _started(world, _FOURTH, 1, listing=listing)
+        data: Path = world.root / "tmp" / ".acquisition" / _transfer(owner, _FOURTH).operation_id / "data"
+        data.mkdir(parents=True, exist_ok=True)
+        (data / listing[0].name).write_bytes(b"v" * listing[0].size)
+        _until(lambda: world.network.tracked[_FOURTH].state == "downloading")
+        world.network.finish(_FOURTH)
+        _until(lambda: bool(messages))
+        stopped: dict[str, object] = _status(owner, 1)
+        _polls(world, 10)
+    seen: int = len(refused)
+    with _running(world) as owner:
+        _until(lambda: len(refused) == seen + 3)
+        noted: list[str] = list(messages)
+        monkeypatch.setattr(automation_module, "publish_set", publish_set)
+        _polls(world, 10)
+        held: bool = _transfer(owner, _FOURTH).cleaned
+        _command(owner, "transfer", "resume", info_hash=_FOURTH, action="resume")
+        _until(lambda: world.network.tracked[_FOURTH].state == "downloading")
+        world.network.finish(_FOURTH)
+        _until(lambda: _transfer(owner, _FOURTH).cleaned)
+
+    assert not held
+    assert noted == ["Neko to Ryuu E1: brak miejsca na dysku, próbuję dalej co 30 min"]
+    assert (stopped["state"], stopped["reason"]) == ("downloaded", EpisodeReason.PUBLICATION_FAILED)
+
+
+def _historic(info_hash: str, **changes: object) -> AcquisitionConfirmation:
+    item: AcquisitionConfirmation = _manual_order(3, info_hash)
+    subscribed: EpisodeAssignment = replace(
+        item.assignments[0], source=AdmissionSource.SUBSCRIPTION, subscription_id="a", attempt=1
+    )
+    return replace(
+        item,
+        assignments=(subscribed,),
+        updated_at=(_MOMENT - timedelta(days=60)).isoformat(),
+        **changes,  # type: ignore[arg-type]
+    )
+
+
+def test_a_restart_leaves_old_unconfirmed_and_failed_transfers_alone(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    world.season.offered[3] = _offered(_SECOND)
+    lost: AcquisitionConfirmation = _historic(_FIRST, state=AcquisitionState.UNCERTAIN)
+    broken: AcquisitionConfirmation = replace(
+        _historic(_THIRD, state=AcquisitionState.ACCEPTED, problem="qBittorrent Web UI is not reachable"),
+        operation_id="broken",
+    )
+    broken = replace(broken, assignments=(replace(broken.assignments[0], admission_id="broken"),))
+    manual: AcquisitionConfirmation = replace(
+        _manual_order(1, _FOURTH), state=AcquisitionState.UNCERTAIN, updated_at=lost.updated_at, operation_id="manual"
+    )
+    record: SubscriptionRecord = _record(
+        targets=(_target_row(3, TargetState.ATTEMPTING, attempts=1, admission_id=lost.assignments[0].admission_id),)
+    )
+    with _running(world, _following(record, acquisitions=(lost, broken, manual))) as owner:
+        _check(owner, "first")
+        _polls(world, 20)
+        saved: WatchState = _stored(owner, world)
+
+    assert messages == []
+    assert world.network.metadata_added == []
+    assert world.network.actions == []
+    assert saved.acquisitions == (lost, broken, manual)
+    assert saved.notified == frozenset()

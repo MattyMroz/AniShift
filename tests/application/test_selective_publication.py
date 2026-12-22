@@ -513,11 +513,12 @@ def test_a_failed_copy_is_reported_and_an_explicit_resume_publishes_the_set(
     failures: list[int] = []
 
     def copy(source: Path, target: Path, size: int, *, expected: FileStamp | None = None) -> tuple[str, FileStamp]:
-        if not failures:
+        if len(failures) < 3:
             failures.append(size)
             raise OSError(28, "No space left on device")
         return copy_staged(source, target, size, expected=expected)
 
+    monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.0, 0.0))
     monkeypatch.setattr("anishift.application.automation.copy_staged", copy)
     with _running(setup) as owner:
         _download(setup, owner)

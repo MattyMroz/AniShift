@@ -161,10 +161,11 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   Nieudane albo anulowane zlecenie (`failed`/`partial`/`cancelled`), którego wideo źródłowe owner widzi na dysku
   (`_local_primary`), przychodzi jako wiersz `waiting`
   z `attention` i `reason=processing_failed` (`Błąd przetwarzania`, licznik „do sprawdzenia”); zostaje do ponowienia.
+  Z polem `retry_at` czeka na automatyczną powtórkę: etykieta „Ponowię o HH:MM”, licznik „w kolejce”.
   P na nim (`failed_group`, `_retry_now`) ponawia od razu, bez ekranu propozycji i bez Enter: `retry_proposal`
   ownera, potem `_execute_retry` (`resume` → `plan_resume`, `manual` z zapisanymi intencjami → `plan_manual`, obie
   przez `reserve` i `start`; `reacquire` → `reacquire`; `manual` bez intencji kończy się odmową z drogą do
-  Ręcznego) i komunikat `Ponawiam · <nazwa>`. Auto nic nie ponawia samo. Del na nim
+  Ręcznego) i komunikat `Ponawiam · <nazwa>`. Bez `retry_at` nic nie ponawia go samo. Del na nim
   (`deletable_set`) idzie tą samą drogą co Del w Bibliotece (`_delete_now`, `deletion_preview/start`, Kosz). Owner
   daje `set_id` = `unrecorded_set_id(group_id)` tylko grupie spoza `_ready_library`; ta przestrzeń nazw nigdy nie
   trafia w zestaw Biblioteki, a nieudana grupa Biblioteki nie dostaje Del. Owner rzutuje taką grupę przez

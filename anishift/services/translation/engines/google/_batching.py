@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from anishift.errors import ErrorCode
+from anishift.errors import ErrorCode, TransientError
 from anishift.services.translation.chunking import ZERO_WIDTH
 from anishift.services.translation.engines.google.constants import LINE_SEPARATOR
 from anishift.services.translation.errors import TranslationError
@@ -43,13 +43,13 @@ def _per_line(
     prepared: list[str],
     translate_joined: Callable[[str], str],
 ) -> list[BatchedLine]:
-    """Translate each line in its own call; pad source on failure."""
+    """Translate each line in its own call; pad source on a failure of that line alone."""
     out: list[BatchedLine] = []
     for line in prepared:
         try:
             translated = translate_joined(line)
         except Exception as error:
-            if _cancelled(error):
+            if _ends_file(error):
                 raise
             out.append(BatchedLine(text=line, ok=False))
             continue
@@ -75,13 +75,15 @@ def _translate_chunk(
         if len(parts_nl) == len(prepared):
             return _map_parts(prepared, parts_nl)
     except Exception as error:
-        if _cancelled(error):
+        if _ends_file(error):
             raise
     return _per_line(prepared, translate_joined)
 
 
-def _cancelled(error: Exception) -> bool:
-    return isinstance(error, TranslationError) and error.context.code is ErrorCode.CANCELLED
+def _ends_file(error: Exception) -> bool:
+    """Whether *error* meets every further line too, so the ladder must report it instead of padding lines."""
+    cancelled: bool = isinstance(error, TranslationError) and error.context.code is ErrorCode.CANCELLED
+    return cancelled or isinstance(error, TransientError)
 
 
 def _map_parts(prepared: list[str], parts: list[str]) -> list[BatchedLine]:

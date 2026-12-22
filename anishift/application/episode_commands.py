@@ -31,9 +31,22 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "pending": "czekam na sprawdzenie wydań",
         "sources_down": "źródła wydań nie odpowiadają",
         "no_polish_after_wait": "brak PL",
+        "never_received": "klient pobierania nie przyjął wydania",
+        "late_send": "odrzucone wydanie pojawiło się w qBittorrent, choć odcinek bierze już inne",
+        "metadata_stopped": "wydanie zatrzymane przed listą plików",
+        "file_map_changed": "lista plików wydania się zmieniła",
+        "selection_mismatch": "pliki wydania się zmieniły",
+        "selection_failed": "klient pobierania nie przyjął wyboru plików",
+        "inspection_failed": "nie da się odczytać plików wydania",
+        "unpublishable": "pobrane pliki nie nadają się do biblioteki",
+        "publication_failed": "nie udało się zapisać odcinka w bibliotece, próbuję dalej co 30 min",
+        "disk_full": "brak miejsca na dysku, próbuję dalej co 30 min",
+        "client_silent": "klient pobierania nie odpowiada, próbuję dalej co 5 min",
+        "computer_fault": "błąd plików na tym komputerze, próbuję dalej co 5 min",
+        "unconfirmed": "klient pobierania nie potwierdza wydania, sprawdzam dalej",
     }
 )
-"""Polish phrase of each reason a subscription target has no download yet, or took one without Polish."""
+"""Polish phrase of each reason an episode has no download yet, stopped, or was taken without Polish."""
 
 _FAILED_ATTEMPT: Final[str] = "pobieranie nie powiodło się"
 """Phrase of an attempt that ended for a reason without its own phrase."""

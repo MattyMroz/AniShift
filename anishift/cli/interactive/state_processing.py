@@ -10,7 +10,7 @@ from rich.text import Text
 from anishift.application import EpisodeReason, HistoryEvent, RetryProposal, TaskKind
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions
 from anishift.cli.interactive.progress import RichRunProgress, stage_label
-from anishift.cli.interactive.state_texts import deleting_sets, rows, safe_text, state_word
+from anishift.cli.interactive.state_texts import clock_time, deleting_sets, rows, safe_text, state_word
 from anishift.errors import ErrorCode
 from anishift.text.plural import plural
 
@@ -47,6 +47,8 @@ _DOWNLOAD_PROBLEMS: Final[dict[str, str]] = {
     "This download no longer matches its saved file selection or folder": "Pliki się zmieniły",
     "The client does not show this download; resume it to check again": "qBittorrent go nie widzi",
     "This download was stopped before its file list arrived and cannot resume safely": "Zatrzymane za wcześnie",
+    "The client kept refusing the files of this download; resume it to try again": "Błąd wyboru plików",
+    "The files of this download could not be checked; resume it to try again": "Błąd odczytu plików",
 }
 """Short Polish cause of each download problem the owner reports, by its owner sentence."""
 
@@ -141,7 +143,9 @@ _FAILURE_REASONS: Final[dict[str, tuple[str, str]]] = {
     ErrorCode.MEDIA_UNSUPPORTED: ("nieobsługiwany plik", _RETRY_FUTILE),
     ErrorCode.SUBTITLE_PARSE_FAILED: ("nie da się odczytać napisów", _RETRY_FUTILE),
     ErrorCode.TRANSLATION_FAILED: ("tłumaczenie się nie powiodło", _RETRY_HELPS),
+    ErrorCode.TRANSLATION_AUTH_FAILED: ("tłumacz odrzucił klucz API", _RETRY_FUTILE),
     ErrorCode.TRANSLATION_ENGINE_ERROR: ("błąd usługi tłumaczenia", _RETRY_HELPS),
+    ErrorCode.TRANSLATION_QUOTA_EXHAUSTED: ("wyczerpany limit tłumacza", _RETRY_LATER),
     ErrorCode.TRANSLATION_RATE_LIMITED: ("limit zapytań tłumacza", _RETRY_LATER),
     ErrorCode.LLM_AUTH_FAILED: ("model odrzucił klucz API", _RETRY_FUTILE),
     ErrorCode.LLM_CONFIG_INVALID: ("błędne ustawienia modelu", _RETRY_FUTILE),
@@ -274,7 +278,7 @@ def download_progress(  # noqa: PLR0911
     if item.get("reason") == EpisodeReason.FINALIZATION_FAILED:
         return state_word(EpisodeReason.FINALIZATION_FAILED), None
     if item.get("attention"):
-        return _READINESS_LABELS.get(str(item.get("reason")), state_word("attention")), None
+        return _attention_label(item, snapshot), None
     if item.get("stage") == "waiting":
         return (state_word("paused") if held(snapshot, item) else "Przygotowanie"), None
     if item.get("problem"):
@@ -315,6 +319,8 @@ def failure_reason(item: Mapping[str, object]) -> Text | None:
     if not isinstance(code, str):
         return Text(f"Błąd{step} · {_UNKNOWN_FAILURE}", style="gray")
     reason, advice = _FAILURE_REASONS.get(code, _UNEXPECTED_FAILURE)
+    if item.get("retry_at"):
+        advice = f"ponowię sam o {clock_time(str(item['retry_at']))} · P ponowi od razu"
     return Text(f"Błąd{step} · {reason} · {advice}", style="gray")
 
 
@@ -328,7 +334,8 @@ def cancel_target(item: Mapping[str, object]) -> tuple[str, str] | None:
     """Return the identity Del cancels on a running row, or None when it cannot be cancelled."""
     if item.get("stage") == "download" and item.get("info_hash"):
         return "info_hash", str(item["info_hash"])
-    if (item.get("stage") == "processing" or item.get("admitted_processing")) and item.get("run_id"):
+    waiting: bool = bool(item.get("retry_at")) and not item.get("set_id")
+    if (item.get("stage") == "processing" or item.get("admitted_processing") or waiting) and item.get("run_id"):
         return "run_id", str(item["run_id"])
     return None
 
@@ -383,6 +390,12 @@ def retry_entry(proposal: RetryProposal) -> str:
 
 def _materials(count: int) -> str:
     return f"{count} {plural(count, 'materiał', 'materiały', 'materiałów')}"
+
+
+def _attention_label(item: Mapping[str, object], snapshot: Mapping[str, object]) -> str:
+    if not item.get("retry_at"):
+        return _READINESS_LABELS.get(str(item.get("reason")), state_word("attention"))
+    return state_word("paused") if snapshot.get("paused") else f"Ponowię o {clock_time(str(item['retry_at']))}"
 
 
 def _download_toggle(item: Mapping[str, object]) -> tuple[str, str] | None:

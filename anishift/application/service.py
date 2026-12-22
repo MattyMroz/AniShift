@@ -282,7 +282,7 @@ class AppService:
         cancel: CancellationToken | None = None,
         changed_paths: Sequence[Path] | None = None,
     ) -> InspectedWorkspace:
-        """Inspect the workspace once, reusing the last inspection of unchanged files."""
+        """Inspect the workspace once, reusing unchanged files except a changed path whose probe failed."""
         token: CancellationToken = cancel or NeverCancelledToken()
         while not self._discover_lock.acquire(timeout=_DISCOVERY_LOCK_POLL_S):
             token.raise_if_cancelled()
@@ -293,7 +293,7 @@ class AppService:
                 self._prepare_workspace(discovery, token)
             token.raise_if_cancelled()
             fingerprint: WorkspaceFingerprint = _workspace_fingerprint(discovery)
-            unchanged: InspectedWorkspace | None = self._unchanged_workspace(fingerprint)
+            unchanged: InspectedWorkspace | None = self._unchanged_workspace(fingerprint, changed_paths or ())
             if unchanged is not None:
                 token.raise_if_cancelled()
                 return unchanged
@@ -1033,13 +1033,16 @@ class AppService:
             self._workspace = inspected
             self._workspace_fingerprint = fingerprint
 
-    def _unchanged_workspace(self, fingerprint: WorkspaceFingerprint) -> InspectedWorkspace | None:
+    def _unchanged_workspace(
+        self, fingerprint: WorkspaceFingerprint, changed_paths: Sequence[Path]
+    ) -> InspectedWorkspace | None:
         with self._run_lock:
+            known: InspectedWorkspace | None = self._workspace
             if self._workspace_fingerprint != fingerprint or (
-                self._workspace is not None and self._workspace.pending_paths
+                known is not None and (known.pending_paths or set(known.unread_paths) & set(changed_paths))
             ):
                 return None
-            return self._workspace
+            return known
 
     def _palantir_readiness(self, *, require_selected_model: bool = True) -> tuple[bool, str]:
         preferences: UserSettings = self.settings_snapshot()

@@ -12,7 +12,7 @@ Serwis tłumaczenia: synchroniczna fasada `TranslationService` nad jednym silnik
 - `chunk_config.py` — `ChunkConfig`: rozmiar requestu tłumaczenia wybrany dla przebiegu (`chunk_chars`, `chunk_pieces`)
 - `_retry.py` — retry z wykładniczym backoffem (sync), bez tenacity
 - `types.py` — dataclassy wartości (`BatchedLine`, `TranslatedLine`, `FileTranslation`)
-- `errors.py` — hierarchia wyjątków domeny
+- `errors.py` — hierarchia wyjątków domeny; każda klasa ma własny `error_code`, z którego owner poznaje błąd przejściowy
 - `engines/` — rejestr i implementacje silników (deepl/google/llm); ma własny AGENTS.md
 
 ## Pułapki

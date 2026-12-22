@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
@@ -20,10 +22,11 @@ from anishift.application.intents import (
 )
 from anishift.application.release_quality import PolishClass, ResolutionClass, resolution_class
 from anishift.application.workflows import WorkflowTarget
+from anishift.errors import ErrorCode
 from anishift.paths import RESTORE_STAGING_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     from anishift.application.release_quality import ReleaseTraits
     from anishift.application.subscription_targets import SubscriptionRecord
@@ -68,19 +71,24 @@ __all__ = [
     "TorrentioReference",
     "TranslateRecipe",
     "WatchState",
+    "WorkRetry",
     "auto_admissible",
     "choice_traits",
     "compact_acquisition",
     "episode_conflict",
+    "interruptions",
     "legacy_conflict",
     "legacy_number",
     "mark_manual_handled",
+    "planned_retry",
     "preflight",
     "record_command",
     "record_request",
     "release",
     "require_relative_paths",
     "reserve",
+    "with_interruptions",
+    "with_planned_retry",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -138,6 +146,40 @@ _DEFAULT_RETRY_BUDGET: Final[int] = 3
 
 _DEFAULT_RETRY_DELAYS_S: Final[tuple[int, ...]] = (60, 300)
 """Waits between attempts when the server names no delay of its own."""
+
+TEMPORARY_FAILURES: Final[frozenset[str]] = frozenset(
+    {
+        ErrorCode.TIMEOUT,
+        ErrorCode.NETWORK_ERROR,
+        ErrorCode.LLM_PROVIDER_UNAVAILABLE,
+        ErrorCode.LLM_RATE_LIMITED,
+        ErrorCode.TRANSLATION_RATE_LIMITED,
+        ErrorCode.TTS_ENGINE_UNAVAILABLE,
+        ErrorCode.TTS_NETWORK_ERROR,
+        ErrorCode.TTS_RATE_LIMITED,
+        ErrorCode.TTS_TIMEOUT,
+    }
+)
+"""Codes of a task failure that may pass on its own: a busy provider, a request limit, the network or a timeout."""
+
+WORK_RETRY_DELAYS_MIN: Final[tuple[int, ...]] = (10, 30, 60)
+"""Minutes before each automatic repeat of temporarily failed work, counted from its latest failure."""
+
+_RETRY_PROBLEM: Final[str] = "Temporary failure {code}; the resident repeats this work after {due}"
+"""Problem sentence of work waiting for its automatic repeat, the only persisted record of that plan."""
+
+_RETRY_PATTERN: Final[re.Pattern[str]] = re.compile(
+    re.escape(_RETRY_PROBLEM).replace(r"\{code\}", r"(?P<code>[A-Z_]+)").replace(r"\{due\}", r"(?P<due>\S+)")
+)
+"""Reads back the code and the moment of the problem sentence."""
+
+_INTERRUPTED: Final[str] = "Interrupted {count} times with the resident and resumed"
+"""Problem sentence of active work that a dying resident cut, the only persisted count of those cuts."""
+
+_INTERRUPTED_PATTERN: Final[re.Pattern[str]] = re.compile(
+    re.escape(_INTERRUPTED).replace(r"\{count\}", r"(?P<count>\d+)")
+)
+"""Reads back the count of the interruption sentence."""
 
 _UNUSABLE_TRAITS: Final[tuple[str, ...]] = ("dub_only", "hardsub", "raw")
 """Release name and tag facts that exclude a release, in their persisted order."""
@@ -318,6 +360,14 @@ class ProcessingRequest:
     automatic: bool = False
     problem: str | None = None
     recipe: RecipePreferences = field(default_factory=RecipePreferences)
+
+
+@dataclass(frozen=True, slots=True)
+class WorkRetry:
+    """Automatic repeat a temporarily failed request waits for."""
+
+    code: str
+    due: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -1001,12 +1051,57 @@ def release(state: WatchState, group_id: str, client_id: str) -> WatchState:
     return replace(state, reservations=remaining)
 
 
-def record_request(state: WatchState, request: ProcessingRequest) -> WatchState:
-    """Return *state* carrying *request*, replacing an earlier record of the same identifier."""
+def record_request(state: WatchState, request: ProcessingRequest, *, finished: Collection[str] = ()) -> WatchState:
+    """Return *state* carrying *request*, where each group belongs to the last request that names it.
+
+    A repeat, a recovery and an end keep the place of their request. Only a new generation moves it to the end, yet
+    never past a newer request that took one of its already *finished* groups.
+    """
+    place: int = next(
+        (index for index, item in enumerate(state.requests) if item.request_id == request.request_id),
+        len(state.requests),
+    )
     remaining: tuple[ProcessingRequest, ...] = tuple(
         item for item in state.requests if item.request_id != request.request_id
     )
-    return replace(state, requests=(*remaining, request))
+    if place == len(state.requests) or state.requests[place].generation != request.generation:
+        newer: tuple[ProcessingRequest, ...] = remaining[place:]
+        place += next(
+            (index for index, item in enumerate(newer) if not frozenset(finished).isdisjoint(item.group_ids)),
+            len(newer),
+        )
+    return replace(state, requests=(*remaining[:place], request, *remaining[place:]))
+
+
+def interruptions(request: ProcessingRequest) -> int:
+    """Return how often a dying resident cut the current attempt of *request*."""
+    found: re.Match[str] | None = _INTERRUPTED_PATTERN.fullmatch(request.problem or "")
+    return 0 if found is None else int(found["count"])
+
+
+def with_interruptions(request: ProcessingRequest, count: int) -> ProcessingRequest:
+    """Return *request* remembering that its current attempt was cut *count* times."""
+    return replace(request, problem=_INTERRUPTED.format(count=count) if count else None)
+
+
+def with_planned_retry(request: ProcessingRequest, code: str, now: datetime) -> ProcessingRequest:
+    """Return the failed *request* waiting for its next automatic repeat, or unchanged once every repeat is spent.
+
+    An explicit start equals ``attempts`` and ``generation``, and only automatic repeats widen that gap.
+    """
+    spent: int = max(0, request.attempts - request.generation)
+    if spent >= len(WORK_RETRY_DELAYS_MIN):
+        return request
+    due: datetime = now.astimezone(UTC) + timedelta(minutes=WORK_RETRY_DELAYS_MIN[spent])
+    return replace(request, problem=_RETRY_PROBLEM.format(code=code, due=due.isoformat()))
+
+
+def planned_retry(request: ProcessingRequest) -> WorkRetry | None:
+    """Return the automatic repeat *request* waits for, or nothing for finished, stopped or active work."""
+    if request.problem is None or request.state not in {RequestState.FAILED, RequestState.PARTIAL}:
+        return None
+    found: re.Match[str] | None = _RETRY_PATTERN.fullmatch(request.problem)
+    return None if found is None else WorkRetry(found["code"], datetime.fromisoformat(found["due"]))
 
 
 def mark_manual_handled(state: WatchState, marker: ManualHandledMarker) -> WatchState:
@@ -1192,14 +1287,13 @@ def _latest_request_blocks(
     fingerprint: SourceFingerprint,
     succeeded_groups: Mapping[str, frozenset[str]] | None,
 ) -> bool:
-    latest: ProcessingRequest | None = max(
+    latest: ProcessingRequest | None = next(
         (
             request
             for request in reversed(state.requests)
             if group_id in request.group_ids and request.fingerprints.get(group_id) == fingerprint
         ),
-        key=lambda request: request.accepted_at,
-        default=None,
+        None,
     )
     if latest is None:
         return False
