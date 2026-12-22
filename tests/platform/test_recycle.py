@@ -297,6 +297,18 @@ def test_native_predelete_veto_is_a_real_callback_hresult(
     assert path.read_bytes() == b"unchanged"
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="The native recycle needs Windows")
+def test_a_file_another_program_holds_is_refused_as_held_and_left_untouched(tmp_path: Path) -> None:
+    path: Path = tmp_path / "synthetic.txt"
+    path.write_bytes(b"unchanged")
+    identity: tuple[int, int, int, int] | None = worker_module._identity(path)
+    assert identity is not None
+    with path.open("rb"), recycle_session() as recycle:
+        assert recycle(path, identity) == RecycleResult("refused", worker_module.RECYCLE_HELD)
+    assert path.read_bytes() == b"unchanged"
+
+
 def test_native_callback_exception_returns_failure_and_poisoned_sink(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

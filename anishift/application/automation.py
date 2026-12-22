@@ -8,7 +8,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -120,6 +120,14 @@ from anishift.application.control_views import (
     decode_view,
     encode_view,
     preview_plan,
+)
+from anishift.application.deletions import (
+    DELETION_WORKERS,
+    HELD_RETRY_DELAYS_S,
+    RECYCLE_WORKERS,
+    DeletionStop,
+    changed_files,
+    deletion_problem,
 )
 from anishift.application.discovery import (
     SOURCE_SUBTITLE_FORMATS,
@@ -285,7 +293,7 @@ from anishift.platform.binaries import BinaryNotFoundError
 from anishift.platform.directory_watch import DirectoryChange, source_is_available
 from anishift.platform.local_control import ControlErrorCode, ControlRequest, ControlResponse
 from anishift.platform.recycle import RecycleStep, RestoreRequest, RestoreStep
-from anishift.platform.recycle_worker import RecycleResult
+from anishift.platform.recycle_worker import RECYCLE_HELD, RecycleResult
 from anishift.services.catalog import TitleCandidate
 from anishift.services.torrents.query import EpisodeRange
 from anishift.utils.logger import get_logger
@@ -1087,6 +1095,7 @@ class AutomationOwner:
         self._deletion_retries: dict[str, int] = {}
         self._deletion_scopes: dict[str, frozenset[Path]] = {}
         self._deletion_dirty: dict[str, set[Path]] = {}
+        self._deletion_stops: dict[str, DeletionStop] = {}
         self._ready_moves: dict[str, ReadyMove] = {
             move.group_id: move for move in (() if ready_store is None else ready_store.pending())
         }
@@ -1127,6 +1136,14 @@ class AutomationOwner:
         ] = SimpleQueue()
         self._pool: ThreadPoolExecutor = ThreadPoolExecutor(
             max_workers=IO_WORKERS,
+            thread_name_prefix=IO_THREAD_PREFIX,
+        )
+        self._deletion_pool: ThreadPoolExecutor = ThreadPoolExecutor(
+            max_workers=DELETION_WORKERS,
+            thread_name_prefix=IO_THREAD_PREFIX,
+        )
+        self._recycle_pool: ThreadPoolExecutor = ThreadPoolExecutor(
+            max_workers=RECYCLE_WORKERS,
             thread_name_prefix=IO_THREAD_PREFIX,
         )
         self._previews: dict[str, _Preview] = {}
@@ -1216,6 +1233,7 @@ class AutomationOwner:
         self._file_version: int = 0
         self._group_versions: dict[str, int] = {}
         self._reconciled_version: int = 0
+        self._replaced_version: int = 0
         self._history: HistoryJournal = HistoryJournal(store.history_path())
         if self._state.reservations:
             self._state = replace(self._state, reservations=())
@@ -1231,7 +1249,7 @@ class AutomationOwner:
         )
         if not paths and not change.reconcile:
             return
-        self._invalidate_changed_inputs(paths, reconcile=change.reconcile)
+        self._invalidate_changed_inputs(paths, frozenset(change.modified_paths), reconcile=change.reconcile)
         with self._files_lock:
             if change.reason not in {"transfer_complete", "resume"}:
                 self._watch_mode = "polling" if change.reason == "polling_fallback" else "native"
@@ -1249,22 +1267,22 @@ class AutomationOwner:
             self._files_queued = True
         self._queue.put(_FilesChanged())
 
-    def _invalidate_changed_inputs(self, paths: set[Path], *, reconcile: bool) -> None:
+    def _invalidate_changed_inputs(self, paths: set[Path], modified: frozenset[Path], *, reconcile: bool) -> None:
         with self._previews_lock:
             self._file_version += 1
             for operation_id, scope in self._deletion_scopes.items():
-                self._deletion_dirty[operation_id].update(
-                    scope if reconcile else (item for item in scope if any(item.is_relative_to(path) for path in paths))
-                )
-            if reconcile or paths.intersection(
-                {self._service.workspace_root, self._service.workspace_root / READY_DIRECTORY}
-            ):
+                self._deletion_dirty[operation_id].update(changed_files(scope, paths, modified))
+            if paths.intersection({self._service.workspace_root, self._service.workspace_root / READY_DIRECTORY}):
+                self._replaced_version = self._file_version
+            if reconcile or self._replaced_version == self._file_version:
                 self._reconciled_version = self._file_version
             for path in paths:
                 relative: Path = path.parent.relative_to(self._service.workspace_root)
                 candidate: ArtifactName | None = classify_artifact(path, resolve_route(relative))
                 if candidate is not None:
                     self._group_versions[create_group_id(relative, candidate.stem)] = self._file_version
+                    continue
+                if path in modified:
                     continue
                 affected: set[str] = {
                     group.group_id
@@ -1383,7 +1401,8 @@ class AutomationOwner:
             self._loop()
         finally:
             self._serving = False
-            self._pool.shutdown(wait=True)
+            for pool in (self._pool, self._deletion_pool, self._recycle_pool):
+                pool.shutdown(wait=True)
 
     def _report_preflight(self) -> None:
         findings: tuple[PreflightFinding, ...] = preflight(self._state)
@@ -1996,7 +2015,8 @@ class AutomationOwner:
                 command.answer(_refuse(RefusalReason.SHUTTING_DOWN))
                 return
             self._active_io += 1
-            self._pool.submit(self._answer_slow, command)
+            pool: ThreadPoolExecutor = self._deletion_pool if request.kind.startswith("deletion_") else self._pool
+            pool.submit(self._answer_slow, command)
             return
         self._answer(command)
 
@@ -2148,7 +2168,10 @@ class AutomationOwner:
                 | "deletion_start"
                 | "deletion_retry"
             ):
-                return self._inspect_library_command(request)
+                inspected: ControlResponse = self._inspect_library_command(request)
+                if not inspected.ok and request.kind.startswith("deletion_"):
+                    logger.info("A deletion command was refused", command_kind=request.kind, reason=inspected.reason)
+                return inspected
             case "library_details":
                 return self._library_details(request)
             case "deletion_get":
@@ -2361,6 +2384,9 @@ class AutomationOwner:
                         for file in group.files
                     ),
                     "active": item.operation_id in self._deleting,
+                    "problem": None
+                    if item.operation_id in self._deleting
+                    else deletion_problem(item, self._deletion_stops),
                     "recycled": len(item.recycled),
                     "total": len(item.files),
                     "uncertain": any(
@@ -2761,17 +2787,14 @@ class AutomationOwner:
             )
         except AniShiftError, OSError, ValueError:
             return self._library_refusal("library_release_unavailable")
-        return self._on_owner(lambda: self._library_command(request, groups, acquisitions, released))
+        return self._on_owner(lambda: self._library_command(request, groups, released))
 
     def _library_command(  # noqa: PLR0911 - each library command has a distinct validated response
         self,
         request: ControlRequest,
         groups: tuple[SourceGroup, ...],
-        acquisitions: tuple[AcquisitionConfirmation, ...] = (),
         released: frozenset[str] = frozenset(),
     ) -> ControlResponse:
-        if acquisitions != self._state.acquisitions and request.kind.startswith("deletion_"):
-            return self._library_refusal("library_scope_changed")
         identifier: str | None = _text(request.payload, "set_id")
         failed: str | None = unrecorded_group(identifier)
         if request.kind in {"deletion_preview", "deletion_validate", "deletion_start"} and failed is None:
@@ -2980,6 +3003,7 @@ class AutomationOwner:
                     self._deletion_retries.pop(previous.operation_id, None)
                     self._deletion_scopes.pop(previous.operation_id, None)
                     self._deletion_dirty.pop(previous.operation_id, None)
+                    self._deletion_stops.pop(previous.operation_id, None)
         self._launch_deletion(operation)
         return ControlResponse.succeeded(outcome)
 
@@ -3024,7 +3048,7 @@ class AutomationOwner:
             self._deleting[operation.operation_id] = operation.set_id
             self._restoring.add(operation.operation_id)
             self._active_io += 1
-            self._pool.submit(self._restore_set, operation)
+            self._recycle_pool.submit(self._restore_set, operation)
         self._publish_state()
         return ControlResponse.succeeded(outcome)
 
@@ -3206,6 +3230,7 @@ class AutomationOwner:
 
     def _launch_deletion(self, operation: PendingDeletion) -> None:
         self._deletion_retries.pop(operation.operation_id, None)
+        self._deletion_stops.pop(operation.operation_id, None)
         self._deleting[operation.operation_id] = operation.set_id
         with self._previews_lock:
             self._deletion_scopes.setdefault(
@@ -3214,7 +3239,7 @@ class AutomationOwner:
             )
             self._deletion_dirty.setdefault(operation.operation_id, set())
         self._active_io += 1
-        self._pool.submit(self._recycle_set, operation.operation_id)
+        self._recycle_pool.submit(self._recycle_set, operation.operation_id)
         logger.info("Confirmed set recycling admitted", files=len(operation.files))
         self._publish_state()
 
@@ -3225,35 +3250,48 @@ class AutomationOwner:
                 with self._recycler() as recycle:
                     self._recycle_files(operation_id, recycle)
             groups = self._service.library_inventory()
-        except AniShiftError, OSError, ValueError:
-            logger.warning("Set recycling interrupted; durable in-flight evidence retained")
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.warning(
+                "Set recycling interrupted; durable in-flight evidence retained", error_class=type(problem).__name__
+            )
         finally:
             self._queue.put(partial(self._settle_deletion, operation_id, groups))
 
     def _recycle_files(self, operation_id: str, recycle: RecycleStep) -> None:
         recycled: tuple[str, RecycleResult] | None = None
+        waits: Iterator[float] = iter(HELD_RETRY_DELAYS_S)
         try:
             while True:
                 groups: tuple[SourceGroup, ...] = self._service.library_inventory()
                 acquisitions: tuple[AcquisitionConfirmation, ...] = self._on_owner(lambda: self._state.acquisitions)
                 released: frozenset[str] = self._read_released(acquisitions)
-                admitted: tuple[LibraryFileIdentity, bool] | None = self._on_owner(
-                    partial(self._begin_deletion_file, operation_id, groups, acquisitions, released, recycled)
+                following: tuple[LibraryFileIdentity, bool] | DeletionStop = self._on_owner(
+                    partial(self._begin_deletion_file, operation_id, groups, released, recycled)
                 )
                 recycled = None
-                if admitted is None:
+                if isinstance(following, DeletionStop):
+                    if following is DeletionStop.BUSY and self._waits_for_file(waits):
+                        continue
                     return
-                item, last = admitted
+                item, last = following
                 result: RecycleResult = recycle(
                     self._service.workspace_root / item.path, (item.size, item.modified_ns, item.device, item.inode)
                 )
-                if result.outcome != "recycled" or last:
-                    self._on_owner(partial(self._finish_deletion_file, operation_id, item.path, result))
+                if result.outcome == "recycled" and not last:
+                    recycled = (item.path, result)
+                    waits = iter(HELD_RETRY_DELAYS_S)
+                    continue
+                self._on_owner(partial(self._finish_deletion_file, operation_id, item.path, result))
+                if result.outcome != "refused" or result.reason != RECYCLE_HELD or not self._waits_for_file(waits):
                     return
-                recycled = (item.path, result)
         finally:
             if recycled is not None:
                 self._on_owner(partial(self._finish_deletion_file, operation_id, *recycled))
+
+    def _waits_for_file(self, waits: Iterator[float]) -> bool:
+        """Wait before the next look at a file another program holds, or answer that the waiting is over."""
+        delay: float | None = next(waits, None)
+        return delay is not None and not self._stopping.wait(delay)
 
     def _deletion_scope_matches(
         self, operation: PendingDeletion, group: LibrarySet, *, verify_files: bool = True
@@ -3284,56 +3322,60 @@ class AutomationOwner:
         self,
         operation_id: str,
         groups: tuple[SourceGroup, ...],
-        acquisitions: tuple[AcquisitionConfirmation, ...],
         released: frozenset[str],
         recycled: tuple[str, RecycleResult] | None,
-    ) -> tuple[LibraryFileIdentity, bool] | None:
+    ) -> tuple[LibraryFileIdentity, bool] | DeletionStop:
         """Save the last recycled result with the next file in flight, telling whether that file is the last one."""
         operation: PendingDeletion | None = self._deletion_by_id(operation_id)
         if operation is None:
-            return None
+            return DeletionStop.MISSING
         if recycled is not None:
             operation = self._recorded_deletion(operation, *recycled)
-        admitted: tuple[LibraryFileIdentity, bool] | None = self._next_deletion_file(
-            operation, groups, acquisitions, released
+        following: tuple[LibraryFileIdentity, bool] | DeletionStop = self._next_deletion_file(
+            operation, groups, released
         )
-        if admitted is None and recycled is None:
-            return None
-        if admitted is not None:
+        if isinstance(following, DeletionStop):
+            self._deletion_stops[operation_id] = following
+            if recycled is None:
+                return following
+        else:
+            self._deletion_stops.pop(operation_id, None)
             operation = _with_deletion_outcome(
-                operation, DeletionOutcome(admitted[0].path, DeletionStatus.INFLIGHT, "recycle_inflight")
+                operation, DeletionOutcome(following[0].path, DeletionStatus.INFLIGHT, "recycle_inflight")
             )
         saved: bool = self._save(self._replace_deletion(operation))
         if recycled is not None:
             logger.info("Native recycle file result recorded", outcome=recycled[1].outcome, saved=saved)
             self._publish_state()
-        return admitted if saved else None
+        if not saved:
+            self._deletion_stops[operation_id] = DeletionStop.UNSAVED
+            return DeletionStop.UNSAVED
+        return following
 
     def _next_deletion_file(
         self,
         operation: PendingDeletion,
         groups: tuple[SourceGroup, ...],
-        acquisitions: tuple[AcquisitionConfirmation, ...],
         released: frozenset[str],
-    ) -> tuple[LibraryFileIdentity, bool] | None:
-        if acquisitions != self._state.acquisitions or self._shutting_down:
-            return None
+    ) -> tuple[LibraryFileIdentity, bool] | DeletionStop:
+        if self._shutting_down:
+            return DeletionStop.SHUTTING_DOWN
         group: LibrarySet | None = (
             self._deletion_set(operation)
             if unrecorded_group(operation.set_id) is not None
             else self._projected_set(operation.set_id, groups)
         )
-        if (
-            group is None
-            or not self._deletion_scope_matches(operation, group)
-            or self._ownership_problem(group, released) is not None
-        ):
-            return None
         files: tuple[LibraryFileIdentity, ...] = tuple(
-            item.identity for item in group.files if item.identity is not None
+            item.identity for item in (() if group is None else group.files) if item.identity is not None
         )
-        if not files or any(not source_is_available(self._service.workspace_root / item.path) for item in files):
-            return None
+        if group is None or not files:
+            return DeletionStop.MISSING
+        if not self._deletion_scope_matches(operation, group):
+            return DeletionStop.CHANGED
+        if self._ownership_problem(group, released) is not None:
+            return DeletionStop.HELD
+        if any(not source_is_available(self._service.workspace_root / item.path) for item in files):
+            return DeletionStop.BUSY
         return files[0], len(files) == 1
 
     def _recorded_deletion(self, operation: PendingDeletion, path: str, result: RecycleResult) -> PendingDeletion:
@@ -3351,6 +3393,8 @@ class AutomationOwner:
         if operation is None:
             return False
         saved: bool = self._save(self._replace_deletion(self._recorded_deletion(operation, path, result)))
+        if not saved:
+            self._deletion_stops[operation_id] = DeletionStop.UNSAVED
         logger.info("Native recycle file result recorded", outcome=result.outcome, saved=saved)
         self._publish_state()
         return saved
@@ -3363,6 +3407,7 @@ class AutomationOwner:
         operation: PendingDeletion | None = self._deletion_by_id(operation_id)
         if operation is not None:
             self._record_deletion_history(operation)
+            self._report_deletion_stop(operation)
         paths: tuple[Path, ...] = tuple(
             self._service.workspace_root / item.path
             for item in (() if operation is None else operation.outcomes)
@@ -3394,6 +3439,16 @@ class AutomationOwner:
                 self._deletion_dirty.pop(operation_id, None)
         self._publish_state()
 
+    def _report_deletion_stop(self, operation: PendingDeletion) -> None:
+        reason: str | None = deletion_problem(operation, self._deletion_stops)
+        if reason is not None:
+            logger.warning(
+                "Set recycling stopped",
+                reason=reason,
+                left=len(operation.files) - len(operation.recycled),
+                files=len(operation.files),
+            )
+
     def _validate_deletion(
         self, request: ControlRequest, group: LibrarySet, files: tuple[LibraryFileIdentity, ...]
     ) -> ControlResponse:
@@ -3404,7 +3459,7 @@ class AutomationOwner:
             return self._library_refusal("library_scope_changed")
         preview: DeletionPreview = stored[0]
         with self._previews_lock:
-            changed: bool = max(self._reconciled_version, self._group_versions.get(group.group_id, 0)) > stored[2]
+            changed: bool = max(self._replaced_version, self._group_versions.get(group.group_id, 0)) > stored[2]
         if (
             changed
             or preview.set_id != group.set_id
