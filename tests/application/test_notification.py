@@ -132,16 +132,19 @@ def _notifications(
         assert not thread.is_alive()
 
 
-def _start(
+def _start(  # noqa: PLR0913
     owner: AutomationOwner,
     service: AppService,
     *,
     rebuild: bool = False,
     auto: bool = False,
     products: frozenset[ProductKind] = frozenset({ProductKind.FULL_PL}),
+    only: str | None = None,
 ) -> str:
     identifier: str = token_hex(8)
-    groups: tuple[str, ...] = tuple(group.group_id for group in service.discover().groups)
+    groups: tuple[str, ...] = tuple(
+        group.group_id for group in service.discover().groups if only in {None, group.source.stem}
+    )
     intents: list[dict[str, object]] = [
         encode_view(GroupIntent(group_id, RunMode.MANUAL, ProductIntent(products))) for group_id in groups
     ]
@@ -545,6 +548,9 @@ class _TwoBooks:
         self.root: Path = root
         self.refusing: bool = True
         self.exploding: str = ""
+        self.codes: dict[str, ErrorCode] = {}
+        self.gate: threading.Event = threading.Event()
+        self.gate.set()
         self.calls: list[str] = []
         self.now: datetime = datetime(2026, 12, 21, 12, tzinfo=UTC)
         self.store: WatchStateStore = WatchStateStore(root / ".control" / "state.json")
@@ -587,9 +593,14 @@ class _BookStep:
         progress: TaskProgressSink,
     ) -> TaskResult:
         if task.kind is TaskKind.TRANSLATE_SUBTITLES:
-            self.books.calls.append(self.stems[task.group_id])
-            if self.books.refusing and self.stems[task.group_id] == "Two":
+            stem: str = self.stems[task.group_id]
+            self.books.calls.append(stem)
+            if self.books.refusing and stem == "Two":
                 raise ExecutionError(context=ErrorContext(code=ErrorCode.LLM_RATE_LIMITED, message="Busy"))
+            if stem == "One":
+                assert self.books.gate.wait(_TIMEOUT_S)
+            if stem in self.books.codes:
+                raise ExecutionError(context=ErrorContext(code=self.books.codes[stem], message="Busy"))
         return _MadeStep(self.run_root, []).execute(task, artifacts, settings, cancel, progress)
 
 
@@ -643,6 +654,75 @@ def test_a_repeat_runs_only_the_failed_group_whatever_happened_to_the_finished_o
     assert (settled.attempts, settled.generation) == (2, 1)
     assert sorted(books.calls) == ["One", "Two", "Two"]
     assert _attention(frames) == []
+
+
+def _run(owner: AutomationOwner, run_id: str) -> ProcessingRequest:
+    return next(item for item in owner.state.requests if item.request_id == run_id)
+
+
+def _rebuilt(books: _TwoBooks, owner: AutomationOwner, service: AppService, ending: str) -> str:
+    if ending in {"waiting", "cancelled"}:
+        books.codes["One"] = ErrorCode.LLM_RATE_LIMITED
+    if ending == "failed":
+        books.codes["One"] = ErrorCode.LLM_PAYMENT_REQUIRED
+    if ending == "active":
+        books.gate.clear()
+    books.now += timedelta(minutes=2)
+    newer: str = _start(owner, service, rebuild=True, only="One")
+    if ending == "active":
+        assert _await(lambda: books.calls.count("One") == 2)
+    else:
+        state: RequestState = RequestState.SUCCEEDED if ending == "succeeded" else RequestState.FAILED
+        assert _await(lambda: _run(owner, newer).state is state)
+    if ending == "cancelled":
+        assert owner.handle(_request("cancel", {"run_id": newer}, command_id="cancel-newer")).ok
+    return newer
+
+
+@pytest.mark.parametrize(
+    ("explicit", "ending"),
+    [
+        *((False, ending) for ending in ("waiting", "active", "succeeded", "failed", "cancelled")),
+        *((True, ending) for ending in ("waiting", "succeeded", "failed", "cancelled")),
+    ],
+)
+def test_a_finished_group_stays_with_the_newer_run_that_took_it_when_the_old_run_works_again(
+    tmp_path: Path, explicit: bool, ending: str
+) -> None:
+    settled: RequestState = {"failed": RequestState.FAILED, "cancelled": RequestState.CANCELLED}.get(
+        ending, RequestState.SUCCEEDED
+    )
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    with books.running() as (owner, service, frames):
+        old: ProcessingRequest = _after_one_book_failed(books, owner, service)
+        newer: str = _rebuilt(books, owner, service, ending)
+        books.refusing = False
+        if explicit:
+            preview: ControlResponse = owner.handle(
+                _request("resume_preview", {"client_id": "p", "group_ids": list(old.group_ids)}, command_id="resume")
+            )
+            assert preview.ok, preview
+            assert owner.handle(
+                _request("start", {"client_id": "p", "preview_id": preview.result["preview_id"]}, command_id="again")
+            ).ok
+        else:
+            books.now += timedelta(minutes=8)
+            owner._on_owner(owner._schedule_work_retries)
+            assert _await(lambda: _run(owner, old.request_id).attempts == 2)
+        books.gate.set()
+        assert _await(lambda: _run(owner, old.request_id).state is RequestState.SUCCEEDED)
+        books.codes.clear()
+        _reconcile_automatic(owner)
+        books.now += timedelta(minutes=10)
+        owner._on_owner(owner._schedule_work_retries)
+        assert _await(lambda: _run(owner, newer).state is settled)
+        assert _await(lambda: owner._on_owner(lambda: not owner._recovering and not service.active_run_ids()))
+        holder: str = owner._on_owner(lambda: owner._latest_requests()[_run(owner, newer).group_ids[0]])
+
+    assert holder == newer
+    assert books.calls.count("One") == (3 if ending == "waiting" else 2)
+    assert len(owner.state.requests) == 2
+    assert _attention(frames) == (["One.txt"] if ending == "failed" else [])
 
 
 @pytest.mark.parametrize("change", ["gone", "newer", "changed", "unreadable"])

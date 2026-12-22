@@ -3940,6 +3940,7 @@ class AutomationOwner:
             previous is None or previous.state is RequestState.SUCCEEDED or run_id in self._service.active_run_ids()
         ):
             return _refuse(RefusalReason.NOT_RESUMABLE)
+        finished: frozenset[str] = frozenset() if previous is None else self._succeeded_groups(previous)
         journal: RunJournal
         if previous is None:
             journal = RunJournal.create(
@@ -3974,7 +3975,7 @@ class AutomationOwner:
             recipe=previous.recipe if previous is not None else preview.recipe,
         )
         accepted = with_interruptions(accepted, preview.interruptions)
-        candidate: WatchState = record_request(self._state, accepted)
+        candidate: WatchState = record_request(self._state, accepted, finished=finished)
         for group_id in group_ids:
             candidate = release(candidate, group_id, client_id)
         outcome: dict[str, str | int | bool | None] = {"run_id": run_id, "groups": len(group_ids)}
@@ -9862,16 +9863,15 @@ class AutomationOwner:
             for item in self._state.products
             if item.group_id == record.group_id and item.path in products
         }
-        return max(
+        return next(
             (
                 item
-                for item in self._state.requests
+                for item in reversed(self._state.requests)
                 if (request_id is None or item.request_id == request_id)
                 and (item.request_id, item.generation) in attempts
                 and {record.group_id, record.set_id}.intersection(item.group_ids)
             ),
-            key=lambda item: (item.accepted_at, item.generation),
-            default=None,
+            None,
         )
 
     def _notify_ready_result(

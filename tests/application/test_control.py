@@ -282,7 +282,7 @@ def test_a_later_success_supersedes_only_an_old_failure_without_an_unresolved_pr
     succeeded: ProcessingRequest = replace(
         _request(request_id="retry", state=RequestState.SUCCEEDED), accepted_at="2026-09-08T13:00:00+00:00"
     )
-    state: WatchState = WatchState(policy=AutomationPolicy(auto_enabled=True), requests=(succeeded, failed))
+    state: WatchState = WatchState(policy=AutomationPolicy(auto_enabled=True), requests=(failed, succeeded))
 
     assert _admissible(state) is (problem is None)
     assert _admissible(mark_manual_handled(state, _marker(frozenset({ProductKind.FULL_PL})))) is False

@@ -26,7 +26,7 @@ from anishift.errors import ErrorCode
 from anishift.paths import RESTORE_STAGING_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Mapping, Sequence
 
     from anishift.application.release_quality import ReleaseTraits
     from anishift.application.subscription_targets import SubscriptionRecord
@@ -1051,12 +1051,26 @@ def release(state: WatchState, group_id: str, client_id: str) -> WatchState:
     return replace(state, reservations=remaining)
 
 
-def record_request(state: WatchState, request: ProcessingRequest) -> WatchState:
-    """Return *state* carrying *request*, replacing an earlier record of the same identifier."""
+def record_request(state: WatchState, request: ProcessingRequest, *, finished: Collection[str] = ()) -> WatchState:
+    """Return *state* carrying *request*, where each group belongs to the last request that names it.
+
+    A repeat, a recovery and an end keep the place of their request. Only a new generation moves it to the end, yet
+    never past a newer request that took one of its already *finished* groups.
+    """
+    place: int = next(
+        (index for index, item in enumerate(state.requests) if item.request_id == request.request_id),
+        len(state.requests),
+    )
     remaining: tuple[ProcessingRequest, ...] = tuple(
         item for item in state.requests if item.request_id != request.request_id
     )
-    return replace(state, requests=(*remaining, request))
+    if place == len(state.requests) or state.requests[place].generation != request.generation:
+        newer: tuple[ProcessingRequest, ...] = remaining[place:]
+        place += next(
+            (index for index, item in enumerate(newer) if not frozenset(finished).isdisjoint(item.group_ids)),
+            len(newer),
+        )
+    return replace(state, requests=(*remaining[:place], request, *remaining[place:]))
 
 
 def interruptions(request: ProcessingRequest) -> int:
@@ -1273,14 +1287,13 @@ def _latest_request_blocks(
     fingerprint: SourceFingerprint,
     succeeded_groups: Mapping[str, frozenset[str]] | None,
 ) -> bool:
-    latest: ProcessingRequest | None = max(
+    latest: ProcessingRequest | None = next(
         (
             request
             for request in reversed(state.requests)
             if group_id in request.group_ids and request.fingerprints.get(group_id) == fingerprint
         ),
-        key=lambda request: request.accepted_at,
-        default=None,
+        None,
     )
     if latest is None:
         return False
