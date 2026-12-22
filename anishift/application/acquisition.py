@@ -993,7 +993,8 @@ class AcquisitionService:
                 if fetched.as_of is not None:
                     entry.graph = entry.graph or fetched
                     return fetched
-                if fetched.complete or entry.graph is None or not entry.graph.complete:
+                kept: FranchiseGraph | None = entry.graph
+                if fetched.complete or kept is None or not kept.complete or kept.as_of is not None:
                     entry.graph = fetched
                 entry.graph_at = now
                 graph = entry.graph

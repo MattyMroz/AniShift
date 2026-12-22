@@ -25,7 +25,7 @@ from test_acquisition import (
     _TitleCatalog,
 )
 from test_automation import _await
-from test_episode_selection import _fixture_mapping
+from test_episode_selection import _fixture_graph, _fixture_mapping
 from test_subscription_owner import (
     _NOW,
     _active,
@@ -49,6 +49,7 @@ from anishift.application.episode_selection import (
     EpisodeListing,
     EpisodeName,
     Franchise,
+    FranchiseGraph,
     LibraryGraph,
 )
 from anishift.application.library import LibrarySeries, episode_file_stem, library_series
@@ -318,6 +319,21 @@ def test_an_entry_removed_from_a_working_anilist_has_no_saved_data_in_its_list(t
     assert removed.episodes(_S4).catalog_as_of is None
     with pytest.raises(TitleCatalogError):
         removed.franchise(_S4)
+
+
+def test_an_incomplete_live_franchise_replaces_the_saved_one_in_memory(tmp_path: Path) -> None:
+    graph: FranchiseGraph = _fixture_graph(_S1)
+    titles: _TitleCatalog = _TitleCatalog(graphs={_S1: replace(graph, as_of=_SAVED)})
+    clock: _Clock = _Clock()
+    service: AcquisitionService = _episode_service(tmp_path, titles, clock=clock)
+    assert service.franchise(_S1).as_of == _SAVED
+    titles.graphs[_S1] = replace(graph, complete=False)
+    moments: list[datetime | None] = []
+    for _ in range(2):
+        clock.now += 60
+        moments.append(service.franchise(_S1).as_of)
+    assert moments == [None, None]
+    assert titles.franchised == [_S1, _S1]
 
 
 def test_a_blocked_anilist_gives_the_saved_schedule_without_asking_the_catalog(tmp_path: Path, outage: _Outage) -> None:
