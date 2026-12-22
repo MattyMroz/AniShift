@@ -37,6 +37,12 @@ _MAX_BODY_BYTES: Final[int] = 8 * 1024 * 1024
 REMOTE_INTERVAL_S: Final[float] = 1.0
 """Minimum separation of actual calls to each remote metadata provider."""
 
+MYANIMELIST: Final[str] = "myanimelist"
+"""Admission and cooldown identity of the MyAnimeList list and sign-in hosts."""
+
+_PACED_PROVIDERS: Final[frozenset[str]] = frozenset({"anilist", "nyaa", MYANIMELIST})
+"""Providers whose calls keep :data:`REMOTE_INTERVAL_S` between them."""
+
 _REQUEST_WORKERS: Final[int] = 10
 """Maximum concurrent physical requests for operations with caller deadlines."""
 
@@ -55,9 +61,11 @@ _PROVIDERS: Final[Mapping[str, str]] = MappingProxyType(
         "api.knaben.org": "knaben",
         "nekobt.to": "nekobt",
         "api.tvmaze.com": "tvmaze",
+        "api.myanimelist.net": MYANIMELIST,
+        "myanimelist.net": MYANIMELIST,
     }
 )
-"""Independent admission and cooldown identities of public metadata hosts."""
+"""Independent admission and cooldown identities of remote hosts."""
 
 
 class DeadlineExceeded(httpx.TimeoutException):
@@ -223,7 +231,7 @@ class RequestControl(httpx.BaseTransport):
                     delay = max(delay, self._tsukihime_delay(now))
                 if delay <= 0:
                     self._charge(provider, request)
-                    if provider in {"anilist", "nyaa"}:
+                    if provider in _PACED_PROVIDERS:
                         self._next[provider] = now + REMOTE_INTERVAL_S
                     if provider == "tsukihime":
                         self._tsukihime_sent.append(now)
@@ -276,7 +284,10 @@ class RequestControl(httpx.BaseTransport):
             logger.debug("HTTP request completed", provider=provider, operation=kind, reason=reason, result=result)
 
     def _cooldown(self, provider: str, response: httpx.Response) -> None:
-        until: float = _retry_deadline(response, self._clock())
+        forbidden: bool = provider == MYANIMELIST and response.status_code == HTTPStatus.FORBIDDEN
+        until: float = _retry_deadline(
+            response, self._clock(), refused=forbidden or response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+        )
         if not until:
             return
         with self._lock:
@@ -349,10 +360,10 @@ def _buffer_response(response: httpx.Response, request: httpx.Request) -> httpx.
     return httpx.Response(response.status_code, headers=response.headers, content=bytes(body))
 
 
-def _retry_deadline(response: httpx.Response, now: float) -> float:
+def _retry_deadline(response: httpx.Response, now: float, *, refused: bool) -> float:
     retry: str | None = response.headers.get("retry-after")
     exhausted: bool = response.headers.get("x-ratelimit-remaining") == "0"
-    if retry is None and not exhausted and response.status_code != HTTPStatus.TOO_MANY_REQUESTS:
+    if retry is None and not exhausted and not refused:
         return 0.0
     until: float = now + _RETRY_AFTER_S
     if retry is not None:
