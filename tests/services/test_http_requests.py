@@ -91,6 +91,56 @@ def test_episode_providers_send_bursts_without_sleep_but_honor_429(host: str, pr
     assert len(sent) == 15
 
 
+def _limited(status: int, headers: dict[str, str], now: list[float], sent: list[str]) -> RequestControl:
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        return httpx.Response(status, headers=headers) if request.url.path == "/limited" else httpx.Response(200)
+
+    return RequestControl(
+        httpx.MockTransport(respond),
+        clock=lambda: now[0],
+        sleep=lambda delay: now.__setitem__(0, now[0] + delay),
+    )
+
+
+@pytest.mark.unit
+def test_myanimelist_calls_keep_one_second_between_both_hosts() -> None:
+    now: list[float] = [1000.0]
+    with httpx.Client(transport=_limited(429, {}, now, [])) as http:
+        http.get("https://api.myanimelist.net/v2/anime")
+        http.post("https://myanimelist.net/v1/oauth2/token")
+        http.patch("https://api.myanimelist.net/v2/anime/1/my_list_status")
+    assert now[0] == 1002.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("status", [403, 429])
+@pytest.mark.parametrize(("headers", "until"), [({}, 1060.0), ({"Retry-After": "90"}, 1090.0)])
+def test_myanimelist_refusal_pauses_every_later_call(status: int, headers: dict[str, str], until: float) -> None:
+    now: list[float] = [1000.0]
+    sent: list[str] = []
+    control: RequestControl = _limited(status, headers, now, sent)
+    with httpx.Client(transport=control) as http:
+        assert http.get("https://api.myanimelist.net/limited").status_code == status
+        assert control.blocked_until((http_requests.MYANIMELIST,)) == until
+        with pytest.raises(ProviderCooldown):
+            http.get("https://api.myanimelist.net/v2/anime")
+        now[0] = until
+        assert http.get("https://api.myanimelist.net/v2/anime").status_code == 200
+    assert len(sent) == 2
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("host", ["graphql.anilist.co", "nyaa.si", "api.tvmaze.com"])
+def test_forbidden_answer_of_another_provider_starts_no_cooldown(host: str) -> None:
+    now: list[float] = [1000.0]
+    sent: list[str] = []
+    with httpx.Client(transport=_limited(403, {}, now, sent)) as http:
+        assert http.get(f"https://{host}/limited").status_code == 403
+        assert http.get(f"https://{host}/next").status_code == 200
+    assert len(sent) == 2
+
+
 def test_provider_cooldown_is_shared_restored_and_does_not_block_another_provider() -> None:
     now: list[float] = [1000.0]
     sent: list[str] = []
