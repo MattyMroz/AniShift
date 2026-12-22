@@ -1,6 +1,6 @@
 # platform
 
-Kod zależny od systemu: wykrycie OS i ścieżki binarek (`binaries.py`), blokada jednej instancji procesu (`process_lock.py`), lokalny kanał sterowania rezydenta (`local_control.py`), zadanie Windows przy logowaniu (`autostart.py`), klucze Web UI w ustawieniach qBittorrenta (`qbittorrent_config.py`), szukanie zainstalowanego programu (`installed.py`) i zawężanie prywatnego katalogu do bieżącego konta (`private_dir.py`). `__init__.py` niczego nie importuje, a `RecycleResult` żyje w `recycle_worker.py`: proces pomocniczy Kosza startuje bez loggera i Rich (~85 ms zamiast ~260 ms); nie dokładaj tam importów z `anishift.utils`.
+Kod zależny od systemu: wykrycie OS i ścieżki binarek (`binaries.py`), blokada jednej instancji procesu (`process_lock.py`), lokalny kanał sterowania rezydenta (`local_control.py`), zadanie Windows przy logowaniu (`autostart.py`), klucze Web UI w ustawieniach qBittorrenta (`qbittorrent_config.py`), szukanie zainstalowanego programu (`installed.py`), zawężanie prywatnego katalogu do bieżącego konta (`private_dir.py`) i szyfrowanie bajtów kluczem konta Windows (`protected.py`). `__init__.py` niczego nie importuje, a `RecycleResult` żyje w `recycle_worker.py`: proces pomocniczy Kosza startuje bez loggera i Rich (~85 ms zamiast ~260 ms); nie dokładaj tam importów z `anishift.utils`.
 
 ## Pułapki
 
@@ -128,3 +128,6 @@ Kod zależny od systemu: wykrycie OS i ścieżki binarek (`binaries.py`), blokad
   `icacls /inheritance:r /grant:r <konto>:(OI)(CI)F`, poza Windows `chmod 0o700`. Katalog musi istnieć. Każda porażka
   (brak `USERNAME`/`SYSTEMROOT`, niezerowy kod, brak `icacls`, timeout) to `PrivateDirectoryError`; wołający mapuje
   go na własny błąd domeny z `from`. Plikowy wariant w `local_control.py` jest osobny (tylko ostrzega). `private_dir.py`
+- `protect(data)` i `unprotect(data)` szyfrują małe sekrety przez DPAPI bieżącego konta; dane uszkodzone, z innego
+  konta albo wywołanie poza Windows to `ProtectedDataError`, nigdy jawny tekst. Rozgałęzia je `sys.platform`, bo
+  `ctypes.WinDLL` istnieje w typeshed tylko na win32. `protected.py`
