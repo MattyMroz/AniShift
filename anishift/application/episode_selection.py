@@ -309,6 +309,8 @@ class LibraryGraph:
 
     nodes: Mapping[int, JsonObject]
     queried: frozenset[int]
+    as_of: datetime | None = None
+    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)

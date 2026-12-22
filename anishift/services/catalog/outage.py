@@ -268,7 +268,7 @@ class SavedAniListCatalog(AniListCatalog):
             missing=len(anilist_ids) - found,
             age_s=round(self._age(min(moments))),
         )
-        return graph
+        return replace(graph, as_of=min(moments))
 
     def _saved_titles(self, text: str, limit: int) -> tuple[TitleCandidate, ...]:
         from anishift.application.acquisition import normalize_series  # noqa: PLC0415 - acquisition imports catalogs

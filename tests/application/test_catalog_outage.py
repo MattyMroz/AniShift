@@ -42,6 +42,7 @@ from test_subscription_owner import (
 )
 
 from anishift.application.acquisition import AcquisitionService, ListingRead, SeasonContext, named_season
+from anishift.application.automation import AutomationOwner
 from anishift.application.catalog_outage import RECHECK_AFTER, CatalogOutage
 from anishift.application.control import AutomationPolicy, WatchState
 from anishift.application.control_views import decode_view, encode_view
@@ -334,6 +335,32 @@ def test_an_incomplete_live_franchise_replaces_the_saved_one_in_memory(tmp_path:
         moments.append(service.franchise(_S1).as_of)
     assert moments == [None, None]
     assert titles.franchised == [_S1, _S1]
+
+
+def test_library_series_read_from_saved_data_are_read_again_after_the_outage(tmp_path: Path, outage: _Outage) -> None:
+    def titled(owner: AutomationOwner) -> str | None:
+        known: LibrarySeries | None = owner._on_owner(lambda: owner._series.get(_S4))
+        return None if known is None else known.entry_title
+
+    outage.service(tmp_path).library_graph((_S4,))
+    outage.server.failure = 403
+    outage.restart()
+    with _following(tmp_path, _active(_followed()), outage.world, shadow=True) as (owner, _):
+        assert _await(lambda: titled(owner) is not None)
+        former: str | None = titled(owner)
+        retry: float | None = owner._on_owner(lambda: getattr(owner, "_series_retry_at", None))
+        node: Mapping[str, Any] = outage.server.nodes[_S4]
+        outage.server.nodes[_S4] = {**node, "title": {**node["title"], "english": "Slime Renamed"}}
+        owner._on_owner(lambda: setattr(owner, "_series_retry_at", 0.0))
+        assert _await(lambda: owner._on_owner(lambda: (getattr(owner, "_series_retry_at", 0.0) or 0.0) > 0.0))
+        during: str | None = titled(owner)
+        outage.server.failure = None
+        owner._on_owner(lambda: setattr(owner, "_series_retry_at", 0.0))
+        assert _await(lambda: titled(owner) == "Slime Renamed")
+        assert _await(lambda: owner._on_owner(lambda: owner._series_retry_at is None))
+
+    assert retry is not None
+    assert during == former
 
 
 def test_a_blocked_anilist_gives_the_saved_schedule_without_asking_the_catalog(tmp_path: Path, outage: _Outage) -> None:

@@ -171,7 +171,7 @@ search, prequel_episodes, library_graph: zawsze najpierw żądanie, po porażce 
 - `CatalogOutage` pamięta chwilę zapisu na subskrypcję (tylko w pamięci), oddaje najstarszą wśród niewstrzymanych do
   `subscriptions_list` i raz na rundę loguje „Subscriptions checked on saved AniList data”.
 - Subskrypcja sprawdzona na kopii wraca po `RECHECK_AFTER = 15 min`, nie po dobie, bo inaczej wiersz „AniList nie
-  odpowiada” stałby do doby po powrocie AniList.
+  odpowiada” stałby do doby po powrocie AniList. Serie Biblioteki z kopii wracają tak samo, aż odpowie AniList.
 
 ### 8.5 Panel
 

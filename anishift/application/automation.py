@@ -51,7 +51,7 @@ from anishift.application.acquisition_staging import (
 )
 from anishift.application.artifacts import ArtifactKind, ArtifactLifetime, ArtifactState, create_group_id
 from anishift.application.cancellation import EventCancellationToken, NeverCancelledToken
-from anishift.application.catalog_outage import CatalogOutage
+from anishift.application.catalog_outage import RECHECK_AFTER, CatalogOutage
 from anishift.application.control import (
     ASSIGNMENT_STOPS,
     DELETION_BATCH,
@@ -304,7 +304,13 @@ if TYPE_CHECKING:
         NotificationKey,
         SourceFingerprint,
     )
-    from anishift.application.episode_selection import AniZipMapping, Franchise, FranchiseEntry, ListedEpisode
+    from anishift.application.episode_selection import (
+        AniZipMapping,
+        Franchise,
+        FranchiseEntry,
+        LibraryGraph,
+        ListedEpisode,
+    )
     from anishift.application.events import RunEvent
     from anishift.application.inspection import InspectedSourceGroup
     from anishift.application.intents import ProductKind
@@ -1188,6 +1194,7 @@ class AutomationOwner:
         self._ready_groups: tuple[SourceGroup, ...] = ()
         self._series: dict[int, LibrarySeries] = {}
         self._series_requested: set[int] = set()
+        self._series_retry_at: float | None = None
         self._recognized: dict[tuple[str, int], int | None] = load_recognized(store.recognition_path())
         self._recognition_requested: set[tuple[str, int]] = set(self._recognized)
         self._recognition_retry_s: float = RECOGNITION_RETRY_S
@@ -1452,6 +1459,7 @@ class AutomationOwner:
                         self._subscriptions_at,
                         self._ready_retry_at,
                         self._recognition_retry_at,
+                        self._series_retry_at,
                         self._unsaved_at,
                         self._work_retry_at,
                         min(self._probes_due.values(), default=None),
@@ -1467,6 +1475,7 @@ class AutomationOwner:
                 self._poll_subscriptions()
                 self._poll_ready()
                 self._poll_recognition()
+                self._poll_series()
                 self._poll_unsaved()
                 self._poll_probes()
                 self._poll_work_retries()
@@ -1494,6 +1503,7 @@ class AutomationOwner:
             self._poll_subscriptions()
             self._poll_ready()
             self._poll_recognition()
+            self._poll_series()
             self._poll_unsaved()
             self._poll_probes()
             self._poll_work_retries()
@@ -9787,11 +9797,17 @@ class AutomationOwner:
         elif not failed and self._cover_entries() != entries:
             self._prune_covers()
 
-    def _request_series(self) -> None:
+    def _poll_series(self) -> None:
+        if self._series_retry_at is None or time.monotonic() < self._series_retry_at:
+            return
+        self._series_retry_at = None
+        self._request_series(self._catalog_outage.series & self._known_entries())
+
+    def _request_series(self, again: frozenset[int] = frozenset()) -> None:
         acquisition: AcquisitionService | None = self._service.acquisition
         if acquisition is None or self._shutting_down:
             return
-        wanted: frozenset[int] = self._known_entries() - self._series.keys() - self._series_requested
+        wanted: frozenset[int] = again | (self._known_entries() - self._series.keys() - self._series_requested)
         if not wanted:
             return
         self._series_requested.update(wanted)
@@ -9800,9 +9816,11 @@ class AutomationOwner:
 
     def _read_series(self, acquisition: AcquisitionService, anilist_ids: tuple[int, ...]) -> None:
         found: dict[int, LibrarySeries] = {}
+        graph: LibraryGraph | None = None
         try:
             with acquisition.episode_requests():
-                found = library_series(acquisition.library_graph(anilist_ids), anilist_ids)
+                graph = acquisition.library_graph(anilist_ids)
+            found = library_series(graph, anilist_ids)
         except (AniShiftError, OSError, ValueError) as error:
             logger.warning(
                 "Library series unavailable",
@@ -9811,10 +9829,15 @@ class AutomationOwner:
                 error_class=type(error).__name__,
             )
         finally:
-            self._queue.put(lambda: self._record_series(found))
+            self._queue.put(lambda: self._record_series(anilist_ids, graph, found))
 
-    def _record_series(self, found: dict[int, LibrarySeries]) -> None:
+    def _record_series(
+        self, anilist_ids: tuple[int, ...], graph: LibraryGraph | None, found: dict[int, LibrarySeries]
+    ) -> None:
         self._active_io -= 1
+        self._catalog_outage.record_series(anilist_ids, graph)
+        if self._catalog_outage.series and self._series_retry_at is None:
+            self._series_retry_at = time.monotonic() + RECHECK_AFTER.total_seconds()
         self._series.update(found)
         if found:
             self._publish_state()

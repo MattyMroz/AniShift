@@ -1,4 +1,4 @@
-"""Know which subscriptions were last checked on saved AniList answers."""
+"""Know which subscriptions and Library series were last read from saved AniList answers."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
     from anishift.application.acquisition import ListingRead
+    from anishift.application.episode_selection import LibraryGraph
     from anishift.application.subscription_targets import SubscriptionRecord
 
 __all__ = ["RECHECK_AFTER", "CatalogOutage"]
@@ -20,18 +21,30 @@ logger = get_logger(__name__)
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 RECHECK_AFTER: Final[timedelta] = timedelta(minutes=15)
-"""Time after a check on saved answers when the subscription is read again, instead of the usual day."""
+"""Time after a read of saved answers when a subscription or a Library series is read again."""
 
 
 # ── Outages ───────────────────────────────────────────────────────────────────
 
 
 class CatalogOutage:
-    """Moments of the saved AniList answers behind the last check of each subscription, kept in memory only."""
+    """Last reads from saved AniList answers that wait for a live one, kept in memory only."""
 
     def __init__(self) -> None:
-        """Start without any check on saved answers."""
+        """Start without any read of saved answers."""
         self._moments: dict[str, datetime] = {}
+        self._series: frozenset[int] = frozenset()
+
+    @property
+    def series(self) -> frozenset[int]:
+        """Library entries whose series wait for a live answer."""
+        return self._series
+
+    def record_series(self, anilist_ids: Collection[int], graph: LibraryGraph | None) -> None:
+        """Remember whether one Library read used saved answers; a failed read changes nothing."""
+        if graph is None:
+            return
+        self._series = self._series - set(anilist_ids) if graph.as_of is None else self._series | set(anilist_ids)
 
     def record(self, subscription_id: str, read: ListingRead | None) -> None:
         """Remember whether one check used saved answers; a check without a listing changes nothing."""
