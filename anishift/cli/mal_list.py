@@ -47,6 +47,12 @@ _OFFLINE_REASONS: Final[frozenset[str]] = frozenset({"paused", "unavailable", "l
 _REMOVE_REFUSED: Final[str] = "Removing an entry also loses its dates and notes on MyAnimeList; repeat with --yes"
 """Sentence stated for a removal without its confirmation."""
 
+_WAITING: Final[str] = "The change is saved, but MyAnimeList gets it only after a new sign-in"
+"""Sentence stated after a change that cannot be sent now."""
+
+_NEEDS_LOGIN: Final[frozenset[str]] = frozenset({"signed_out", "login_required"})
+"""Connections with which a saved change waits for the owner."""
+
 _HINTS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "signed_out": "Run `anishift list login`",
@@ -127,7 +133,7 @@ def change(  # noqa: PLR0913, PLR0917 - one parameter for each field of an entry
         raise typer.BadParameter(message)
     with _resident() as client:
         _freshen(client, kind)
-        _print(client.call("list_change", {"kind": kind, "mal_id": mal_id, "edit": edit}))
+        _print_change(client.call("list_change", {"kind": kind, "mal_id": mal_id, "edit": edit}))
 
 
 @list_app.command("add")
@@ -140,7 +146,7 @@ def add(
     with _resident() as client:
         _freshen(client, kind)
         payload: dict[str, object] = {"kind": kind, "mal_id": mal_id, "edit": {"status": status}}
-        _print(client.call("list_add", payload, timeout_s=_READ_WAIT_S))
+        _print_change(client.call("list_add", payload, timeout_s=_READ_WAIT_S))
 
 
 @list_app.command("remove")
@@ -155,7 +161,7 @@ def remove(
         raise typer.Exit(EXIT_REFUSED)
     with _resident() as client:
         _freshen(client, kind)
-        _print(client.call("list_remove", {"kind": kind, "mal_id": mal_id}))
+        _print_change(client.call("list_remove", {"kind": kind, "mal_id": mal_id}))
 
 
 @list_app.command("find")
@@ -248,6 +254,13 @@ def _progress(text: str | None) -> dict[str, object]:
         message: str = "--progress takes a number, or +N or -N to move the current one"
         raise typer.BadParameter(message)
     return {"step" if text[0] in "+-" else "progress": int(text)}
+
+
+def _print_change(result: Mapping[str, object]) -> None:
+    _print(result)
+    connection: object = result.get("connection")
+    if isinstance(connection, str) and connection in _NEEDS_LOGIN and result.get("waiting"):
+        typer.echo(f"{_WAITING}\n  {_HINTS[connection]}", err=True)
 
 
 def _print(result: Mapping[str, object]) -> None:

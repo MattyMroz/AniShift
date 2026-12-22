@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast, get_args
 
+import httpx
 import pytest
 from mal_list_support import NEW, SHOW, WAIT_S, World
 from typer.testing import CliRunner, Result
@@ -163,6 +164,18 @@ def test_logout_tells_the_number_of_waiting_changes(resident: _Resident) -> None
     assert "anishift list login" in resident.invoke("show").stderr
     resident.world.server.down = False
     assert resident.run("login")["connection"] == "ready"
+
+
+@pytest.mark.parametrize("command", [["set", "11", "--progress", "+1"], ["add", "13"], ["remove", "12", "--yes"]])
+def test_change_waiting_for_a_sign_in_says_so_on_stderr(resident: _Resident, command: list[str]) -> None:
+    resident.run("show")
+    resident.run("find", "Aoi")
+    resident.world.server.answers = [httpx.Response(401), httpx.Response(400)] * 2
+    assert "anishift list login" in resident.invoke("refresh").stderr
+    result: Result = resident.invoke(*command)
+    assert (result.exit_code, json.loads(result.stdout)["waiting"]) == (0, 1)
+    assert "only after a new sign-in" in result.stderr
+    assert "anishift list login" in result.stderr
 
 
 def test_interrupted_login_is_cancelled_in_the_resident(resident: _Resident, monkeypatch: pytest.MonkeyPatch) -> None:
