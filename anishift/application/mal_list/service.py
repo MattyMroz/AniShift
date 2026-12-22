@@ -64,6 +64,9 @@ RETRY_S: Final[float] = 60.0
 _RETRY_CEILING_S: Final[float] = 900.0
 """Longest wait between two attempts to send a waiting change."""
 
+_MAX_DOUBLINGS: Final[int] = 10
+"""Doublings of the first wait, because an unlimited power overflows after days without a network."""
+
 _FRESH_S: Final[float] = 60.0
 """Age of an edit and of the known entry up to which the change is sent without reading the entry first."""
 
@@ -280,6 +283,8 @@ class MalList:
         self._loaded = True
         if queue is not None:
             self._queue = queue
+            if queue.items and not signed_in:
+                self._notify(NOTIFICATION_TITLE, login_text(len(queue.items)))
             return
         damaged: Notice = Notice(NoticeCode.QUEUE_DAMAGED, self._clock())
         self._queue = Queue(notices=(damaged,))
@@ -472,8 +477,8 @@ class MalList:
     def _postpone(self, error: Exception) -> None:
         # The failed entry goes last, so one that MAL keeps failing on does not hold back the others.
         self._queue = replace(self._queue, items=(*self._queue.items[1:], *self._queue.items[:1]))
+        delay: float = min(self._retry_s * 2 ** min(self._failures, _MAX_DOUBLINGS), _RETRY_CEILING_S)
         self._failures += 1
-        delay: float = min(self._retry_s * 2 ** (self._failures - 1), _RETRY_CEILING_S)
         source: BaseException = _source(error)
         if isinstance(source, MalPausedError):
             delay = max(0.0, source.until - self._clock().timestamp())

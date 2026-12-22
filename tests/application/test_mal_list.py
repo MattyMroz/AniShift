@@ -424,6 +424,29 @@ def test_lost_sign_in_keeps_the_change_until_a_new_one(world: World) -> None:
     assert world.server.progress(SHOW) == 7
 
 
+def test_lost_sign_in_file_with_waiting_changes_is_told_at_the_start(world: World) -> None:
+    world.read()
+    world.server.down = True
+    world.list.change(SHOW, _NEXT)
+    world.tokens.clear()
+    world.restart()
+    world.wait(lambda: bool(world.notifications))
+    assert world.notifications == ["Zaloguj się ponownie do MyAnimeList · czekające zmiany: 1"]
+    assert (world.list.status().connection, world.list.waiting) == (ListConnection.SIGNED_OUT, 1)
+
+
+def test_weeks_without_a_network_do_not_end_the_sending(world: World) -> None:
+    world.read()
+    world.server.down = True
+    world.list._failures = 5000
+    world.list.change(SHOW, _NEXT)
+    world.wait(lambda: world.list._failures > 5000)
+    world.server.down = False
+    world.list.change(SHOW, _NEXT)
+    world.settled()
+    assert world.server.progress(SHOW) == 7
+
+
 def test_other_account_sends_nothing_until_its_changes_are_dropped(world: World) -> None:
     world.read()
     world.server.down = True
