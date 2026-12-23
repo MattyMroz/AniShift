@@ -29,7 +29,7 @@ from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSE
 from anishift.cli.interactive.anime import AnimeController
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.home import HomeAction, brand_for_geometry, centered_block, working_directory_label
-from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun
+from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun, problem_text
 from anishift.cli.interactive.mascot import MascotController, MascotState
 from anishift.cli.interactive.mascot_native import MASCOT_REST_TOP_ROWS
 from anishift.cli.interactive.menu import with_footer
@@ -114,8 +114,8 @@ _REFUSAL_MESSAGES: Final[dict[str, str]] = {
     "The workspace holds no source group to run.": "W folderze AniShift nie ma odcinka do przetworzenia",
     "No discovered source group is ready to run.": "Żaden odcinek nie jest gotowy do przetworzenia",
     "The plan cannot run because of a blocking problem.": "Plan nie może zostać uruchomiony",
-    "Choose an ElevenLabs voice before narration can start": (
-        "Nie wybrano głosu ElevenLabs · Ustawienia → Lektor → Głos"
+    "The chosen service needs its key and voice before this work can start": (
+        "Brakuje klucza albo głosu wybranej usługi · Ustawienia → Połączenia albo Lektor"
     ),
 }
 """Polish presentation of stable UI-neutral Auto refusals."""
@@ -842,9 +842,7 @@ class _InteractiveApplication:
             preview: PlanPreview = session.plan_auto(group_ids, self._service.get_preset(preset_id))
             cancel.raise_if_cancelled()
             if not preview.can_execute:
-                if any(problem.code == "tts_voice_missing" for problem in preview.problems):
-                    return AutoRunRefusal("Nie wybrano głosu ElevenLabs · Ustawienia → Lektor → Głos")
-                return AutoRunRefusal("Nie można przygotować wybranych odcinków")
+                return AutoRunRefusal(problem_text(next(item for item in preview.problems if item.is_blocking)))
             if not preview.tasks:
                 return AutoRunRefusal("Wszystkie odcinki są już gotowe")
             prepared = ManualRun(workspace, preview, session)
