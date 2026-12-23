@@ -593,6 +593,38 @@ def test_ctrl_z_brings_back_status_score_and_progress_exactly(
     assert (after[0], after[1] or 0, after[2]) == (status, score or 0, progress)
 
 
+@pytest.mark.parametrize(
+    ("status", "progress", "key", "restored"),
+    [
+        (MalStatus.CURRENT, 15, "text:-", (MalStatus.CURRENT, None, 12)),
+        (MalStatus.COMPLETED, 10, "text:-", (MalStatus.COMPLETED, None, 12)),
+    ],
+)
+def test_ctrl_z_after_mal_changed_the_length_restores_what_the_title_still_allows(
+    monkeypatch: pytest.MonkeyPatch,
+    status: MalStatus,
+    progress: int,
+    key: str,
+    restored: tuple[MalStatus, int | None, int],
+) -> None:
+    owner: _Editing = _Editing((_entry(1, "Alpha", status=status, progress=progress, parts=12),))
+    panel: StateController = _panel(monkeypatch, owner)
+    _keys(panel, "mal_filter:all", key, "undo")
+
+    assert owner.listed("Alpha") == restored
+    panel.close()
+
+
+def test_ctrl_z_points_at_the_entry_it_restored_only_when_the_view_shows_it(panel: StateController) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "text:+", "down", "down", "undo")
+    assert _names(panel)[panel._mal._cursor] == "Alpha"
+    _keys(panel, "text:+", "mal_filter:on_hold", "undo")
+
+    assert _names(panel)[panel._mal._cursor] == "Echo"
+    assert panel._mal._chosen_id == 5
+
+
 def test_ctrl_z_before_the_answer_restores_what_the_resident_really_had(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _Editing = _Editing()
     jobs: _Jobs = _Jobs()

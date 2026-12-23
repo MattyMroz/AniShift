@@ -284,11 +284,13 @@ def _restoring(done: Operation, mal_id: int) -> EntryEdit:
         return edit
     edit = replace(edit, status=listed.status)
     parts: int | None = before.title.parts
-    if listed.status is MalStatus.COMPLETED and parts is not None and (listed.progress or 0) < parts:
+    progress: int = listed.progress or 0
+    if listed.status is MalStatus.COMPLETED and parts is not None and progress < parts:
         # MAL gives a completed entry its full number, so the smaller one that was there cannot come back.
         return edit
     volumes: int | None = None if before.title.kind is MalKind.ANIME else listed.volumes or 0
-    return replace(edit, progress=listed.progress or 0, volumes=volumes)
+    # A title that MAL shortened since keeps more episodes than it has, and the resident refuses that number.
+    return replace(edit, progress=progress if parts is None else min(progress, parts), volumes=volumes)
 
 
 # ── Messages ──────────────────────────────────────────────────────────────────

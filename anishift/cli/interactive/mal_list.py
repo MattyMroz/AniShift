@@ -1095,9 +1095,11 @@ class MalListTab:
             name: str = "" if single is None else safe_text(shown_name(single.title))
             self._speech.say(Message(name or entries_text(operation.left), "", " · zmienione później, nie cofam"))
             return
-        if self._found is None:
-            self._chosen_id = next(iter(operation.edits))
         self._push(operation)
+        restored: int = next(iter(operation.edits))
+        shown: int | None = next((i for i, row in enumerate(self._shown) if row.title.mal_id == restored), None)
+        if shown is not None:
+            self._point(shown)
 
     # ── Form ──────────────────────────────────────────────────────────────────
 
