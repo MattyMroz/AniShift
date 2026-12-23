@@ -154,6 +154,16 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   (`_operation_files`), które zgłasza je ponownie. Koniec usuwania i przywracania rzutuje Bibliotekę z
   `library_inventory()` przed publikacją, więc wiersz znika i wraca w tej samej klatce. Test liczby zapisów:
   `test_library_undo.py`.
+- Usuwanie przerywa tylko zmiana tego zestawu (`DeletionStop` w `deletions.py`), z wpisem w logu i polem `problem`
+  usunięcia. Folder z `modified_paths` nie oznacza zmiany plików w nim, bo system zgłasza go po każdym zabranym pliku;
+  pełny przegląd i inne pobrania też nie przerywają, bo przed każdym plikiem owner czyta jego tożsamość z dysku.
+- Kosz i polecenia usuwania mają własne pule (`_recycle_pool`, `_deletion_pool`), bo wolny Kosz albo sieć w `_pool`
+  zatrzymywały odpowiedź na następne Del.
+- Odmowę Kosza ponawia tylko powód `recycle_held` (plik otwarty w innym programie, bez skutku); wyniku niepewnego nigdy.
+- Ctrl+Z cofa najnowsze Del swojej zakładki (`owner_actions.latest_action`): pliki przywraca, a anulowane pobranie
+  zamawia ponownie z zapisanego wyboru przez `_admit_episode`; anulowane zlecenie oddaje panelowi do P (`retry_groups`).
+  Kolejność usunięć i anulowań daje kolejność `command_receipts`. Próba cofnięcia anulowania zapisuje `UNDONE_BATCH` także
+  po odmowie, więc następne Ctrl+Z idzie dalej wstecz dopiero po podaniu powodu.
 - Ctrl+Z jest wielopoziomowe i cofa całe Del naraz: `latest_deletions` bierze najnowsze usunięcie do przywrócenia i
   każde inne do przywrócenia z tej samej partii. Partię (`DELETION_BATCH`) panel wysyła z każdym `deletion_start`
   jednego Del, a owner zapisuje ją w wyniku receipt tego polecenia (`deletion_batches`), nie w `PendingDeletion`, więc
@@ -172,6 +182,17 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 
 ## Pobieranie odcinków
 
+- Anulowanie właściciela to `requested_action=cancel` z `action_id` obecnym w `command_receipts`
+  (`cancelled_transfers`); automat zamyka próby tym samym działaniem bez receipt. Cel subskrypcji dostaje wtedy powód
+  `OWNER_CANCELLED`, przez który żadne sprawdzenie go nie szuka, dopóki jawne zamówienie nie ustawi `MANUAL`.
+- Po anulowaniu właściciela pliki ze stagingu tej operacji i niedokończonej publikacji idą do Kosza (`recycle_staging`),
+  nigdy trwale; pliki próby zamkniętej przez automat zostają. Nazwa z workspace idzie tylko ze stemplem naszej kopii, a
+  plik, który został, dostaje wiersz `cancelled_left` (`_cancelled_names`), bo Auto go nie zaczyna (`_file_origin`).
+- Komplet plików w workspace zapisuje `_hand_off` bez względu na `requested_action`, bo publikacja jest faktem, którego
+  późniejsze anulowanie nie cofa; bez tego zapisu pliki zostawały bez wiersza.
+- Pobrania nieudane przed anulowaniem wymienia receipt (`FAILED_BEFORE`), a Ctrl+Z je pomija.
+- To, co zostało na dysku, zbiera `_left_files`, a `_tell_left_files` wysyła jedno powiadomienie, gdy skończy się ostatnie
+  usuwanie; zatrzymane usunięcie trafia tam tylko bez podłączonego panelu.
 - Kontrola po pobraniu subskrypcji (`_check_episode`) odrzuca wydanie z werdyktem napisów `none` (brak ścieżek tekstowych
   albo same szyldy, także niepewnie) przed nazwaniem pliku, również w trybie `record_only`; subskrypcja bierze następne
   wydanie w budżecie prób, właściciel dostaje toast. Rolę ścieżki liczy jedna reguła `selection.subtitle_role`;

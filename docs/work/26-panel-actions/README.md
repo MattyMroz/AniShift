@@ -1,13 +1,14 @@
 # Akcje panelu dla każdego stanu odcinka
 
-Stan: propozycja, czeka na właściciela. Zgłoszenie: [#97](https://github.com/MattyMroz/AniShift/issues/97). Fakty z kodu
-`main` @ `bb03252a`, z plikami i liniami: [facts.md](facts.md).
+Stan: zrobione w kodzie, czeka na ocenę właściciela w panelu. Zgłoszenie:
+[#97](https://github.com/MattyMroz/AniShift/issues/97). Fakty z kodu sprzed zmiany (`main` @ `bb03252a`), z plikami i
+liniami: [facts.md](facts.md).
 
 ## Cel
 
 W każdym stanie odcinka właściciel może go usunąć albo ponowić, także kilka naraz, a pomyłkę cofnąć.
 
-## Co działa dziś
+## Co działało przed zmianą
 
 - `Del` w Przetwarzaniu anuluje trwające pobieranie i przetwarzanie, a w Bibliotece przenosi pliki do Kosza.
 - `P` ponawia nieudany odcinek od razu.
@@ -34,7 +35,37 @@ W każdym stanie odcinka właściciel może go usunąć albo ponowić, także ki
 - Wstrzymywanie jednego przetwarzanego odcinka: wystarcza wstrzymanie wszystkich klawiszem `O`.
 - Widok Kosza: wystarcza `Ctrl+Z` i systemowy Kosz.
 
-## Do sprawdzenia przed kodem
+## Odpowiedzi na niewiadome
 
-- Czy po anulowaniu pobierania zostają na dysku częściowe pliki.
-- Co robi zaplanowane ponowienie, gdy właściciel usunie pliki odcinka.
+- **Częściowe pliki po anulowaniu:** zostawały w `workspace/tmp/.acquisition/<operacja>/`. Ten folder należy tylko do
+  jednej operacji, więc po anulowaniu przez właściciela jego pliki idą do Kosza. Pliki sprzed tej zmiany i z prób
+  zamkniętych przez automat zostają na miejscu.
+- **Zaplanowane ponowienie po usunięciu plików:** nie odtwarza ich i niczego nie zgłasza. W swoim terminie nie znajduje
+  materiału, więc znika z wpisem w logu.
+
+## Niezawodne usuwanie
+
+11 grudnia o 23:47 przyjęto 27 usunięć na 71 plików, a do Kosza trafiło 37. Przyczyna: Windows po każdym zabranym pliku
+zgłasza też zmianę samego folderu. Przy zestawie w podfolderze (nie wprost w `ready/`) program brał to za zmianę
+wszystkich pozostałych plików i kończył po jednym pliku, bez wpisu w logu. Próba na prawdziwym obserwatorze folderu daje
+ten sam obraz.
+
+- Usuwanie przerywa tylko zmiana usuwanego zestawu. Panel mówi wtedy, ile plików zostało i dlaczego.
+- Kosz i polecenia Del nie czekają już na siebie ani na pobieranie; naraz idą 4 zestawy zamiast 2. Pomiar na atrapie
+  Kosza (20 zestawów po 3 pliki, 0,5 s na plik): 15,9 s przed zmianą, 8,1 s po niej.
+- Plik otwarty w innym programie jest sprawdzany ponownie przez 7,5 s, zanim usuwanie stanie.
+- Trzymane Del kończy się na ostatnim odcinku tytułu i nie przechodzi na następny tytuł.
+- Odmowy i zatrzymane usunięcia zbierają się do pierwszego klawisza innego niż Del, więc późniejsze udane Del ich nie
+  zasłania: „Usunięto 1 · Ctrl+Z cofnij · Nie usunięto 1 · <powód>”. Liczba obejmuje wszystkie, powód jest najczęstszy.
+- Bez otwartego panelu o tym, co zostało na dysku, mówi jedno powiadomienie po końcu ostatniego usuwania. Pliki, które
+  zostały po anulowanym pobieraniu, dają je zawsze, bo panel nie ma dla nich wiersza.
+
+## Anulowanie w chwili zapisu odcinka
+
+- Odcinek zapisany w całości, zanim doszło anulowanie, jest gotowy: zostaje wierszem, panel mówi „Odcinek był już
+  gotowy · Del usunie jego pliki”, a Ctrl+Z odpowiada, że nie ma czego cofać.
+- Odcinek zapisany w części trafia do Kosza razem z plikami pobierania. Plik, którego nie da się zabrać, ma wiersz
+  „Zostało po anulowaniu”, działa na nim Del i automat nigdy go nie zaczyna.
+- Ctrl+Z nie zamawia pobrań, które nie udały się przed tym Del, bo Del tylko zamknęło ich wiersz.
+- Stare pobrania zamknięte anulowaniem nie mają wiersza. Na kopii stanu właściciela lista Przetwarzania jest taka sama
+  przed zmianą i po niej.

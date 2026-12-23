@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from time import time
 from types import SimpleNamespace
@@ -72,9 +73,9 @@ from anishift.cli.interactive.state import StateController, StateResult, _Tab
 from anishift.cli.interactive.state_library import UNRECOGNIZED_KEY, detail_actions
 from anishift.cli.interactive.state_processing import download_progress, history_actions
 from anishift.cli.interactive.state_subscriptions import subscription_actions
-from anishift.cli.interactive.state_texts import clock_time
+from anishift.cli.interactive.state_texts import Removal, clock_time
 from anishift.cli.interactive.text_input import TextInput
-from anishift.cli.resident import ResidentSession
+from anishift.cli.resident import ResidentSession, UndoneRemoval
 from anishift.platform.local_control import ControlError, ControlErrorCode
 
 pytestmark = pytest.mark.unit
@@ -91,6 +92,14 @@ _KEYS: Final[tuple[str, ...]] = (
 _EVERYWHERE: Final[frozenset[str]] = frozenset({"text:o", "text:k", "text:l", "text:?"})
 
 _PANEL: Final[tuple[Action, ...]] = (("M", "ręczny"), ("U", "ustawienia"))
+
+_PROCESSING: Final[tuple[Action, ...]] = (
+    ("Space", "zaznacz"),
+    ("H", "historia"),
+    ("A", "wszystkie"),
+    ("Ctrl+Z", "cofnij"),
+    *_PANEL,
+)
 
 _FRESH_MORE: Final[tuple[Action, ...]] = (("I", "wydania"), ("Z", "zakres"), ("A", "wszystkie"))
 
@@ -212,8 +221,8 @@ def _probe(
     work: list[object] = []
     copied: list[str] = []
     monkeypatch.setattr(panel, "_work", lambda action, **options: work.append(action))
-    monkeypatch.setattr(panel, "_delete_hidden", lambda set_id: None)
-    monkeypatch.setattr(panel, "_cancel_hidden", lambda target: None)
+    monkeypatch.setattr(panel, "_delete_hidden", lambda *_: None)
+    monkeypatch.setattr(panel, "_cancel_hidden", lambda *_: None)
 
     def copy(text: str) -> bool:
         copied.append(text)
@@ -603,9 +612,9 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
         *_PANEL,
     ),
     "subscriptions_empty": (("D", "dodaj pierwszą"), ("Ctrl+Z", "cofnij"), *_PANEL),
-    "processing_download": (("Del", "usuń"), ("W", "wstrzymaj"), ("H", "historia"), ("Ctrl+Z", "cofnij"), *_PANEL),
-    "processing_run": (("Del", "usuń"), ("H", "historia"), ("Ctrl+Z", "cofnij"), *_PANEL),
-    "processing_failed": (("P", "ponów"), ("Del", "usuń"), ("H", "historia"), ("Ctrl+Z", "cofnij"), *_PANEL),
+    "processing_download": (("Del", "usuń"), ("W", "wstrzymaj"), *_PROCESSING),
+    "processing_run": (("Del", "usuń"), *_PROCESSING),
+    "processing_failed": (("P", "ponów"), ("Del", "usuń"), *_PROCESSING),
     "processing_empty": (("H", "historia"), ("Ctrl+Z", "cofnij"), *_PANEL),
     "history": (("Enter", "otwórz"), ("P", "ponów"), ("/", "szukaj"), ("H", "zamknij"), *_PANEL),
     "library": (("Enter", "odcinki"), ("Del", "usuń"), ("/", "szukaj"), ("Ctrl+Z", "cofnij"), *_PANEL),
@@ -669,9 +678,9 @@ _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
     "u08_waiting": ("Space zaznacz · D pobierz · B Blu-ray · T pobierz teraz · ? klawisze · Esc wróć", ()),
     "subscriptions": ("Enter szczegóły · D dodaj · W wstrzymaj · ? klawisze · Esc wróć", ()),
     "subscriptions_empty": ("D dodaj pierwszą · ? klawisze · Esc wróć", ()),
-    "processing_download": ("Del usuń · W wstrzymaj · H historia · ? klawisze · Esc wróć", ()),
-    "processing_run": ("Del usuń · H historia · ? klawisze · Esc wróć", ()),
-    "processing_failed": ("P ponów · Del usuń · H historia · ? klawisze · Esc wróć", ()),
+    "processing_download": ("Del usuń · W wstrzymaj · Space zaznacz · H historia · ? klawisze · Esc wróć", ()),
+    "processing_run": ("Del usuń · Space zaznacz · H historia · ? klawisze · Esc wróć", ()),
+    "processing_failed": ("P ponów · Del usuń · Space zaznacz · H historia · ? klawisze · Esc wróć", ()),
     "history": ("Enter otwórz · P ponów · / szukaj · ? klawisze · Esc wróć", ()),
     "library": ("Enter odcinki · Del usuń · / szukaj · ? klawisze · Esc wróć", ()),
     "library_episodes": (
@@ -771,7 +780,7 @@ def _state(probe: _Probe) -> tuple[object, ...]:
         panel._details is not None,
         panel._library_title,
         panel._library_input is not None,
-        frozenset(panel._library_marks),
+        frozenset(panel._marks),
         panel._help,
         panel._log is not None,
         panel._history_open,
@@ -1205,7 +1214,7 @@ def test_delete_cancels_a_running_row_at_once_and_hides_it(
 ) -> None:
     probe: _Probe = build(name)
     sent: list[tuple[str, str]] = []
-    monkeypatch.setattr(probe.panel, "_cancel_hidden", sent.append)
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", lambda targets, *_: sent.extend(targets))
     probe.panel.handle_key("delete")
     assert sent == [target]
     assert probe.panel._cancelled == {target}
@@ -1234,8 +1243,12 @@ def test_delete_on_a_pack_hides_every_row_of_its_transfer(build: Callable[[str],
 @pytest.mark.parametrize(
     ("name", "target", "command"),
     [
-        ("processing_download", ("info_hash", "hash"), ("transfer", {"info_hash": "hash", "action": "cancel"})),
-        ("processing_run", ("run_id", "run"), ("cancel", {"run_id": "run"})),
+        (
+            "processing_download",
+            ("info_hash", "hash"),
+            ("transfer", {"info_hash": "hash", "action": "cancel", "deletion_batch": "del"}),
+        ),
+        ("processing_run", ("run_id", "run"), ("cancel", {"run_id": "run", "deletion_batch": "del"})),
     ],
 )
 def test_the_hidden_cancel_sends_the_owner_command(
@@ -1245,9 +1258,11 @@ def test_the_hidden_cancel_sends_the_owner_command(
     session: _Library = _Library()
     probe.panel._parent = cast("ResidentSession", session)
     probe.panel._cancelled.add(target)
-    StateController._cancel_hidden(probe.panel, target)
+    probe.panel._removals["del"] = Removal(single=True)
+    StateController._cancel_hidden(probe.panel, (target,), "del", {target: ("one",)})
     assert session.calls == [command]
     assert probe.panel._cancelled == {target}
+    assert probe.panel._notice == "Anulowano · Ctrl+Z cofnij"
 
 
 class _RefusingOwner(_Library):
@@ -1260,11 +1275,375 @@ def test_a_refused_cancel_brings_the_row_back_with_the_refusal(build: Callable[[
     probe: _Probe = build("processing_download")
     probe.panel._parent = cast("ResidentSession", _RefusingOwner())
     probe.panel._cancelled.add(("info_hash", "hash"))
-    StateController._cancel_hidden(probe.panel, ("info_hash", "hash"))
+    probe.panel._removals["del"] = Removal(single=True)
+    StateController._cancel_hidden(probe.panel, (("info_hash", "hash"),), "del", {("info_hash", "hash"): ("one",)})
     assert probe.panel._cancelled == set()
     assert len(probe.panel._processing_rows()) == 1
     assert probe.panel._notice
     assert probe.panel._notice_persistent
+
+
+def test_a_refused_cancel_stays_named_beside_a_later_one_that_worked(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe: _Probe = build("processing_download")
+    _listed_downloads(probe, _download("busy", "one"), _download("busy", "two"), _download("free", "three"))
+
+    class _Half(_Library):
+        def command(self, kind: str, payload: Mapping[str, object] | None = None) -> Mapping[str, object]:
+            if payload is not None and payload.get("info_hash") == "busy":
+                raise ControlError("ended", code=ControlErrorCode.REFUSED, reason="transfer_ended", answered=True)
+            return super().command(kind, payload)
+
+    probe.panel._parent = cast("ResidentSession", _Half())
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", partial(StateController._cancel_hidden, probe.panel))
+    probe.panel.handle_key("delete")
+    _join("anishift-processing-cancel")
+    assert probe.panel._notice == "Nie usunięto 2 · To pobieranie już się skończyło"
+    probe.panel._selected = 2
+    probe.panel.handle_key("delete")
+    _join("anishift-processing-cancel")
+    assert probe.panel._notice == ("Anulowano 1 · Ctrl+Z cofnij · Nie usunięto 2 · To pobieranie już się skończyło")
+    probe.panel.handle_key("up")
+    assert probe.panel._deletes.standing() == ""
+
+
+def _join(name: str) -> None:
+    for thread in threading.enumerate():
+        if thread.name == name:
+            thread.join(5)
+
+
+@pytest.mark.parametrize("early", [False, True], ids=["after-the-answer", "before-the-answer"])
+def test_a_cancelled_episode_that_was_already_published_comes_back_with_a_sentence(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch, early: bool
+) -> None:
+    probe: _Probe = build("processing_download")
+    session: ResidentSession = cast("ResidentSession", _Library())
+    row: dict[str, object] = {**_download(), "admission_id": "a-1", "handed_off": False}
+    _listed_downloads(probe, row)
+    probe.panel._parent = session
+    sent: list[tuple[object, ...]] = []
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", lambda *args: sent.append(args))
+    probe.panel.handle_key("delete")
+    _join("anishift-processing-cancel")
+
+    def answer() -> None:
+        StateController._cancel_hidden(probe.panel, *sent[0])  # type: ignore[arg-type]
+
+    def publish() -> None:
+        ready: dict[str, object] = {
+            **row,
+            "stage": "waiting",
+            "acquisition_state": "complete",
+            "handed_off": True,
+            "set_id": "set",
+            "reason": "preparing",
+        }
+        probe.panel._receive(session, {"event": "state_changed", "payload": {"materials": [ready]}})
+
+    for step in (publish, answer) if early else (answer, publish):
+        step()
+    assert probe.panel._notice == "Odcinek był już gotowy · Del usunie jego pliki"
+    assert len(probe.panel._processing_rows()) == 1
+    probe.panel.handle_key("delete")
+    assert list(probe.panel._hidden) == ["set"]
+    assert probe.panel._notice == ""
+
+
+def test_a_cancelled_run_of_a_downloaded_episode_is_not_called_ready(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe: _Probe = build("processing_run")
+    session: ResidentSession = cast("ResidentSession", _Library())
+    row: dict[str, object] = {**_run(), "admission_id": "a-1", "handed_off": True, "info_hash": "hash"}
+    probe.panel._snapshot = {**probe.panel._snapshot, "materials": [row]}
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", lambda *_: None)
+    probe.panel.handle_key("delete")
+    assert probe.panel._cancelled == {("run_id", "run")}
+    ended: dict[str, object] = {**row, "stage": "waiting", "reason": "processing_failed", "state": "cancelled"}
+    probe.panel._receive(session, {"event": "state_changed", "payload": {"materials": [ended]}})
+    assert "gotowy" not in probe.panel._notice
+
+
+def test_a_cancel_refused_after_leaving_processing_is_named_in_the_library(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    target: tuple[str, str] = ("info_hash", "hash")
+    probe.panel._parent = cast("ResidentSession", _RefusingOwner())
+    probe.panel._cancelled.add(target)
+    probe.panel._removals["del"] = Removal(single=True)
+    probe.panel._switch_tab(_Tab.FILES)
+    StateController._cancel_hidden(probe.panel, (target,), "del", {target: ("one",)})
+    assert probe.panel._notice == probe.panel._deletes.refusals["one"]
+
+
+def test_a_ready_episode_of_a_partly_cancelled_pack_brings_no_sentence(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    session: ResidentSession = cast("ResidentSession", _Library())
+    ready: dict[str, object] = {
+        **_download(material="done"),
+        "admission_id": "a-1",
+        "stage": "waiting",
+        "acquisition_state": "complete",
+        "handed_off": True,
+        "set_id": "set",
+        "reason": "preparing",
+    }
+    _listed_downloads(probe, {**_download(), "admission_id": "a-2"}, ready)
+    probe.panel.handle_key("delete")
+    probe.panel._receive(session, {"event": "state_changed", "payload": {"materials": [ready]}})
+    assert "gotowy" not in probe.panel._notice
+
+
+def _listed_downloads(probe: _Probe, *rows: Mapping[str, object]) -> None:
+    probe.panel._snapshot = {**probe.panel._snapshot, "materials": list(rows)}
+
+
+def test_marked_processing_rows_are_removed_by_one_del_under_one_batch(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe: _Probe = build("processing_download")
+    failed: Mapping[str, object] = {**_failed_row("bad"), "set_id": "set-bad"}
+    _listed_downloads(probe, _download(), _download("other", "two"), _download("kept", "three"), failed)
+    sent: list[tuple[object, ...]] = []
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", lambda *args: sent.append(args))
+    monkeypatch.setattr(probe.panel, "_delete_hidden", lambda *args: sent.append(args))
+    for key in ("space", "down", "space", "down", "down", "space"):
+        probe.panel.handle_key(key)
+    frame: str = probe.panel.render(100, 24).plain
+    assert "Zaznaczone: 3" in frame
+    assert (frame.count("[x]"), frame.count("[ ]")) == (3, 1)
+    probe.panel.handle_key("delete")
+    sets, targets = sorted(sent, key=lambda args: isinstance(args[0], tuple) and isinstance(args[0][0], tuple))
+    assert sets[0] == ("set-bad",)
+    assert targets[0] == (("info_hash", "hash"), ("info_hash", "other"))
+    assert sets[1] == targets[1]
+    assert [item["material_id"] for item in probe.panel._processing_rows()] == ["three"]
+    assert probe.panel._marks == set()
+    assert "[ ]" not in probe.panel.render(100, 24).plain
+
+
+def _failed_row(name: str) -> dict[str, object]:
+    return {
+        "material_id": name,
+        "group_id": name,
+        "name": f"{name}.mkv",
+        "stage": "waiting",
+        "reason": "processing_failed",
+        "run_id": "run",
+        "state": "failed",
+        "attention": True,
+    }
+
+
+def test_a_marks_every_processing_row_and_a_second_a_none(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    _listed_downloads(probe, _download(), _download("other", "two"))
+    probe.panel.handle_key("text:a")
+    assert len(probe.panel._marks) == 2
+    probe.panel.handle_key("text:a")
+    assert probe.panel._marks == set()
+
+
+def test_p_retries_every_marked_row_that_can_be_retried_and_counts_a_refusal(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    ordered: Mapping[str, object] = {**_download("dead", "dead"), "acquisition_state": "failed", "admission_id": "a-1"}
+    _listed_downloads(probe, _failed_row("one"), _download(), ordered, _failed_row("two"))
+    probe.panel.handle_key("text:a")
+    probe.panel.handle_key("text:p")
+    asked: list[object] = []
+
+    def propose(identifier: str) -> RetryProposal:
+        asked.append(identifier)
+        raise ControlError("busy", reason="group_processing", answered=True)
+
+    session: ResidentSession = cast(
+        "ResidentSession",
+        SimpleNamespace(retry_proposal=propose, command=lambda kind, payload: asked.append((kind, payload))),
+    )
+    with pytest.raises(ValueError, match="Ponowiono 1 z 3 · Ten odcinek jest już przetwarzany"):
+        cast("Callable[[ResidentSession], object]", probe.work[-1])(session)
+    assert asked == [("episode_reorder", {"admission_id": "a-1"}), "one", "two"]
+    assert probe.panel._marks == set()
+
+
+def test_p_with_nothing_to_retry_says_so(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    probe.panel.handle_key("text:p")
+    assert probe.work == []
+    assert "Nie ma tu czego ponawiać" in probe.panel.render(100, 24).plain
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (_download("hash", "one"), "Del anuluje całą paczkę · 3 odcinki"),
+        ({**_failed_row("one"), "retry_at": "2026-12-21T12:10:00+00:00"}, None),
+    ],
+)
+def test_a_row_of_a_pack_says_how_many_episodes_one_del_takes(row: Mapping[str, object], expected: str | None) -> None:
+    line: Text | None = processing_module.shared_removal(row, 3 if expected else 1)
+    assert (None if line is None else line.plain) == expected
+
+
+def test_a_cancelled_pack_is_counted_in_its_notice(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    _listed_downloads(probe, _download(), _download(material="two"), _download("other", "three"))
+    assert "Del anuluje całą paczkę · 2 odcinki" in probe.panel.render(100, 24).plain
+    target: tuple[str, str] = ("info_hash", "hash")
+    probe.panel._parent = cast("ResidentSession", _Library())
+    probe.panel._removals["del"] = Removal(single=False)
+    StateController._cancel_hidden(probe.panel, (target,), "del", {target: ("one", "two")})
+    assert "Anulowano 2 · Ctrl+Z cofnij" in probe.panel.render(100, 24).plain
+
+
+@pytest.mark.parametrize(
+    ("row", "label", "target"),
+    [
+        ({**_download(), "acquisition_state": "admitted", "state": None}, "Zlecono", ("info_hash", "hash")),
+        ({**_download(), "acquisition_state": "failed", "state": None}, "Błąd pobierania", ("info_hash", "hash")),
+        (
+            {**_download(), "acquisition_state": "uncertain", "admission_id": "a-1", "state": None},
+            "qBittorrent go nie widzi",
+            ("info_hash", "hash"),
+        ),
+        (
+            {**_download(), "stage": "waiting", "reason": "publication_failed", "handed_off": False},
+            "Błąd zapisu",
+            ("info_hash", "hash"),
+        ),
+        (
+            {**_download(), "stage": "waiting", "reason": "episode_name_waiting", "handed_off": False},
+            "Czeka na AniList",
+            ("info_hash", "hash"),
+        ),
+        (
+            {**_download(), "stage": "waiting", "reason": "preparing", "handed_off": True, "set_id": "set"},
+            "Przygotowanie",
+            "set",
+        ),
+        ({**_failed_row("x"), "reason": "subtitle_source_missing", "set_id": "set"}, "Brak napisów", "set"),
+        ({**_failed_row("x"), "reason": "cancelled_left", "set_id": "set"}, "Zostało po anulowaniu", "set"),
+    ],
+)
+def test_del_works_in_every_state_of_a_row(
+    build: Callable[[str], _Probe], row: Mapping[str, object], label: str, target: tuple[str, str] | str
+) -> None:
+    probe: _Probe = build("processing_download")
+    _listed_downloads(probe, row)
+    assert download_progress(row, {}, connected=True)[0] == label
+    assert label in probe.panel.render(100, 24).plain
+    assert ("Del", "usuń") in probe.panel._actions().footer
+    probe.panel.handle_key("delete")
+    assert (probe.panel._cancelled, list(probe.panel._hidden)) == (
+        (set(), [target]) if isinstance(target, str) else ({target}, [])
+    )
+    assert probe.panel._processing_rows() == []
+
+
+def test_del_on_a_row_that_cannot_go_says_why(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    _listed_downloads(probe, {**_download(), "stage": "waiting", "reason": "preparing", "handed_off": True})
+    probe.panel.handle_key("delete")
+    assert "Pliki tej pozycji są jeszcze sprawdzane" in probe.panel.render(100, 24).plain
+    assert len(probe.panel._processing_rows()) == 1
+
+
+def _undone(build: Callable[[str], _Probe], answer: UndoneRemoval | ControlError) -> str:
+    probe: _Probe = build("processing_download")
+
+    def undo(*, processing: bool) -> UndoneRemoval:
+        assert processing
+        if isinstance(answer, ControlError):
+            raise answer
+        return answer
+
+    session: ResidentSession = cast("ResidentSession", SimpleNamespace(undo_removal=undo, close=lambda: None))
+    probe.panel._parent = cast("ResidentSession", SimpleNamespace(new_session=lambda: session))
+    probe.panel.handle_key("undo")
+    for thread in threading.enumerate():
+        if thread.name == "anishift-library-undo":
+            thread.join(5)
+    return probe.panel._notice
+
+
+@pytest.mark.parametrize(
+    ("answer", "notice"),
+    [
+        (UndoneRemoval(ordered=1), "Zamówiono ponownie · 1 odcinek"),
+        (
+            UndoneRemoval(ordered=2, problem="episode_admitted"),
+            "Zamówiono ponownie · 2 odcinki · Odcinek jest już zlecony",
+        ),
+        (UndoneRemoval("operation"), ""),
+        (UndoneRemoval(problem="episode_ready"), "Odcinek był już gotowy · nie ma czego cofać"),
+        (
+            UndoneRemoval(problem="order_failed_before"),
+            "To pobieranie nie udało się już wcześniej · zamów odcinek ponownie w Anime",
+        ),
+        (
+            ControlError("busy", reason="library_deleting", answered=True),
+            "Usuwanie jeszcze trwa · naciśnij Ctrl+Z po jego końcu",
+        ),
+        (
+            ControlError("busy", reason="undo_cancelling", answered=True),
+            "Anulowanie jeszcze trwa · naciśnij Ctrl+Z za chwilę",
+        ),
+        (ControlError("none", reason="undo_nothing", answered=True), "Nie ma czego cofnąć w Przetwarzaniu"),
+    ],
+)
+def test_ctrl_z_in_processing_says_what_it_took_back_or_why_not(
+    build: Callable[[str], _Probe], answer: UndoneRemoval | ControlError, notice: str
+) -> None:
+    assert _undone(build, answer) == notice
+
+
+@pytest.mark.parametrize("waiting", ["deleting", "cancelling"])
+def test_ctrl_z_during_a_removal_is_answered_instead_of_lost(build: Callable[[str], _Probe], waiting: str) -> None:
+    probe: _Probe = build("processing_download")
+    if waiting == "deleting":
+        probe.panel._hidden = {"set": ""}
+    else:
+        probe.panel.handle_key("delete")
+    probe.panel.handle_key("undo")
+    assert "Usuwanie jeszcze trwa" in probe.panel.render(100, 24).plain
+    assert not probe.panel._undoing
+
+
+@pytest.mark.parametrize("key", ["space", "text:w"])
+@pytest.mark.parametrize(("paused", "word"), [(False, "Wstrzymano"), (True, "Wznowiono")])
+def test_pausing_a_subscription_names_it_and_its_new_state(
+    monkeypatch: pytest.MonkeyPatch, key: str, *, paused: bool, word: str
+) -> None:
+    owner: _Library = _Library()
+    row: Mapping[str, object] = {"subscription_id": "a", "anilist_id": 1, "title": "Slime", "paused": paused}
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    panel: StateController = StateController(cast("ResidentSession", owner), lambda: None)
+    panel._snapshot = {"auto_enabled": True}
+    panel._subscriptions = [row]
+    try:
+        panel.handle_key(key)
+        for thread in threading.enumerate():
+            if thread.name == "anishift-state-action":
+                thread.join(5)
+        assert owner.calls == [("subscription_resume" if paused else "subscription_pause", {"subscription_id": "a"})]
+        panel._receive(cast("ResidentSession", owner), {"event": "state_changed", "payload": {"auto_enabled": True}})
+        assert panel._notice == f"{word} · Slime"
+    finally:
+        panel.close()
+        panel._thread.join(5)
+
+
+def test_p_on_an_episode_the_owner_cancelled_opens_its_releases(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    owner: episodes._ChoiceOwner = episodes._ChoiceOwner()
+    owner.statuses[3] = EpisodeStatus(EpisodeKey(1, 3), "not_ordered", "subscription_cancelled")
+    probe: _Probe = _episodes_at(monkeypatch, 2, owner)
+    assert "Anulowane" in probe.panel.render(100, 30).plain
+    assert ("P", "ponownie") in _listed(probe)
+    probe.panel.handle_key("text:p")
+    episodes._settle(probe.anime)
+    assert probe.anime._screen is _Screen.CANDIDATES
 
 
 def test_a_cancelled_row_stays_hidden_until_the_owner_drops_it(build: Callable[[str], _Probe]) -> None:
@@ -1494,7 +1873,7 @@ def test_the_help_is_a_table_of_keys_and_what_they_do() -> None:
     assert lines == (
         "Ten ekran",
         "  Enter   szczegóły  Otwiera listę odcinków wybranej subskrypcji",
-        "  Ctrl+Z  cofnij     Przywraca ostatnio usuniętą pozycję",
+        "  Ctrl+Z  cofnij     Cofa ostatnie usunięcie albo anulowanie",
         "Wszędzie",
         "  ↑↓      wybierz    Przesuwa kursor po liście",
         "  ←→ Tab  zakładki   Przełącza zakładki panelu",
@@ -1816,19 +2195,19 @@ def test_del_on_an_active_processing_row_cancels_instead_of_recycling(
 
 def test_ctrl_z_in_processing_asks_the_owner_to_restore_the_latest_deletion(build: Callable[[str], _Probe]) -> None:
     probe: _Probe = build("processing_failed")
-    undone: list[str] = []
+    undone: list[bool] = []
 
-    def undo() -> str:
-        undone.append("latest")
-        return ""
+    def undo(*, processing: bool) -> UndoneRemoval:
+        undone.append(processing)
+        return UndoneRemoval()
 
-    session: ResidentSession = cast("ResidentSession", SimpleNamespace(undo_deletion=undo, close=lambda: None))
+    session: ResidentSession = cast("ResidentSession", SimpleNamespace(undo_removal=undo, close=lambda: None))
     probe.panel._parent = cast("ResidentSession", SimpleNamespace(new_session=lambda: session))
     probe.panel.handle_key("undo")
     for thread in threading.enumerate():
         if thread.name == "anishift-library-undo":
             thread.join(5)
-    assert undone == ["latest"]
+    assert undone == [True]
     assert probe.work == []
 
 

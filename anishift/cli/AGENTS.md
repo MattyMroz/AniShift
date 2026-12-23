@@ -115,9 +115,22 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   `test_anime_view.py`, `test_library_columns.py`. `anime_view.shown_rows` to jedyna liczba wierszy renderu i
   stronicowania; `AnimeFrame.first_row` i `_anime_top` służą trafieniom myszy; puste teksty list tylko z
   `StateController._empty_text`. Linia statusu (`_global_status`) liczy wyłącznie `material_counts` ownera.
-- Del na trwającym wierszu Przetwarzania (`cancel_target`) od razu, bez pytania, wysyła `cancel_command` na własnym
-  wątku (`_cancel_now`); `_cancelled` chowa wiersze tego celu do snapshotu bez nich, odmowa je przywraca z komunikatem.
-  Anulowanie nie ma Ctrl+Z. Wejście na zakładkę Anime odświeża stany odcinków w tle (`_switch_tab` → `reread_episode_states`).
+- Del w Przetwarzaniu działa na zaznaczonych (`_marks`, wspólne z Biblioteką), inaczej na wierszu pod kursorem: pliki
+  na dysku (`deletable_set`) idą do Kosza, reszta (`cancel_target`) jest od razu, bez pytania, anulowana na własnym
+  wątku (`_cancel_now`). Jedno Del to jedna partia dla obu rodzajów (`Removal`), więc jedno Ctrl+Z cofa je razem.
+  Wiersz, którego nie da się zabrać, mówi dlaczego (`delete_refusal`). `_cancelled` chowa wiersze celu do snapshotu bez
+  nich, odmowa je przywraca z komunikatem; ile odcinków obejmuje paczka albo zlecenie, mówi `shared_removal`.
+- Del trafia w wiersz, który pokazała ostatnia klatka: wiersz zabrany spod kursora przez ownera pochłania to naciśnięcie
+  (`_row_replaced`), a Del trzymane po ostatnim odcinku tytułu nie przechodzi na listę tytułów (`_DELETE_BURST_S`), bo
+  skasowałoby cały następny tytuł.
+- Odmowy i usunięcia, które stanęły, zbiera `DeleteRun` (`_deletes`) do pierwszego klawisza innego niż Del, także przez
+  zmianę zakładki; każdy komunikat, który by je zasłonił, dokleja je przez `_show_standing`. Wiersz liczy się raz
+  (`removal_id`). Powód każdego nowego `DeletionStop` ma tekst w `LIBRARY_PROBLEMS`.
+- Anulowany odcinek, który wraca w snapshocie jako `handed_off`, był gotowy przed anulowaniem: `_note_ready` zdejmuje go
+  z liczby anulowanych i mówi to właścicielowi.
+- Ctrl+Z dotyczy zakładki, w której je naciśnięto (`undo_removal(processing=...)`), i zawsze odpowiada: podczas trwającego
+  usuwania albo cofania komunikatem. Wejście na zakładkę Anime odświeża stany odcinków w tle (`_switch_tab` →
+  `reread_episode_states`).
   Anulowanie znaczy „zatrzymaj”: anulowane zlecenie blokuje Auto dla tej samej wersji źródła jak błąd
   (`control._latest_request_blocks`); wraca tylko przez jawne P albo nową wersję źródła.
 - Anime czyta katalog, oferty, pobrania i `subscription_add` przez `ResidentSession`; nie ma katalogu grup, receipt
@@ -156,7 +169,8 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   `state_library.episode_name` jak Biblioteka („<tytuł wpisu> · SxxEyy · <tytuł odcinka>”, tytuł odcinka z
   `_episode_info`, czytany raz na wpis po wejściu na zakładkę); bez wpisu zostaje nazwa pliku. Wiersz zlecenia wymaga dowodu rozpoczętej,
   nieterminalnej pracy (`RichRunProgress.group_active`); `accepted` może mieć wykonujące się taski, sam cache postępu
-  nie wystarcza; żywe zlecenie bez taska to przygotowanie. Niepewne pobrania nie trafiają do wierszy. Hashe tylko
+  nie wystarcza; żywe zlecenie bez taska to przygotowanie. Niepewne pobranie ma wiersz tylko z `admission_id`, bo
+  bez zamówienia nie ma czego anulować. Hashe tylko
   ze snapshotów ownera. Nieznane fakty zostają nieznane; brak odczytu zachowuje ostatnie zweryfikowane wartości.
   Nieudane albo anulowane zlecenie (`failed`/`partial`/`cancelled`), którego wideo źródłowe owner widzi na dysku
   (`_local_primary`), przychodzi jako wiersz `waiting`
@@ -165,12 +179,12 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   P na nim (`failed_group`, `_retry_now`) ponawia od razu, bez ekranu propozycji i bez Enter: `retry_proposal`
   ownera, potem `_execute_retry` (`resume` → `plan_resume`, `manual` z zapisanymi intencjami → `plan_manual`, obie
   przez `reserve` i `start`; `reacquire` → `reacquire`; `manual` bez intencji kończy się odmową z drogą do
-  Ręcznego) i komunikat `Ponawiam · <nazwa>`. Bez `retry_at` nic nie ponawia go samo. Del na nim
-  (`deletable_set`) idzie tą samą drogą co Del w Bibliotece (`_delete_now`, `deletion_preview/start`, Kosz). Owner
-  daje `set_id` = `unrecorded_set_id(group_id)` tylko grupie spoza `_ready_library`; ta przestrzeń nazw nigdy nie
-  trafia w zestaw Biblioteki, a nieudana grupa Biblioteki nie dostaje Del. Owner rzutuje taką grupę przez
-  `unrecorded_set`. Wiersz chowają tylko `_hidden` i aktywne usuwania (`deleting_sets`), nie historyczne
-  `pending_deletions`; Ctrl+Z (poza Historią) woła `deletion_undo` jak Biblioteka.
+  Ręcznego) i komunikat `Ponawiam · <nazwa>`. Bez `retry_at` nic nie ponawia go samo. P na nieudanym
+  pobraniu (`failed_order`) zamawia to samo wydanie (`episode_reorder`). Owner daje `set_id` =
+  `unrecorded_set_id(group_id)` każdemu wierszowi `waiting`, którego grupa leży na dysku poza `_ready_library` i nie ma
+  trwającego zlecenia (`_deletable_groups`); ta przestrzeń nazw nigdy nie trafia w zestaw Biblioteki, a nieudana grupa
+  Biblioteki nie dostaje Del. Wiersz chowają tylko `_hidden` i aktywne usuwania (`deleting_sets`), nie historyczne
+  `pending_deletions`.
 - P w Historii (H → P) nadal tylko przygotowuje propozycję ponowienia ownera, bo pozycja Historii bywa też
   ukończonym materiałem, dla którego `manual` oznacza wybór zakresu przebudowy: lokalna praca idzie Enterem do
   Ręcznego z rewalidacją, zdalna dostaje jawne powtórzenie przez `_execute_retry`. Pauza nie blokuje P; `Wstrzymane` i zamrożone liczniki tylko dla wierszy z `automatic` (brak pola =

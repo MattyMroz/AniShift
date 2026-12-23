@@ -41,6 +41,7 @@ from anishift.application.control import (
     latest_deletions,
 )
 from anishift.application.control_views import DeletionPreview, LibraryFileIdentity, decode_view, encode_view
+from anishift.application.deletions import DeletionStop
 from anishift.application.discovery import discover_groups
 from anishift.application.inspection import InspectedSourceGroup, InspectedWorkspace
 from anishift.application.intents import RequestOrigin
@@ -150,7 +151,7 @@ def test_release_read_does_not_block_owner_and_stale_proof_refuses(
         release.set()
         caller.join(5)
         assert len(responses) == 1
-        assert responses[0].reason == "library_scope_changed"
+        assert responses[0].reason == "library_source_held"
     finally:
         release.set()
         caller.join(5)
@@ -821,10 +822,10 @@ def test_a_failure_after_a_saved_result_never_counts_a_recycled_file_twice(
         return RecycleResult("recycled", "recycle_completed", str(target))
 
     owner: AutomationOwner = AutomationOwner(service, store, instance_id="first", recycler=lambda: nullcontext(recycle))
-    begin: Callable[..., tuple[LibraryFileIdentity, bool] | None] = owner._begin_deletion_file
+    begin: Callable[..., tuple[LibraryFileIdentity, bool] | DeletionStop] = owner._begin_deletion_file
 
-    def failing_begin(*args: object) -> tuple[LibraryFileIdentity, bool] | None:
-        admitted: tuple[LibraryFileIdentity, bool] | None = begin(*args)
+    def failing_begin(*args: object) -> tuple[LibraryFileIdentity, bool] | DeletionStop:
+        admitted: tuple[LibraryFileIdentity, bool] | DeletionStop = begin(*args)
         if args[-1] is not None and not failed:
             failed.append(True)
             raise ValueError
@@ -1134,11 +1135,13 @@ def test_a_failed_workspace_episode_is_recycled_and_restored_like_a_library_set(
         assert _await(lambda: not source.exists() and not owner._deleting)
         assert recycled == ["02.txt"]
         assert _await(lambda: _failed_row(owner, group_id, "status-2") is None)
-        assert owner.handle(_request("deletion_undo", command_id="undo-1")).ok
+        assert owner.handle(_request("deletion_undo", command_id="undo-library")).reason == "restore_nothing"
+        assert owner.handle(_request("deletion_undo", {"processing": True}, command_id="undo-1")).ok
         assert _await(lambda: source.is_file() and not owner._deleting)
         assert source.read_text(encoding="utf-8") == "source"
         assert _await(lambda: _failed_row(owner, group_id, "status-3") is not None)
-        assert owner.handle(_request("deletion_undo", command_id="undo-2")).reason == "restore_nothing"
+        again: ControlResponse = owner.handle(_request("deletion_undo", {"processing": True}, command_id="undo-2"))
+        assert again.reason == "undo_nothing"
     finally:
         owner.request_shutdown()
         thread.join(5)
