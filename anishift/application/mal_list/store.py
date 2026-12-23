@@ -143,7 +143,7 @@ class MalListStore:
         return None
 
     def load_ids(self) -> Ids:
-        """Return the stored numbers, or none when there is no usable file, because they can be asked for again."""
+        """Return the stored numbers, or none when the file is unusable; only the hidden titles are lost for good."""
         try:
             return cached_adapter(Ids).validate_json((self._directory / _IDS_FILE).read_bytes(), strict=True)
         except FileNotFoundError:

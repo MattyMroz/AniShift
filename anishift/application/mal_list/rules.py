@@ -96,8 +96,8 @@ def with_edit(edits: tuple[Edit, ...], newest: Edit) -> tuple[Edit, ...]:
     change: MalChange | None = newest.change
     if change is None:
         return (newest,)
-    if newest.at_least is not None and any(_sets_progress(edit) for edit in edits):
-        # The number stands on a waiting one that MAL does not have, so it cannot be compared with the number there.
+    if newest.at_least is not None and any(edit.change is None or _sets_progress(edit) for edit in edits):
+        # The number stands on a waiting one or on a removal that MAL does not have, so it is not compared with MAL.
         newest = replace(newest, at_least=None, guarded=True)
     taken: dict[str, None] = dict.fromkeys(written(change))
     older: list[Edit] = []

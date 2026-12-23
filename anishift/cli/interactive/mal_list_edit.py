@@ -204,6 +204,8 @@ class Operation:
                 removal["hide"] = False
             if self.undoes is not None:
                 removal["seen"] = [{"mal_id": mal_id, "listed": listed} for mal_id, listed in seen.items()]
+            elif outside := [mal_id for mal_id in self.edits if (row := self.before.get(mal_id)) and not row.listed]:
+                removal["outside"] = outside
             return removal
         changes: list[dict[str, object]] = [
             {"mal_id": mal_id, "edit": encode_view(edit), **({"seen": seen[mal_id]} if mal_id in seen else {})}
@@ -316,7 +318,8 @@ def watched(answer: ListChanged, at: datetime) -> tuple[Operation | None, Messag
     )
     name: str = safe_text(shown_name(row.title))
     if operation.changes_anything:
-        return operation, Message("", name, "".join(f" · {part}" for part in _row_differences(older, row)))
+        lead: str = "Dodano " if operation.action is Action.ADD else ""
+        return operation, Message(lead, name, "".join(f" · {part}" for part in _row_differences(older, row)))
     progress: int = 0 if row.listed is None else row.listed.progress or 0
     return None, Message("", name, f" · MAL ma już {progress} · nic nie zmieniono")
 

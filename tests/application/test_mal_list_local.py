@@ -25,6 +25,7 @@ from anishift.application.mal_list.types import (
     NoticeCode,
 )
 from anishift.services.mal import MalKind, MalListed, MalStatus
+from anishift.services.mal.tokens import MalToken
 
 pytestmark = pytest.mark.integration
 
@@ -366,6 +367,115 @@ def test_sign_out_forgets_the_hidden_titles_and_asks_nothing_more(world: World) 
     assert not (world.directory / "ids.json").exists()
     assert world.list._wanted_fact() is None
     assert len(world.server.asked) == asked
+
+
+def test_hiding_a_title_that_the_phone_added_meanwhile_never_removes_it(world: World) -> None:
+    world.read()
+    world.list.follow((_finished(_ENTRY),))
+    _named(world, "Aoi Umi")
+    world.server.now += 60
+    world.server.phone(NEW, status="completed", score=9, num_episodes_watched=12)
+    world.server.now += 60
+    world.read()
+
+    refusal: ListRefusal = _refusal(
+        lambda: world.list.remove_many(MalKind.ANIME, (NEW[1], SHOW[1]), outside={NEW[1]}),
+    )
+    assert refusal is ListRefusal.ALREADY_ON_LIST
+    world.settled()
+    assert world.server.listed[NEW]["num_episodes_watched"] == 12
+    assert _rows(world)[NEW[1]].listed is not None
+
+
+@pytest.mark.parametrize("phone", [None, 9])
+def test_an_episode_watched_after_a_waiting_removal_adds_the_title_back_unless_the_phone_changed_it(
+    world: World, phone: int | None
+) -> None:
+    world.read()
+    world.list.follow((_finished(_SPLIT),))
+    _known(world, SHOW[1])
+    world.server.down = True
+    world.list.remove(SHOW)
+    answer: ListChanged = world.list.watched(_SPLIT, 3)
+    shown: MalListed | None = answer.entries[0].listed
+    assert shown is not None
+    assert (shown.status, shown.progress) == (MalStatus.CURRENT, 3)
+    world.server.now += 60
+    if phone is not None:
+        world.server.phone(SHOW, num_episodes_watched=phone)
+    world.server.down = False
+    world.restart()
+    world.settled()
+
+    assert world.server.progress(SHOW) == (3 if phone is None else phone)
+    assert world.notices() == ([] if phone is None else [NoticeCode.CHANGED_ON_MAL])
+
+
+@pytest.mark.parametrize("anilist_id", [_ENTRY, _SPLIT])
+def test_an_episode_before_the_first_one_is_refused_and_adds_nothing(world: World, anilist_id: int) -> None:
+    world.read()
+    world.list.follow((_finished(anilist_id),))
+    assert _refusal(lambda: world.list.watched(anilist_id, 0)) is ListRefusal.NOT_COUNTED
+    world.settled()
+    assert NEW not in world.server.listed
+    assert world.server.progress(SHOW) == 5
+
+
+def test_hidden_titles_belong_to_the_account_that_hid_them(world: World) -> None:
+    world.read()
+    world.list.follow((_finished(_ENTRY),))
+    _named(world, "Aoi Umi")
+    world.list.remove_many(MalKind.ANIME, (NEW[1],))
+    world.list.sign_in()
+    world.read()
+    assert NEW[1] not in _rows(world)
+    world.server.account += 1
+    world.list.sign_in()
+    world.read()
+
+    assert _rows(world)[NEW[1]].listed is None
+    world.restart()
+    world.list.follow((_finished(_ENTRY),))
+    assert NEW[1] in _rows(world)
+
+
+def test_an_entry_the_bridge_keeps_failing_on_does_not_hold_back_the_next_ones(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("anishift.application.mal_list.service._FACTS_RETRY_S", 0.01)
+    world.server.arm_broken = {_LOST}
+    world.read()
+    world.list.follow((_finished(_LOST), _finished(_SPLIT), _finished(_ENTRY)))
+    _known(world, SHOW[1], NEW[1])
+
+    assert world.server.asked[0] == ("anilist", _LOST)
+    world.server.arm_broken = set()
+    world.server.pairs[_LOST] = OTHER[1]
+    _known(world, OTHER[1])
+
+
+def test_a_pair_older_than_30_days_is_asked_for_again_and_holds_until_the_answer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("anishift.application.mal_list.service._FACTS_RETRY_S", 0.01)
+    world.tokens.save(MalToken("access", "refresh", world.server.now + 400 * 86400))
+    world.read()
+    world.list.follow((_finished(_SPLIT), _finished(_ENTRY)))
+    _known(world, SHOW[1], NEW[1])
+    world.server.pairs[_SPLIT] = OTHER[1]
+    world.server.now += 29 * 86400
+    assert world.list._wanted_fact() is None
+    world.server.arm_down = True
+    world.server.now += 2 * 86400
+    assert world.list._wanted_fact() is not None
+    assert world.list.watched(_SPLIT, 6).entries[0].title.mal_id == SHOW[1]
+    world.settled()
+    world.server.arm_down = False
+    world.list.follow((_finished(_SPLIT, 5), _finished(_ENTRY)))
+    world.wait(lambda: _rows(world)[OTHER[1]].local == LocalFacts(5, anilist_id=_SPLIT))
+
+    assert _rows(world)[SHOW[1]].local is None
+    assert _rows(world)[NEW[1]].local == LocalFacts(3, anilist_id=_ENTRY)
 
 
 def test_damaged_numbers_are_asked_for_again(world: World) -> None:

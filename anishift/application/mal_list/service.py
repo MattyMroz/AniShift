@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -103,6 +103,13 @@ _BLOCKED: Final[frozenset[ListConnection]] = frozenset(
 """Connections that only a new sign-in can change, so waiting changes do not wake the thread."""
 
 
+# ── Types ─────────────────────────────────────────────────────────────────────
+
+
+type _Fact = tuple[Callable[[int], None], int]
+"""Question about one downloaded or followed title and the number it asks about."""
+
+
 # ── List ──────────────────────────────────────────────────────────────────────
 
 
@@ -140,6 +147,7 @@ class MalList:
         self._ids: Ids = Ids()
         self._local: LocalTitles = LocalTitles()
         self._facts_at: float = 0.0
+        self._failed_facts: dict[_Fact, int] = {}
         self._connection: ListConnection = ListConnection.SIGNED_OUT
         self._paused_until: datetime | None = None
         self._told: ListConnection | None = None
@@ -266,7 +274,7 @@ class MalList:
     def _mal_id(self, anilist_id: int) -> int:
         with self._wake:
             known: int | None = self._ids.mal_id(anilist_id)
-            asks: bool = self._ids.asks_entry(anilist_id, self._clock())
+            asks: bool = known is None and self._ids.asks_entry(anilist_id, self._clock())
         if asks:
             known = _bridged(partial(self._arm.mal_id, anilist_id, deadline_s=_KEY_WAIT_S))
             with self._wake:
@@ -277,6 +285,8 @@ class MalList:
 
     def watched(self, anilist_id: int, episode: int) -> ListChanged:
         """Raise the progress of one AniList entry to *episode*, adding a title outside the list as watched now."""
+        if episode < 1:
+            raise MalListError(ListRefusal.NOT_COUNTED)
         with self._wake:
             self._check_changes()
             if self._connection is ListConnection.SIGNED_OUT:
@@ -373,11 +383,13 @@ class MalList:
         mal_ids: Sequence[int],
         *,
         seen: Mapping[int, MalListed] | None = None,
+        outside: Collection[int] = (),
         hide: bool = True,
     ) -> ListChanged:
         """Remove every entry in one saved step; one unknown title or one not as *seen* leaves all of them.
 
-        A downloaded title stays visible outside the list unless *hide* keeps it out of the tab as well.
+        A downloaded title stays visible outside the list unless *hide* keeps it out of the tab as well. A title the
+        owner saw *outside* the list is only hidden, so one that is on it by now refuses the step.
         """
         with self._wake:
             self._check_changes()
@@ -386,6 +398,8 @@ class MalList:
             items: list[Pending] = []
             for mal_id in mal_ids:
                 key: EntryKey = (kind, mal_id)
+                if mal_id in outside and self._row(key) is not None:
+                    raise MalListError(ListRefusal.ALREADY_ON_LIST, mal_id=mal_id)
                 if kind is MalKind.ANIME and mal_id in self._local.finished and self._row(key) is None:
                     before.extend(self._visible_many(kind, (mal_id,)))
                     continue
@@ -891,8 +905,9 @@ class MalList:
                 self._connect(ListConnection.OTHER_ACCOUNT)
                 raise MalListError(ListRefusal.OTHER_ACCOUNT, waiting=len(self._queue.items))
             if self._copy is not None and self._copy.account != account:
-                logger.info("The copy of another MAL account was dropped")
+                logger.info("The copy and the hidden titles of another MAL account were dropped")
                 self._copy = None
+                self._know(self._ids.with_shown(self._ids.hidden))
                 self._changed()
             self._account = account
 
@@ -987,27 +1002,25 @@ class MalList:
 
     # ── Facts about downloads ─────────────────────────────────────────────────
 
-    def _wanted_fact(self) -> Callable[[], None] | None:
+    def _wanted_fact(self) -> _Fact | None:
+        """Return the next question: new pairs, old pairs, titles outside the list, and last what failed before."""
         if not self._loaded or self._connection in _BLOCKED:
             return None
         now: datetime = self._clock()
-        entry: LocalEntry | None = next(
-            (item for item in self._entries if self._ids.asks_entry(item.anilist_id, now)), None
-        )
-        if entry is not None:
-            return partial(self._read_pair, entry.anilist_id)
-        unread: int | None = next(
-            (
-                mal_id
-                for mal_id in self._local.finished
-                if mal_id not in self._ids.titles and self._row((MalKind.ANIME, mal_id)) is None
-                if self._outside((MalKind.ANIME, mal_id)) is not None
-            ),
-            None,
-        )
-        return None if unread is None else partial(self._read_title, unread)
+        unknown: list[int] = [item.anilist_id for item in self._entries if self._ids.asks_entry(item.anilist_id, now)]
+        unread: list[int] = [
+            mal_id
+            for mal_id in self._local.finished
+            if mal_id not in self._ids.titles and self._row((MalKind.ANIME, mal_id)) is None
+            if self._outside((MalKind.ANIME, mal_id)) is not None
+        ]
+        wanted: list[_Fact] = [
+            *((self._read_pair, anilist_id) for anilist_id in (*unknown, *self._ids.old_pairs(now))),
+            *((self._read_title, mal_id) for mal_id in unread),
+        ]
+        return min(wanted, key=lambda fact: self._failed_facts.get(fact, 0), default=None)
 
-    def _next_fact(self) -> Callable[[], None] | None:
+    def _next_fact(self) -> _Fact | None:
         with self._wake:
             delay: float | None = self._send_delay()
             busy: bool = self._stopping or bool(self._jobs) or (delay is not None and delay <= 0)
@@ -1017,12 +1030,18 @@ class MalList:
         with self._wake:
             before: Ids = self._ids
             self._facts_at = time.monotonic() + _FACTS_RETRY_S
+        fact: _Fact | None = None
         try:
-            while (question := self._next_fact()) is not None:
-                question()
+            while (fact := self._next_fact()) is not None:
+                ask, number = fact
+                ask(number)
+                self._failed_facts.pop(fact, None)
             self._facts_at = 0.0
         except (MalError, MalListError, TitleCatalogError) as error:
             logger.info("Questions about downloaded titles postponed", error_class=type(error).__name__)
+            if fact is not None:
+                # The failed question goes last, so one that keeps failing does not hold back the others.
+                self._failed_facts[fact] = max(self._failed_facts.values(), default=0) + 1
         with self._wake:
             # One announcement for all answers, because the panel reads the whole list after each.
             if self._ids != before:
@@ -1033,6 +1052,9 @@ class MalList:
         if mal_id is None:
             logger.info("A downloaded or followed entry has no MAL number", provider="arm")
         with self._wake:
+            older: int | None = self._ids.mal_id(anilist_id)
+            if older is not None and older != mal_id:
+                logger.warning("The MAL number of an entry changed", provider="arm", anilist_id=anilist_id)
             self._join(self._ids.with_pair(anilist_id, mal_id, self._clock()))
 
     def _read_title(self, mal_id: int) -> None:

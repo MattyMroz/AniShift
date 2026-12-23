@@ -214,6 +214,7 @@ _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
         ListRefusal.COMPLETED_PARTIAL: "Obejrzane i Przeczytane mają zawsze pełną liczbę",
         ListRefusal.NO_PAIR: "Ten tytuł nie ma wspólnego numeru w MyAnimeList i AniList",
         ListRefusal.PAIR_UNAVAILABLE: "Nie można teraz sprawdzić numeru tytułu w MyAnimeList i AniList",
+        ListRefusal.NOT_COUNTED: "MyAnimeList nie liczy tego odcinka",
     }
 )
 """Polish words of the refusals a reading, a change or a sign-in can end with."""
@@ -657,11 +658,13 @@ class MalListTab:
         """Say that marks went away without a key, and keep the next change from reaching the row under the cursor."""
         if not lost:
             return
-        names: list[str] = [shown_name(view.rows[mal_id].title) for mal_id in lost if mal_id in view.rows]
+        rows: list[ListRow] = [view.rows[mal_id] for mal_id in lost if mal_id in view.rows]
         ending: str = f" · nie {plural(len(lost), 'należy', 'należą', 'należy')} już do tego widoku"
+        if all(row.listed is None for row in rows):
+            ending = f" · nie ma {plural(len(lost), 'go', 'ich', 'ich')} już na liście"
         view.lost_marks = Message(f"{_LOST_MARKS}{entries_text(len(lost))}{ending}")
-        if len(lost) == 1 and names:
-            view.lost_marks = Message(_LOST_MARKS, safe_text(names[0]), ending)
+        if len(lost) == 1 and rows:
+            view.lost_marks = Message(_LOST_MARKS, safe_text(shown_name(rows[0].title)), ending)
         view.lost_told = False
         self._speech.add(view.lost_marks)
 
@@ -1058,7 +1061,7 @@ class MalListTab:
 
     def _delete(self, question: Question | None) -> None:
         targets: list[ListRow] = self._view.targets()
-        outside: bool = any(row.listed is None for row in targets)
+        outside: bool = all(row.listed is None for row in targets)
         if not targets or (outside and self._view.found is not None):
             return
         operation: Operation = removal(targets, self._clock())

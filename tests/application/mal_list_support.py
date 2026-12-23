@@ -126,6 +126,7 @@ class MalServer:
         self.pairs: dict[int, int] = {}
         self.asked: list[tuple[str, int]] = []
         self.arm_down: bool = False
+        self.arm_broken: set[int] = set()
 
     def local_now(self) -> datetime:
         return datetime.fromtimestamp(self.now, UTC)
@@ -165,7 +166,7 @@ class MalServer:
     def _pair(self, request: httpx.Request) -> httpx.Response:
         number: int = int(request.url.params["id"])
         self.asked.append((request.url.params["source"], number))
-        if self.arm_down:
+        if self.arm_down or number in self.arm_broken:
             raise httpx.ConnectError("offline")
         if request.url.params["source"] == "anilist":
             mal_id: int | None = self.pairs.get(number)

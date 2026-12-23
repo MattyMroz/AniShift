@@ -486,11 +486,29 @@ def test_del_hides_the_title_outside_the_list_at_once_and_ctrl_z_brings_it_back(
     panel.handle_key("delete")
     assert "Zulu" not in _names(panel)
     assert _said(panel).startswith("Ukryto na Liście: Zulu · Ctrl+Z cofnij")
-    assert owner.sent("list_remove_many") == [{"kind": "anime", "mal_ids": [14]}]
+    assert owner.sent("list_remove_many") == [{"kind": "anime", "mal_ids": [14], "outside": [14]}]
     panel.handle_key("undo")
     assert _said(panel).startswith("Przywrócono Zulu")
     assert _chosen(panel) == "Zulu"
     assert owner.sent("list_remove_many")[-1] == {"kind": "anime", "mal_ids": [14], "hide": False, "seen": []}
+
+
+def test_del_asks_when_a_marked_entry_left_the_list_and_never_touches_the_others(
+    panel: StateController, owner: _Owner
+) -> None:
+    _on(panel, "Alpha")
+    panel.handle_key("text:a")
+    alpha: ListRow = replace(_LISTED[0], listed=None)
+    owner.mal.entries = (alpha, *_LISTED[1:], _OUTSIDE)
+    panel._mal.changed()
+    assert _said(panel).startswith("Zniknęło zaznaczenie: Alpha · nie ma go już na liście")
+    assert panel._mal._view.marks == {12, 13}
+    panel._mal._view.marks.add(11)
+    panel._mal._view.lost_marks = None
+    panel.handle_key("delete")
+
+    assert owner.sent("list_remove_many") == []
+    assert _said(panel).startswith("Usunąć 3 wpisy? Daty i notatki z MAL przepadną")
 
 
 @pytest.mark.parametrize(
@@ -522,6 +540,13 @@ def test_e_in_the_library_marks_the_episode_and_says_the_title_and_the_number(
     panel.handle_key("text:E")
     assert owner.sent("list_watched")[-1] == {"anilist_id": 1, "episode": 2}
     assert "Alpha · MAL ma już 2 · nic nie zmieniono" in _frame(panel)
+
+
+def test_e_on_a_title_outside_the_list_says_that_it_was_added(panel: StateController) -> None:
+    _library(panel, _set(1, anilist_id=5))
+    panel.handle_key("text:e")
+
+    assert "Dodano Zulu · 1/1 · Obejrzane" in _frame(panel)
 
 
 def test_e_is_taken_back_only_on_the_list(panel: StateController, owner: _Owner) -> None:

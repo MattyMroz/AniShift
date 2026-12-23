@@ -66,6 +66,7 @@ class ListRefusal(StrEnum):
     STOPPING = "stopping"
     NO_PAIR = "no_pair"
     PAIR_UNAVAILABLE = "pair_unavailable"
+    NOT_COUNTED = "not_counted"
 
 
 _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
@@ -92,6 +93,7 @@ _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
         ListRefusal.STOPPING: "The resident is shutting down",
         ListRefusal.NO_PAIR: "MyAnimeList and AniList have no common number for this title",
         ListRefusal.PAIR_UNAVAILABLE: "The common number of MyAnimeList and AniList could not be checked now",
+        ListRefusal.NOT_COUNTED: "MyAnimeList counts episodes from 1",
     }
 )
 """One sentence for every refusal."""

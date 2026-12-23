@@ -94,6 +94,7 @@ class _RemoveMany:
     kind: MalKind
     mal_ids: tuple[int, ...]
     seen: tuple[SeenEntry, ...] | None = None
+    outside: tuple[int, ...] = ()
     hide: bool = True
 
 
@@ -219,7 +220,9 @@ class ListCommands:
                     None if removals.seen is None else {item.mal_id: item.listed for item in removals.seen}
                 )
                 return encode_view(
-                    self._list.remove_many(removals.kind, removals.mal_ids, seen=seen, hide=removals.hide)
+                    self._list.remove_many(
+                        removals.kind, removals.mal_ids, seen=seen, outside=removals.outside, hide=removals.hide
+                    )
                 )
             case "list_watched":
                 watched: _Watched = _asked(_Watched, request)

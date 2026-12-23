@@ -193,7 +193,9 @@ class KindView:
             (row for row in settled if _in_filter(row, self.filter)), self.order, self._places
         )
         self.shown = [self.rows[row.title.mal_id] for row in ordered]
-        lost: frozenset[int] = frozenset(self.marks - {row.title.mal_id for row in self.shown})
+        lost: frozenset[int] = frozenset(
+            self.marks - {row.title.mal_id for row in self.shown if row.listed is not None}
+        )
         self.marks -= lost
         return lost
 

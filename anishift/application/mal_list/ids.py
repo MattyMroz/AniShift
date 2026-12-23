@@ -16,6 +16,9 @@ __all__ = ["Ids", "Pair"]
 _MISSING_KEPT: Final[timedelta] = timedelta(days=7)
 """Time a missing pair is remembered before it is asked for again."""
 
+_PAIR_KEPT: Final[timedelta] = timedelta(days=30)
+"""Time a known pair is used before the bridge is asked whether it still holds."""
+
 
 # ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -54,18 +57,26 @@ class Ids:
         return next((number for number in reversed(tuple(self.entries)) if self.mal_id(number) == mal_id), None)
 
     def asks_entry(self, anilist_id: int, now: datetime) -> bool:
-        """Return whether the pair of one AniList entry still has to be asked for."""
+        """Return whether the pair of one AniList entry has to be asked for, or asked for again."""
         pair: Pair | None = self.entries.get(anilist_id)
-        return pair is None or (pair.mal_id is None and _expired(pair.asked_at, now))
+        return pair is None or _expired(pair.asked_at, now, _MISSING_KEPT if pair.mal_id is None else _PAIR_KEPT)
+
+    def old_pairs(self, now: datetime) -> tuple[int, ...]:
+        """Return the AniList entries whose known number has to be checked again."""
+        return tuple(
+            number for number, pair in self.entries.items() if pair.mal_id is not None and self.asks_entry(number, now)
+        )
 
     def asks_title(self, mal_id: int, now: datetime) -> bool:
         """Return whether the AniList entry of one MyAnimeList title still has to be asked for."""
         asked_at: datetime | None = self.unpaired.get(mal_id)
-        return asked_at is None or _expired(asked_at, now)
+        return asked_at is None or _expired(asked_at, now, _MISSING_KEPT)
 
     def with_pair(self, anilist_id: int, mal_id: int | None, now: datetime) -> Ids:
-        """Return the numbers with the answer about one AniList entry."""
-        entries: dict[int, Pair] = {number: pair for number, pair in self.entries.items() if number != anilist_id}
+        """Return the numbers with the answer about one AniList entry, which stays in its place when nothing changed."""
+        entries: dict[int, Pair] = dict(self.entries)
+        if self.mal_id(anilist_id) != mal_id:
+            entries.pop(anilist_id, None)
         return replace(self, entries={**entries, anilist_id: Pair(mal_id, now)})
 
     def without_entry(self, mal_id: int, now: datetime) -> Ids:
@@ -94,5 +105,5 @@ class Ids:
         return replace(self, hidden=self.hidden.difference(mal_ids))
 
 
-def _expired(asked_at: datetime, now: datetime) -> bool:
-    return not timedelta() <= now - asked_at <= _MISSING_KEPT
+def _expired(asked_at: datetime, now: datetime, kept: timedelta) -> bool:
+    return not timedelta() <= now - asked_at <= kept

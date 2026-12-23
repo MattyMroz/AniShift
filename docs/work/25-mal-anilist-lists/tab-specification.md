@@ -84,11 +84,17 @@ wierszu pod kursorem.
   - Zmniejszenie odcinków przy statusie Obejrzane przełącza go w formularzu na Oglądam.
   - Zapis wysyła tylko to, co właściciel zmienił, żeby sama ocena nie cofnęła odcinków zaznaczonych na telefonie. Pełna
     liczba odcinków ze statusem Oglądam zostaje dokładnie taka.
+  - Gdy wpis zmieniono na MAL w trakcie edycji, zapis nie wychodzi, a formularz pokazuje nowe wartości i mówi o tym. Ocena
+    wpisana w formularzu zostaje, gdy na MAL zmieniły się tylko odcinki, i odwrotnie.
 - **W14. `Space` i `A`** zaznaczają wiersze jak w Anime i Bibliotece (`[x]`). Zmiana więcej niż 20 wpisów naraz pyta o
-  drugie naciśnięcie i podaje liczbę. Zmiana wielu wpisów wchodzi w całości albo wcale. `Esc` najpierw odznacza, potem
+  drugie naciśnięcie i podaje liczbę. Przytrzymany klawisz liczy się jak jedno naciśnięcie: potwierdza dopiero osobne,
+  co najmniej 0,7 s po poprzednim. Tak samo działa `Del` i zapis formularza. Zmiana wielu wpisów wchodzi w całości albo
+  wcale. Gdy zaznaczony wpis zniknie z widoku bez udziału właściciela, panel mówi to jednym zdaniem, a najbliższy klawisz
+  zmiany niczego nie zmienia. `Esc` najpierw odznacza, potem
   czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”.
 - **W15. `Ctrl+Z`** cofa ostatnią zmianę zrobioną na Liście albo klawiszem `E` w całości, także zbiorową i usunięcie:
-  status, ocena i postęp wracają, również bez sieci. Kolejne cofają wcześniejsze, do zamknięcia panelu. Na innych
+  status, ocena i postęp wracają, również bez sieci. Kolejne cofają wcześniejsze, do zamknięcia panelu, wylogowania albo
+  zmiany konta MAL. Cofa ostatnią zmianę także wtedy, gdy dotyczy rodzaju, który nie jest pokazany (W23). Na innych
   zakładkach `Ctrl+Z` cofa to, co dziś.
 - **W16. `Del`** usuwa wpis z listy MAL po drugim naciśnięciu. Pytanie mówi, że daty i notatki z MAL przepadną, bo ich
   `Ctrl+Z` nie przywróci.
@@ -100,19 +106,26 @@ wierszu pod kursorem.
 - **W18. `E` „obejrzane”** na odcinku w Bibliotece i w odcinkach subskrypcji ustawia na MAL liczbę obejrzanych na numer
   tego odcinka w obrębie wpisu; przy zaznaczeniu kilku liczy się najwyższy. Nigdy jej nie obniża, także gdy na telefonie
   zaznaczono więcej, a AniShift jeszcze o tym nie wie: wtedy odpada cała zmiana, a panel mówi „MAL ma już N · nic nie
-  zmieniono”. Status zmienia jak `+`. Gdy wpisu nie ma na liście, dodaje go jako Oglądam. Komunikat podaje tytuł i liczbę.
-  Odcinek bez numeru w obrębie wpisu (plik dodany ręcznie) daje jedno zdanie, że
-  trzeba go zaznaczyć na Liście.
-- **W19. `D` „pobierz”** otwiera odcinki wpisu w zakładce Anime z zaznaczonymi trzema następnymi do obejrzenia; `A`
-  zaznacza wszystkie, `D` pobiera. `Esc` wraca na Listę do tego samego wiersza.
+  zmieniono”. Status zmienia jak `+`. Gdy wpisu nie ma na liście, dodaje go jako Oglądam i mówi „Dodano”. Komunikat podaje
+  tytuł i liczbę. `E` po usunięciu, którego MAL jeszcze nie dostał, dodaje tytuł z powrotem z wartościami, które panel
+  pokazał: status, liczba odcinków, bez oceny. Gdy telefon zmienił wpis w tym czasie, zostaje stan z telefonu, a panel to
+  mówi. Odcinek 0 nie liczy się na MAL: panel to mówi i niczego nie dodaje. Odcinek bez numeru w obrębie wpisu (plik
+  dodany ręcznie) daje jedno zdanie, że trzeba go zaznaczyć na Liście.
+- **W19. `D` „pobierz”** otwiera odcinki wpisu w zakładce Anime z zaznaczonymi trzema następnymi po obejrzanych, których
+  właściciel jeszcze nie ma: pomija gotowe, zlecone i te przed emisją, a nieudane pobranie zaznacza. Gdy takich nie ma,
+  nic nie jest zaznaczone, a komunikat mówi dlaczego. `A` zaznacza wszystkie, `D` pobiera. `Esc` wraca na Listę do tego
+  samego wiersza.
 - **W20. `S` „subskrybuj”** otwiera ten sam wybór odcinków, co `S` w Anime; `Esc` i zapis wracają na Listę. Gdy
   subskrypcja już jest, mówi to.
-- **W21.** Pary numerów MAL i AniList zna rezydent. Gdy pary nie ma, akcja mówi to jednym zdaniem i nic nie zgaduje.
+- **W21.** Pary numerów MAL i AniList zna rezydent i co 30 dni sprawdza je ponownie; do odpowiedzi obowiązuje stara. Gdy
+  pary nie ma, akcja mówi to jednym zdaniem i nic nie zgaduje.
   Pobranie i usunięcie pliku nigdy nie zmienia listy na MAL.
 - **W22.** Tytuł, który AniShift pobierał, a którego nie ma na liście MAL, stoi we „Wszystko” i „Oglądam” z oceną i
   odcinkami `–` i liczy się w obu liczbach. W kolejności domyślnej jest na górze, w innych tam, gdzie wypada. `+` dodaje
   go jako Oglądam z jednym odcinkiem (serię jednoodcinkową jako Obejrzaną), `Enter` otwiera formularz ze statusem Oglądam.
-  `Del` ukrywa go na Liście, a `Ctrl+Z` przywraca. Wpis usunięty z MAL też nie wraca jako tytuł spoza listy. `Space` i `A`
+  `Del` ukrywa go na Liście, a `Ctrl+Z` przywraca. Gdy telefon właśnie dodał go do listy, `Del` niczego nie usuwa i mówi, że
+  tytuł już na niej jest. Ukrycia należą do konta i znikają z jego zmianą. Wpis usunięty z MAL też nie wraca jako tytuł
+  spoza listy. `Space` i `A`
   takich tytułów nie zaznaczają, a `C` i cyfry mówią, że najpierw trzeba je dodać. Tytuł, dla którego nie znaleziono pary
   z MAL, nie ma wiersza; stan pod tabelą podaje, ile ich jest, a `anishift list status` wymienia je z nazwy.
 
@@ -121,13 +134,17 @@ wierszu pod kursorem.
 - **W23. `G`** przełącza Anime i Mangi w tej samej zakładce; wybrany rodzaj widać w linii sortowania. Kolumny: Tytuł, MAL,
   Ocena, `Rozdziały`, `Tomy`, `Start` (rok), Typ (`Manga`, `Manhwa`, `Manhua`, `Light Novel`). Filtry nazywają się Czytam i
   Przeczytane. `+` i `−` zmieniają rozdziały. Formularz ma Rozdziały i Tomy. `D`, `S` i `E` dla mang nie istnieją.
+  - Panel otwiera się zawsze na Anime. Kursor, filtr i sortowanie każdego rodzaju zostają do zamknięcia panelu.
+  - `N` szuka w wybranym rodzaju, a wyniki mang mają zamiast Tomów kolumnę `Na liście`. W wynikach `G` nie działa.
+  - Mangi nie mają sortowania po sezonie. Pusty filtr podpowiada `N`.
 
 ## Wymagania: działanie
 
 - **W24.** Przy 2500 wpisach ruch kursora i zmiana wpisu odpowiadają w czasie poniżej 50 ms, filtr i sortowanie poniżej
   150 ms, mierzone bez terminala.
 - **W25.** Odrzucona albo przegrana zmiana (`notices` rezydenta) pokazuje komunikat z tytułem także wtedy, gdy przyszła
-  przy zamkniętym panelu. Każdy komunikat jest pokazany raz.
+  przy zamkniętym panelu. Każdy komunikat jest pokazany raz. Dwa otwarte panele mogą pokazać go jednocześnie; pokazany w
+  jednym znika z drugiego, który go jeszcze nie pokazał, przy najbliższym odczycie.
 - **W26.** Panel bez połączenia z rezydentem, z uszkodzoną albo pustą listą nie traci kursora ani wpisanego tekstu.
 - **W27.** Pomoc `?` opisuje każdy klawisz zakładki słowami Listy (`Del usuń z listy`, nie „usuń pliki”), a stopka mieści
   najważniejsze: `+ − odcinek`, `1–0 ocena`, `C obejrzane`, `Enter edytuj`, `Space zaznacz`, `F`, `T`, `/`. Gdy brak
