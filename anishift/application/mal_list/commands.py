@@ -10,10 +10,10 @@ from typing import Final
 from anishift.application.control_views import decode_view, encode_view
 from anishift.application.mal_list.rules import matches
 from anishift.application.mal_list.service import MalList
-from anishift.application.mal_list.types import EntryChange, EntryEdit, ListPage, ListRow, MalListError
+from anishift.application.mal_list.types import EntryChange, EntryEdit, ListPage, ListRow, MalListError, SeenEntry
 from anishift.errors import WorkflowError
 from anishift.platform.local_control import ControlErrorCode, ControlRequest, ControlResponse
-from anishift.services.mal import MalKind, MalStatus
+from anishift.services.mal import MalKind, MalListed, MalStatus
 from anishift.utils.logger import get_logger
 
 __all__ = ["LIST_PREFIX", "ListCommands"]
@@ -85,6 +85,7 @@ class _ChangeMany:
 class _RemoveMany:
     kind: MalKind
     mal_ids: tuple[int, ...]
+    seen: tuple[SeenEntry, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +193,10 @@ class ListCommands:
             case "list_remove_many":
                 removals: _RemoveMany = _asked(_RemoveMany, request)
                 _check_once(removals.mal_ids)
-                return encode_view(self._list.remove_many(removals.kind, removals.mal_ids))
+                seen: dict[int, MalListed] | None = (
+                    None if removals.seen is None else {item.mal_id: item.listed for item in removals.seen}
+                )
+                return encode_view(self._list.remove_many(removals.kind, removals.mal_ids, seen=seen))
             case _:
                 return None
 

@@ -21,11 +21,12 @@ from anishift.application.mal_list.types import (
     MalListError,
     NoticeCode,
 )
-from anishift.services.mal import MalKind, MalStatus
+from anishift.services.mal import MalKind, MalListed, MalStatus
 
 pytestmark = pytest.mark.integration
 
 _NEXT: Final[EntryEdit] = EntryEdit(step=1)
+_SIX: Final[EntryEdit] = EntryEdit(progress=6)
 _HOUR_S: Final[float] = 3600.0
 
 
@@ -205,7 +206,7 @@ def test_conflict_with_the_phone_goes_to_the_later_change_with_any_clock(
     if not phone_later:
         world.server.phone(SHOW, num_episodes_watched=8, score=7)
         world.server.now += 30
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.server.now += 30
     if phone_later:
         world.server.phone(SHOW, num_episodes_watched=8, score=7)
@@ -263,19 +264,92 @@ def test_step_seconds_after_a_read_does_not_put_a_removed_title_back(world: Worl
     assert (world.row(SHOW), world.server.patches) == (None, [])
 
 
-def test_step_seconds_after_a_phone_change_tells_what_it_replaced(world: World) -> None:
+def test_number_seconds_after_a_phone_change_tells_what_it_replaced(world: World) -> None:
     world.read()
     world.server.phone(SHOW, num_episodes_watched=8)
     world.server.now += 1
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     assert [notice.code for notice in world.settled().notices] == [NoticeCode.YOURS_WON]
     assert world.server.progress(SHOW) == 6
+
+
+@pytest.mark.parametrize(
+    ("steps", "phone", "after", "notices"),
+    [
+        ((1,), 9, 9, [NoticeCode.AHEAD]),
+        ((1,), 6, 6, []),
+        ((1, 1, 1), 7, 8, []),
+        ((-1,), 9, 9, [NoticeCode.CHANGED_ON_MAL]),
+        ((-1, -1, 1), 9, 9, [NoticeCode.CHANGED_ON_MAL]),
+        ((-1, -1, 1), 5, 4, []),
+        ((1, 1, -1), 9, 9, [NoticeCode.CHANGED_ON_MAL]),
+        ((1, 1, -1), 5, 6, []),
+    ],
+)
+def test_steps_never_lower_a_newer_number_from_the_phone(
+    world: World, steps: tuple[int, ...], phone: int, after: int, notices: list[NoticeCode]
+) -> None:
+    world.read()
+    _offline(world)
+    world.server.phone(SHOW, num_episodes_watched=phone)
+    world.server.now += _HOUR_S
+    for step in steps:
+        world.list.change(SHOW, EntryEdit(step=step))
+    world.server.down = False
+    world.restart()
+    assert [notice.code for notice in world.settled().notices] == notices
+    assert world.server.progress(SHOW) == world.progress(SHOW) == after
+
+
+def test_change_taken_back_is_refused_when_the_list_already_has_another_state(world: World) -> None:
+    world.read()
+    seen: MalListed = MalListed(status=MalStatus.CURRENT, score=0, progress=6)
+    undo: EntryChange = EntryChange(SHOW[1], EntryEdit(status=MalStatus.CURRENT, progress=4), seen)
+    assert _refusal(lambda: world.list.change_many(MalKind.ANIME, (undo,))) is ListRefusal.CHANGED_ON_MAL
+    removal: dict[int, MalListed] = {SHOW[1]: seen}
+    assert (
+        _refusal(lambda: world.list.remove_many(MalKind.ANIME, (SHOW[1],), seen=removal)) is ListRefusal.CHANGED_ON_MAL
+    )
+    assert (world.list.waiting, world.server.patches) == (0, [])
+
+
+def test_addition_taken_back_leaves_an_entry_changed_on_the_phone(world: World) -> None:
+    world.read()
+    world.list.find(MalKind.ANIME, "Aoi")
+    row: ListRow = world.list.add(NEW, EntryEdit())
+    world.settled()
+    world.server.phone(NEW, status="watching", num_episodes_watched=2)
+    world.server.now += 1
+    assert row.listed is not None
+    world.list.remove_many(MalKind.ANIME, (NEW[1],), seen={NEW[1]: row.listed})
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.CHANGED_ON_MAL]
+    assert world.server.progress(NEW) == world.progress(NEW) == 2
+
+
+def test_queue_written_before_the_conditions_is_read_and_sent_as_before(world: World) -> None:
+    world.read()
+    _offline(world)
+    world.list.change(SHOW, _NEXT)
+    world.list.close()
+    path: Path = world.directory / "queue.json"
+    queued: dict[str, Any] = json.loads(path.read_bytes())
+    for item in queued["items"]:
+        for edit in item["edits"]:
+            del edit["at_least"], edit["guarded"]
+    path.write_text(json.dumps(queued))
+    world.server.now += _HOUR_S
+    world.server.phone(SHOW, num_episodes_watched=8)
+    world.server.down = False
+    world.open()
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.MAL_WON]
+    assert world.server.listed[OTHER]["score"] == 1
+    assert world.server.progress(SHOW) == 8
 
 
 def test_search_leaves_the_conflict_of_a_waiting_change_to_the_send(world: World) -> None:
     world.read()
     world.server.refuse["GET", SHOW[1]] = 500
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.wait(lambda: world.list._failures == 1)
     world.server.now += 30
     world.server.phone(SHOW, num_episodes_watched=8)
@@ -288,10 +362,10 @@ def test_search_leaves_the_conflict_of_a_waiting_change_to_the_send(world: World
     assert world.server.progress(SHOW) == world.progress(SHOW) == 8
 
 
-def test_later_score_does_not_make_an_older_step_newer(world: World) -> None:
+def test_later_score_does_not_make_an_older_number_newer(world: World) -> None:
     world.read()
     _offline(world)
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.server.now += _HOUR_S
     world.server.phone(SHOW, num_episodes_watched=8)
     world.server.now += _HOUR_S
@@ -450,7 +524,7 @@ def test_titles_seen_by_one_account_are_forgotten_with_a_new_sign_in(world: Worl
 def test_refresh_settles_a_conflict_the_same_way_as_a_send(world: World) -> None:
     world.read()
     world.server.down = True
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.wait(lambda: world.list.status().connection is ListConnection.OFFLINE)
     world.server.now += 30
     world.server.phone(SHOW, num_episodes_watched=8)
@@ -464,7 +538,7 @@ def test_refresh_settles_a_conflict_the_same_way_as_a_send(world: World) -> None
 def test_refresh_alone_settles_a_conflict_the_send_cannot_reach(world: World) -> None:
     world.read()
     world.server.refuse["GET", SHOW[1]] = 500
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.wait(lambda: world.list._failures == 1)
     world.server.now += 30
     world.server.phone(SHOW, num_episodes_watched=8)

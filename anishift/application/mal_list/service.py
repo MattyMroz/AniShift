@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -13,7 +13,7 @@ from functools import partial
 from typing import Final
 
 from anishift.application.mal_list.merge import Comparison, compared, rebased, rows
-from anishift.application.mal_list.rules import added, edited, has_exactly, target, with_edit
+from anishift.application.mal_list.rules import added, edited, has_exactly, queued, same_fields, target, with_edit
 from anishift.application.mal_list.store import KindCopy, ListCopy, MalListStore, Queue
 from anishift.application.mal_list.texts import NOTIFICATION_TITLE, login_text, notice_text, other_account_text
 from anishift.application.mal_list.types import (
@@ -41,6 +41,7 @@ from anishift.services.mal import (
     MalEntry,
     MalError,
     MalKind,
+    MalListed,
     MalLoginRequiredError,
     MalPausedError,
     MalRefusedError,
@@ -226,9 +227,12 @@ class MalList:
                 key: EntryKey = (kind, asked.mal_id)
                 row: ListRow = self._present(key)
                 change: MalChange = _named(asked.mal_id, edited, MalEntry(row.title, row.listed), asked.edit)
+                if asked.seen is not None and not same_fields(change, row.listed, asked.seen):
+                    raise MalListError(ListRefusal.CHANGED_ON_MAL, mal_id=asked.mal_id)
                 before.append(row)
                 if change != MalChange():
-                    items.append(self._pending(self._before(key, row), change))
+                    edit: Edit = queued(asked.edit, change, self._clock(), undoing=asked.seen is not None)
+                    items.append(self._pending(self._before(key, row), edit))
             self._enqueue(self._queue, items)
             return self._result(kind, before, [asked.mal_id for asked in changes])
 
@@ -252,7 +256,8 @@ class MalList:
                 title: MalEntry | None = self._addable((kind, asked.mal_id))
                 if title is None:
                     raise MalListError(ListRefusal.UNKNOWN_TITLE, mal_id=asked.mal_id)
-                items.append(self._pending(title, _named(asked.mal_id, added, title.title, asked.edit)))
+                change: MalChange = _named(asked.mal_id, added, title.title, asked.edit)
+                items.append(self._pending(title, queued(asked.edit, change, self._clock(), adding=True)))
             self._enqueue(self._queue, items)
             return self._result(kind, (), [asked.mal_id for asked in additions])
 
@@ -260,8 +265,10 @@ class MalList:
         """Remove one entry; a title added a moment ago and never sent only leaves the queue."""
         self.remove_many(key[0], (key[1],))
 
-    def remove_many(self, kind: MalKind, mal_ids: Sequence[int]) -> ListChanged:
-        """Remove every entry in one saved step; one title outside the list leaves all of them."""
+    def remove_many(
+        self, kind: MalKind, mal_ids: Sequence[int], *, seen: Mapping[int, MalListed] | None = None
+    ) -> ListChanged:
+        """Remove every entry in one saved step; one title outside the list or not as *seen* leaves all of them."""
         with self._wake:
             self._check_changes()
             before: list[ListRow] = []
@@ -270,12 +277,15 @@ class MalList:
             for mal_id in mal_ids:
                 key: EntryKey = (kind, mal_id)
                 row: ListRow = self._present(key)
+                if seen is not None and not same_fields(None, row.listed, seen.get(mal_id)):
+                    raise MalListError(ListRefusal.CHANGED_ON_MAL, mal_id=mal_id)
                 before.append(row)
                 item: Pending | None = self._queue.find(key)
                 if item is not None and item.before.listed is None and item.attempt is None:
                     never_sent.add(key)
                 else:
-                    items.append(self._pending(self._before(key, row), None))
+                    edit: Edit = Edit(None, self._clock(), guarded=seen is not None)
+                    items.append(self._pending(self._before(key, row), edit))
             self._enqueue(self._queue.without(never_sent), items)
             # A removed title stays known, so putting it back needs no network.
             self._seen |= {(kind, row.title.mal_id): MalEntry(row.title, None) for row in before}
@@ -399,11 +409,11 @@ class MalList:
         read_at: datetime | None = self._read_at(kind)
         return read_at is None or not timedelta() <= self._clock() - read_at <= timedelta(seconds=STALE_S)
 
-    def _pending(self, before: MalEntry, change: MalChange | None) -> Pending:
+    def _pending(self, before: MalEntry, edit: Edit) -> Pending:
         older: Pending | None = self._queue.find((before.title.kind, before.title.mal_id))
         return Pending(
             revision=1 if older is None else older.revision + 1,
-            edits=with_edit(() if older is None else older.edits, Edit(change, self._clock())),
+            edits=with_edit(() if older is None else older.edits, edit),
             before=before,
             attempt=None if older is None else older.attempt,
         )
@@ -669,7 +679,8 @@ class MalList:
         return () if result.notice is None else (self._notice(result.notice, entry),)
 
     def _notice(self, code: NoticeCode, entry: MalEntry) -> Notice:
-        return Notice(code, self._clock(), entry.title)
+        listed: MalListed = entry.listed or MalListed()
+        return Notice(code, self._clock(), entry.title, progress=listed.progress or 0)
 
     def _measure_clock(self, server_time: datetime | None) -> None:
         if server_time is not None:

@@ -117,6 +117,10 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   cofa zmianę.
 - Regułę statusu (`+` wznawia, ostatni odcinek kończy, `−` z Obejrzanych wraca do Oglądam) trzyma tylko
   `mal_list/rules.py`; panel liczy z niej to, co pokazuje przed odpowiedzią.
+- Zmiana, która nie jest wartością podaną wprost, niesie warunek (`rules.queued`): `+` i „obejrzane” tylko podnoszą liczbę
+  (`Edit.at_least`), a `−`, cofnięcie i dodanie tytułu działają tylko na stanie, który widział właściciel (`Edit.guarded`),
+  bo bez warunku panel z listą sprzed kilku minut kasował to, co właściciel zmienił na telefonie. Warunek sprawdza tylko
+  `merge.compared`.
 - Nowe polecenie, które zmienia listę, dopisujesz do `_CHANGE_KINDS`, bo tylko one zapamiętują odpowiedź i powtórzone
   nie liczą się drugi raz.
 

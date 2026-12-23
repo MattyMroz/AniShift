@@ -31,6 +31,7 @@ __all__ = [
     "NoticeCode",
     "Pending",
     "PendingAction",
+    "SeenEntry",
 ]
 
 type EntryKey = tuple[MalKind, int]
@@ -51,6 +52,7 @@ class ListRefusal(StrEnum):
     NOT_ON_LIST = "not_on_list"
     ALREADY_ON_LIST = "already_on_list"
     UNKNOWN_TITLE = "unknown_title"
+    CHANGED_ON_MAL = "changed_on_mal"
     REFUSED_BY_MAL = "refused_by_mal"
     SIGNED_OUT = "signed_out"
     LOGIN_REQUIRED = "login_required"
@@ -74,6 +76,7 @@ _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
         ListRefusal.NOT_ON_LIST: "The title is not on the list",
         ListRefusal.ALREADY_ON_LIST: "The title is already on the list",
         ListRefusal.UNKNOWN_TITLE: "MyAnimeList does not know this title",
+        ListRefusal.CHANGED_ON_MAL: "The title was changed since, so the older change is not taken back",
         ListRefusal.REFUSED_BY_MAL: "MyAnimeList refused the request",
         ListRefusal.SIGNED_OUT: "Not signed in to MyAnimeList",
         ListRefusal.LOGIN_REQUIRED: "The MyAnimeList sign-in is no longer valid",
@@ -105,13 +108,17 @@ class MalListError(WorkflowError):
 
 @dataclass(frozen=True, slots=True)
 class EntryEdit:
-    """One edit asked by the owner; ``None`` leaves a field, and *step* moves the progress from its current value."""
+    """One edit asked by the owner; ``None`` leaves a field, and *step* moves the progress from its current value.
+
+    *watched* only raises the progress to that number and leaves an entry that already has it.
+    """
 
     status: MalStatus | None = None
     score: int | None = None
     progress: int | None = None
     volumes: int | None = None
     step: int = 0
+    watched: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +127,16 @@ class EntryChange:
 
     mal_id: int
     edit: EntryEdit
+    seen: MalListed | None = None
+    """State left by the change that this one takes back; any other state refuses it."""
+
+
+@dataclass(frozen=True, slots=True)
+class SeenEntry:
+    """State that the owner saw on an entry about to be removed again."""
+
+    mal_id: int
+    listed: MalListed
 
 
 class PendingAction(StrEnum):
@@ -137,6 +154,10 @@ class Edit:
     change: MalChange | None
     at: datetime
     """Moment of the edit by the clock of this computer."""
+    at_least: int | None = None
+    """Progress this edit only raises to; MAL with as much or more drops it whole."""
+    guarded: bool = False
+    """Whether another value on MAL than the owner saw, in the fields this edit writes, drops it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +202,8 @@ class NoticeCode(StrEnum):
     PARTLY_LOST = "partly_lost"
     YOURS_WON = "yours_won"
     REMOVED_ON_MAL = "removed_on_mal"
+    AHEAD = "ahead"
+    CHANGED_ON_MAL = "changed_on_mal"
     ADJUSTED = "adjusted"
     QUEUE_DAMAGED = "queue_damaged"
 
@@ -194,6 +217,8 @@ class Notice:
     title: MalTitle | None = None
     number: int = 0
     """Grows with every notice, so a panel can say up to which one the owner has seen them."""
+    progress: int = 0
+    """Progress MAL had at that moment."""
 
 
 # ── Views ─────────────────────────────────────────────────────────────────────

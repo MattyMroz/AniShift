@@ -118,6 +118,9 @@ razu, a na MyAnimeList trafia sama, także po przerwie bez sieci.
 - **Del** naciśnięte dwa razy usuwa tytuł z listy razem z jego datami i notatkami na MyAnimeList.
 - **Ctrl+Z** cofa ostatnią zmianę zrobioną tutaj, a potem wcześniejsze, do zamknięcia panelu. Tytuł zmieniony od tego
   czasu gdzie indziej zostaje.
+- Tytuł zmieniony w międzyczasie na telefonie zachowuje stan z telefonu: **+** nigdy nie obniża liczby, a **−**,
+  **Ctrl+Z** i dodanie nowego tytułu ustępują. Panel o tym mówi. Ocena, **C** i liczby z formularza zastępują starszą
+  zmianę.
 - **F** przełącza status, **T** kolejność, **/** szuka na twojej liście, a **R** czyta ją z MyAnimeList od nowa.
 
 Zmieniony tytuł zostaje na swoim miejscu, dopóki nie zmienisz filtra albo kolejności, nie zaczniesz szukać albo nie

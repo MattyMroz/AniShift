@@ -186,12 +186,26 @@ class Operation:
 
     def payload(self, kind: MalKind) -> dict[str, object]:
         """Return the content of the resident command."""
+        seen: dict[int, dict[str, object]] = self._seen()
         if self.action is Action.REMOVE:
-            return {"kind": kind.value, "mal_ids": list(self.edits)}
+            removal: dict[str, object] = {"kind": kind.value, "mal_ids": list(self.edits)}
+            if self.undoes is not None:
+                removal["seen"] = [{"mal_id": mal_id, "listed": listed} for mal_id, listed in seen.items()]
+            return removal
         changes: list[dict[str, object]] = [
-            {"mal_id": mal_id, "edit": encode_view(edit)} for mal_id, edit in self.edits.items()
+            {"mal_id": mal_id, "edit": encode_view(edit), **({"seen": seen[mal_id]} if mal_id in seen else {})}
+            for mal_id, edit in self.edits.items()
         ]
         return {"kind": kind.value, "changes": changes}
+
+    def _seen(self) -> dict[int, dict[str, object]]:
+        """Return the state the undone operation left, because only that one may be taken back."""
+        left: Mapping[int, ListRow] = {} if self.undoes is None else self.undoes.after
+        return {
+            mal_id: encode_view(listed)
+            for mal_id in self.edits
+            if mal_id in left and (listed := left[mal_id].listed) is not None
+        }
 
     @property
     def changes_anything(self) -> bool:
@@ -346,7 +360,7 @@ class Speech:
         for notice in notices:
             if notice.number <= self._heard:
                 continue
-            sentence: str = list_notice_sentence(notice.code)
+            sentence: str = list_notice_sentence(notice)
             title: str = "" if notice.title is None else safe_text(shown_name(notice.title))
             self._news.append(_News(Message("", title, f" · {sentence}" if title else sentence), notice.number))
         self._heard = max([self._heard, *(notice.number for notice in notices)])

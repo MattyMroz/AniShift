@@ -61,11 +61,18 @@ do właściciela jako całość.
 - **D7.** `list_change_many` i `list_remove_many` sprawdzają wszystkie wpisy, a potem zapisują kolejkę jednym zapisem; jeden
   zły wpis odrzuca całość z jego tytułem. Każdy wpis niesie własną zmianę, więc to samo polecenie służy cofaniu. Oba i
   `list_watched` należą do `_CHANGE_KINDS`, bo powtórzone polecenie nie może policzyć się dwa razy.
-- **D8.** `list_watched` („co najmniej N”) to osobna operacja dla `E`. Zmiana w kolejce niesie znacznik, że tylko podnosi
-  liczbę, a `with_edit` go zachowuje. `merge.compared` sprawdza go przed wszystkimi innymi gałęziami: gdy MAL ma tyle samo
-  albo więcej, odpada cała zmiana, liczba i status, z wpisem w logu i komunikatem. Równa liczba to cichy sukces. Bez
-  przeczytanej listy polecenie najpierw odczytuje wpis; bez sieci odmawia zdaniem, że trzeba ponowić, gdy listy nigdy nie
-  czytano.
+- **D8.** Zmiana w kolejce (`Edit`) niesie warunek, a `merge.compared` sprawdza go na świeżym wpisie z MAL przed innymi
+  gałęziami, poza rozpoznaniem własnej próby, po której wartości zapisane przez AniShift stają się widzianymi:
+  - `at_least` (`+`, `E`): tylko podnosi do tej liczby. MAL z równą albo wyższą liczbą usuwa całą zmianę, równa po cichu,
+    wyższa z komunikatem `ahead`. Niższa liczba na MAL oznacza policzenie zmiany od nowa z wpisu, który MAL ma teraz, więc
+    dodanie przez `E` nie kasuje oceny z telefonu;
+  - `guarded` (`−`, `Ctrl+Z`, dodanie tytułu): działa, dopóki zmieniane pola mają na MAL wartości z `Pending.before`,
+    inaczej odpada z komunikatem `changed_on_mal`. Cofnięcie niesie dodatkowo stan po cofanej zmianie (`EntryChange.seen`),
+    a rezydent odmawia go od razu, gdy lista ma już inny;
+  - `+` po niewysłanej liczbie z formularza albo po `−` dostaje `guarded`, bo jego liczba nie stoi na liczbie z MAL.
+
+  `list_watched` („co najmniej N”) to osobne polecenie dla `E`. Bez przeczytanej listy najpierw odczytuje wpis; bez sieci
+  odmawia zdaniem, że trzeba ponowić, gdy listy nigdy nie czytano.
 - **D9.** Regułę statusu z W10 trzyma `rules.edited` dla dodatniego kroku i `list_watched`, więc komendy `anishift list`
   zachowują się tak samo jak panel. Dodanie tytułu dodatnim krokiem daje Oglądam, a przy ostatnim odcinku Obejrzane;
   dodanie bez kroku zostaje przy Planowanych.

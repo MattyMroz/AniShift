@@ -119,6 +119,9 @@ once and reaches MyAnimeList by itself, also after a break without a network.
 - **Del** pressed twice removes a title from the list together with its dates and notes on MyAnimeList.
 - **Ctrl+Z** takes back the last change made here, then the earlier ones until the panel closes. It leaves a title that
   you changed elsewhere since.
+- A title you changed on your phone in the meantime keeps the state from the phone: **+** never lowers its number, and
+  **−**, **Ctrl+Z** and a newly added title give way to it. The panel says so. A score, **C** and the numbers from the
+  form replace an older change.
 - **F** switches the status, **T** the order, **/** searches your list and **R** reads it from MyAnimeList again.
 
 A changed title keeps its place until you switch the filter or the order, search or open the tab again.

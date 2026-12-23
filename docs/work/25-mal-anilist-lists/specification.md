@@ -52,8 +52,12 @@ Wygląd, klawisze i połączenie z Biblioteką, subskrypcjami i pobieraniem opis
 ### Zgodność z MAL
 
 - Zmiana jest widoczna od razu i czeka w kolejce, aż MAL ją przyjmie; kolejka przeżywa brak sieci i restart.
-- Gdy ten sam wpis zmieniono na MAL i w AniShift, wygrywa nowsza zmiana, a panel o tym mówi. Wyjątek: „obejrzane” na
-  odcinku tylko podnosi liczbę i ustępuje wyższej liczbie na MAL.
+- Gdy ten sam wpis zmieniono na MAL i w AniShift, wygrywa nowsza zmiana, a panel o tym mówi. Dotyczy to wartości podanych
+  wprost: oceny, `C`, liczby i statusu z formularza oraz `Del`.
+- `+` i `E` tylko podnoszą liczbę: gdy MAL ma już tyle samo albo więcej, odpada cała zmiana, liczba i status. Równa
+  liczba przechodzi po cichu, o wyższej panel mówi „MAL ma już N · nic nie zmieniono”.
+- `−`, `Ctrl+Z` i dodanie tytułu działają tylko na stanie, który widział właściciel: gdy zmieniane pola mają na MAL inną
+  wartość albo dodawany tytuł już tam jest, zostaje stan z MAL, a panel mówi, że tytuł zmieniono na MAL.
 - Wpis usunięty na MAL znika z Listy. Niepełny odczyt listy niczego nie zmienia, bo brak strony wyglądałby jak usunięcie.
 - AniShift zapisuje tylko status, ocenę i postęp; powtórek, notatek, tagów i dat nie zmienia.
 - Listę czyta tylko otwarty panel albo komenda. Czekające zmiany wysyłają się zawsze, gdy działa AniShift. Zapytania idą pojedynczo, najwyżej jedno na sekundę, a odmowa MAL wstrzymuje

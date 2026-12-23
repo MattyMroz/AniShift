@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
 import pytest
 
 from anishift.application.mal_list.merge import ARRIVAL_LIMIT, Comparison, compared, rebased, rows
-from anishift.application.mal_list.rules import added, edited, has_exactly, holds, matches, with_edit
+from anishift.application.mal_list.rules import added, edited, has_exactly, holds, matches, target, with_edit
 from anishift.application.mal_list.types import (
     Attempt,
     Edit,
@@ -93,6 +94,12 @@ def _pending(change: MalChange | None, before: MalEntry | None = None, attempt: 
             MalChange(status=MalStatus.CURRENT, progress=39),
         ),
         (_entry(_AIRING, MalStatus.COMPLETED, 40), EntryEdit(step=1), MalChange(progress=41)),
+        (_entry(), EntryEdit(watched=8), MalChange(progress=8)),
+        (_entry(), EntryEdit(watched=5), MalChange()),
+        (_entry(), EntryEdit(watched=3), MalChange()),
+        (_entry(), EntryEdit(watched=13), MalChange(status=MalStatus.COMPLETED, progress=13)),
+        (_entry(status=MalStatus.ON_HOLD), EntryEdit(watched=5), MalChange()),
+        (_entry(status=MalStatus.ON_HOLD), EntryEdit(watched=6), MalChange(MalStatus.CURRENT, progress=6)),
     ],
 )
 def test_edited_writes_the_fields_of_the_rule(entry: MalEntry, edit: EntryEdit, change: MalChange) -> None:
@@ -105,6 +112,7 @@ def test_edited_writes_the_fields_of_the_rule(entry: MalEntry, edit: EntryEdit, 
         (_ANIME, EntryEdit(score=11), ListRefusal.INVALID_SCORE),
         (_ANIME, EntryEdit(progress=-1), ListRefusal.INVALID_PROGRESS),
         (_ANIME, EntryEdit(progress=14), ListRefusal.PROGRESS_ABOVE),
+        (_ANIME, EntryEdit(watched=14), ListRefusal.PROGRESS_ABOVE),
         (_MANGA, EntryEdit(volumes=10), ListRefusal.PROGRESS_ABOVE),
         (_ANIME, EntryEdit(volumes=1), ListRefusal.NO_VOLUMES),
         (_ANIME, EntryEdit(status=MalStatus.COMPLETED, progress=5), ListRefusal.COMPLETED_PARTIAL),
@@ -184,6 +192,49 @@ def test_compared_knows_its_own_attempt_by_values_time_and_untouched_fields(
     item: Pending = Pending(2, edits, _entry(), attempt)
     result: Comparison = compared(item, current, clock_error)
     assert result == (Comparison(rebased(item, current)) if own else Comparison(None, NoticeCode.MAL_WON))
+
+
+_RAISE: Final[Edit] = Edit(MalChange(progress=6), _NOON, at_least=6)
+_LOWER: Final[Edit] = Edit(MalChange(progress=4), _NOON, guarded=True)
+_ADDITION: Final[Edit] = Edit(MalChange(MalStatus.PLANNED, 0, 0), _NOON, guarded=True)
+_WATCHED: Final[Edit] = Edit(MalChange(MalStatus.CURRENT, 0, 6), _NOON, at_least=6)
+_OUTSIDE: Final[MalEntry] = MalEntry(_ANIME, None)
+
+
+@pytest.mark.parametrize(
+    ("edits", "before", "current", "sent", "notice"),
+    [
+        ((_RAISE,), _entry(), _entry(progress=9), None, NoticeCode.AHEAD),
+        ((_RAISE,), _entry(), _entry(status=MalStatus.ON_HOLD, progress=6), None, None),
+        (
+            (_RAISE,),
+            _entry(),
+            _entry(status=MalStatus.ON_HOLD, progress=5),
+            MalChange(MalStatus.CURRENT, progress=6),
+            None,
+        ),
+        ((_LOWER,), _entry(), _entry(progress=9), None, NoticeCode.CHANGED_ON_MAL),
+        ((_LOWER,), _entry(), _entry(score=8), MalChange(progress=4), None),
+        ((_ADDITION,), _OUTSIDE, _entry(progress=0, score=9), None, NoticeCode.CHANGED_ON_MAL),
+        ((_WATCHED,), _OUTSIDE, _entry(progress=2, score=9), MalChange(progress=6), None),
+        ((Edit(MalChange(score=7), _NOON), _RAISE), _entry(), _entry(progress=9), MalChange(score=7), NoticeCode.AHEAD),
+    ],
+)
+def test_compared_checks_the_condition_of_an_edit_on_the_current_entry(
+    edits: tuple[Edit, ...], before: MalEntry, current: MalEntry, sent: MalChange | None, notice: NoticeCode | None
+) -> None:
+    phone: MalListed | None = current.listed
+    assert phone is not None
+    current = MalEntry(current.title, replace(phone, updated_at=_NOON - timedelta(hours=1)))
+    result: Comparison = compared(Pending(1, edits, before), current, _NO_ERROR)
+    assert (None if result.item is None else target(result.item), result.notice) == (sent, notice)
+
+
+def test_with_edit_ties_a_step_up_to_the_waiting_number_under_it() -> None:
+    typed: Edit = Edit(MalChange(progress=3), _THEN)
+    assert with_edit((typed,), _RAISE) == (replace(_RAISE, at_least=None, guarded=True),)
+    assert with_edit((replace(_RAISE, at=_THEN),), _RAISE) == (_RAISE,)
+    assert with_edit((replace(_RAISE, at=_THEN),), _LOWER) == (_LOWER,)
 
 
 def test_arrival_limit_covers_every_phase_of_one_request() -> None:

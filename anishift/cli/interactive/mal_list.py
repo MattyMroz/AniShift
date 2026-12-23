@@ -188,6 +188,7 @@ _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
         ListRefusal.STOPPING: "Proces w tle się zamyka",
         ListRefusal.NOT_ON_LIST: "Tytułu nie ma już na liście",
         ListRefusal.ALREADY_ON_LIST: "Tytuł jest już na liście",
+        ListRefusal.CHANGED_ON_MAL: "Tytuł zmieniono na MyAnimeList",
         ListRefusal.UNKNOWN_TITLE: "MyAnimeList nie zna tego tytułu",
         ListRefusal.PROGRESS_ABOVE: "Tytuł nie ma tylu odcinków",
         ListRefusal.COMPLETED_PARTIAL: "Obejrzane ma zawsze pełną liczbę odcinków",

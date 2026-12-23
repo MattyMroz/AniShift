@@ -7,7 +7,7 @@ from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Final
 
-from anishift.application.mal_list.rules import applied, has_exactly, holds, target, written
+from anishift.application.mal_list.rules import applied, has_exactly, holds, raised, same_fields, target, written
 from anishift.application.mal_list.types import Attempt, Edit, ListRow, NoticeCode, Pending
 from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed
 
@@ -38,7 +38,36 @@ def compared(item: Pending, current: MalEntry, clock_error: timedelta) -> Compar
     """Compare *item* with the *current* entry of MAL, whose clock is ahead of this computer by *clock_error*."""
     if holds(target(item), current):
         return Comparison(None)
-    if _unchanged(item.before, current) or _is_own(item, current, clock_error):
+    if _is_own(item, current, clock_error):
+        item = rebased(item, current)
+    allowed, notice = _allowed(item, current)
+    if not allowed:
+        return Comparison(None, notice)
+    result: Comparison = _newest(replace(item, edits=allowed), current, clock_error)
+    return replace(result, notice=result.notice or notice)
+
+
+def _allowed(item: Pending, current: MalEntry) -> tuple[tuple[Edit, ...], NoticeCode | None]:
+    """Return the edits whose condition the *current* entry meets, and what to say about the dropped ones."""
+    if current.listed is None:
+        return item.edits, None
+    progress: int = current.listed.progress or 0
+    kept: list[Edit] = []
+    notice: NoticeCode | None = None
+    for edit in item.edits:
+        if edit.at_least is not None and progress >= edit.at_least:
+            notice = NoticeCode.AHEAD if progress > edit.at_least else notice
+        elif edit.guarded and not same_fields(edit.change, item.before.listed, current.listed):
+            notice = notice or NoticeCode.CHANGED_ON_MAL
+        else:
+            kept.append(raised(edit, current))
+    return tuple(kept), notice
+
+
+def _newest(item: Pending, current: MalEntry, clock_error: timedelta) -> Comparison:
+    if holds(target(item), current):
+        return Comparison(None)
+    if _unchanged(item.before, current):
         return Comparison(rebased(item, current))
     if current.listed is None:
         return Comparison(None, NoticeCode.REMOVED_ON_MAL)
@@ -51,7 +80,7 @@ def compared(item: Pending, current: MalEntry, clock_error: timedelta) -> Compar
     notice: NoticeCode | None = None
     if any(edit.change is not None and not has_exactly(edit.change, current) for edit in older):
         notice = NoticeCode.PARTLY_LOST
-    elif _replaces(target(kept), item.before, current):
+    elif _replaces(tuple(edit for edit in newer if edit.at_least is None), item.before, current):
         notice = NoticeCode.YOURS_WON
     return Comparison(None if holds(target(kept), current) else kept, notice)
 
@@ -80,10 +109,12 @@ def _is_own(item: Pending, current: MalEntry, clock_error: timedelta) -> bool:
     return written_at is not None and sent_at - _CLOCK_SLACK <= written_at <= sent_at + ARRIVAL_LIMIT
 
 
-def _replaces(change: MalChange | None, before: MalEntry, current: MalEntry) -> bool:
-    if change is None:
-        return True
-    values: dict[str, object] = written(change)
+def _replaces(edits: tuple[Edit, ...], before: MalEntry, current: MalEntry) -> bool:
+    values: dict[str, object] = {}
+    for edit in edits:
+        if edit.change is None:
+            return True
+        values |= written(edit.change)
     return any(
         name in values and values[name] != (getattr(current.listed, name) or 0)
         for name in _changed_fields(before, current)

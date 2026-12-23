@@ -124,6 +124,53 @@ def test_every_key_ends_on_mal_with_the_value_the_panel_shows(
     assert world.list.status().notices == ()
 
 
+@pytest.mark.parametrize(
+    ("before", "phone", "keys", "said"),
+    [
+        ((), 9, ("text:+",), "Kuroi Tokei · MAL ma już 9 · nic nie zmieniono"),
+        (("text:+",), 11, ("undo",), "Kuroi Tokei · Tytuł zmieniono na MyAnimeList · zmiana z AniShift nie weszła"),
+        ((), 9, ("text:-",), "Kuroi Tokei · Tytuł zmieniono na MyAnimeList · zmiana z AniShift nie weszła"),
+        ((), 3, ("text:-",), "Kuroi Tokei · Tytuł zmieniono na MyAnimeList · zmiana z AniShift nie weszła"),
+    ],
+)
+def test_a_relative_key_leaves_a_newer_number_from_the_phone(  # noqa: PLR0913, PLR0917
+    panel: _Panel, world: World, before: tuple[str, ...], phone: int, keys: tuple[str, ...], said: str
+) -> None:
+    panel.on(SHOW)
+    panel.keys(*before)
+    panel.settle()
+    world.settled()
+    panel.settle()
+    world.server.now += 600
+    world.server.phone(SHOW, num_episodes_watched=phone)
+    world.server.now += 60
+    panel.keys(*keys)
+    panel.settle()
+    world.settled()
+    world.wait(lambda: panel.shown(SHOW) == (MalStatus.CURRENT, 0, phone))
+    panel.keys("up")
+
+    assert world.server.progress(SHOW) == phone
+    assert panel.said().startswith(said)
+
+
+@pytest.mark.parametrize("keys", [("enter", "enter"), ("text:+",)])
+def test_a_title_added_on_the_phone_after_the_search_stays_as_the_phone_has_it(
+    panel: _Panel, world: World, keys: tuple[str, ...]
+) -> None:
+    panel.keys("text:n", "text:aoi", "enter")
+    world.wait(lambda: bool(panel.state._mal._shown) and panel.state._mal._shown[0].title.mal_id == NEW[1])
+    world.server.now += 60
+    world.server.phone(NEW, status="completed", score=9, num_episodes_watched=12)
+    world.server.now += 60
+    panel.keys(*keys)
+    panel.settle()
+    world.settled()
+    world.wait(lambda: panel.shown(NEW) == (MalStatus.COMPLETED, 9, 12))
+
+    assert _on_mal(world, NEW) == ("completed", 9, 12)
+
+
 def test_twenty_quick_presses_end_in_one_value_everywhere(panel: _Panel, world: World) -> None:
     panel.on(_LONG)
     for number in range(1, 21):
