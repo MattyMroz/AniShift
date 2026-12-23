@@ -34,8 +34,8 @@ Serwis tłumaczenia: synchroniczna fasada `TranslationService` nad jednym silnik
 - Heurystyka „fałszywego końca zdania" jest współdzielona z TTS; adapter translation przekazuje jej całe fragmenty przed i po potencjalnej granicy. `chunking.py`
 - `_retry` świadomie bez tenacity — nie jest zależnością projektu. `_retry.py`
 - `api_calls` w `FileTranslation` liczy logiczne wywołania `translate_batch` (zwykle 1 na wspólny strumień pliku), nie surowe HTTP. `types.py`
-- Części jednego szyldu idą w jednym zapytaniu: `translate_batch(tied=...)` niesie indeksy tekstów związanych z poprzednim, a LLM tnie paczki (`max_batch_lines`) i połówki `_split` tylko przed tekstem niezwiązanym. Wyjątki: szyld dłuższy od limitu modelu dzieli się na pół, a ponowienie wysyła sam brakujący rekord. Google i DeepL nie używają sąsiednich linii jako kontekstu, więc `tied` pomijają. `service.py`, `engines/llm/service.py`
-- Anulowanie dochodzi do silnika: `translate_batch(cancel=...)` sprawdza je przed każdą partią LLM i każdą próbą `call_with_retry`
+- Części jednego szyldu idą w jednym zapytaniu: `translate_batch(tied=...)` niesie indeksy tekstów związanych z poprzednim, a LLM tnie paczki (`max_batch_lines`) i połówki `_split` tylko przed tekstem niezwiązanym. Wyjątki: szyld dłuższy od limitu modelu dzieli się na pół, a naprawa po drugiej usterce wysyła same wadliwe rekordy. Google i DeepL nie używają sąsiednich linii jako kontekstu, więc `tied` pomijają. `service.py`, `engines/llm/service.py`
+- Anulowanie dochodzi do silnika: `translate_batch(cancel=...)` sprawdza je przed każdym zapytaniem LLM i każdą próbą `call_with_retry`
   (`_retry.raise_if_cancelled`), więc trwające żądanie HTTP może dobiec, ale następne już nie rusza. Ukończonych partii
   nikt nie zapisuje; przerwane tłumaczenie po wznowieniu idzie od początku pliku.
 

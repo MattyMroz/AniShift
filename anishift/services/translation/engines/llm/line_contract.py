@@ -60,6 +60,11 @@ _MESSAGES: Final[dict[ViolationKind, str]] = {
 }
 """Safe Polish diagnosis per violation kind, free of subtitle content."""
 
+NUMBERING_KINDS: Final[frozenset[ViolationKind]] = frozenset(
+    (ViolationKind.UNKNOWN_NUMBER, ViolationKind.WRONG_ORDER, ViolationKind.MISSING_NUMBER)
+)
+"""Violations after which every translation may stand at a neighbour's number."""
+
 
 @dataclass(frozen=True, slots=True)
 class ContractViolation:
@@ -83,8 +88,8 @@ def serialize_request(items: Sequence[tuple[int, str]]) -> str:
     return "\n".join(f"[{number}] {_escape(text)}" for number, text in items)
 
 
-def parse_response(text: str, expected: Sequence[int]) -> ParsedResponse:
-    """Scan a numbered-line response into trusted entries and one violation."""
+def parse_response(text: str, expected: Sequence[int], *, partial: bool = True) -> ParsedResponse:
+    """Scan a numbered-line response into entries and one violation, which leaves no entry unless ``partial``."""
     order: tuple[int, ...] = tuple(dict.fromkeys(expected))
     lines: list[str] = _significant_lines(text)
     if not lines:
@@ -92,7 +97,7 @@ def parse_response(text: str, expected: Sequence[int]) -> ParsedResponse:
     scan = _Scan(order)
     for line in lines:
         scan.consume(line)
-    return scan.verdict(order)
+    return scan.verdict(order, partial=partial)
 
 
 class _Scan:
@@ -106,7 +111,7 @@ class _Scan:
         self._entries: dict[int, str] = {}
         self._invalid: set[int] = set()
         self._kinds: list[ViolationKind] = []
-        self._batch_wide = False
+        self._batch_wide: ViolationKind | None = None
         self._last: int | None = None
         self._position: int = -1
 
@@ -114,35 +119,39 @@ class _Scan:
         """Fold one significant response line into the scan."""
         match = LINE_PATTERN.match(line)
         if match is None:
-            self._blame_previous(ViolationKind.MALFORMED_LINE)
+            self._blame_previous()
             return
         self._consume_numbered(int(match.group(1)), match.group(2))
 
-    def verdict(self, order: Sequence[int]) -> ParsedResponse:
+    def verdict(self, order: Sequence[int], *, partial: bool) -> ParsedResponse:
         """Turn the scan into trusted entries plus at most one violation."""
-        if self._batch_wide:
-            return ParsedResponse(entries={}, violation=_whole_batch(self._kinds[0]))
-        missing: tuple[int, ...] = tuple(number for number in order if number not in self._entries)
-        if not self._kinds and not missing:
+        seen: set[int] = self._entries.keys() | self._invalid
+        if seen and any(number not in seen for number in order):
+            self._reject_batch(ViolationKind.MISSING_NUMBER)
+        if self._kinds and not partial:
+            self._reject_batch(self._kinds[0])
+        if self._batch_wide is not None:
+            return ParsedResponse(entries={}, violation=_whole_batch(self._batch_wide))
+        if not self._kinds:
             return ParsedResponse(entries=dict(self._entries), violation=None)
-        kind = self._kinds[0] if self._kinds else ViolationKind.MISSING_NUMBER
+        kind = self._kinds[0]
+        rejected: tuple[int, ...] = tuple(number for number in order if number in self._invalid)
         return ParsedResponse(
             entries=dict(self._entries),
-            violation=ContractViolation(kind=kind, numbers=missing, message=_describe(kind, missing)),
+            violation=ContractViolation(kind=kind, numbers=rejected, message=_describe(kind, rejected)),
         )
 
     def _consume_numbered(self, number: int, body: str) -> None:
         """Fold one well-formed ``[N] text`` line into the scan."""
         position = self._positions.get(number)
         if position is None:
-            self._blame_previous(ViolationKind.UNKNOWN_NUMBER)
+            self._reject_batch(ViolationKind.UNKNOWN_NUMBER)
             return
         if number in self._entries or number in self._invalid:
             self._reject(number, ViolationKind.DUPLICATE_NUMBER)
             return
         if position < self._position:
-            self._kinds.append(ViolationKind.WRONG_ORDER)
-            self._batch_wide = True
+            self._reject_batch(ViolationKind.WRONG_ORDER)
             return
         self._position = position
         translation: str = _unescape(body.strip())
@@ -152,14 +161,16 @@ class _Scan:
         self._entries[number] = translation
         self._last = number
 
-    def _blame_previous(self, kind: ViolationKind) -> None:
+    def _blame_previous(self) -> None:
         """Distrust the number a stray line follows, since it may be its tail."""
-        self._kinds.append(kind)
         if self._last is None:
-            self._batch_wide = True
+            self._reject_batch(ViolationKind.MALFORMED_LINE)
             return
-        self._invalid.add(self._last)
-        self._entries.pop(self._last, None)
+        self._reject(self._last, ViolationKind.MALFORMED_LINE)
+
+    def _reject_batch(self, kind: ViolationKind) -> None:
+        if self._batch_wide not in NUMBERING_KINDS:
+            self._batch_wide = kind
 
     def _reject(self, number: int, kind: ViolationKind) -> None:
         """Drop one number from the trusted set and remember why."""
@@ -211,6 +222,7 @@ def _unescape(text: str) -> str:
 
 __all__ = [
     "LINE_PATTERN",
+    "NUMBERING_KINDS",
     "ContractViolation",
     "ParsedResponse",
     "ViolationKind",

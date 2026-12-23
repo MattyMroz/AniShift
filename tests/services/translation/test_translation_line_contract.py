@@ -186,12 +186,12 @@ def test_a_line_outside_the_pattern_is_malformed(line: str) -> None:
     assert parsed.violation.kind is ViolationKind.MALFORMED_LINE
 
 
-def test_a_number_outside_the_request_invalidates_the_number_it_follows() -> None:
+def test_a_number_outside_the_request_invalidates_the_whole_batch() -> None:
     parsed = parse_response("[0] jeden\n[1] dwa\n[2] nadmiarowe", [0, 1])
     assert parsed.violation is not None
     assert parsed.violation.kind is ViolationKind.UNKNOWN_NUMBER
-    assert parsed.violation.numbers == (1,)
-    assert parsed.entries == {0: "jeden"}
+    assert parsed.violation.numbers == ()
+    assert parsed.entries == {}
 
 
 def test_a_repeated_number_drops_both_copies() -> None:
@@ -233,19 +233,45 @@ def test_reordered_numbers_invalidate_the_whole_batch() -> None:
     assert parsed.violation.numbers == ()
 
 
-def test_a_missing_number_is_reported_without_any_other_violation() -> None:
-    parsed = parse_response("[0] jeden\n[2] trzy", [0, 1, 2])
+@pytest.mark.parametrize("response", ["[0] jeden\n[1]", "[0] jeden\n[0] raz\n[1] dwa", "[0] jeden\nurwane\n[1] dwa"])
+def test_a_response_that_must_be_whole_trusts_nothing_after_any_violation(response: str) -> None:
+    parsed = parse_response(response, [0, 1], partial=False)
+    lenient = parse_response(response, [0, 1])
+    assert parsed.entries == {}
+    assert parsed.violation is not None
+    assert lenient.violation is not None
+    assert parsed.violation.kind is lenient.violation.kind
+    assert parsed.violation.numbers == ()
+
+
+def test_a_complete_response_that_must_be_whole_is_trusted() -> None:
+    parsed = parse_response("[0] jeden\n[1] dwa", [0, 1], partial=False)
+    assert parsed.violation is None
+    assert parsed.entries == {0: "jeden", 1: "dwa"}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        "[0] jeden\n[2] trzy",
+        "[0] jeden\n[1] dwa",
+        "[0] jeden\nurwane\n[1] \n[1] dwa",
+        "Oto tłumaczenia:\n[0] jeden\n[1] dwa",
+    ],
+)
+def test_a_missing_number_invalidates_the_whole_batch(response: str) -> None:
+    parsed = parse_response(response, [0, 1, 2])
     assert parsed.violation is not None
     assert parsed.violation.kind is ViolationKind.MISSING_NUMBER
-    assert parsed.violation.numbers == (1,)
-    assert parsed.entries == {0: "jeden", 2: "trzy"}
+    assert parsed.violation.numbers == ()
+    assert parsed.entries == {}
 
 
 def test_numbering_from_one_instead_of_zero_loses_every_number() -> None:
     parsed = parse_response("[1] jeden\n[2] dwa", [0, 1])
     assert parsed.entries == {}
     assert parsed.violation is not None
-    assert parsed.violation.numbers == (0, 1)
+    assert parsed.violation.numbers == ()
 
 
 def test_the_first_detected_violation_names_the_kind() -> None:
@@ -264,13 +290,13 @@ def test_an_unrequested_number_before_any_valid_one_invalidates_the_whole_batch(
 
 
 def test_diagnosis_names_the_numbers_to_repair() -> None:
-    parsed = parse_response("[0] jeden", [0, 1, 2])
+    parsed = parse_response("[0] jeden\n[1]\n[2]", [0, 1, 2])
     assert parsed.violation is not None
     assert "1, 2" in parsed.violation.message
 
 
 def test_diagnosis_falls_back_to_a_count_for_many_numbers() -> None:
-    parsed = parse_response("[0] jeden", range(40))
+    parsed = parse_response("\n".join(["[0] jeden", *(f"[{number}]" for number in range(1, 40))]), range(40))
     assert parsed.violation is not None
     assert "39" in parsed.violation.message
     assert "1, 2, 3" not in parsed.violation.message

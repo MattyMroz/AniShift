@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from anishift.errors import ErrorCode, ErrorContext
@@ -9,7 +10,12 @@ from anishift.services.translation._retry import raise_if_cancelled
 from anishift.services.translation.constants import TARGET_LANG
 from anishift.services.translation.engines.llm.config import LlmTranslateConfig
 from anishift.services.translation.engines.llm.constants import RETRY_ERROR_PLACEHOLDER
-from anishift.services.translation.engines.llm.line_contract import LINE_PATTERN, parse_response, serialize_request
+from anishift.services.translation.engines.llm.line_contract import (
+    LINE_PATTERN,
+    NUMBERING_KINDS,
+    parse_response,
+    serialize_request,
+)
 from anishift.services.translation.engines.llm.prompts import PromptLoader
 from anishift.services.translation.errors import (
     TranslationConfigError,
@@ -24,16 +30,34 @@ from anishift.services.translation.protocols import (
     TranslationStream,
 )
 from anishift.services.translation.types import BatchedLine
+from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from anishift.services.translation.engines.llm.line_contract import ViolationKind
     from anishift.services.translation.protocols import LlmCompleter, TranslationCancellation
+
+logger = get_logger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
 _OUTPUT_LIMIT_REASONS: Final[frozenset[str]] = frozenset(("length", "max_tokens", "max_output_tokens", "model_length"))
 """Normalized finish reasons that require adaptive splitting."""
+
+_MISNUMBERED_BEFORE_SPLIT: Final[int] = 2
+"""Misnumbered answers to the same batch after which its halves are asked for instead."""
+
+_MAX_MISNUMBERED: Final[int] = 50
+"""Misnumbered answers to one batch and its halves before the translation fails; one stubborn line of 400 costs 18."""
+
+
+@dataclass(frozen=True, slots=True)
+class _BatchRun:
+    """Cancellation and misnumbered answers shared by one batch and its halves."""
+
+    cancel: TranslationCancellation | None
+    misnumbered: list[ViolationKind] = field(default_factory=list)
 
 
 class _StreamProgress:
@@ -174,36 +198,54 @@ class LlmTranslateService:
         limit: int = self._config.max_batch_lines or len(texts)
         done: int = 0
         while done < len(texts):
-            raise_if_cancelled(cancel)
             batch = texts[done : _batch_end(done, limit, len(texts), tied)]
             reporter = _StreamProgress(observer, self.engine_id, done=done, total=len(texts))
-            translated.extend(self._translate_batch(batch, reporter, _shifted(tied, done)))
+            translated.extend(self._translate_batch(batch, reporter, _shifted(tied, done), _BatchRun(cancel)))
             done += len(batch)
             if observer is not None:
                 observer.progress(self.engine_id, done, len(texts))
         return translated
 
-    def _translate_batch(self, texts: list[str], reporter: _StreamProgress, tied: frozenset[int]) -> list[BatchedLine]:
-        """Translate one bounded batch, repairing only the numbers that failed."""
+    def _translate_batch(
+        self, texts: list[str], reporter: _StreamProgress, tied: frozenset[int], run: _BatchRun
+    ) -> list[BatchedLine]:
+        """Translate one batch; only a second faulty answer to the same request repairs its numbers or splits it."""
+        before: int = len(run.misnumbered)
+        faulted: tuple[int, ...] = ()
         expected: tuple[int, ...] = tuple(range(len(texts)))
         results: dict[int, str] = {}
         pending: tuple[int, ...] = expected
         validation_error: str | None = None
         for attempt in range(self._config.max_contract_retries + 1):
+            raise_if_cancelled(run.cancel)
             request_body = serialize_request([(number, texts[number]) for number in pending])
             if attempt:
                 reporter.retry(attempt + 1, self._config.max_contract_retries + 1)
             reporter.restart(len(results), pending)
             response = self._try_complete(request_body, reporter, validation_error=validation_error)
             if response is None or self._hit_output_limit(response):
-                return self._split(texts, reporter, tied)
-            parsed = parse_response(response.text, pending)
+                return self._split(texts, reporter, tied, run)
+            parsed = parse_response(response.text, pending, partial=pending == faulted)
             results.update(parsed.entries)
-            pending = tuple(number for number in expected if number not in results)
-            if not pending:
+            if parsed.violation is None:
                 return self._as_lines(expected, results)
-            if parsed.violation is not None:
-                validation_error = parsed.violation.message
+            faulted = pending
+            pending = tuple(number for number in expected if number not in results)
+            validation_error = parsed.violation.message
+            logger.warning(
+                "LLM answer broke the line contract",
+                violation=parsed.violation.kind.value,
+                rejected_lines=len(pending),
+                attempt=attempt + 1,
+                max_attempts=self._config.max_contract_retries + 1,
+            )
+            if parsed.violation.kind not in NUMBERING_KINDS:
+                continue
+            run.misnumbered.append(parsed.violation.kind)
+            if len(run.misnumbered) >= _MAX_MISNUMBERED:
+                break
+            if len(run.misnumbered) - before >= _MISNUMBERED_BEFORE_SPLIT and len(texts) > 1:
+                return self._split(texts, reporter, tied, run)
 
         last_violation = validation_error or "No validation diagnosis was available."
         context = ErrorContext(
@@ -226,8 +268,10 @@ class LlmTranslateService:
         except TranslationContextLengthError:
             return None
 
-    def _split(self, texts: list[str], reporter: _StreamProgress, tied: frozenset[int]) -> list[BatchedLine]:
-        """Split a size-limited batch into halves, inside a sign only when nothing else is left, or fail one line."""
+    def _split(
+        self, texts: list[str], reporter: _StreamProgress, tied: frozenset[int], run: _BatchRun
+    ) -> list[BatchedLine]:
+        """Split a failed batch into halves, inside a sign only when nothing else is left, or fail one line."""
         if len(texts) == 1:
             context = ErrorContext(
                 code=ErrorCode.TRANSLATION_FAILED,
@@ -235,11 +279,12 @@ class LlmTranslateService:
                 suggestion="Check the selected model and translation prompt.",
             )
             raise TranslationEngineError(context=context)
+        logger.warning("LLM batch is split in halves", lines=len(texts))
         half: int = len(texts) // 2
         cuts: list[int] = [index for index in range(1, len(texts)) if index not in tied]
         mid: int = min(cuts, key=lambda index: abs(index - half), default=half)
-        left = self._translate_batch(texts[:mid], reporter.branch(0), tied)
-        right = self._translate_batch(texts[mid:], reporter.branch(mid), _shifted(tied, mid))
+        left = self._translate_batch(texts[:mid], reporter.branch(0), tied, run)
+        right = self._translate_batch(texts[mid:], reporter.branch(mid), _shifted(tied, mid), run)
         return left + right
 
     def _complete(
