@@ -339,8 +339,7 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - `AppService.discover()` jest serializowane (`_discover_lock`), oczekiwanie sprawdza anulowanie. `WorkspaceInspector`
   trzyma cache niezmienionych grup — nie dodawaj cache w UI; równoległa inspekcja zachowuje kolejność discovery.
   Produkcyjne `discover()` cicho instaluje brakujące narzędzia przez callback z `bootstrap.py` (MKV: MKVToolNix i
-  FFmpeg; MP4, audio, audiobook, okładka i TXT poza `translate/`: FFmpeg; `translate/` i napisy: nic); konstruktory i
-  renderer nie pobierają plików.
+  FFmpeg; MP4, audio, audiobook i okładka: FFmpeg; inny TXT i napisy: nic); konstruktory i renderer nie pobierają plików.
 - Polecenie IPC `discover` idzie stronami (`workspace_page`, najwyżej pół ramki grup) z rewizją całego workspace;
   owner koduje workspace raz na wersję (`encode_workspace`), a `ResidentSession.discover` składa tylko strony jednej
   rewizji i czyta od nowa najwyżej 3 razy. Nie wracaj do jednej ramki: odpowiedź rośnie z biblioteką.

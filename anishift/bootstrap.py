@@ -186,17 +186,11 @@ def _acquisition_service(
     )
 
 
-def _narrates_text(group: SourceGroup) -> bool:
-    """Whether the place of *group* may read a document aloud, which needs FFmpeg like any recording."""
-    from anishift.application.artifacts import ArtifactKind  # noqa: PLC0415
+def _reads_documents(group: SourceGroup) -> bool:
+    """Whether the place of *group* reads its documents aloud, which needs FFmpeg like any recording."""
     from anishift.application.workflows import WorkflowTarget  # noqa: PLC0415
 
-    target: WorkflowTarget | None = group.route.target
-    if target in {WorkflowTarget.AUDIOBOOK, WorkflowTarget.COVER}:
-        return True
-    return target is WorkflowTarget.VIDEO and any(
-        artifact.kind is ArtifactKind.STANDALONE_TEXT for artifact in group.artifacts
-    )
+    return group.route.target in {WorkflowTarget.AUDIOBOOK, WorkflowTarget.COVER}
 
 
 def _prepare_workspace_binaries(discovery: DiscoveryResult, cancel: CancellationToken) -> None:
@@ -217,7 +211,7 @@ def _prepare_workspace_binaries(discovery: DiscoveryResult, cancel: Cancellation
             ArtifactKind.NARRATION_AUDIO,
             ArtifactKind.SOURCE_AUDIO,
         }
-    ) or any(_narrates_text(group) for group in discovery.groups):
+    ) or any(_reads_documents(group) for group in discovery.groups):
         binaries.extend((Binary.FFMPEG, Binary.FFPROBE))
     for binary in binaries:
         cancel.raise_if_cancelled()

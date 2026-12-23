@@ -1402,7 +1402,7 @@ def test_a_lost_translation_key_does_not_stop_work_that_is_already_translated(
     _cut_after_translation(work, repeated=way != "restart")
     service: AppService = _real_service(work.root, handler_factory=work.voice)
     _use(service, UserSettings(translation_engine="deepl", tts_engine="edge"), {})
-    with _notifications(service, work.store, ready=False, clock=lambda: work.now) as (owner, frames, _opened):
+    with _notifications(service, work.store, clock=lambda: work.now) as (owner, frames, _opened):
         _reconcile_automatic(owner)
         if way == "resume":
             groups: list[str] = list(owner.state.requests[0].group_ids)
@@ -1414,10 +1414,12 @@ def test_a_lost_translation_key_does_not_stop_work_that_is_already_translated(
                 _request("start", {"client_id": "p", "preview_id": preview.result["preview_id"]}, command_id="start")
             ).ok
         assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
-        heard: list[object] = _attention(frames)
+        assert _await(lambda: bool(owner.state.ready_groups))
+        _reconcile_automatic(owner)
 
-    assert heard == []
-    assert _until_published(work, TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert _attention(frames) == []
+    assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert len(owner.state.requests) == 1
 
 
 @pytest.mark.parametrize("repeated", [False, True])
@@ -1430,7 +1432,7 @@ def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_pay
     preferences: UserSettings = UserSettings(tts_engine="elevenlabs", tts_voice_id="chosen")
     service: AppService = _real_service(work.root, handler_factory=work.voice)
     _use(service, preferences, {})
-    with _notifications(service, work.store, ready=False, clock=lambda: work.now) as (owner, frames, _opened):
+    with _notifications(service, work.store, clock=lambda: work.now) as (owner, frames, _opened):
         _reconcile_automatic(owner)
         assert _await(lambda: bool(_attention(frames)))
         _reconcile_automatic(owner)
@@ -1440,14 +1442,15 @@ def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_pay
         _use(service, preferences, {"elevenlabs_api_key": "key"})
         assert owner.handle(_request("reload_settings", command_id="key")).ok
         assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
-        heard: list[object] = _attention(frames)
+        assert _await(lambda: bool(owner.state.ready_groups))
+        _reconcile_automatic(owner)
 
     assert waiting.state is (RequestState.FAILED if repeated else RequestState.PAUSED)
     assert TaskKind.TRANSLATE_SUBTITLES in done
     assert kept == done
-    assert _until_published(work, TaskKind.TRANSLATE_SUBTITLES) == 1
-    assert _until_published(work, TaskKind.SYNTHESIZE_SPEECH) == spoken + 1
-    assert heard == [_VOICE_KEY_NOTICE]
+    assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert work.spoken == spoken + 1
+    assert _attention(frames) == [_VOICE_KEY_NOTICE]
 
 
 @pytest.mark.parametrize("terminal", [RequestState.FAILED, RequestState.PARTIAL])
