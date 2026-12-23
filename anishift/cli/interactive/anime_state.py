@@ -48,6 +48,7 @@ class AnimeScreen(StrEnum):
     SUBSCRIPTIONS = "subscriptions"
     LIBRARY = "library"
     LIST = "list"
+    FOUND = "found"
 
 
 class NoticeKind(StrEnum):

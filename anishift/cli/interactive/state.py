@@ -1635,7 +1635,8 @@ class StateController:
         if not isinstance(payload, Mapping):
             return
         if event == "list_changed":
-            self._mal.changed()
+            revision: object = payload.get("revision")
+            self._mal.changed(revision if isinstance(revision, int) else None)
             return
         self._forward_anime(event, payload)
         if event == "control_problem":
@@ -2105,7 +2106,8 @@ class StateController:
     def _help_body(self, columns: int, rows: int) -> Text:
         width: int = max(columns - 4, 1)
         intro: tuple[str, ...] = (HISTORY_SPAN,) if self._tab == _Tab.PROGRESS and self._history_open else ()
-        lines: tuple[str, ...] = help_lines(self._actions().listed, width, intro=intro)
+        actions: ScreenActions = self._actions()
+        lines: tuple[str, ...] = help_lines(actions.listed, width, intro=intro, descriptions=actions.descriptions)
         footer: list[Text] = _keys(["Esc wróć", self._global_status(width)])
         area: int = rows - len(footer)
         visible: int = max(area - 2, 1)

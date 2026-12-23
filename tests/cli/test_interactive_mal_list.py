@@ -42,6 +42,7 @@ pytestmark = pytest.mark.unit
 
 _NOW: Final[datetime] = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 _COLUMNS: Final[tuple[str, ...]] = ("Tytuł", "MAL", "Ocena", "Odcinki", "Pobrane", "Sezon", "Typ")
+_FIRST_KEYS: Final[tuple[str, ...]] = ("+ ", "F filtr", "Enter ", "N szukaj")
 _QUESTION: Final[str] = "Usunąć z listy MAL? Daty i notatki przepadną · Del jeszcze raz usuwa"
 
 
@@ -217,8 +218,12 @@ def _title_cells(frame: str) -> int:
 
 def _under_the_table(frame: str) -> list[str]:
     lines: list[str] = frame.splitlines()
-    keys: int = next(index for index, line in enumerate(lines) if "F filtr" in line)
+    keys: int = _first_keys(lines)
     return [line.strip() for line in lines[keys - 4 : keys]]
+
+
+def _first_keys(lines: Sequence[str]) -> int:
+    return next(index for index, line in enumerate(lines) if line.strip().startswith(_FIRST_KEYS))
 
 
 def _with_covers(controller: StateController, owner: _Owner, directory: Path) -> None:
@@ -413,7 +418,7 @@ def test_every_value_stands_under_its_heading(panel: StateController, owner: _Ow
     header: str = _header(frame)
     row: str = next(line for line in frame.splitlines() if "Kuroi Tokei" in line)
 
-    assert row.split() == [POINTER, "Kuroi", "Tokei", "8.40", "9", "2/13", "5", "Lato", "2023", "Movie"]
+    assert row.split() == [POINTER, "[", "]", "Kuroi", "Tokei", "8.40", "9", "2/13", "5", "Lato", "2023", "Movie"]
     assert [row.index(value) for value in ("Kuroi", "2/13", "5  ", "Lato", "Movie")] == [
         header.index(label) for label in ("Tytuł", "Odcinki", "Pobrane", "Sezon", "Typ")
     ]
@@ -457,14 +462,14 @@ def test_120_columns_beside_a_cover_show_every_column_and_28_cells_of_the_title(
     ("columns", "rows", "covered", "hidden"),
     [
         (120, 40, True, ()),
-        (100, 40, True, ("Typ",)),
-        (90, 40, True, ("Sezon", "Typ")),
-        (80, 40, True, ("MAL", "Sezon", "Typ")),
-        (72, 40, True, ("MAL", "Pobrane", "Sezon", "Typ")),
-        (64, 40, True, ("MAL", "Ocena", "Pobrane", "Sezon", "Typ")),
-        (62, 40, False, ("MAL", "Sezon", "Typ")),
+        (104, 40, True, ("Typ",)),
+        (92, 40, True, ("Sezon", "Typ")),
+        (84, 40, True, ("MAL", "Sezon", "Typ")),
+        (76, 40, True, ("MAL", "Pobrane", "Sezon", "Typ")),
+        (68, 40, True, ("MAL", "Ocena", "Pobrane", "Sezon", "Typ")),
+        (66, 40, False, ("MAL", "Sezon", "Typ")),
         (80, 24, False, ("Typ",)),
-        (50, 24, False, ("MAL", "Pobrane", "Sezon", "Typ")),
+        (50, 24, False, ("MAL", "Ocena", "Pobrane", "Sezon", "Typ")),
     ],
 )
 def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_the_description(  # noqa: PLR0913, PLR0917
@@ -518,7 +523,7 @@ def test_the_table_and_the_cover_stand_still_while_the_cursor_and_the_window_mov
     def place() -> tuple[int, str, int]:
         lines: list[str] = _frame(panel, columns, rows).splitlines()
         header: str = _header("\n".join(lines))
-        keys: int = next(index for index, line in enumerate(lines) if "F filtr" in line)
+        keys: int = _first_keys(lines)
         return lines.index(header), header.replace(NATIVE_IMAGE_ANCHOR, " "), keys
 
     first: tuple[int, str, int] = place()

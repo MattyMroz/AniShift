@@ -115,6 +115,14 @@ _DESCRIPTION_ROWS: Final[int] = 3
 _LIST_NOTICE_ROWS: Final[int] = 1 + _DESCRIPTION_ROWS
 """Rows under the MyAnimeList table: the notice alone in the first, then the description."""
 
+_MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset({AnimeScreen.LIST, AnimeScreen.FOUND})
+"""Tables of MyAnimeList entries: the owner's list and the titles found in a search."""
+
+_BOXED_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
+    {AnimeScreen.EPISODES, AnimeScreen.RELEASES, AnimeScreen.LIST}
+)
+"""Tables whose rows can be marked."""
+
 
 @dataclass(frozen=True, slots=True)
 class AnimeFrame:
@@ -257,13 +265,13 @@ def _context_rows(snapshot: AnimeSnapshot) -> int:
 
 
 def _pinned_rows(snapshot: AnimeSnapshot) -> int:
-    return FOOTER_ROWS + (_LIST_NOTICE_ROWS - _NOTICE_ROWS if snapshot.screen is AnimeScreen.LIST else 0)
+    return FOOTER_ROWS + (_LIST_NOTICE_ROWS - _NOTICE_ROWS if snapshot.screen in _MAL_SCREENS else 0)
 
 
 def _notice_rows(snapshot: AnimeSnapshot) -> int:
     if snapshot.screen is AnimeScreen.RELEASES:
         return _RELEASE_NOTICE_ROWS
-    if snapshot.screen is AnimeScreen.LIST:
+    if snapshot.screen in _MAL_SCREENS:
         return _LIST_NOTICE_ROWS
     return _FILL_NOTICE_ROWS if snapshot.fill else _NOTICE_ROWS
 
@@ -410,7 +418,7 @@ def _list(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int) -> int:
     return canvas.columns - prefix
 
 
-def _spec(screen: AnimeScreen) -> _Table:
+def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each screen
     if screen in {AnimeScreen.ENTRIES, AnimeScreen.TITLES}:
         return _Table(
             ("Premiera", "Tytuł", "Typ", "Status"), lambda item: (item.date, item.title, item.kind, item.status), 2, 1
@@ -458,10 +466,21 @@ def _spec(screen: AnimeScreen) -> _Table:
         return _Table(
             ("Tytuł", "MAL", "Ocena", "Odcinki", "Pobrane", "Sezon", "Typ"),
             lambda item: (item.title, item.mean, item.score, item.progress, item.ready, item.date, item.kind),
-            2,
+            6,
             0,
             (0,) * 7,
             optional=(6, 5, 1, 4, 2),
+            right=(1, 2),
+            floor=_LIST_TITLE_FLOOR,
+        )
+    if screen is AnimeScreen.FOUND:
+        return _Table(
+            ("Tytuł", "MAL", "Ocena", "Odcinki", "Na liście", "Sezon", "Typ"),
+            lambda item: (item.title, item.mean, item.score, item.progress, item.status, item.date, item.kind),
+            2,
+            0,
+            (0,) * 7,
+            optional=(6, 5, 1, 2),
             right=(1, 2),
             floor=_LIST_TITLE_FLOOR,
         )
@@ -640,7 +659,7 @@ def _item(  # noqa: PLR0913, PLR0917
         canvas.tag(row, index)
     active: bool = index == snapshot.cursor and item.navigable
     canvas.put(row, 0, _pointer(active=active), "brand_accent" if active else "white_bold")
-    if snapshot.screen in {AnimeScreen.EPISODES, AnimeScreen.RELEASES}:
+    if snapshot.screen in _BOXED_SCREENS:
         boxed: bool = item.key in snapshot.selected or item.eligible
         if boxed or (snapshot.screen is AnimeScreen.EPISODES and item.navigable):
             canvas.box(row, 4 if snapshot.screen is AnimeScreen.RELEASES else 2, marked=item.key in snapshot.selected)
@@ -703,7 +722,7 @@ def _footer(  # noqa: PLR0913, PLR0917
         summary.append_text(snapshot.rendered_field or Text(snapshot.field))
     summary.truncate(canvas.width - _MARGIN, overflow="ellipsis")
     notice: str = snapshot.notice
-    listed: bool = snapshot.screen is AnimeScreen.LIST
+    listed: bool = snapshot.screen in _MAL_SCREENS
     if not notice and not listed and snapshot.items and snapshot.screen is not AnimeScreen.QUERY:
         item: AnimeRow = snapshot.items[snapshot.cursor]
         full_name: bool = Text(item.title).cell_len > title_width and (

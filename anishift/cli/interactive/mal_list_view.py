@@ -15,7 +15,7 @@ from rich.text import Text
 
 from anishift.application.episode_selection import entry_title
 from anishift.application.mal_list.types import ListConnection, ListRow, ListStatus, LocalFacts
-from anishift.cli.interactive.actions import PANEL_ACTIONS, ScreenActions, footer_segments
+from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions, footer_segments
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import AnimeFrame, fit, highlighted_row, render_anime, shown_rows
 from anishift.cli.interactive.menu import pack_keys
@@ -28,12 +28,15 @@ __all__ = [
     "FILTER_KEY",
     "FILTER_LABELS",
     "LOGIN_PATH",
+    "MINUS",
     "ListFilter",
     "ListModel",
     "ListOrder",
     "ListPainted",
     "column_widths",
+    "found_actions",
     "list_actions",
+    "progress_text",
     "render_list",
     "shown_name",
     "state_parts",
@@ -81,6 +84,39 @@ _UNKNOWN_TYPE: Final[str] = "unknown"
 
 LOGIN_PATH: Final[str] = "U → Połączenia → MyAnimeList"
 """Where the owner signs in, named by every state that needs a sign-in."""
+
+MINUS: Final[str] = "\u2212"
+"""Minus sign, which a number key shows beside a plus of the same width."""
+
+_VIEW_ACTIONS: Final[tuple[Action, ...]] = (("F", "filtr"), ("T", "sortowanie"), ("/", "szukaj"))
+"""Actions that work without any entry shown."""
+
+_ENTRY_ACTIONS: Final[tuple[Action, ...]] = (
+    (f"+ {MINUS}", "odcinek"),
+    ("1\u20130", "ocena"),
+    ("C", "obejrzane"),
+    ("Enter", "edytuj"),
+    ("Space", "zaznacz"),
+)
+"""Actions on the entry under the cursor or on the marked ones."""
+
+_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
+    {
+        (f"+ {MINUS}", "odcinek"): "Zmienia liczbę obejrzanych odcinków o jeden; ostatni ustawia Obejrzane",
+        ("1\u20130", "ocena"): "Ustawia ocenę od 1 do 10; klawisz 0 to 10",
+        ("C", "obejrzane"): "Ustawia Obejrzane z pełną liczbą odcinków",
+        ("Enter", "edytuj"): "Otwiera status, ocenę i odcinki wpisu albo zaznaczonych wpisów",
+        ("Enter", "dodaj"): "Otwiera formularz nowego wpisu; na listę trafia dopiero po zapisie",
+        ("Space", "zaznacz"): "Zaznacza wpis, żeby jeden klawisz zmienił kilka naraz",
+        ("A", "wszystkie"): "Zaznacza albo odznacza wszystkie pokazane wpisy",
+        ("/", "szukaj"): "Pokazuje tylko wpisy z wpisanym tekstem w nazwie",
+        ("N", "dodaj"): "Szuka tytułu w MyAnimeList, żeby dodać go do listy",
+        ("N", "szukaj"): "Szuka innego tytułu w MyAnimeList",
+        ("Del", "usuń z listy"): "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu",
+        ("Ctrl+Z", "cofnij"): "Cofa ostatnią zmianę zrobioną na Liście, także usunięcie",
+    }
+)
+"""What the keys do on this tab, where some of them mean something else than on the others."""
 
 
 class ListFilter(StrEnum):
@@ -146,6 +182,7 @@ class ListModel:
     order: ListOrder
     entries: Sequence[ListRow]
     widths: tuple[int, ...]
+    actions: ScreenActions
     cursor: int = 0
     offset: int = 0
     follow: bool = True
@@ -157,6 +194,11 @@ class ListModel:
     state: tuple[str, ...] = ()
     cover: tuple[int, int] | None = None
     stored: frozenset[int] = frozenset()
+    marked: frozenset[int] = frozenset()
+    found: str | None = None
+    """Text searched for in all of MyAnimeList, whose results replace the owner's list."""
+    asking: bool = False
+    """Whether the open field takes a title to look for in all of MyAnimeList."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +228,8 @@ def _mean(title: MalTitle) -> str:
     return _NONE if title.mean is None else f"{title.mean:.2f}"
 
 
-def _progress(title: MalTitle, listed: MalListed | None) -> str:
+def progress_text(title: MalTitle, listed: MalListed | None) -> str:
+    """Return the watched episodes beside the length of the title."""
     return _NONE if listed is None else f"{listed.progress or 0}/{title.parts or '?'}"
 
 
@@ -219,22 +262,27 @@ def _aired(title: MalTitle) -> str:
     return f"emisja do {last}" if last else ""
 
 
-def _cells(row: ListRow) -> tuple[str, ...]:
+def _status(listed: MalListed | None) -> str:
+    return _NONE if listed is None or listed.status is None else FILTER_LABELS[ListFilter(listed.status.value)]
+
+
+def _cells(row: ListRow, *, found: bool = False) -> tuple[str, ...]:
     title: MalTitle = row.title
     return (
         _name_cell(shown_name(title)),
         _mean(title),
         _score(row.listed),
-        _progress(title, row.listed),
-        _downloaded(row.local),
+        progress_text(title, row.listed),
+        _status(row.listed) if found else _downloaded(row.local),
         _season(title),
         _type(title),
     )
 
 
-def column_widths(entries: Sequence[ListRow]) -> tuple[int, ...]:
+def column_widths(entries: Sequence[ListRow], *, found: bool = False) -> tuple[int, ...]:
     """Return the cells each column needs over all *entries*, so scrolling never moves a column."""
-    return tuple(max(map(cell_len, column)) for column in zip(*map(_cells, entries), strict=True))
+    cells: tuple[tuple[str, ...], ...] = tuple(_cells(row, found=found) for row in entries)
+    return tuple(max(map(cell_len, column)) for column in zip(*cells, strict=True))
 
 
 def _anime_row(row: ListRow) -> AnimeRow:
@@ -249,6 +297,8 @@ def _anime_row(row: ListRow) -> AnimeRow:
         ready=downloaded,
         date=season,
         kind=kind,
+        status=_status(row.listed),
+        eligible=row.listed is not None,
         detail=safe_text(shown_name(title)),
         original="" if shown_name(title) == title.name else safe_text(title.name),
         note=" · ".join(part for part in (_aired(title), safe_text(", ".join(title.genres))) if part),
@@ -278,13 +328,25 @@ def _filter_line(shown: Sequence[ListFilter], chosen: ListFilter, counts: Mappin
     return line
 
 
-def _order_line(order: ListOrder, query: str) -> Text:
+def _order_line(order: ListOrder, query: str, marked: int) -> Text:
     name: str = f"Sortowanie: {_ORDER_LABELS[order]}"
     line: Text = Text(name, style="gray")
     mark_target(line, 0, len(line), Click(ClickKind.KEY, key=_SORT_KEY))
     if query:
         line.append(f" · Szukasz: {safe_text(query)}", style="brand_accent")
+    if marked:
+        line.append(f" · Zaznaczone: {marked}", style="brand_accent")
     return line
+
+
+def _headings(model: ListModel, width: int) -> tuple[Text, Text]:
+    if model.found is None:
+        query: str = "" if model.field is not None and not model.asking else model.query
+        return _filters(model.chosen, model.counts, width), _order_line(model.order, query, len(model.marked))
+    count: str = f"Wyniki: {len(model.entries)}" if model.entries else ""
+    searched: Text = Text("Szukanie w MyAnimeList", style="gray")
+    searched.append(f" · {safe_text(model.found)}", style="brand_accent")
+    return searched, Text(count, style="gray")
 
 
 def _plural(count: int) -> str:
@@ -344,9 +406,28 @@ def _notice(message: str, state: Sequence[str], width: int) -> str:
     return lines[0] if lines else ""
 
 
-def list_actions() -> ScreenActions:
-    """Return the actions of the Lista tab."""
-    return ScreenActions((("F", "filtr"), ("T", "sortowanie"), ("/", "szukaj"), ("R", "odśwież")), PANEL_ACTIONS)
+def list_actions(*, listed: bool) -> ScreenActions:
+    """Return the actions of the owner's list, those on entries only while some are *listed*."""
+    more: tuple[Action, ...] = (
+        ("N", "dodaj"),
+        *((("A", "wszystkie"), ("Del", "usuń z listy")) if listed else ()),
+        ("Ctrl+Z", "cofnij"),
+        ("R", "odśwież"),
+        *PANEL_ACTIONS,
+    )
+    return ScreenActions((*(_ENTRY_ACTIONS if listed else ()), *_VIEW_ACTIONS), more, _DESCRIPTIONS)
+
+
+def found_actions(row: ListRow | None) -> ScreenActions:
+    """Return the actions of the titles found in MyAnimeList with the cursor on *row*."""
+    if row is None:
+        return ScreenActions((("N", "szukaj"),), (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS), _DESCRIPTIONS)
+    if row.listed is None:
+        return ScreenActions(
+            (("Enter", "dodaj"), ("N", "szukaj")), (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS), _DESCRIPTIONS
+        )
+    entry: tuple[Action, ...] = (("Enter", "edytuj"), *_ENTRY_ACTIONS[:3], ("N", "szukaj"))
+    return ScreenActions(entry, (("Del", "usuń z listy"), ("Ctrl+Z", "cofnij"), *PANEL_ACTIONS), _DESCRIPTIONS)
 
 
 # ── Frame ─────────────────────────────────────────────────────────────────────
@@ -355,17 +436,19 @@ def list_actions() -> ScreenActions:
 def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPainted:
     """Paint the tab in *columns* x *rows*, building only the rows of the shown window."""
     width: int = max(columns - 4, 1)
-    controls: tuple[str, ...] = footer_segments(list_actions())
     total: int = len(model.entries)
+    table: AnimeScreen = AnimeScreen.LIST if model.found is None else AnimeScreen.FOUND
+    heading, subheading = _headings(model, width)
     probe: AnimeSnapshot = AnimeSnapshot(
-        AnimeScreen.LIST if total else AnimeScreen.DETAILS,
+        table if total else AnimeScreen.DETAILS,
         "",
-        controls=controls,
-        heading=_filters(model.chosen, model.counts, width),
-        subheading=_order_line(model.order, "" if model.field is not None else model.query),
+        selected=frozenset(map(str, model.marked)),
+        controls=footer_segments(model.actions),
+        heading=heading,
+        subheading=subheading,
         notice=_notice(model.message, model.state, width),
         editing_range=model.field is not None,
-        field_label="Szukaj",
+        field_label="Szukaj w MyAnimeList" if model.asking else "Szukaj",
         rendered_field=model.field,
         widths=model.widths,
     )

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from rich.cells import cell_len
@@ -91,6 +92,9 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
 }
 """One sentence on what each key does, shown beside it in the ? help."""
 
+_NO_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType({})
+"""Descriptions of a screen that uses the shared ones."""
+
 
 @dataclass(frozen=True, slots=True)
 class ScreenActions:
@@ -98,6 +102,8 @@ class ScreenActions:
 
     footer: tuple[Action, ...] = ()
     more: tuple[Action, ...] = ()
+    descriptions: Mapping[Action, str] = _NO_DESCRIPTIONS
+    """Sentences of the help that differ from the shared ones on this screen."""
 
     @property
     def listed(self) -> tuple[Action, ...]:
@@ -122,8 +128,15 @@ def pack_footer(segments: Sequence[str], width: int) -> tuple[str, ...]:
     return pack_keys(segments, width, optional=optional)
 
 
-def help_lines(actions: Sequence[Action], width: int, *, intro: Sequence[str] = ()) -> tuple[str, ...]:
+def help_lines(
+    actions: Sequence[Action],
+    width: int,
+    *,
+    intro: Sequence[str] = (),
+    descriptions: Mapping[Action, str] = _NO_DESCRIPTIONS,
+) -> tuple[str, ...]:
     """List the actions of this screen and of every screen as a table of key, action and what it does."""
+    described: dict[Action, str] = {**_DESCRIPTIONS, **descriptions}
     sections: tuple[tuple[str, Sequence[Action]], ...] = (("Ten ekran", actions), ("Wszędzie", EVERYWHERE))
     keys: int = max(cell_len(key) for _title, rows in sections for key, _label in rows)
     labels: int = max(cell_len(label) for _title, rows in sections for _key, label in rows)
@@ -132,14 +145,14 @@ def help_lines(actions: Sequence[Action], width: int, *, intro: Sequence[str] = 
         if not rows:
             continue
         lines.append(title)
-        for key, label in rows:
-            lines.extend(_help_row(key, label, keys, labels, width))
+        for action in rows:
+            lines.extend(_help_row(action, described.get(action, ""), keys, labels, width))
     return tuple(lines)
 
 
-def _help_row(key: str, label: str, keys: int, labels: int, width: int) -> list[str]:
+def _help_row(action: Action, description: str, keys: int, labels: int, width: int) -> list[str]:
+    key, label = action
     lead: str = f"  {key}{' ' * (keys - cell_len(key))}  {label}{' ' * (labels - cell_len(label))}  "
-    description: str = _DESCRIPTIONS.get((key, label), "")
     room: int = width - cell_len(lead)
     if not description or room < _DESCRIPTION_MIN:
         rows: list[str] = [_cropped(lead.rstrip(), width)]
