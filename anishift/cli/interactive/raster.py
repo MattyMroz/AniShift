@@ -8,7 +8,7 @@ from typing import Final
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.utils import get_cwidth
 
-__all__ = ["Slot", "image_write", "raster_frame"]
+__all__ = ["Slot", "image_write", "raster_frame", "seat_icons"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -35,6 +35,13 @@ _SAVE_CURSOR: Final[str] = "\x1b7"
 
 _RESTORE_CURSOR: Final[str] = "\x1b8"
 """VT sequence restoring the cursor and attributes of Prompt Toolkit's write."""
+
+
+_EMOJI_FORM: Final[str] = "\ufe0f"
+"""Selector that makes the terminal draw the sign before it 2 cells wide, while Prompt Toolkit still counts 1."""
+
+_CELL_BACK: Final[str] = "\x1b[D"
+"""VT sequence moving the cursor 1 cell left."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +95,17 @@ def raster_frame(
             joined.append(("", "\n"))
         joined.extend(line)
     return joined
+
+
+def seat_icons(fragments: StyleAndTextTuples) -> StyleAndTextTuples:
+    """Give each sign with the emoji selector a blank cell that it is drawn over, so both widths agree."""
+    seated: StyleAndTextTuples = []
+    for style, text, *_rest in fragments:
+        if text == _EMOJI_FORM and seated and get_cwidth(seated[-1][1]) == 1:
+            sign: str = seated.pop()[1]
+            seated.extend([(style, " "), (_ESCAPE_STYLE, _CELL_BACK), (style, sign)])
+        seated.append((style, text))
+    return seated
 
 
 def _lines(fragments: StyleAndTextTuples) -> list[StyleAndTextTuples]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from io import StringIO
@@ -365,6 +366,24 @@ def test_a_zoom_while_the_panel_runs_measures_the_cell_again_and_leaves_no_pixel
     assert terminal.shown is not None
     assert (terminal.shown.image.cell_columns, terminal.shown.image.cell_rows) == cover_box(zoomed.size)
     assert len(probes) == 1
+
+
+def test_lines_with_wide_icons_replacing_each_other_leave_no_shifted_cell() -> None:
+    lines: tuple[str, ...] = (
+        "emisja 2025 · ⚔️ Action · 📌 Adventure",
+        "emisja 2025 · ⚔️ Action · 🛰️ Sci-Fi · School",
+        "emisja 2025 · 💢 Drama · School",
+        "a ⚔️ Action · 🛰️ Sci-Fi",
+        "⚔️",
+        "",
+    )
+    shown: list[str] = [""]
+    terminal: model.Terminal = model.Terminal(lambda _columns, _rows: Text(f"Lista\n{shown[0]}\nkoniec"), lambda: None)
+
+    for first, second in itertools.permutations(lines, 2):
+        for line in (first, second):
+            shown[0] = line
+            terminal.paint()
 
 
 def test_exit_leaves_no_image_pixel_on_the_alternate_screen() -> None:

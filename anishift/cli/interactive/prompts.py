@@ -26,7 +26,7 @@ from anishift.cli.interactive.mascot import mascot_art
 from anishift.cli.interactive.mascot_native import load_native_mascot
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage, native_cell
 from anishift.cli.interactive.palette import BRAND_THEME
-from anishift.cli.interactive.raster import Slot, image_write, raster_frame
+from anishift.cli.interactive.raster import Slot, image_write, raster_frame, seat_icons
 from anishift.utils.rich_console.theme import RICH_THEME
 
 if sys.platform == "win32":
@@ -365,12 +365,14 @@ class TerminalRenderer:
             drawn = (slot, payload) if slot.fits(columns, rows) else None
         if drawn is not None and drawn != self._drawn:
             self._parity ^= 1
-        self._prepared_frame = raster_frame(
-            to_formatted_text(ANSI(self._ansi(frame, columns))),
-            None if drawn is None else drawn[0],
-            "" if drawn is None or image is None else image_write(drawn[0], drawn[1], opaque=image.opaque),
-            None if self._drawn is None else self._drawn[0],
-            parity=self._parity,
+        self._prepared_frame = seat_icons(
+            raster_frame(
+                to_formatted_text(ANSI(self._ansi(frame, columns))),
+                None if drawn is None else drawn[0],
+                "" if drawn is None or image is None else image_write(drawn[0], drawn[1], opaque=image.opaque),
+                None if self._drawn is None else self._drawn[0],
+                parity=self._parity,
+            )
         )
         self._drawn = drawn
 

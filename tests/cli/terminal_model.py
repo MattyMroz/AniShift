@@ -22,6 +22,7 @@ SIZE: tuple[int, int] = (140, 40)
 
 _CSI: re.Pattern[str] = re.compile(r"\x1b\[([?>=]?)([\d;]*)([ -/]*)([@-~])")
 _RASTER: re.Pattern[str] = re.compile(r'"1;1;(\d+);(\d+)')
+_EMOJI_FORM: str = "\ufe0f"
 
 type Pixel = tuple[str, int, int] | None
 
@@ -111,8 +112,15 @@ class VtScreen:
     def _print(self, character: str) -> None:
         row, column = self.cursor
         width: int = get_cwidth(character)
+        if character == _EMOJI_FORM and column and get_cwidth(self.text[row][column - 1]) == 1:
+            self.text[row][column - 1 : column + 1] = [self.text[row][column - 1], ""]
+            self.cursor = (row, min(column + 1, self.columns - 1))
         if width == 0:
             return
+        if column and not self.text[row][column]:
+            self.text[row][column - 1] = " "
+        if column + width < self.columns and not self.text[row][column + width]:
+            self.text[row][column + width] = " "
         for offset in range(width):
             if column + offset < self.columns:
                 self.text[row][column + offset] = character if not offset else ""
@@ -278,6 +286,8 @@ def _cells(line: str, columns: int) -> list[str]:
     cells: list[str] = []
     for character in line:
         width: int = get_cwidth(character)
+        if character == _EMOJI_FORM and cells and get_cwidth(cells[-1]) == 1:
+            cells.append("")
         if width:
             cells.extend([character, *[""] * (width - 1)])
     return (cells + [" "] * columns)[:columns]
