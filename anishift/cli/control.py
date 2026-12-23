@@ -5,7 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from anishift.platform.local_control import ControlClient, ControlError, connect, connect_or_start
+from anishift.platform.local_control import (
+    TOO_MANY_CONNECTIONS,
+    ControlClient,
+    ControlError,
+    InstanceRecord,
+    connect,
+    connect_or_start,
+    read_instance,
+)
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -43,8 +51,11 @@ def resident_status(state_dir: Path) -> ResidentStatus:
         return ResidentStatus(running=False, pid=None)
     try:
         answer: Mapping[str, object] = client.call("status")
-    except ControlError:
-        return ResidentStatus(running=False, pid=None)
+    except ControlError as problem:
+        if problem.reason != TOO_MANY_CONNECTIONS:
+            return ResidentStatus(running=False, pid=None)
+        recorded: InstanceRecord | None = read_instance(state_dir)
+        return ResidentStatus(running=True, pid=None if recorded is None else recorded.pid)
     finally:
         client.close()
     reported: object = answer.get("pid")

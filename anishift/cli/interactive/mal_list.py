@@ -70,12 +70,12 @@ from anishift.cli.interactive.mal_list_view import (
     state_parts,
 )
 from anishift.cli.interactive.native_image import NativeImage
-from anishift.cli.interactive.state_texts import safe_text
+from anishift.cli.interactive.state_texts import TOO_MANY_WINDOWS, safe_text
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
 from anishift.paths import COVER_PAYLOADS, cover_name
-from anishift.platform.local_control import ControlError
+from anishift.platform.local_control import TOO_MANY_CONNECTIONS, ControlError
 from anishift.text.plural import plural
 from anishift.utils.logger import get_logger
 
@@ -228,6 +228,7 @@ _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
         ListRefusal.NO_PAIR: "Ten tytuł nie ma wspólnego numeru w MyAnimeList i AniList",
         ListRefusal.PAIR_UNAVAILABLE: "Nie można teraz sprawdzić numeru tytułu w MyAnimeList i AniList",
         ListRefusal.NOT_COUNTED: "MyAnimeList nie liczy tego odcinka",
+        TOO_MANY_CONNECTIONS: TOO_MANY_WINDOWS,
     }
 )
 """Polish words of the refusals a reading, a change or a sign-in can end with."""
@@ -321,7 +322,7 @@ def _background(job: Job) -> None:
 
 def _refusal(problem: BaseException) -> str:
     reason: str = problem.reason if isinstance(problem, ControlError) else ""
-    if isinstance(problem, ControlError) and problem.connection_lost:
+    if isinstance(problem, ControlError) and problem.connection_lost and reason not in _REFUSALS:
         return _NO_RESIDENT
     return _REFUSALS.get(reason, "Polecenie listy nie powiodło się")
 
@@ -878,7 +879,7 @@ class MalListTab:
                 command_kind=operation.action.value,
                 error_class=type(problem).__name__,
             )
-            if isinstance(problem, ControlError) and not problem.connection_lost:
+            if isinstance(problem, ControlError) and (problem.answered or not problem.connection_lost):
                 self._refuse(operation, problem)
                 return
             line.close()
@@ -927,10 +928,12 @@ class MalListTab:
     def _check_lost(self, line: _Line, operation: Operation) -> None:
         try:
             status, page = self._fetch(line, operation.kind)
-        except AniShiftError, OSError, ValueError:
+        except (AniShiftError, OSError, ValueError) as problem:
             line.close()
             with self._lock:
-                self._drop_sending(_NO_RESIDENT, sent=operation)
+                self._drop_sending(
+                    _refusal(problem) if isinstance(problem, ControlError) else _NO_RESIDENT, sent=operation
+                )
             return
         with self._lock:
             rows: dict[int, ListRow] = {row.title.mal_id: row for row in page.entries}

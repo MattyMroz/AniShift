@@ -25,13 +25,13 @@ from anishift.application.mal_list.types import (
     NoticeCode,
 )
 from anishift.cli.interactive.actions import footer_segments, pack_footer
-from anishift.cli.interactive.mal_list import MalListTab
+from anishift.cli.interactive.mal_list import MalAccount, MalListTab
 from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, found_actions, list_actions
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
-from anishift.platform.local_control import ControlError, ControlErrorCode
+from anishift.platform.local_control import TOO_MANY_CONNECTIONS, ControlError, ControlErrorCode
 from anishift.services.mal import MalEntry, MalKind, MalListed, MalStatus
 
 pytestmark = pytest.mark.unit
@@ -1535,6 +1535,26 @@ def test_a_change_without_a_resident_is_told_and_leaves_the_screen(
     panel.handle_key("undo")
     assert _said(panel).startswith("Nie ma czego cofnąć")
     panel.close()
+
+
+def test_too_many_windows_are_named_on_the_list_and_in_the_sign_in(panel: StateController, owner: _Editing) -> None:
+    full: ControlError = ControlError("full", code=ControlErrorCode.REFUSED, reason=TOO_MANY_CONNECTIONS, answered=True)
+    sentence: str = "Za dużo otwartych okien AniShift · zamknij jedno z nich"
+    said: list[str] = []
+    account: MalAccount = MalAccount(
+        cast("ResidentSession", owner), lambda text, _style: said.append(text), has_client_id=lambda: True, run=_now
+    )
+    owner.failures |= {"list_change_many": full, "list_login": full}
+    _on(panel, "Alpha")
+    _keys(panel, "text:9")
+    account.sign_in()
+
+    assert _said(panel) == f"Zmiana nie weszła · Alpha · {sentence}"
+    assert said[-1] == f"✗ {sentence}"
+    owner.failures = {"list_status": full}
+    panel._mal.changed()
+    _keys(panel, "down")
+    assert _said(panel) == sentence
 
 
 @pytest.mark.parametrize("columns", [80, 120])

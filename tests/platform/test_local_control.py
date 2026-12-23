@@ -779,13 +779,15 @@ def test_a_damaged_instance_record_names_no_resident(tmp_path: Path) -> None:
     assert read_instance(state_dir) is None
 
 
-def test_a_client_over_the_connection_limit_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pause_s", [0.0, 0.3])
+def test_a_client_over_the_connection_limit_is_refused(tmp_path: Path, pause_s: float) -> None:
     state_dir: Path = _state_dir(tmp_path)
     server, endpoint, key = _serving(state_dir, max_connections=1)
     held = ControlClient(endpoint, key, timeout_s=_TIMEOUT_S)
     try:
         assert held.call("echo", {"echo": "value"})
         extra = ControlClient(endpoint, key, timeout_s=_TIMEOUT_S)
+        time.sleep(pause_s)
         try:
             with pytest.raises(ControlError) as refusal:
                 extra.call("echo", {"echo": "value"})
@@ -796,6 +798,7 @@ def test_a_client_over_the_connection_limit_is_refused(tmp_path: Path) -> None:
         server.close()
 
     assert refusal.value.code is ControlErrorCode.REFUSED
+    assert refusal.value.connection_lost
     assert refusal_text(refusal.value) == "Za dużo otwartych okien AniShift · zamknij jedno z nich"
 
 

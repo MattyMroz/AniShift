@@ -201,6 +201,8 @@ class ControlError(AniShiftError):
     @property
     def connection_lost(self) -> bool:
         """Whether the connection that raised this error can no longer carry another command."""
+        if self.reason == TOO_MANY_CONNECTIONS:
+            return True
         return not self.answered and self.reason != _REQUEST_TOO_LARGE_REASON
 
 
@@ -586,8 +588,18 @@ class ControlClient:
         try:
             self._connection.send_bytes(encoded)
         except (OSError, TypeError, ValueError) as problem:
+            self._raise_farewell()
             msg = "The resident closed the control connection"
             raise ControlError(msg, code=ControlErrorCode.REFUSED) from problem
+
+    def _raise_farewell(self) -> None:
+        try:
+            raw: bytes = self._connection.recv_bytes(maxlength=MAX_FRAME_BYTES) if self._connection.poll() else b""
+        except EOFError, OSError, TypeError:
+            return
+        frame: Mapping[str, object] | None = _decode_frame(raw)
+        if frame is not None and frame.get("ok") is False:
+            _accepted_result(frame, "")
 
     def _receive(self, timeout_s: float | None = None) -> Mapping[str, object]:
         frame: Mapping[str, object] = _readable_frame(self._receive_bytes(timeout_s))

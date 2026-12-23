@@ -26,6 +26,7 @@ __all__ = [
     "MARKING_WATCHED",
     "REMOVAL_BROKEN",
     "STATES",
+    "TOO_MANY_WINDOWS",
     "UNDO_WAITS",
     "DeleteRun",
     "PendingRestore",
@@ -171,7 +172,7 @@ _CONTROL_PROBLEMS: Final[Mapping[ControlErrorCode, str]] = MappingProxyType(
 )
 """Polish fallback for each public control code when no more precise reason is known."""
 
-_TOO_MANY_WINDOWS: Final[str] = "Za dużo otwartych okien AniShift · zamknij jedno z nich"
+TOO_MANY_WINDOWS: Final[str] = "Za dużo otwartych okien AniShift · zamknij jedno z nich"
 """Why the resident refuses one more panel."""
 
 _SUBSCRIPTION_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
@@ -470,7 +471,7 @@ def refusal_text(problem: BaseException) -> str:
     """Translate ControlError reasons and codes, otherwise return sanitized exception text."""
     reason: str = problem.reason if isinstance(problem, ControlError) else ""
     if reason == TOO_MANY_CONNECTIONS:
-        return _TOO_MANY_WINDOWS
+        return TOO_MANY_WINDOWS
     if reason in _RETRY_PROBLEMS:
         return _RETRY_PROBLEMS[reason]
     if reason in _SUBSCRIPTION_PROBLEMS:
