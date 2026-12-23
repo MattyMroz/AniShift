@@ -776,18 +776,18 @@ def test_panel_settings_and_manual_return_preserve_the_processing_list_of_files_
             application._render_frame(80, 24)
             application._handle_scroll(-2)
             before: str = application._render_frame(80, 24).plain
-            offset: int = panel._offsets[2]
+            offset: int = panel._offsets[3]
             application._handle_key(key)
             expected: _ViewMode = _ViewMode.SETTINGS if key == "text:u" else _ViewMode.MANUAL
             assert _wait_for_resident(session, lambda _status: application._mode is expected)
             application._handle_key("escape")
             assert application._mode is _ViewMode.STATE
             assert application._state is panel
-            assert panel._tab == 2
+            assert panel._tab == 3
             assert panel._selected == 34
             assert "do sprawdzenia 35" in before
             assert all(item.get("attention") for item in panel._processing_rows())
-            assert panel._offsets[2] == offset
+            assert panel._offsets[3] == offset
             assert application._render_frame(80, 24).plain == before
         finally:
             application._finish_session()

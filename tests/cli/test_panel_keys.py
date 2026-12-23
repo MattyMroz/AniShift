@@ -1548,8 +1548,8 @@ def test_an_arriving_retry_proposal_closes_the_help_block(build: Callable[[str],
     assert "Enter przygotuj · Esc wróć" in probe.panel.render(80, 24).plain
 
 
-@pytest.mark.parametrize(("key", "tab"), [("left", _Tab.ANIME), ("right", _Tab.PROGRESS)])
-def test_a_new_panel_opens_on_subscriptions_between_anime_and_processing(
+@pytest.mark.parametrize(("key", "tab"), [("left", _Tab.LIST), ("right", _Tab.PROGRESS)])
+def test_a_new_panel_opens_on_subscriptions_between_the_list_and_processing(
     monkeypatch: pytest.MonkeyPatch, key: str, tab: int
 ) -> None:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)
@@ -1943,9 +1943,9 @@ def test_a_click_on_the_narrow_tab_arrows_moves_to_the_neighbouring_tabs(
 ) -> None:
     probe: _Probe = build("library")
     application: interactive_app._InteractiveApplication = _app(monkeypatch, probe)
-    _click(application, _label_point(application._render_frame(40, 24), "←", "(4/4)"))
+    _click(application, _label_point(application._render_frame(40, 24), "←", "(5/5)"))
     left: int = probe.panel._tab
-    _click(application, _label_point(application._render_frame(40, 24), "→", "(3/4)"))
+    _click(application, _label_point(application._render_frame(40, 24), "→", "(4/5)"))
 
     assert left == _Tab.PROGRESS
     assert probe.panel._tab == _Tab.FILES
@@ -1986,7 +1986,12 @@ def test_a_click_on_an_earlier_crumb_goes_back_by_escape_until_that_level(
 
 @pytest.mark.parametrize(
     ("name", "tab"),
-    [("history", 2), ("library_details", 3), ("candidates", 0), ("u08", 1)],
+    [
+        ("history", _Tab.PROGRESS),
+        ("library_details", _Tab.FILES),
+        ("candidates", _Tab.ANIME),
+        ("u08", _Tab.SUBSCRIPTIONS),
+    ],
 )
 def test_a_click_on_the_shown_tab_below_its_list_goes_back_like_its_first_crumb(
     build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch, name: str, tab: int

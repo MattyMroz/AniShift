@@ -11,7 +11,7 @@ from rich.text import Text
 from anishift.application.control_views import encode_view
 from anishift.application.subscription_targets import SubscriptionRow
 from anishift.cli.interactive.anime_state import AnimeRow
-from anishift.cli.interactive.state import StateController
+from anishift.cli.interactive.state import StateController, _Tab
 from anishift.cli.interactive.state_subscriptions import subscription_rows
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import ControlError, ControlErrorCode
@@ -73,7 +73,7 @@ def remote() -> _Remote:
 def panel(monkeypatch: pytest.MonkeyPatch, remote: _Remote) -> Iterator[StateController]:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)
     controller: StateController = StateController(cast("ResidentSession", _Parent(remote)), lambda: None)
-    controller._tab = 1
+    controller._tab = _Tab.SUBSCRIPTIONS
     controller._connected = True
     controller._notice = ""
     controller._snapshot = {"auto_enabled": True}
@@ -459,7 +459,7 @@ def test_d_and_enter_on_an_empty_list_open_the_search(panel: StateController) ->
 
     panel.handle_key("enter")
 
-    assert panel._tab == 1
+    assert panel._tab == _Tab.SUBSCRIPTIONS
     assert panel._anime is None
 
 

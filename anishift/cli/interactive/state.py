@@ -54,6 +54,7 @@ from anishift.cli.interactive.anime_view import (
     shown_rows,
 )
 from anishift.cli.interactive.covers import CoverImages
+from anishift.cli.interactive.mal_list import MalListTab
 from anishift.cli.interactive.menu import (
     append_wrapped_row,
     pack_keys,
@@ -139,7 +140,7 @@ from anishift.cli.interactive.state_texts import (
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
-from anishift.paths import log_path
+from anishift.paths import log_path, mal_covers_dir
 from anishift.platform.local_control import ControlError
 from anishift.platform.tray import open_path as _open_path
 
@@ -147,7 +148,7 @@ __all__ = ["StateController", "StateResult", "refusal_text"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-_TABS: Final[tuple[str, ...]] = ("Anime", "Subskrypcje", "Przetwarzanie", "Biblioteka")
+_TABS: Final[tuple[str, ...]] = ("Anime", "Lista", "Subskrypcje", "Przetwarzanie", "Biblioteka")
 """Views of the same resident snapshot, switched without network requests."""
 
 _MINIMUM_HEADER_ROWS: Final[int] = 16
@@ -228,9 +229,10 @@ def _tab_target(current: int, key: str) -> int:
 
 class _Tab(IntEnum):
     ANIME = 0
-    SUBSCRIPTIONS = 1
-    PROGRESS = 2
-    FILES = 3
+    LIST = 1
+    SUBSCRIPTIONS = 2
+    PROGRESS = 3
+    FILES = 4
 
 
 class StateResult(StrEnum):
@@ -246,16 +248,26 @@ class StateResult(StrEnum):
 class StateController:
     """Present resident work through the shared selectable-list interface."""
 
-    def __init__(  # noqa: PLR0915
+    def __init__(  # noqa: PLR0913, PLR0915
         self,
         session: ResidentSession,
         invalidate: Callable[[], None],
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         covers: CoverImages | None = None,
+        list_covers: CoverImages | None = None,
+        has_client_id: Callable[[], bool] = lambda: True,
     ) -> None:
         self._parent: ResidentSession = session
         self._covers: CoverImages | None = covers
+        self._mal: MalListTab = MalListTab(
+            session,
+            invalidate,
+            clock=clock,
+            covers=list_covers,
+            covers_directory=mal_covers_dir,
+            has_client_id=has_client_id,
+        )
         self._cover_id: int | None = None
         self._hovered: int | None = None
         self._clock: Callable[[], datetime] = clock
@@ -326,6 +338,7 @@ class StateController:
     def close(self) -> None:
         """Detach this panel without stopping resident work."""
         self._stop.set()
+        self._mal.leave()
         if self._anime is not None:
             self._anime.cancel()
         with self._lock:
@@ -443,6 +456,9 @@ class StateController:
                 return self._anime_key(key)
             if self._help:
                 return self._help_key(key)
+            if self._tab == _Tab.LIST and self._mal.handle(key):
+                self._invalidate()
+                return StateResult.CONTINUE
             if key == "undo" and (self._tab == _Tab.FILES or (self._tab == _Tab.PROGRESS and not self._history_open)):
                 self._undo_now()
                 self._invalidate()
@@ -701,6 +717,7 @@ class StateController:
         with self._lock:
             self._library_target = None
             self._close_log()
+            self._mal.leave()
             if self._anime is not None:
                 self._anime.cancel()
 
@@ -716,8 +733,12 @@ class StateController:
             if self._anime.in_subscriptions:
                 self._anime.leave_subscriptions()
             self._anime.cancel()
+        if self._tab == _Tab.LIST:
+            self._mal.leave()
         self._positions[self._tab] = self._selected
         self._tab = tab
+        if tab == _Tab.LIST:
+            self._mal.enter()
         self._selected = self._positions.get(tab, 0)
         if tab == _Tab.ANIME and self._anime is not None:
             self._anime.reread_episode_states()
@@ -759,6 +780,7 @@ class StateController:
                 self._retry is not None,
                 self._log is not None,
                 self._help,
+                *(self._mal.view_key() if self._tab == _Tab.LIST else ()),
             )
 
     def place(self, index: int, anchor: int | None = None) -> None:
@@ -770,6 +792,8 @@ class StateController:
                 self._history_input.place(index, anchor)
             elif self._library_input is not None:
                 self._library_input.place(index, anchor)
+            elif self._tab == _Tab.LIST:
+                self._mal.place(index, anchor)
         self._invalidate()
 
     def select(self, index: int) -> bool:
@@ -779,6 +803,11 @@ class StateController:
                 return False
             if self._tab == _Tab.ANIME:
                 return self._anime is not None and self._anime.points_at(index)
+            if self._tab == _Tab.LIST:
+                if self._help or not self._mal.select(index):
+                    return False
+                self._invalidate()
+                return True
             if self._retry is not None or self._help or not 0 <= index < len(self._entries(120)):
                 return False
             if index != self._selected and self._tab in {_Tab.FILES, _Tab.SUBSCRIPTIONS}:
@@ -805,6 +834,10 @@ class StateController:
                 return
             if self._help:
                 self._help_offset = max(self._help_offset + direction * 3, 0)
+                self._invalidate()
+                return
+            if self._tab == _Tab.LIST:
+                self._mal.scroll(direction)
                 self._invalidate()
                 return
             self._offsets[viewport] = max(self._offsets.get(viewport, 0) + direction * 3, 0)
@@ -1369,6 +1402,9 @@ class StateController:
             return
         if not isinstance(payload, Mapping):
             return
+        if event == "list_changed":
+            self._mal.changed()
+            return
         self._forward_anime(event, payload)
         if event == "control_problem":
             with self._lock:
@@ -1379,6 +1415,8 @@ class StateController:
             self._receive_check(payload)
             return
         if event == "state_changed":
+            if not self._connected:
+                self._mal.changed()
             if not self._connected and self._anime is not None:
                 self._anime.refresh_offer()
             listing: Mapping[str, object] = session.command("subscriptions_list")
@@ -1592,6 +1630,8 @@ class StateController:
 
     def cover(self) -> NativeImage | None:
         """Return the cover of the row the last frame placed beside its table, or None without a slot."""
+        if self._tab == _Tab.LIST:
+            return None if self._help or self._log is not None else self._mal.cover()
         anilist_id: int | None = self._cover_id
         if self._covers is None or anilist_id is None:
             return None
@@ -1627,6 +1667,10 @@ class StateController:
             return Text("\n").join([*heading, *body.split("\n", allow_blank=True)])
 
     def _table(self, columns: int, rows: int) -> Text | None:
+        if self._tab == _Tab.LIST:
+            self._mal.enter()
+            body: Text = self._mal.body(columns, max(rows - 1, 1), self._hovered, self._notice.rstrip("."))
+            return self._pin_status(body, columns, rows)
         if self._tab == _Tab.SUBSCRIPTIONS:
             return self._subscription_body(columns, rows)
         return self._library_body(columns, rows) if self._tab == _Tab.FILES and self._details is None else None
@@ -1864,10 +1908,12 @@ class StateController:
             ]
         )
 
-    def _actions(self) -> ScreenActions:
+    def _actions(self) -> ScreenActions:  # noqa: PLR0911 - one answer for each screen
         if self._details is not None:
             chosen: LibraryFile | None = detail_file(self._details, self._selected)
             return detail_actions(openable=chosen is not None and chosen.identity is not None)
+        if self._tab == _Tab.LIST:
+            return self._mal.actions()
         if self._tab == _Tab.SUBSCRIPTIONS:
             return subscription_actions(self._selected_subscription(), loaded=bool(self._snapshot))
         if self._tab == _Tab.PROGRESS and self._history_open:

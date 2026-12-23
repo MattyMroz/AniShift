@@ -245,6 +245,8 @@ def shown_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
 def _notice_rows(snapshot: AnimeSnapshot) -> int:
     if snapshot.screen is AnimeScreen.RELEASES:
         return _RELEASE_NOTICE_ROWS
+    if snapshot.screen is AnimeScreen.LIST:
+        return _NOTICE_ROWS
     return _FILL_NOTICE_ROWS if snapshot.fill else _NOTICE_ROWS
 
 
@@ -300,10 +302,11 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
         snapshot = replace(snapshot, cover=None)
     canvas.top = start + heading
     if not query:
-        status: Text = Text(snapshot.global_status, _COLORS[snapshot.status_kind])
+        status: Text = snapshot.subheading or Text(snapshot.global_status, _COLORS[snapshot.status_kind])
         canvas.center(start + 1, status, selectable=True, span=span)
     if not query and start >= 0:
-        canvas.center(start, Text(_context(snapshot), "white_bold"), selectable=True, span=span)
+        context: Text = snapshot.heading or Text(_context(snapshot), "white_bold")
+        canvas.center(start, context, selectable=True, span=span if snapshot.heading is None else None)
         mark_crumbs(canvas.lines[start], snapshot.crumbs)
     title_width: int = 0
     if query:
@@ -429,6 +432,16 @@ def _spec(screen: AnimeScreen) -> _Table:
             optional=(1,),
             right=(1,),
         )
+    if screen is AnimeScreen.LIST:
+        return _Table(
+            ("", "MAL", "Ty", "Odcinki", "Sezon", "Typ"),
+            lambda item: (item.title, item.mean, item.score, item.progress, item.date, item.kind),
+            2,
+            0,
+            (0,) * 6,
+            optional=(5, 4, 1, 2),
+            right=(1,),
+        )
     return _Table(
         ("Nr", "Tytuł", "Emisja", "Stan"),
         lambda item: (item.number, item.title, item.date, item.status),
@@ -449,7 +462,8 @@ def _widths(  # noqa: PLR0913
     snapshot: AnimeSnapshot, spec: _Table, limit: int, now: float, visible: int, *, whole: bool = False
 ) -> tuple[list[int], list[int]]:
     widths: list[int] = [
-        max(Text(label).cell_len, minimum) for label, minimum in zip(spec.labels, spec.minimums, strict=True)
+        max(Text(label).cell_len, minimum)
+        for label, minimum in zip(spec.labels, snapshot.widths or spec.minimums, strict=True)
     ]
     releases: bool = snapshot.screen is AnimeScreen.RELEASES
     measured: tuple[AnimeRow, ...] = (

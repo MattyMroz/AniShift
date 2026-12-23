@@ -3009,7 +3009,7 @@ def test_cursor_download_interrupted_batch_preserves_only_unaccepted_marks(monke
 
 @pytest.mark.unit
 @pytest.mark.parametrize("screen", list(_Screen))
-@pytest.mark.parametrize("tab", [0, 2])
+@pytest.mark.parametrize("tab", [0, 3])
 @pytest.mark.parametrize("changed", [False, True])
 @pytest.mark.parametrize("following", [False, True])
 def test_state_event_reads_only_one_visible_episode_page_when_active_and_changed(

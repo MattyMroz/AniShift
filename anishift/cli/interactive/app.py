@@ -59,7 +59,7 @@ from anishift.cli.interactive.state import StateController, StateResult, refusal
 from anishift.cli.resident import ResidentSession
 from anishift.cli.run import AutoRunRefusal, PreparedAutoRun, execute_plan, prepare_auto_run
 from anishift.errors import AniShiftError
-from anishift.paths import config_dir, log_path
+from anishift.paths import config_dir, log_path, mal_covers_dir
 from anishift.platform.local_control import ControlError, ControlErrorCode
 from anishift.utils.logger import get_logger
 
@@ -247,7 +247,18 @@ class _InteractiveApplication:
         return self._renderer.native_mascot
 
     def _new_state(self, resident: ResidentSession) -> StateController:
-        state: StateController = StateController(resident, self._renderer.invalidate, covers=self._covers)
+        state: StateController = StateController(
+            resident,
+            self._renderer.invalidate,
+            covers=self._covers,
+            list_covers=CoverImages(
+                lambda: self._renderer.native_cell,
+                mal_covers_dir,
+                shown=self._covers_shown,
+                changed=self._renderer.invalidate,
+            ),
+            has_client_id=lambda: bool(self._service.current_settings().mal_client_id),
+        )
         state.attach_anime(AnimeController(self._service, self._renderer.invalidate, resident=resident))
         return state
 

@@ -241,8 +241,10 @@ def test_library_result_sends_playback_only_for_confirmed_product_selection(tmp_
         *,
         instance_id: str | None = None,
         command_id: str | None = None,
+        timeout_s: float | None = None,
     ) -> Mapping[str, object]:
         assert kind == "library_open"
+        assert timeout_s is None
         assert command_id is None
         assert instance_id is None
         assert isinstance(payload["client_id"], str)

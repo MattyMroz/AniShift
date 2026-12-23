@@ -47,6 +47,7 @@ class AnimeScreen(StrEnum):
     DRAFT = "draft"
     SUBSCRIPTIONS = "subscriptions"
     LIBRARY = "library"
+    LIST = "list"
 
 
 class NoticeKind(StrEnum):
@@ -83,6 +84,8 @@ class AnimeRow:
     confidence: str = ""
     note: str = ""
     audio: str = ""
+    mean: str = ""
+    score: str = ""
 
     @property
     def copy_text(self) -> str:
@@ -94,6 +97,8 @@ class AnimeRow:
                 self.title,
                 self.date,
                 self.kind,
+                f"MAL: {self.mean}" if self.mean else "",
+                self.score,
                 self.status,
                 self.image,
                 f"Audio: {self.audio}" if self.audio else "",
@@ -150,6 +155,9 @@ class AnimeSnapshot:
     bluray: bool = False
     cover: tuple[int, int] | None = None
     highlight: int | None = None
+    heading: Text | None = None
+    subheading: Text | None = None
+    widths: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)

@@ -28,6 +28,7 @@ __all__ = [
     "external_dir",
     "log_path",
     "logs_dir",
+    "mal_covers_dir",
     "mal_dir",
     "quality_dir",
     "ready_dir",
@@ -139,6 +140,11 @@ def elevenreader_dir() -> Path:
 def mal_dir() -> Path:
     """Return the private directory of the MyAnimeList sign-in, list copy and waiting changes."""
     return config_dir() / "mal"
+
+
+def mal_covers_dir() -> Path:
+    """Return the cache of MyAnimeList covers, apart from AniList covers because their numbers overlap."""
+    return config_dir() / "mal-covers"
 
 
 def covers_dir() -> Path:

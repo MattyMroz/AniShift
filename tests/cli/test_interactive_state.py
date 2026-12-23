@@ -2086,7 +2086,10 @@ def test_history_does_not_address_hidden_processing_rows_or_drop_a_search_during
         controller._thread.join(5)
 
 
-@pytest.mark.parametrize("tab", [0, 1, 2, 3])
+@pytest.mark.parametrize(
+    "tab",
+    [state_module._Tab.ANIME, state_module._Tab.SUBSCRIPTIONS, state_module._Tab.PROGRESS, state_module._Tab.FILES],
+)
 def test_compact_panel_keeps_heading_and_tabs_without_blank_lines(monkeypatch: pytest.MonkeyPatch, tab: int) -> None:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)
     controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
@@ -2327,7 +2330,7 @@ def test_processing_preserves_selected_identity_when_material_counts_change(
 
 
 @pytest.mark.parametrize(("columns", "rows"), [(120, 40), (80, 24), (80, 8)])
-@pytest.mark.parametrize("tab", [1, 2, 3])
+@pytest.mark.parametrize("tab", [state_module._Tab.SUBSCRIPTIONS, state_module._Tab.PROGRESS, state_module._Tab.FILES])
 def test_each_panel_tab_retains_contextual_actions_and_owner_counts_at_feasible_sizes(
     monkeypatch: pytest.MonkeyPatch, columns: int, rows: int, tab: int
 ) -> None:
@@ -2357,7 +2360,7 @@ def test_each_panel_tab_retains_contextual_actions_and_owner_counts_at_feasible_
         ).plain
         assert "Automat: praca · pobiera 2 · przetwarza 3 · w kolejce 4 · O wyłącz" in frame
         assert "? klawisze · Esc wróć" in frame
-        assert ("D dodaj", "H historia", "? klawisze")[tab - 1] in frame
+        assert ("D dodaj", "H historia", "? klawisze")[tab - state_module._Tab.SUBSCRIPTIONS] in frame
         assert len(frame.splitlines()) <= rows
         assert all(len(line) <= columns for line in frame.splitlines())
         if tab == 1:
@@ -2640,7 +2643,7 @@ def test_an_end_with_settings_open_persists_them_first_and_finishes_every_other_
 
 
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (120, 30)])
-@pytest.mark.parametrize("tab", [1, 2, 3])
+@pytest.mark.parametrize("tab", [state_module._Tab.SUBSCRIPTIONS, state_module._Tab.PROGRESS, state_module._Tab.FILES])
 def test_every_list_tab_pins_heading_and_keys_and_centers_its_content(
     monkeypatch: pytest.MonkeyPatch, tab: int, columns: int, rows: int
 ) -> None:
@@ -2657,7 +2660,7 @@ def test_every_list_tab_pins_heading_and_keys_and_centers_its_content(
         while keys - 1 in occupied:
             keys -= 1
         content: list[int] = [index for index in occupied if 3 < index < keys]
-        crumb: int = content[0] - (2 if tab == 1 else 1)
+        crumb: int = content[0] - (2 if tab == state_module._Tab.SUBSCRIPTIONS else 1)
         left: int = min(len(lines[index]) - len(lines[index].lstrip()) for index in content)
         right: int = columns - max(len(lines[index].rstrip()) for index in content)
         assert len(lines) == rows - 1
