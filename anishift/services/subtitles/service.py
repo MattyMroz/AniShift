@@ -647,7 +647,7 @@ def _tagged_parts(
     elif len(texts) == len(parts):
         report.signs_in_parts += 1
     else:
-        report.sign_parts_lost += 1
+        report.sign_parts_lost += len(parts)
         logger.warning("Sign parts lost in translation", expected=len(parts), received=len(texts))
         parts, texts = (replace(parts[0], closing=""),), [strip_span_markers(" ".join(texts))]
     tagged: list[str] = []

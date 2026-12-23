@@ -608,7 +608,7 @@ def test_layout_translated_draws_a_sign_that_lost_a_part_in_its_first_look_and_c
 
     assert visible_text(event.text) == "Wątek o święcie Odpowiedzi"
     assert re.findall(r"\\c&H([0-9A-F]+)&", event.text) == ["F2C598"]
-    assert (report.signs_in_parts, report.sign_parts_lost) == (0, 1)
+    assert (report.signs_in_parts, report.sign_parts_lost) == (0, 6)
 
 
 @pytest.mark.unit
