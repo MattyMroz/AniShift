@@ -13,8 +13,16 @@ from typing import Final
 from rich.cells import cell_len
 from rich.text import Text
 
-from anishift.application.episode_selection import entry_title
-from anishift.application.mal_list.types import ListConnection, ListRow, ListStatus, LocalFacts
+from anishift.application import (
+    ListConnection,
+    ListRow,
+    ListStatus,
+    LocalFacts,
+    MalListed,
+    MalStatus,
+    MalTitle,
+    entry_title,
+)
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions, footer_segments
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import AnimeFrame, fit, highlighted_row, notice_lines, render_anime, shown_rows
@@ -22,7 +30,6 @@ from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_inert, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
-from anishift.services.mal import MalListed, MalStatus, MalTitle
 
 __all__ = [
     "FILTER_KEY",

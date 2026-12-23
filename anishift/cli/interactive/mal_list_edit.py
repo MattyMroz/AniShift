@@ -13,16 +13,27 @@ from typing import Final
 from rich.cells import cell_len
 from rich.text import Text
 
-from anishift.application import encode_view
-from anishift.application.mal_list.rules import added, changed, edited
-from anishift.application.mal_list.texts import notice_sentence
-from anishift.application.mal_list.types import EntryEdit, ListRow, MalListError, Notice
+from anishift.application import (
+    EntryEdit,
+    ListNotice,
+    ListRow,
+    MalChange,
+    MalEntry,
+    MalKind,
+    MalListed,
+    MalListError,
+    MalStatus,
+    encode_view,
+    entry_added,
+    entry_changed,
+    entry_edited,
+    list_notice_sentence,
+)
 from anishift.cli.interactive.anime_view import fit
 from anishift.cli.interactive.mal_list_view import FILTER_LABELS, ListFilter, progress_text, shown_name
 from anishift.cli.interactive.menu import with_footer
 from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_row
 from anishift.cli.interactive.state_texts import safe_text
-from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus
 from anishift.text.plural import plural
 
 __all__ = [
@@ -194,12 +205,14 @@ def _applied(operation: Operation, rows: Mapping[int, ListRow], mal_id: int, edi
         return None
     try:
         written: MalChange = (
-            added(row.title, edit) if operation.action is Action.ADD else edited(MalEntry(row.title, row.listed), edit)
+            entry_added(row.title, edit)
+            if operation.action is Action.ADD
+            else entry_edited(MalEntry(row.title, row.listed), edit)
         )
     except MalListError:
         # The entry changed under a waiting operation; the resident refuses it and the refusal is told then.
         return None
-    return None if written == MalChange() else changed(row, written, operation.at)
+    return None if written == MalChange() else entry_changed(row, written, operation.at)
 
 
 # ── Operations ────────────────────────────────────────────────────────────────
@@ -212,8 +225,8 @@ def change(rows: Sequence[ListRow], edits: Mapping[int, EntryEdit], at: datetime
         edit: EntryEdit | None = edits.get(row.title.mal_id)
         if edit is None:
             continue
-        written: MalChange = edited(MalEntry(row.title, row.listed), edit)
-        if not same_values(row, changed(row, written, at)):
+        written: MalChange = entry_edited(MalEntry(row.title, row.listed), edit)
+        if not same_values(row, entry_changed(row, written, at)):
             differing[row.title.mal_id] = edit
     return Operation(Action.CHANGE, at, differing) if differing else None
 
@@ -328,12 +341,12 @@ class Speech:
         self._answer = self._about = None
         self._news.insert(0, _News(message))
 
-    def hear(self, notices: Sequence[Notice]) -> None:
+    def hear(self, notices: Sequence[ListNotice]) -> None:
         """Queue the resident's *notices* that were not queued before."""
         for notice in notices:
             if notice.number <= self._heard:
                 continue
-            sentence: str = notice_sentence(notice.code)
+            sentence: str = list_notice_sentence(notice.code)
             title: str = "" if notice.title is None else safe_text(shown_name(notice.title))
             self._news.append(_News(Message("", title, f" · {sentence}" if title else sentence), notice.number))
         self._heard = max([self._heard, *(notice.number for notice in notices)])

@@ -15,9 +15,7 @@ import httpx
 from natsort import os_sort_keygen
 from rich.text import Text
 
-from anishift.application import decode_view
-from anishift.application.mal_list.rules import matches
-from anishift.application.mal_list.types import (
+from anishift.application import (
     EntryEdit,
     ListChanged,
     ListConnection,
@@ -25,7 +23,17 @@ from anishift.application.mal_list.types import (
     ListRefusal,
     ListRow,
     ListStatus,
+    MalKind,
+    MalListed,
     MalListError,
+    MalSeason,
+    MalStatus,
+    MalTitle,
+    decode_view,
+    prune_covers,
+    store_cover,
+    stored_covers,
+    title_matches,
 )
 from anishift.cli.interactive.actions import ScreenActions
 from anishift.cli.interactive.covers import CoverImages
@@ -68,8 +76,6 @@ from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
 from anishift.paths import COVER_PAYLOADS, cover_name
 from anishift.platform.local_control import ControlError
-from anishift.services.catalog.covers import prune_covers, store_cover, stored_covers
-from anishift.services.mal import MalKind, MalListed, MalSeason, MalStatus, MalTitle
 from anishift.utils.logger import get_logger
 
 __all__ = ["COVER_HOSTS", "REREAD_AFTER", "AccountRow", "MalAccount", "MalListTab", "download_cover"]
@@ -751,7 +757,7 @@ class MalListTab:
         """Order the list with a changed entry at its old place, so a repeated key never lands on its neighbour."""
         query: str = self._query.strip()
         entries: Iterable[ListRow] = self._rows.values()
-        self._matched = [row for row in entries if matches(row.title, query)] if query else list(entries)
+        self._matched = [row for row in entries if title_matches(row.title, query)] if query else list(entries)
         self._counts = _counted(self._matched)
         settled: Iterable[ListRow] = (self._held.get(row.title.mal_id, row) for row in self._matched)
         ordered: list[ListRow] = _sorted(
