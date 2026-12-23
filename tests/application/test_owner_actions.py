@@ -13,7 +13,7 @@ import pytest
 from test_automation import _MOMENT, _await, _request
 from test_library_undo import _parking, _restore_parked
 from test_notification import _attention, _Narration, narration  # noqa: F401
-from test_selective_lifecycle import _until
+from test_selective_lifecycle import _ENTRY, _until
 from test_subscription_scenarios import (
     _FIRST,
     _FOURTH,
@@ -60,6 +60,9 @@ from anishift.application.control import (
 )
 from anishift.application.control_views import DeletionPreview, decode_view
 from anishift.application.episode_commands import EpisodeReason
+from anishift.application.episode_selection import EpisodeKey
+from anishift.application.inspection import InspectedSourceGroup
+from anishift.application.intents import RequestOrigin
 from anishift.application.library import unrecorded_set_id
 from anishift.application.owner_actions import OwnerAction, latest_action
 from anishift.application.selection import GroupReadiness, ReadinessReason
@@ -300,6 +303,9 @@ def test_a_cancellation_that_comes_while_the_whole_set_is_published_leaves_a_rea
         _until(lambda: any(item.get("set_id") for item in _materials(owner)))
         row: Mapping[str, object] = next(item for item in _materials(owner) if item.get("set_id"))
         assert (row["stage"], row["handed_off"], row["reason"]) == ("waiting", True, "preparing")
+        assert _status(owner, 3)["state"] == "downloaded"
+        key: EpisodeKey = EpisodeKey(_ENTRY, 3)
+        assert owner._on_owner(lambda: owner._attempt_previous("a", key)) == (False, None)
         assert [item for item in messages if "już gotowy" in item] == ([] if panel else [messages[-1]])
         answer: ControlResponse = _undo(owner, "undo")
         assert (answer.ok, answer.result["ordered"], answer.result["problem"]) == (True, 0, "episode_ready")
@@ -349,10 +355,44 @@ def test_a_half_published_set_of_a_cancelled_episode_goes_to_the_bin_or_keeps_a_
         _until(lambda: [item["reason"] for item in _materials(owner)] == [EpisodeReason.CANCELLED_LEFT])
         assert len([item for item in messages if "po anulowaniu" in item]) == 1
         assert owner.state.requests == ()
+        assert _origin(owner, world.root / next(iter(_root_files(world)))) is None
         owner._recycler = lambda: nullcontext(recycle)
         _delete(owner, str(_materials(owner)[0]["set_id"]), "file")
         _until(lambda: not owner._deleting and not _root_files(world))
         _until(lambda: _materials(owner) == [])
+
+
+def _origin(owner: AutomationOwner, path: Path) -> RequestOrigin | None:
+    def found() -> InspectedSourceGroup | None:
+        groups: tuple[InspectedSourceGroup, ...] = () if owner._library is None else owner._library.groups
+        return next((group for group in groups if group.source.stem == path.stem), None)
+
+    _until(lambda: owner._on_owner(found) is not None)
+    group: InspectedSourceGroup | None = owner._on_owner(found)
+    assert group is not None
+    return owner._on_owner(lambda: owner._file_origin(group))
+
+
+def test_the_owners_own_file_under_the_name_of_a_cancelled_publication_is_theirs(
+    world: _World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    monkeypatch.setattr(automation_module, "publish_set", _half_published)
+    with _running(world, _following()) as owner:
+        _binned(owner, world.root)
+        _reaches(owner, TargetState.ATTEMPTING)
+        _download(world, owner, _FIRST)
+        _until(lambda: len(_root_files(world)) == 1)
+        own: Path = world.root / next(iter(_root_files(world)))
+        _cancel(owner, _FIRST, "del")
+        _until(_failed(owner, _FIRST))
+        _until(lambda: not owner._recycling and not _root_files(world))
+        own.write_bytes(b"the owner's own file")
+        owner.files_changed(DirectoryChange(paths=(own,)))
+        assert _origin(owner, own) is RequestOrigin.USER
+        assert EpisodeReason.CANCELLED_LEFT not in [item["reason"] for item in _materials(owner)]
+        assert own.read_bytes() == b"the owner's own file"
 
 
 def test_a_whole_set_left_by_a_resident_that_died_before_recording_it_is_recycled_with_its_cancellation(

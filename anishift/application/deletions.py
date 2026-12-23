@@ -119,32 +119,37 @@ def recycle_staging(
 ) -> int:
     """Recycle what one cancelled download left in its staging and *published* of its unfinished set, counting the rest.
 
-    A published name goes first and only while it still holds the copy of this download.
+    A published name goes first and only while it still holds the copy of this download, checked before every attempt.
     """
-    names: tuple[str, ...] = (
-        *(name for name, stamp in published.items() if file_stamp(root / name) == stamp),
-        *staged_names(root, operation_id),
+    names: tuple[tuple[str, FileStamp | None], ...] = (
+        *((name, stamp) for name, stamp in published.items() if file_stamp(root / name) == stamp),
+        *((name, None) for name in staged_names(root, operation_id)),
     )
     left: int = 0
     if names:
         with recycler() as recycle:
-            left = sum(not _recycled(root, name, recycle, stopped) for name in names)
+            left = sum(not _recycled(root, name, stamp, recycle, stopped) for name, stamp in names)
     drop_empty_staging(root, operation_id)
     return left
 
 
-def _recycled(root: Path, name: str, recycle: RecycleStep, stopped: Callable[[float], bool]) -> bool:
+def _recycled(
+    root: Path, name: str, stamp: FileStamp | None, recycle: RecycleStep, stopped: Callable[[float], bool]
+) -> bool:
     for delay in (0.0, *HELD_RETRY_DELAYS_S):
         if stopped(delay):
             return False
         identity: LibraryFileIdentity | None = file_identity(root, name)
-        if identity is None:
+        found: FileStamp | None = (
+            None if identity is None else (identity.size, identity.modified_ns, identity.device, identity.inode)
+        )
+        if stamp is not None and found != stamp:
+            return True
+        if found is None:
             return False
         if not source_is_available(root / name):
             continue
-        result: RecycleResult = recycle(
-            root / name, (identity.size, identity.modified_ns, identity.device, identity.inode)
-        )
+        result: RecycleResult = recycle(root / name, found)
         if result.outcome != "refused" or result.reason != RECYCLE_HELD:
             return result.outcome == "recycled"
     return False
