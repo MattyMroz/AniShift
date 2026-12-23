@@ -1,6 +1,6 @@
 # Zakładka Lista: specyfikacja kompletnej wersji
 
-Stan: w toku, przed oceną niezależnego recenzenta. Zastępuje pierwszą wersję zakładki, którą właściciel odrzucił
+Stan: w toku, poprawiona po pierwszej ocenie recenzenta. Zastępuje pierwszą wersję zakładki, którą właściciel odrzucił
 2026-12-23. Dane, zgodność z MAL i bezpieczeństwo opisuje [specification.md](specification.md); tu stoi tylko to, co
 właściciel widzi i naciska.
 
@@ -32,26 +32,31 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
 
 - **W1. Miejsce.** Zakładka „Lista” stoi między Anime a Subskrypcjami.
 - **W2. Filtry.** W linii pod zakładkami: `Wszystko · Oglądam · Obejrzane · Odłożone · Porzucone · Planowane`, każdy z
-  liczbą wpisów. Pod nimi jedna linia: sortowanie i szukany tekst. Otwiera się na „Oglądam”.
+  liczbą wpisów; w wąskim oknie łamią się na dwie linie, a liczby zostają. Pod nimi jedna linia: sortowanie i szukany
+  tekst. Otwiera się na „Oglądam”, bo tam właściciel coś zmienia codziennie; „Wszystko” jest o jedno naciśnięcie `F`.
 - **W3. Kolumny**, w tej kolejności, z nagłówkami:
   - `Tytuł`: angielski, gdy MAL go zna, inaczej nazwa z MAL, tak jak `entry_title` w całym panelu;
   - `MAL`: średnia z dwoma miejscami, do prawej;
   - `Ocena`: ocena właściciela, sama liczba, do prawej;
   - `Odcinki`: `2/13`, zapis jak w Subskrypcjach; nieznana liczba to `2/?`;
-  - `Gotowe`: ile odcinków tego wpisu leży gotowych w AniShift, jak w Subskrypcjach; puste, gdy żaden;
+  - `Pobrane`: najwyższy numer odcinka tego wpisu, który AniShift pobrał, także gdy plik już usunięto, bo właściciel ma
+    zobaczyć różnicę wobec obejrzanych również po posprzątaniu Biblioteki;
   - `Sezon`: `Lato 2023`;
   - `Typ`: `TV`, `Movie`, `OVA`, `ONA`, `Special`.
   Brak wartości to `–`. Kolumny mają stałą szerokość dla całego filtra, więc przewijanie niczym nie rusza.
-- **W4. Szerokość.** Przy 120 kolumnach z okładką widać wszystkie kolumny, a tytuł ma co najmniej 28 znaków. W węższym
-  oknie znikają kolejno: Typ, Sezon, MAL, Gotowe, Ocena. Tytuł i Odcinki zostają zawsze. Ukryte wartości wybranego wiersza
-  stoją w linii pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
-- **W5. Linia pod tabelą** dla wybranego wiersza: nazwa z MAL, gdy tabela pokazuje angielską, i gatunki. Ucięty tytuł
-  powtarza się tam w całości, jak w Bibliotece.
+- **W4. Szerokość.** Przy 120 kolumnach z okładką widać wszystkie kolumny, a tytuł ma co najmniej 28 znaków. Gdy tytuł
+  miałby mniej, znikają kolejno: Typ, Sezon, MAL, Pobrane, Ocena, a dopiero po nich okładka. Tytuł i Odcinki zostają
+  zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
+- **W5. Pod tabelą** są dwa osobne miejsca. Pierwsza linia należy do komunikatu, pytania o drugie naciśnięcie i stanu
+  połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Następne linie opisują wybrany wiersz: ucięty tytuł w
+  całości, nazwa z MAL, gdy tabela pokazuje angielską, ukryte kolumny, emisja od–do i gatunki. Opis łamie się na tyle
+  linii, ile potrzebuje, najwyżej trzy, i ma stałą wysokość, więc ruch kursora nie przesuwa tabeli.
 - **W6. Okładka** jak w Bibliotece: jedna, przy tabeli, idzie za kursorem i myszą. Okładka z MAL wypełnia ramkę przez
   przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
-  ostatnio zmienione. Domyślna to: najpierw wpisy z większą liczbą gotowych niż obejrzanych odcinków, potem wpisy z
-  subskrypcją, potem ostatnio zmienione. Nieznane wartości stoją na końcu.
+  ostatnio zmienione. Domyślna to: najpierw wpisy, w których `Pobrane` jest większe od liczby obejrzanych, potem wpisy z
+  subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po tytule i remisy używają nazwy, którą
+  widać w tabeli. Nieznane wartości stoją na końcu.
 - **W8. Szukanie.** `/` jak w Bibliotece, po każdej nazwie tytułu.
 - **W9. Stany.** Brak identyfikatora, niezalogowany, pierwsze czytanie, bez sieci, przerwa z odliczaniem, czekające
   zmiany, pusty filtr i brak wyniku mają własne zdanie w miejscu, w którym inne zakładki pokazują komunikat.
@@ -61,40 +66,53 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
 Każda zmiana jest widoczna od razu, trafia do kolejki i na MAL sama. Działa na zaznaczonych wpisach, a bez zaznaczenia na
 wierszu pod kursorem.
 
-- **W10. `+` i `−`** zmieniają liczbę odcinków o jeden. Ostatni odcinek ustawia Obejrzane i mówi o tym. `−` z Obejrzanych
-  wraca do Oglądam.
+- **W10. `+` i `−`** zmieniają liczbę odcinków o jeden. Ostatni odcinek ustawia Obejrzane. `+` na Planowanym, Odłożonym i
+  Porzuconym ustawia Oglądam, bo obejrzany odcinek znaczy, że właściciel wrócił do tytułu. `−` z Obejrzanych wraca do
+  Oglądam, także przy nieznanej liczbie odcinków. Każda zmiana statusu jest nazwana w komunikacie.
 - **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat podaje ją słowami właściciela: 10 arcydzieło, 9 ma fajny
   pomysł, 8 coś ją wyróżnia, 7 normalna, 6 przeciętniak, 5 i niżej szkoda czasu.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
-- **W13. `Enter`** otwiera formularz wpisu: Status, Ocena, Odcinki. `↑↓` wybiera wiersz, `←→` zmienia wartość, cyfry
-  wpisują dowolną liczbę, `Enter` zapisuje, `Esc` wychodzi bez zmian. Formularz pozwala też na pełną liczbę odcinków ze
-  statusem innym niż Obejrzane i na skasowanie oceny.
+- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. `↑↓` wybiera wiersz, `Enter` zapisuje,
+  `Esc` wychodzi bez zmian. Klawisze całego panelu (`Tab`, `O`, `K`, `L`, `M`, `U`) w formularzu nie działają.
+  - Status: `←→` po pięciu statusach. Wybranie Obejrzane wpisuje pełną liczbę odcinków.
+  - Ocena: `←→` od „brak” przez 1 do 10, z opisem słownym; cyfry jak poza formularzem (`0` to 10). „Brak” kasuje ocenę.
+  - Odcinki: `←→` o jeden; pierwsza cyfra zastępuje liczbę, następne dopisują, `Backspace` kasuje ostatnią. Liczba
+    większa niż długość serii zatrzymuje się na długości.
+  - Zapis wysyła dokładnie to, co widać, także pełną liczbę odcinków ze statusem Oglądam.
 - **W14. `Space` i `A`** zaznaczają wiersze jak w Anime i Bibliotece (`[x]`). Zmiana więcej niż 20 wpisów naraz pyta o
-  drugie naciśnięcie i podaje liczbę.
-- **W15. `Ctrl+Z`** cofa ostatnią zmianę w całości, także zbiorową i usunięcie. Kolejne cofają wcześniejsze, do zamknięcia
-  panelu.
-- **W16. `Del`** usuwa wpis z listy MAL po drugim naciśnięciu, bo to jedyne miejsce, w którym ginie ocena.
-- **W17. `N`** dodaje tytuł: szukanie w MAL, wyniki w tej samej tabeli ze stanem na liście, `Enter` dodaje jako Planowane i
-  otwiera formularz.
+  drugie naciśnięcie i podaje liczbę. Zmiana wielu wpisów wchodzi w całości albo wcale. `Esc` najpierw odznacza, potem
+  czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”.
+- **W15. `Ctrl+Z`** cofa ostatnią zmianę zrobioną na Liście albo klawiszem `E` w całości, także zbiorową i usunięcie:
+  status, ocena i postęp wracają, również bez sieci. Kolejne cofają wcześniejsze, do zamknięcia panelu. Na innych
+  zakładkach `Ctrl+Z` cofa to, co dziś.
+- **W16. `Del`** usuwa wpis z listy MAL po drugim naciśnięciu. Pytanie mówi, że daty i notatki z MAL przepadną, bo ich
+  `Ctrl+Z` nie przywróci.
+- **W17. `N`** dodaje tytuł: szukanie w MAL, wyniki w tej samej tabeli ze stanem na liście. `Enter` otwiera formularz ze
+  statusem Planowane, a tytuł trafia na listę dopiero po zapisie. Tytuł, który już jest na liście, otwiera swój wpis.
 
 ## Wymagania: połączenie z AniShift
 
 - **W18. `E` „obejrzane”** na odcinku w Bibliotece i w odcinkach subskrypcji ustawia na MAL liczbę obejrzanych na numer
-  tego odcinka w obrębie wpisu. Nigdy jej nie obniża. Gdy wpisu nie ma na liście, dodaje go jako Oglądam. Komunikat podaje
-  tytuł i liczbę.
+  tego odcinka w obrębie wpisu; przy zaznaczeniu kilku liczy się najwyższy. Nigdy jej nie obniża, także gdy na telefonie
+  zaznaczono więcej, a AniShift jeszcze o tym nie wie. Status zmienia jak `+`. Gdy wpisu nie ma na liście, dodaje go jako
+  Oglądam. Komunikat podaje tytuł i liczbę. Odcinek bez numeru w obrębie wpisu (plik dodany ręcznie) daje jedno zdanie, że
+  trzeba go zaznaczyć na Liście.
 - **W19. `D` „pobierz”** otwiera odcinki wpisu w zakładce Anime z zaznaczonymi trzema następnymi do obejrzenia; `A`
-  zaznacza wszystkie, `D` pobiera.
-- **W20. `S` „subskrybuj”** zakłada subskrypcję wpisu, jak w Anime.
+  zaznacza wszystkie, `D` pobiera. `Esc` wraca na Listę do tego samego wiersza.
+- **W20. `S` „subskrybuj”** otwiera ten sam wybór odcinków, co `S` w Anime; `Esc` i zapis wracają na Listę. Gdy
+  subskrypcja już jest, mówi to.
 - **W21.** Pary numerów MAL i AniList zna rezydent. Gdy pary nie ma, akcja mówi to jednym zdaniem i nic nie zgaduje.
   Pobranie i usunięcie pliku nigdy nie zmienia listy na MAL.
-- **W22.** Tytuł z gotowymi odcinkami, którego nie ma na liście, stoi na górze „Wszystko” i „Oglądam” z oceną i odcinkami
-  `–`; `Enter` i `+` dodają go do listy.
+- **W22.** Tytuł, który AniShift pobierał, a którego nie ma na liście MAL, stoi we „Wszystko” i „Oglądam” z oceną i
+  odcinkami `–` i liczy się w obu liczbach. W kolejności domyślnej jest na górze, w innych tam, gdzie wypada. `+` dodaje
+  go jako Oglądam z jednym odcinkiem, `Enter` otwiera formularz ze statusem Oglądam. Bez sieci i przed odczytaniem jego
+  danych z MAL pokazuje nazwę z AniShift i `–`.
 
 ## Wymagania: manga, manhwa i nowelki
 
 - **W23. `G`** przełącza Anime i Mangi w tej samej zakładce; wybrany rodzaj widać w linii sortowania. Kolumny: Tytuł, MAL,
   Ocena, `Rozdziały`, `Tomy`, `Start` (rok), Typ (`Manga`, `Manhwa`, `Manhua`, `Light Novel`). Filtry nazywają się Czytam i
-  Przeczytane. Formularz ma Rozdziały i Tomy. `D`, `S` i `E` dla mang nie istnieją.
+  Przeczytane. `+` i `−` zmieniają rozdziały. Formularz ma Rozdziały i Tomy. `D`, `S` i `E` dla mang nie istnieją.
 
 ## Wymagania: działanie
 
@@ -103,8 +121,9 @@ wierszu pod kursorem.
 - **W25.** Odrzucona albo przegrana zmiana (`notices` rezydenta) pokazuje komunikat z tytułem także wtedy, gdy przyszła
   przy zamkniętym panelu. Każdy komunikat jest pokazany raz.
 - **W26.** Panel bez połączenia z rezydentem, z uszkodzoną albo pustą listą nie traci kursora ani wpisanego tekstu.
-- **W27.** Pomoc `?` opisuje każdy klawisz zakładki, a stopka mieści najważniejsze: `Enter edytuj`, `+ −`, `C`, `F`, `T`,
-  `/`.
+- **W27.** Pomoc `?` opisuje każdy klawisz zakładki słowami Listy (`Del usuń z listy`, nie „usuń pliki”), a stopka mieści
+  najważniejsze: `+ − odcinek`, `1–0 ocena`, `C obejrzane`, `Enter edytuj`, `Space zaznacz`, `F`, `T`, `/`. Gdy brak
+  miejsca, skraca się jak stopki innych zakładek.
 
 ## Klawisze zajęte przez cały panel
 
@@ -114,6 +133,7 @@ klawisz już tak działa; na Liście kopiowanie zostaje pod zaznaczeniem myszą 
 ## Poza zakresem
 
 - Daty początku i końca oglądania, powtórki, notatki i tagi z MAL.
+- Numer wiersza ze strony MAL, bo żadna zakładka panelu go nie ma; liczba wpisów stoi przy filtrze.
 - Sezony ([seasons-plan.md](https://github.com/MattyMroz/AniShift/pull/199)), opisy, obsada, pobieranie mang.
 
 ## Warunki przyjęcia

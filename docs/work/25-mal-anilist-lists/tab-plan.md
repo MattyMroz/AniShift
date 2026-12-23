@@ -21,51 +21,83 @@ do właściciela jako całość.
   „Odcinki”, „Gotowe” i „Stan”. Zaznaczenie `[x]` rysuje `_Canvas.box`.
 - Tytuł w panelu daje `episode_selection.entry_title`: angielski, inaczej romaji. `MalTitle.other_names` miesza dziś
   angielski, japoński i synonimy, więc nie wiadomo, która nazwa jest angielska.
-- Gotowe odcinki znają `library.downloaded_episodes` i `DownloadedEpisode.number` (numer w obrębie wpisu AniList). Parę
-  numerów daje ARM (`services/catalog/arm.py`), dziś bez pola `myanimelist` i tylko w jedną stronę.
+- Pobrane odcinki znają `library.downloaded_episodes` i `DownloadedEpisode.number` (numer w obrębie wpisu AniList), także
+  po usunięciu pliku. `LibrarySet` niesie dziś numer serii (`episode_entry`), a nie numer w obrębie wpisu. Parę numerów
+  daje ARM (`services/catalog/arm.py`), dziś bez pola `myanimelist` i tylko w jedną stronę. Usługa oddaje jeden obiekt, a
+  dla nieznanego numeru `null` z kodem 200, co `ArmCatalog.ids` traktuje dziś jak awarię.
+- `rules.edited` sam ustawia Obejrzane przy pełnej liczbie, gdy status nie jest podany; `rules.added` domyślnie daje
+  Planowane; nowsza zmiana z AniShift wygrywa z MAL także wtedy, gdy obniża liczbę. `queue.json` przechowuje `MalTitle`.
+- Linię pod tabelą składa `_notice_lines` z komunikatem i opisem razem i obcina całość do dwóch linii; `_unshown` zna tylko
+  Subskrypcje i wydania.
+- `_Fetcher`, `store_cover` i `cover_name` używają samego `mal_id`, a numery anime i mang się powtarzają.
 - Zakładkę Anime otwiera z zewnątrz `AnimeController.open_subscription`; wejścia „pokaż odcinki tego wpisu z
   zaznaczonymi” nie ma. Subskrypcję zakłada `ResidentSession.subscription_add`.
 - Gałąź `feat/panel-actions` zmienia ten sam `state.py`, zaznaczanie w Przetwarzaniu i `Ctrl+Z`.
 
 ## Decyzje
 
-- **D1.** Najpierw dołączamy `feat/panel-actions` po jej recenzji, żeby Lista korzystała z tego samego zaznaczania i nie
-  rozwiązywać konfliktów dwa razy. Gdy recenzja się przeciąga, krok 1 i 2 idą bez niej.
+- **D1.** Krok 1 nie zależy od `feat/panel-actions`. Krok 2 zaczyna się po dołączeniu tej gałęzi, gdy przejdzie recenzję,
+  bo daje `Ctrl+Z` osobne dla zakładki i wspólne zaznaczanie. Jej zmiany właściciel już przyjął, a oceni je w osobnym pull
+  requeście.
 - **D2.** Tabela Listy zostaje ekranem `render_anime`. Różnice idą do `_spec`, a nie do osobnego malowania.
-- **D3.** `MalTitle` dostaje pole `english`. Kopia `list.json` dostaje nową wersję schematu, a starą rezydent czyta z MAL
-  od nowa, bo kopię zawsze da się odtworzyć.
+- **D3.** `MalTitle` dostaje pole `english: str | None = None`; nazwa zostaje też w `other_names`, więc szukanie jej nie
+  gubi. Kopia `list.json` dostaje nową wersję schematu, a starą rezydent czyta z MAL od nowa, bo kopię zawsze da się
+  odtworzyć. Kolejka zostaje w tej samej wersji, bo stare wpisy czytają się z domyślną wartością.
 - **D4.** Pary numerów trzyma rezydent w `config/mal/ids.json` (`application/mal_list/ids.py`): dla wpisów, które AniShift
-  pobierał albo subskrybuje, i dla wpisu, z którego właściciel właśnie pobiera. Brak pary jest pamiętany tydzień. Zapytania
-  idą na wątku listy, pojedynczo, nigdy w odpowiedzi na klawisz inny niż `D` i `S`.
-- **D5.** `list_show` oddaje przy wpisie liczbę gotowych odcinków, najwyższy gotowy numer, numer AniList i czy jest
-  subskrypcja. Fakty podaje owner jedną funkcją; `automation.py` nie dostaje logiki.
-- **D6.** Cofanie (`Ctrl+Z`) żyje w panelu: wartości wpisów sprzed zmiany, w kolejności. Cofnięcie to zwykła zmiana przez
-  `list_change` albo `list_add`, więc działa też bez sieci i po konflikcie.
-- **D7.** Zmiana kilku wpisów to jedno polecenie `list_change_many`, zapisane w kolejce jednym zapisem pliku, bo 100
-  osobnych poleceń to 100 zapisów i połowicznie wykonana zmiana po zerwaniu połączenia.
-- **D8.** Formularz to ekran wewnątrz zakładki w układzie wierszy Ustawień (`←→` zmienia wartość), bez okna na wierzchu.
+  pobierał albo subskrybuje, i dla wpisu, z którego właściciel właśnie pobiera. `null` z ARM to brak pary, nie awaria;
+  brak pary jest pamiętany tydzień. Dwa wpisy AniList z tym samym numerem MAL dają jeden wiersz Listy z wyższym numerem
+  pobranym, a `D` i `S` otwierają wpis pobierany ostatnio. Zapytania idą na wątku listy, pojedynczo i po zmianach
+  czekających w kolejce; na odpowiedź czeka tylko klawisz `D`, `S` albo `E`.
+- **D5.** `ListRow` dostaje jedno pole `local: LocalFacts | None` z najwyższym pobranym numerem, numerem AniList i
+  informacją o subskrypcji. Fakty podaje owner jedną funkcją wstrzykniętą do `MalList`; `automation.py` nie dostaje logiki.
+  Zmiana faktów (pobranie, subskrypcja) publikuje to samo `list_changed`.
+- **D6.** Tytuły pobierane, a nieobecne na liście, `show` dokłada jako wiersze z `listed=None`. Dane tytułu rezydent czyta z
+  MAL raz i trzyma w `ids.json` obok pary; przed odczytem wiersz ma nazwę z AniShift.
+- **D7.** `list_change_many` i `list_remove_many` sprawdzają wszystkie wpisy, a potem zapisują kolejkę jednym zapisem; jeden
+  zły wpis odrzuca całość z jego tytułem. Każdy wpis niesie własną zmianę, więc to samo polecenie służy cofaniu. Oba i
+  `list_watched` należą do `_CHANGE_KINDS`, bo powtórzone polecenie nie może policzyć się dwa razy.
+- **D8.** `list_watched` („co najmniej N”) to osobna operacja dla `E`. Zmiana w kolejce niesie znacznik, że podnosi liczbę;
+  porównanie z MAL przed wysyłką porzuca ją bez komunikatu, gdy MAL ma tyle samo albo więcej. Bez przeczytanej listy
+  polecenie najpierw odczytuje wpis; bez sieci odmawia zdaniem, że trzeba ponowić, gdy listy nigdy nie czytano.
+- **D9.** Regułę statusu z W10 trzyma `rules.edited` dla dodatniego kroku i `list_watched`, więc komendy `anishift list`
+  zachowują się tak samo jak panel.
+- **D10.** Cofanie żyje w panelu: wartości wpisów sprzed zmiany, w kolejności; cofnięcie to `list_change_many` albo
+  `list_add`. Rezydent pamięta tytuły wpisów usuniętych od swojego startu, więc dodanie z powrotem nie pyta MAL.
+- **D11.** `list_notices_seen` niesie największy pokazany numer komunikatu; rezydent kasuje komunikaty do tego numeru.
+- **D12.** Formularz to ekran wewnątrz zakładki w układzie wierszy Ustawień (`←→` zmienia wartość), bez okna na wierzchu.
+  Zawsze wysyła status, bo inaczej pełna liczba odcinków ustawiłaby Obejrzane.
+- **D13.** Komunikat i opis wiersza to dwa osobne miejsca renderera tylko dla ekranu Listy; inne ekrany zostają bez zmian.
 
 ## Kroki
 
-Każdy krok kończy się testami, zrzutami porównanymi z istniejącą zakładką i commitem.
+Kroki idą po kolei, bo dzielą te same pliki. Każdy kończy się testami, zrzutami, recenzją innym modelem i commitem.
 
-1. **Widok (W1–W9, W24, W26).** Cofnięcie `55c17b97` w części kolumn, `english` w `services/mal`, nagłówki, zapis `2/13`,
-   kolumna Gotowe (puste dane do kroku 3), linia pod tabelą, sortowanie po średniej MAL, znikanie kolumn. Dowód: zestawienie
-   zrzutów z Subskrypcjami i Biblioteką z tych samych rozmiarów.
-2. **Zmiany (W10–W17, W25, W27).** `application/mal_list`: `list_change_many`. Panel: klawisze, zaznaczanie, formularz,
-   cofanie, dodawanie, usuwanie, komunikaty `notices` pokazywane raz (znacznik ostatniego pokazanego w ustawieniach panelu
-   nie powstaje: rezydent dostaje `list_notices_seen`). Dowód: testy każdego klawisza na atrapie rezydenta i na prawdziwym
-   `MalList`, szybkie `+` naciśnięte 20 razy, cofnięcie zmiany zbiorowej, odmowa MAL w trakcie.
-3. **Połączenie (W18–W22).** `ids.py`, ARM w obie strony z polem `myanimelist`, fakty o gotowych i subskrypcjach, wejście
-   do odcinków wpisu z zaznaczonymi trzema następnymi, `E` w Bibliotece i odcinkach subskrypcji. Dowód: testy z parą, bez
-   pary, z dwiema parami i bez sieci; żadne pobranie ani usunięcie nie zmienia listy.
-4. **Mangi (W23).** Przełącznik `G`, rozdziały i tomy w tabeli, formularzu, `C` i cofaniu.
+1. **Widok (W1–W9, W24, W26).** Cofnięcie `55c17b97` w części kolumn, `english`, nagłówki, zapis `2/13`, kolumna Pobrane
+   (puste dane do kroku 3), komunikat i opis wiersza osobno, sortowanie po średniej MAL i po nazwie widocznej, znikanie
+   kolumn. Dowód:
+   - test renderu 120×32 z okładką: nagłówki dokładnie `Tytuł`, `MAL`, `Ocena`, `Odcinki`, `Pobrane`, `Sezon`, `Typ`, a tytuł
+     co najmniej 28 znaków;
+   - testy 100 i 80 kolumn: które kolumny zniknęły i że każda ukryta wartość stoi w całości w opisie;
+   - test: pytanie o drugie naciśnięcie i stan połączenia widoczne w całości przy 80 kolumnach;
+   - test: brak `★` w tabeli, zapis `2/13`, tabela nie przesuwa się przy ruchu kursora ani przy braku okładki;
+   - zrzuty zestawione z Subskrypcjami i Biblioteką w tych samych rozmiarach, oglądane przez prowadzącego.
+2. **Zmiany (W10–W17, W25, W27).** `list_change_many`, `list_remove_many`, `list_notices_seen`, reguła statusu, pamięć
+   usuniętych tytułów. Panel: klawisze, zaznaczanie, formularz, cofanie, dodawanie, usuwanie, komunikaty. Dowód: test
+   każdego klawisza na atrapie rezydenta i na prawdziwym `MalList`; `+` naciśnięte szybko 20 razy; cofnięcie zmiany
+   zbiorowej i usunięcia bez sieci; odmowa jednego wpisu odrzuca całość; powtórzone polecenie liczy się raz; formularz
+   zapisuje 13/13 ze statusem Oglądam i kasuje ocenę.
+3. **Połączenie (W18–W22).** `ids.py`, ARM w obie strony, `LocalFacts`, numer w obrębie wpisu w `LibrarySet`, `list_watched`,
+   wejście do odcinków wpisu z zaznaczonymi trzema następnymi, wspólny szkic subskrypcji, `E`. Dowód: testy z parą, bez pary
+   (`null`), z dwoma wpisami na jeden numer MAL i bez sieci; `E` nie obniża liczby zmienionej na telefonie; tytuł z
+   usuniętymi plikami nadal stoi na górze; żadne pobranie ani usunięcie nie zmienia listy.
+4. **Mangi (W23).** Przełącznik `G`, rozdziały i tomy w tabeli, formularzu, `C` i cofaniu; okładki mang w osobnym katalogu i
+   osobnym `CoverImages`. Dowód: render obu rodzajów w trzech rozmiarach; anime i manga o tym samym numerze mają różne
+   okładki; `D`, `S` i `E` na mandze nie robią nic i nie stoją w podpowiedziach.
 5. **Odbiór.** Prowadzący przechodzi drogę z warunków przyjęcia w prawdziwej konsoli Windows i na prawdziwym koncie, potem
    niezależna recenzja zgodności ze specyfikacją. Znalezisko wraca do kroku, w którym powstało, i recenzja powtarza się do
    czystego wyniku.
 
-Kroki 1 i 2 robi jeden wykonawca (Opus), bo dzielą stan zakładki. Krok 3 zaczyna drugi wykonawca od strony rezydenta
-(`ids.py`, ARM, `list_show`) równolegle z krokiem 2, a panel podłącza po nim. Krok 4 po kroku 2.
+Kroki 1 i 2 robi jeden wykonawca (Opus), bo dzielą stan zakładki. Kroki 3 i 4 dostaje świeży wykonawca z gotowym kodem.
 
 ## Mapa plików
 
@@ -79,8 +111,10 @@ anishift/cli/interactive/mal_list.py, mal_list_view.py    MODIFY
 anishift/cli/interactive/mal_list_edit.py                 CREATE  zmiany, zaznaczanie, cofanie, formularz
 anishift/cli/interactive/anime_view.py, anime_state.py    MODIFY  _spec ekranu LIST i mang
 anishift/cli/interactive/anime.py                         MODIFY  wejście do odcinków wpisu z zaznaczeniem, E
-anishift/cli/interactive/state.py, state_library.py, actions.py   MODIFY  podłączenie, E, opisy klawiszy
+anishift/cli/interactive/state.py, state_library.py, actions.py   MODIFY  podłączenie, E, opisy klawiszy Listy
+anishift/paths.py                                         MODIFY  katalog okładek mang
 README.md, README.pl.md, config/README.md, AGENTS.md katalogów    MODIFY
+docs/work/25-mal-anilist-lists/*.md                       MODIFY  odstępstwa przyjęte w trakcie
 ```
 
 ## Zakazane
@@ -101,5 +135,5 @@ README.md, README.pl.md, config/README.md, AGENTS.md katalogów    MODIFY
 
 - **Zła zmiana na prawdziwej liście.** Testy na atrapie serwera MAL; prawdziwe konto dopiero w kroku 5, tytuł spoza listy.
 - **Podwójny klawisz.** `C`, `D`, `S`, `F` i `T` znaczą co innego w innych zakładkach; test sprawdza, że każda zakładka
-  odpowiada tylko na swoje.
+  odpowiada tylko na swoje. `E` w polu szukania i w zakresie odcinków zostaje literą.
 - **Zderzenie z PR #200 i poprawką ustawień** w `settings.py`: dołączane przed krokiem 5.

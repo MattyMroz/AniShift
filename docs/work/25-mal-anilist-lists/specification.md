@@ -39,40 +39,15 @@ co pobrał. Wynik jest dla jednej osoby, na jej komputerze.
 - MAL jest źródłem prawdy. AniShift trzyma kopię roboczą, żeby lista kilku tysięcy wpisów otwierała się bez czekania na
   sieć.
 
-### Lista
+### Zakładka
 
-- Tabela z jedną dużą okładką obok, która zmienia się z kursorem i myszą, jak w Bibliotece, bo terminal pokazuje jeden
-  obraz naraz.
-- Kolumny: tytuł, ocena właściciela, postęp „2 / 13”. Średnia MAL, sezon, typ i gatunki stoją w jednej linii pod tabelą
-  dla wybranego wiersza, bo jako kolumny zaśmiecały tabelę. Ocena jest samą liczbą, bo gwiazdka nachodziła na cyfrę.
-- Okładka z MAL wypełnia ramkę przez przycięcie, bez dorobionych pasków po bokach.
-- Filtry statusów z liczbą wpisów i filtr Wszystko. Wyszukiwarka `/` zna wszystkie formy tytułu, bo właściciel nie
-  pamięta, czy widział tytuł po angielsku, czy po japońsku.
-- Tytuł, którego AniShift pobrał więcej odcinków, niż jest zaznaczonych, stoi na samej górze i pokazuje obie liczby, bo
-  skończona subskrypcja znika, pliki bywają usunięte, a osobny filtr byłby kolejną rzeczą do pamiętania.
-- Sortowanie zmienia jeden klawisz: domyślne (najpierw tytuły z subskrypcją, potem ostatnio zmienione), tytuł, ocena, data
-  emisji, sezon, ile odcinków zostało.
+Wygląd, klawisze i połączenie z Biblioteką, subskrypcjami i pobieraniem opisuje tylko
+[tab-specification.md](tab-specification.md).
+
 - Tytuł nadawany przez dwa sezony należy do sezonu, w którym wystartował, bo tak zapisuje go MAL.
 - Panel jest po polsku, a gatunki i typy zostają w zapisie MAL.
-
-### Zmiana wpisu
-
-- `+` i `−` zmieniają postęp o jeden; ocenę ustawia cyfra (1–9, `0` to 10); `C` ustawia Obejrzane z pełną liczbą odcinków
-  i pyta o ocenę; `Enter` otwiera formularz ze statusem, oceną i dowolną liczbą odcinków; `Spacja` zaznacza kilka wpisów do
-  wspólnej zmiany; `Ctrl+Z` cofa ostatnią zmianę.
-- Postęp równy liczbie odcinków zmienia status na Obejrzane i mówi o tym.
-- Formularz podpisuje oceny słowami właściciela: 10 arcydzieło, 9 ma fajny pomysł, 8 coś ją wyróżnia, 7 normalna,
-  6 przeciętniak, 5 i niżej szkoda czasu.
-- Tytuł dodaje się do listy z wyszukiwarki i z sezonu. Usunięcie wpisu pyta o potwierdzenie.
-- Obejrzane zaznacza się ręcznie: na Liście, w Bibliotece i przy subskrypcji, bo AniShift nie wie, czy odcinek obejrzano
-  do końca. Pobranie i usunięcie pliku nigdy nie zmienia listy.
-- Numer odcinka zaznaczony w Bibliotece to numer w obrębie wpisu, nie numer z nazwy pliku.
-
-### Subskrypcje i pobieranie
-
+- Obejrzane zaznacza się ręcznie, bo AniShift nie wie, czy odcinek obejrzano do końca.
 - Import listy niczego nie subskrybuje i nie pobiera; robi to tylko właściciel.
-- Pobieranie z Listy otwiera istniejący ekran wyboru odcinków z zaznaczonymi trzema następnymi do obejrzenia, a `A`
-  zaznacza wszystkie, bo długa seria zapełniłaby dysk.
 
 ### Zgodność z MAL
 
@@ -141,7 +116,7 @@ Zrobiony 2026-12-23: każda zmiana została potwierdzona ponownym odczytem listy
 
 ## Otwarte
 
-- Ostateczny wygląd Listy: ocenia właściciel na działającej wersji w swoim terminalu.
+- Ostateczny wygląd Listy: ocenia właściciel na kompletnej, działającej wersji w swoim terminalu.
 - Obsada, opisy i materiał na podsumowania sezonów: [#192](https://github.com/MattyMroz/AniShift/issues/192), dopiero gdy
   będzie funkcja, która ich użyje.
 - Pobieranie mangi i manhwy: [#193](https://github.com/MattyMroz/AniShift/issues/193), po zbadaniu źródeł.
