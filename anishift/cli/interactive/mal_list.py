@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -162,6 +162,9 @@ _BACK_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt", "backspace
 
 _KEY_NAMES: Final[Mapping[str, str]] = MappingProxyType({"enter": "Enter", "text:-": MINUS})
 """Names of the keys a question asks to press again, where the key itself does not show it."""
+
+_LOST_ROW: Final[str] = "Zniknął wpis: "
+"""Beginning of the sentence about the entry under the cursor that went away without a key."""
 
 _LOST_MARKS: Final[str] = "Zniknęło zaznaczenie: "
 """Beginning of the sentence about marks that went away without a key."""
@@ -455,6 +458,12 @@ class _Fetcher:
 # ── Tab ───────────────────────────────────────────────────────────────────────
 
 
+def _gone(view: KindView, lost: Set[int]) -> str:
+    if any(view.rows[mal_id].listed is not None for mal_id in lost if mal_id in view.rows):
+        return f" · nie {plural(len(lost), 'należy', 'należą', 'należy')} już do tego widoku"
+    return f" · nie ma {plural(len(lost), 'go', 'ich', 'ich')} już na liście"
+
+
 class MalListTab:
     """Hold what the Lista tab shows and ask the resident for it outside the interface thread."""
 
@@ -647,7 +656,16 @@ class MalListTab:
     def _overlay(self, kind: MalKind) -> None:
         """Show the list of *kind* as the resident has it with the changes on their way."""
         view: KindView = self._views[kind]
+        pointed: ListRow | None = view.pointed()
         self._tell_lost(view, view.overlay(self._sending))
+        if pointed is None or not view.shown or view.place(pointed.title.mal_id) is not None:
+            return
+        if any(pointed.title.mal_id in operation.edits for operation in self._sending):
+            return
+        self._warn_lost(
+            view, Message(_LOST_ROW, safe_text(shown_name(pointed.title)), _gone(view, {pointed.title.mal_id}))
+        )
+        view.lost_cursor = True
 
     def _look_anew(self) -> None:
         """Let the changed entries of the opened list move to their places."""
@@ -655,18 +673,20 @@ class MalListTab:
         self._tell_lost(self._view, self._view.arrange())
 
     def _tell_lost(self, view: KindView, lost: frozenset[int]) -> None:
-        """Say that marks went away without a key, and keep the next change from reaching the row under the cursor."""
+        """Say that marks went away without a key."""
         if not lost:
             return
         rows: list[ListRow] = [view.rows[mal_id] for mal_id in lost if mal_id in view.rows]
-        ending: str = f" · nie {plural(len(lost), 'należy', 'należą', 'należy')} już do tego widoku"
-        if all(row.listed is None for row in rows):
-            ending = f" · nie ma {plural(len(lost), 'go', 'ich', 'ich')} już na liście"
-        view.lost_marks = Message(f"{_LOST_MARKS}{entries_text(len(lost))}{ending}")
+        told: Message = Message(f"{_LOST_MARKS}{entries_text(len(lost))}{_gone(view, lost)}")
         if len(lost) == 1 and rows:
-            view.lost_marks = Message(_LOST_MARKS, safe_text(shown_name(rows[0].title)), ending)
-        view.lost_told = False
-        self._speech.add(view.lost_marks)
+            told = Message(_LOST_MARKS, safe_text(shown_name(rows[0].title)), _gone(view, lost))
+        self._warn_lost(view, told)
+
+    def _warn_lost(self, view: KindView, told: Message) -> None:
+        """Say what went away, and keep the next change from reaching the row under the cursor."""
+        view.lost_marks = told
+        view.lost_told = view.lost_cursor = False
+        self._speech.add(told)
 
     def _switch_kind(self) -> None:
         self._view = self._views[MalKind.MANGA if self._view.kind is MalKind.ANIME else MalKind.ANIME]
@@ -873,6 +893,8 @@ class MalListTab:
         """Consume a key of this tab and report whether it was one."""
         with self._lock:
             self._opening = None
+            if key.casefold() not in _CHANGE_KEYS:
+                self._view.forget_cursor()
             repeated: bool = self._repeats(key)
             if self.input is None and (self._holds(key, repeated=repeated) or self._misses(key, repeated=repeated)):
                 return True
@@ -906,7 +928,7 @@ class MalListTab:
         return many and key.casefold() in _CHANGE_KEYS
 
     def _misses(self, key: str, *, repeated: bool) -> bool:
-        """Answer whether this change was meant for marks that went away without a key; it then only says so."""
+        """Answer whether this change was meant for entries that went away without a key; it then only says so."""
         view: KindView = self._view
         elsewhere: bool = self._form is not None or view.found is not None
         if view.lost_marks is None or elsewhere or key.casefold() not in _CHANGE_KEYS:
@@ -1280,6 +1302,7 @@ class MalListTab:
             if not 0 <= position < len(self._view.shown):
                 return False
             self._view.point(position)
+            self._view.forget_cursor()
             self._view.follow = False
         return True
 

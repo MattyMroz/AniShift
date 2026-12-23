@@ -891,6 +891,45 @@ def test_a_change_of_several_marked_entries_waits_when_some_of_them_went_away(
     assert owner.listed("Charlie")[1] == 5
 
 
+@pytest.mark.parametrize("key", ["text:1", "text:+", "text:-", "text:c", "delete", "enter"])
+def test_a_change_never_reaches_the_neighbour_of_an_entry_that_went_away_under_the_cursor(
+    panel: StateController, owner: _Editing, key: str
+) -> None:
+    _on(panel, "Alpha", chosen=ListFilter.CURRENT)
+    owner.phone("Alpha", status=MalStatus.ON_HOLD)
+    panel._mal.changed()
+    assert _said(panel) == "Zniknął wpis: Alpha · nie należy już do tego widoku"
+    before: tuple[ListRow, ...] = owner.entries
+    for _ in range(3):
+        panel.handle_key(key)
+
+    assert _said(panel).startswith("Zniknął wpis: Alpha · nie należy już do tego widoku · nic nie zmieniono")
+    assert (owner.sent(), owner.entries, panel._mal._form) == ([], before, None)
+    _keys(panel, "text:9")
+    assert len(owner.sent()) == 1
+
+
+def test_a_change_after_the_cursor_moved_off_an_entry_that_went_away_needs_no_second_press(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha", chosen=ListFilter.CURRENT)
+    owner.phone("Alpha", status=MalStatus.ON_HOLD)
+    panel._mal.changed()
+    _keys(panel, "down", "text:9")
+
+    assert len(owner.sent()) == 1
+
+
+def test_an_entry_removed_by_a_key_lets_the_next_change_reach_its_neighbour(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha", chosen=ListFilter.CURRENT)
+    _keys(panel, "delete", "delete", "text:9")
+
+    assert "Zniknął" not in _said(panel)
+    assert len(owner.sent()) == 2
+
+
 @pytest.mark.parametrize("key", ["text:f", "text:t", "text:r"])
 def test_marks_taken_off_by_a_key_need_no_warning(panel: StateController, owner: _Editing, key: str) -> None:
     _on(panel, "Alpha", chosen=ListFilter.CURRENT)
@@ -1423,6 +1462,8 @@ def test_a_question_survives_neither_the_loss_of_its_entry_nor_a_visit_elsewhere
     panel.handle_key("delete")
     owner.entries = tuple(row for row in owner.entries if row.title.name != "Bravo")
     panel._mal.changed()
+    _keys(panel, "delete")
+    assert _said(panel).startswith("Zniknął wpis: Bravo · nie ma go już na liście")
     _keys(panel, "delete")
     assert _said(panel).startswith("Usunąć Charlie?")
     _keys(panel, "right", "left", "delete")

@@ -647,6 +647,8 @@ def test_a_description_too_long_for_its_lines_loses_the_genres_first(panel: Stat
         ),
     )
     panel._mal.changed()
+    _frame(panel)
+    _keys(panel, "down")
     lines: list[str] = _under_the_table(_frame(panel, 80, 24))
     described: str = " ".join(lines[1:])
 
@@ -1278,8 +1280,7 @@ def test_a_change_announced_during_a_reading_is_read_after_it(owner: _Owner, mon
     monkeypatch.setattr(owner, "command", command)
     tab.enter()
 
-    assert "Delta" in tab.body(120, 32, None).plain
-    assert "Alpha" not in tab.body(120, 32, None).plain
+    assert [row.title.name for row in tab._view.shown] == ["Delta"]
     assert owner.kinds().count("list_show") == 2
 
 

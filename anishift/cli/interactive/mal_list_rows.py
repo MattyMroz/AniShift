@@ -120,8 +120,10 @@ class KindView:
         """Changed entries as they were before, which keep their old place until the owner looks at the list anew."""
         self.marks: set[int] = set()
         self.lost_marks: Message | None = None
-        """What the owner has to know before the next change, when marks went away without a key."""
+        """What the owner has to know before the next change, when its entries went away without a key."""
         self.lost_told: bool = False
+        self.lost_cursor: bool = False
+        """Whether only the entry under the cursor went away, so any other choice of a row ends the warning."""
         self.matched: list[ListRow] = []
         self.counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
         self.shown: list[ListRow] = []
@@ -205,6 +207,13 @@ class KindView:
         self.follow = True
         self.arrange()
         self.lost_marks = None
+        self.lost_cursor = False
+
+    def forget_cursor(self) -> None:
+        """End the warning about the entry under the cursor, because the owner chose where to go."""
+        if self.lost_cursor:
+            self.lost_marks = None
+            self.lost_cursor = False
 
     # ── Choice ────────────────────────────────────────────────────────────────
 
@@ -255,6 +264,10 @@ class KindView:
             self.marks = set() if listed <= self.marks else listed
         elif self.shown:
             self.marks ^= {self.shown[self.cursor].title.mal_id} & listed
+
+    def pointed(self) -> ListRow | None:
+        """Return the list entry a change would reach only because the cursor stands on it."""
+        return self.shown[self.cursor] if self.shown and self.found is None and not self.marks else None
 
     def targets(self) -> list[ListRow]:
         """Return the marked entries in the order of the table, or the one under the cursor."""
