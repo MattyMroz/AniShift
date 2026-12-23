@@ -14,7 +14,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   i `series_title`. Decyzje produktowe zostają w plannerze; staging publikuje `scheduler_runtime.py`.
 - Rdzeń nazwy pobranego odcinka składa wyłącznie `library.episode_file_stem` (`products.episode_stem`) z faktów
   `AcquisitionService.episode_name`, raz przy rezerwacji publikacji na puli transferów; nazwy z torrenta nie nazywają
-  zestawu z kluczem odcinka, a zarezerwowana nazwa się nie zmienia.
+  zestawu z kluczem odcinka, a zarezerwowana nazwa się nie zmienia. Odcinek bez nazwy czeka w stagingu: tytuł, z którego
+  nic nie zostaje, zgłasza się od razu, a milczenie katalogu po `NAME_NOTICE_S` (`_report_unnamed`).
 - Nazwy trwałych produktów pochodzą wyłącznie z `products.py`; nikt inny nie zapisuje literałów `.pl`, `.spoken.pl`,
   `.displayed.pl`, `.pl.mkv`, `.pl.mp4` ani `.m4a`.
 - CLI używa publicznej fasady `anishift.application`, nie wewnętrznych helperów I/O ani schedulera.
@@ -50,9 +51,20 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Odmowa zapisu stanu na końcu runu wraca przez `_retry_save`; do udanego zapisu run zostaje w `_pending`.
 - Nieudany odczyt biblioteki oddaje swoje pliki następnemu (`_return_changes`), a wyjątek przy automatycznym starcie
   jednej grupy nie przerywa pętli ownera ani pozostałych grup.
-- Awaria, która wstrzymuje wszystkie odcinki naraz, daje jedno powiadomienie (`_report_outage`): biblioteka po trzecim
-  nieudanym odczycie z rzędu, klient po `CLIENT_OUTAGE_NOTICE_S` nieudanych odczytów przy przyjętych pobraniach. Klucz
-  z `_OUTAGES` stoi w `notified` do pierwszego udanego odczytu, więc restart w trakcie awarii go nie powtarza.
+- Awaria, która wstrzymuje wszystkie odcinki naraz, daje jedno powiadomienie (`_report_outage`): biblioteka albo
+  narzędzia po trzecim nieudanym odczycie z rzędu, klient po `CLIENT_OUTAGE_NOTICE_S` nieudanych odczytów przy
+  przyjętych pobraniach, brak klucza usługi od razu. Klucz z `_OUTAGES` stoi w `notified` do pierwszego udanego
+  odczytu, a przy kluczu usługi do jego dodania albo zmiany silnika, więc restart w trakcie awarii go nie powtarza.
+- `ToolsUnavailableError` znaczy, że zawiodło narzędzie, nie plik: FFmpeg albo MKVToolNix nie dało się pobrać ani
+  uruchomić. Krok z `BINARY_NOT_FOUND` czeka na samoczynną powtórkę, a owner od razu czyta bibliotekę ponownie, bo ten
+  odczyt instaluje brakujące narzędzie; w czasie awarii narzędzi powtórki stoją i nie zużywają prób.
+- Brak klucza usługi to blokujący `PlanProblem` (`MISSING_KEY_PROBLEMS`, z `RunSettingsSnapshot.missing_keys`), więc
+  odmowa przychodzi przed płatnym krokiem. Zlecenie niedokończone czeka wtedy jako `PAUSED` albo na swojej powtórce
+  (`_held_runs`) i rusza samo po `reload_settings`.
+- Wznowienie, którego nowy plan jest zablokowany, nie zapisuje dziennika: `journal.persist()` z takim planem kasuje
+  listę `done`, czyli opłacone kroki, i zlecenia nie da się już dokończyć.
+- Wideo, które Auto wzięłoby, gdyby miało napisy, daje jedno zbiorcze powiadomienie po `SUBTITLE_NOTICE_S` bez
+  kolejnego takiego pliku; czas liczy się od nowa, bo kopiowanie serii i napisów trwa.
 - Ponowienie (P) i wznowienie po restarcie to jedna droga: `AppService.replan` planuje zapisane intencje
   niedokończonych grup na bieżących ustawieniach (tylko z plików przyjętych w checkpoincie; grupa skończona zostaje z
   checkpointu), a `RunJournal.rebase` (`recovery.rebase_plan`) zostawia z listy `done` checkpointu tylko krok, który
