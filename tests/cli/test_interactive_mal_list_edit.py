@@ -1310,6 +1310,7 @@ def test_a_form_that_met_a_change_from_mal_keeps_the_owner_on_the_list_until_ans
     owner.phone("Alpha", progress=9)
     panel._mal.changed()
     leave(panel)
+    leave(panel)
 
     assert panel._tab == 1
     assert owner.sent() == []

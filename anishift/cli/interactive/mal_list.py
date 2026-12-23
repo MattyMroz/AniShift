@@ -598,7 +598,9 @@ class MalListTab:
     def leave_form(self) -> bool:
         """Save an open form and answer whether the owner may leave the tab, or has to read what stopped the change."""
         with self._lock:
-            return self._form is None or self._save_form(self._form, None, leaving=True)
+            if self._form is None:
+                return True
+            return self._speech.question is None and self._save_form(self._form, None, leaving=True)
 
     def end(self) -> None:
         """Take note that the resident ended, and ask what to do with the changes of an open form."""
