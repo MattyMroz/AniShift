@@ -17,7 +17,6 @@ from anishift.application import (
     ListConnection,
     ListRow,
     ListStatus,
-    LocalFacts,
     MalKind,
     MalListed,
     MalStatus,
@@ -454,10 +453,6 @@ def unwatched(row: ListRow) -> bool:
     return row.local is not None and (row.local.downloaded or 0) > watched
 
 
-def _downloaded(local: LocalFacts | None) -> str:
-    return NO_VALUE if local is None or local.downloaded is None else str(local.downloaded)
-
-
 def score_text(listed: MalListed | None) -> str:
     """Return the owner's score, or a dash for a title without one."""
     return str(listed.score) if listed is not None and listed.score else NO_VALUE
@@ -503,13 +498,13 @@ def _status(row: ListRow) -> str:
 def _cells(row: ListRow, *, found: bool = False) -> tuple[str, ...]:
     title: MalTitle = row.title
     anime: bool = title.kind is MalKind.ANIME
-    owned: str = _downloaded(row.local) if anime else volumes_text(title, row.listed)
+    beside: tuple[str, ...] = () if anime else (volumes_text(title, row.listed),)
     return (
         _name_cell(shown_name(title)),
         _mean(title),
         score_text(row.listed),
         progress_text(title, row.listed),
-        _status(row) if found else owned,
+        *((_status(row),) if found else beside),
         _season(title) if anime else _start(title),
         _type(title),
     )
@@ -523,14 +518,14 @@ def column_widths(entries: Sequence[ListRow], *, found: bool = False) -> tuple[i
 
 def _anime_row(row: ListRow) -> AnimeRow:
     title: MalTitle = row.title
-    name, mean, score, progress, owned, date, kind = _cells(row)
+    name, mean, score, progress, *volumes, date, kind = _cells(row)
     return AnimeRow(
         str(title.mal_id),
         name,
         mean=mean,
         score=score,
         progress=progress,
-        ready=owned,
+        ready="".join(volumes),
         date=date,
         kind=kind,
         status=_status(row),
@@ -538,7 +533,6 @@ def _anime_row(row: ListRow) -> AnimeRow:
         detail=safe_text(shown_name(title)),
         original="" if shown_name(title) == title.name else safe_text(title.name),
         note=" · ".join(part for part in (_released(title), _genres(title)) if part),
-        unwatched=unwatched(row),
     )
 
 

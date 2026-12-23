@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -44,7 +45,7 @@ from anishift.services.mal import MalKind, MalListed, MalSeason, MalStatus, MalT
 pytestmark = pytest.mark.unit
 
 _NOW: Final[datetime] = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
-_COLUMNS: Final[tuple[str, ...]] = ("Tytuł", "MAL", "Ocena", "Odcinki", "Pobrane", "Sezon", "Typ")
+_COLUMNS: Final[tuple[str, ...]] = ("Tytuł", "MAL", "Ocena", "Odcinki", "Sezon", "Typ")
 _FIRST_KEYS: Final[tuple[str, ...]] = ("+ ", "F filtr", "Enter ", "N szukaj")
 _QUESTION: Final[str] = "Usunąć z listy MAL? Daty i notatki przepadną · Del jeszcze raz usuwa"
 
@@ -401,7 +402,7 @@ def _rows(frame: str) -> list[str]:
 def test_missing_values_leave_a_dash_in_every_column_but_the_episodes(panel: StateController) -> None:
     row: str = next(row for row in _rows(_frame(panel)) if "Charlie" in row)
 
-    assert row.split() == ["Charlie", "–", "–", "1/?", "–", "–", "–"]
+    assert row.split() == ["Charlie", "–", "–", "1/?", "–", "–"]
 
 
 def test_every_value_stands_under_its_heading(panel: StateController, owner: _Owner) -> None:
@@ -424,9 +425,9 @@ def test_every_value_stands_under_its_heading(panel: StateController, owner: _Ow
     header: str = _header(frame)
     row: str = next(line for line in frame.splitlines() if "Kuroi Tokei" in line)
 
-    assert row.split() == [POINTER, "[", "]", "Kuroi", "Tokei", "8.40", "9", "2/13", "5", "Lato", "2023", "Movie"]
-    assert [row.index(value) for value in ("Kuroi", "2/13", "5  ", "Lato", "Movie")] == [
-        header.index(label) for label in ("Tytuł", "Odcinki", "Pobrane", "Sezon", "Typ")
+    assert row.split() == [POINTER, "[", "]", "Kuroi", "Tokei", "8.40", "9", "2/13", "Lato", "2023", "Movie"]
+    assert [row.index(value) for value in ("Kuroi", "2/13", "Lato", "Movie")] == [
+        header.index(label) for label in ("Tytuł", "Odcinki", "Sezon", "Typ")
     ]
     assert [row.index(value) + len(value) for value in ("8.40", "9")] == [
         header.index(label) + len(label) for label in ("MAL", "Ocena")
@@ -468,14 +469,14 @@ def test_120_columns_beside_a_cover_show_every_column_and_28_cells_of_the_title(
     ("columns", "rows", "covered", "hidden"),
     [
         (120, 40, True, ()),
-        (104, 40, True, ("Typ",)),
-        (92, 40, True, ("Sezon", "Typ")),
-        (84, 40, True, ("MAL", "Sezon", "Typ")),
-        (76, 40, True, ("MAL", "Pobrane", "Sezon", "Typ")),
-        (68, 40, True, ("MAL", "Ocena", "Pobrane", "Sezon", "Typ")),
-        (66, 40, False, ("MAL", "Sezon", "Typ")),
-        (80, 24, False, ("Typ",)),
-        (50, 24, False, ("MAL", "Ocena", "Pobrane", "Sezon", "Typ")),
+        (94, 40, True, ("Typ",)),
+        (84, 40, True, ("Sezon", "Typ")),
+        (76, 40, True, ("MAL", "Sezon", "Typ")),
+        (70, 40, True, ("MAL", "Ocena", "Sezon", "Typ")),
+        (66, 40, False, ("Sezon", "Typ")),
+        (80, 24, False, ()),
+        (72, 24, False, ("Typ",)),
+        (50, 24, False, ("MAL", "Ocena", "Sezon", "Typ")),
     ],
 )
 def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_the_description(  # noqa: PLR0913, PLR0917
@@ -508,7 +509,6 @@ def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_t
     facts: dict[str, str] = {
         "MAL": "MAL 8.45",
         "Ocena": "ocena 9",
-        "Pobrane": "pobrane 12",
         "Sezon": "sezon Lato 2023",
         "Typ": "typ TV",
     }
@@ -639,18 +639,40 @@ def test_an_icon_and_the_name_of_its_genre_never_part(panel: StateController, ow
     assert all(any(label in line for line in lines) for label in labels)
 
 
-def test_the_downloaded_number_is_green_only_with_unwatched_episodes(panel: StateController, owner: _Owner) -> None:
+def _green(text: Text) -> set[str]:
+    return {text.plain[span.start : span.end].strip() for span in text.spans if str(span.style) == "success"}
+
+
+def test_watched_episodes_are_green_as_in_the_subscriptions(panel: StateController, owner: _Owner) -> None:
     owner.entries = (
         _entry(1, "Behind", progress=2, updated=1, local=LocalFacts(downloaded=57)),
-        _entry(2, "Watched", progress=68, parts=80, updated=2, local=LocalFacts(downloaded=68)),
+        _entry(2, "Watched", progress=68, parts=80, updated=2),
+        _entry(3, "Unstarted", progress=0, parts=24, updated=3),
+        replace(_entry(4, "Outside"), listed=None, local=LocalFacts(downloaded=1)),
     )
     panel._mal.changed()
     text: Text = panel.render(120, 32)
-    green: set[str] = {text.plain[span.start : span.end].strip() for span in text.spans if str(span.style) == "success"}
+    subscribed: AnimeRow = AnimeRow("1", "Alpha", number="2/13", ready="7", status="")
+    others: tuple[AnimeRow, ...] = (subscribed, replace(subscribed, key="2", number="0/24"))
+    subscriptions: Text = render_anime(AnimeSnapshot(AnimeScreen.SUBSCRIPTIONS, "", others), 120, 24, 0).text
 
-    assert "68" in text.plain
-    assert "57" in green
-    assert "68" not in green
+    assert "0/24" in text.plain
+    assert "57" not in text.plain
+    assert _green(text) == {"2/12", "68/80"}
+    assert _green(subscriptions) == {"2/13"}
+
+
+@pytest.mark.parametrize(
+    "screen",
+    [AnimeScreen.TITLES, AnimeScreen.ENTRIES, AnimeScreen.FOUND, AnimeScreen.MANGA_LIST, AnimeScreen.MANGA_FOUND],
+)
+def test_watched_episodes_and_read_chapters_are_green_in_every_table(screen: AnimeScreen) -> None:
+    rows: tuple[AnimeRow, ...] = tuple(
+        AnimeRow(str(number), f"Title {number}", score="8", progress=progress, ready="3/9")
+        for number, progress in enumerate(("2/13", "0/24", "–", "5/?"))
+    )
+
+    assert _green(render_anime(AnimeSnapshot(screen, "", rows), 120, 24, 0).text) == {"2/13", "5/?"}
 
 
 def test_the_search_knows_the_list_and_hears_its_changes_while_the_tab_is_closed(owner: _Owner) -> None:
@@ -765,7 +787,7 @@ def test_a_description_too_long_for_its_lines_loses_the_genres_first(panel: Stat
     assert lines[0] == ""
     assert ("The Black Clock " * 5).strip() in described
     assert "Kuroi Tokei Kuroi" in described
-    assert described.startswith("sezon Jesień 2023 · typ Special · The Black Clock")
+    assert described.startswith("typ Special · The Black Clock")
     assert "emisja od 01.10.2023" in described
     assert "Mystery" not in described
     assert lines[3].endswith("…")
@@ -881,7 +903,7 @@ def test_hidden_values_stand_before_very_long_names(panel: StateController, owne
 
     described: str = " ".join(_under_the_table(_frame(panel, 50, 24))[1:])
 
-    assert described.startswith("MAL 8.45 · ocena 9 · pobrane 7 · sezon Jesień 2023 · typ TV Special · The Black")
+    assert described.startswith("MAL 8.45 · ocena 9 · sezon Jesień 2023 · typ TV Special · The Black")
 
 
 def test_the_end_of_a_pause_is_noticed_without_an_event_and_r_works_again() -> None:

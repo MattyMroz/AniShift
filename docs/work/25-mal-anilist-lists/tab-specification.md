@@ -38,17 +38,14 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   - `Tytuł`: angielski, gdy MAL go zna, inaczej nazwa z MAL, tak jak `entry_title` w całym panelu;
   - `MAL`: średnia z dwoma miejscami, do prawej;
   - `Ocena`: ocena właściciela, sama liczba, do prawej;
-  - `Odcinki`: `2/13`, zapis jak w Subskrypcjach; nieznana liczba to `2/?`;
-  - `Pobrane`: najwyższy numer odcinka tego wpisu, który AniShift pobrał i odłożył gotowy do Biblioteki, także gdy plik
-    już usunięto, bo właściciel ma zobaczyć różnicę wobec obejrzanych również po posprzątaniu Biblioteki; liczba jest
-    zielona, gdy jest większa od liczby obejrzanych;
+  - `Odcinki`: `2/13`, zapis i kolor jak w Subskrypcjach: zielone, gdy obejrzano choć jeden odcinek; nieznana liczba to
+    `2/?`. Tak samo wyglądają Rozdziały mang i wyniki wyszukiwarek;
   - `Sezon`: `Lato 2023`;
   - `Typ`: `TV`, `Movie`, `OVA`, `ONA`, `Special`.
-  Brak wartości to `–`. Kolumny mają jedną szerokość dla całej listy danego rodzaju, więc ani przewijanie, ani zmiana
+  Liczby pobranych odcinków Lista nie pokazuje, bo widać ją w Subskrypcjach. Brak wartości to `–`, nigdy zielona. Kolumny mają jedną szerokość dla całej listy danego rodzaju, więc ani przewijanie, ani zmiana
   filtra, sortowania czy szukanego tekstu nie rusza tabeli.
 - **W4. Szerokość.** Przy 120 kolumnach z okładką widać wszystkie kolumny, a tytuł ma co najmniej 28 znaków. Gdy tytuł
-  miałby mniej, znikają kolejno: Typ, Sezon, MAL, Pobrane, Ocena, a dopiero po nich okładka. Tytuł i Odcinki zostają
-  zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
+  miałby mniej, znikają kolejno: Typ, Sezon, MAL, Ocena, a dopiero po nich okładka. Tytuł i Odcinki zostają zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
 - **W5. Pod tabelą** są dwa osobne miejsca. Pierwsza linia należy do komunikatu, pytania o drugie naciśnięcie i stanu
   połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Gdy komunikat i stan nie mieszczą się obok siebie, stan
   zajmuje następną linię, a opis ma o jedną mniej. Następne linie opisują wybrany wiersz: ukryte kolumny, bo ich wartości
@@ -63,9 +60,9 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
   najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
-  ostatnio zmienione. Domyślna to: najpierw wpisy, w których `Pobrane` jest większe od liczby obejrzanych, potem wpisy z
-  subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po tytule i remisy używają nazwy, którą
-  widać w tabeli. Nieznane wartości stoją na końcu.
+  ostatnio zmienione. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy odcinek, niż właściciel obejrzał, także
+  po usunięciu pliku, potem wpisy z subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po
+  tytule i remisy używają nazwy, którą widać w tabeli. Nieznane wartości stoją na końcu.
 - **W8. Szukanie.** `/` jak w Bibliotece, po każdej nazwie tytułu.
 - **W9. Stany.** Brak identyfikatora, niezalogowany, pierwsze czytanie, bez sieci, przerwa z odliczaniem, czekające
   zmiany, pusty filtr i brak wyniku mają własne zdanie w miejscu, w którym inne zakładki pokazują komunikat.

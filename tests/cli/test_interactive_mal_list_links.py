@@ -418,7 +418,7 @@ def test_the_title_outside_the_list_stands_on_top_with_dashes_and_counts_in_two_
     frame: str = _frame(panel)
     assert "Wszystko 5 · Oglądam 5" in frame
     assert _names(panel)[:2] == ["Yankee", "Zulu"]
-    assert _line(panel, "Zulu").split()[-6:-1] == ["–", "–", "–", "1", "–"]
+    assert _line(panel, "Zulu").split()[-5:-1] == ["–", "–", "–", "–"]
     panel.handle_key("text:t")
     assert _names(panel) == ["Alpha", "Bravo", "Charlie", "Yankee", "Zulu"]
     panel.handle_key("mal_filter:completed")

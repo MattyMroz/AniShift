@@ -126,9 +126,6 @@ NO_BREAK: Final[str] = "\u00a0"
 _GLUE: Final[str] = "\ue000"
 """Stand-in for the no-break space while Rich wraps, because Rich breaks a line at every kind of space."""
 
-_DOWNLOADED_COLUMN: Final[int] = 4
-"""Position of the Pobrane column in the anime list, green while it holds unwatched episodes."""
-
 _BOXED_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
     {AnimeScreen.EPISODES, AnimeScreen.RELEASES, AnimeScreen.LIST, AnimeScreen.MANGA_LIST}
 )
@@ -165,6 +162,7 @@ class _Table:
     right: tuple[int, ...] = ()
     floor: int = _TITLE_FLOOR
     drops_empty: bool = False
+    progress: int | None = None
 
 
 class _Canvas:
@@ -450,6 +448,7 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             optional=(3, 2),
             right=(2,),
             drops_empty=True,
+            progress=3,
         )
     if screen is AnimeScreen.RELEASES:
         return _Table(
@@ -479,6 +478,7 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             0,
             whole_status=True,
             optional=(2, 1),
+            progress=1,
         )
     if screen is AnimeScreen.LIBRARY:
         return _Table(
@@ -490,11 +490,21 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             optional=(1,),
             right=(1,),
         )
-    if screen in {AnimeScreen.LIST, AnimeScreen.MANGA_LIST}:
-        anime: bool = screen is AnimeScreen.LIST
-        counted: tuple[str, ...] = ("Odcinki", "Pobrane", "Sezon") if anime else ("Rozdziały", "Tomy", "Start")
+    if screen is AnimeScreen.LIST:
         return _Table(
-            ("Tytuł", "MAL", "Ocena", *counted, "Typ"),
+            ("Tytuł", "MAL", "Ocena", "Odcinki", "Sezon", "Typ"),
+            lambda item: (item.title, item.mean, item.score, item.progress, item.date, item.kind),
+            6,
+            0,
+            (0,) * 6,
+            optional=(5, 4, 1, 2),
+            right=(1, 2),
+            floor=_LIST_TITLE_FLOOR,
+            progress=3,
+        )
+    if screen is AnimeScreen.MANGA_LIST:
+        return _Table(
+            ("Tytuł", "MAL", "Ocena", "Rozdziały", "Tomy", "Start", "Typ"),
             lambda item: (item.title, item.mean, item.score, item.progress, item.ready, item.date, item.kind),
             6,
             0,
@@ -502,9 +512,10 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             optional=(6, 5, 1, 4, 2),
             right=(1, 2),
             floor=_LIST_TITLE_FLOOR,
+            progress=3,
         )
     if screen in {AnimeScreen.FOUND, AnimeScreen.MANGA_FOUND}:
-        counted = (
+        counted: tuple[str, ...] = (
             ("Odcinki", "Na liście", "Sezon") if screen is AnimeScreen.FOUND else ("Rozdziały", "Na liście", "Start")
         )
         return _Table(
@@ -516,6 +527,7 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             optional=(6, 5, 1, 2),
             right=(1, 2),
             floor=_LIST_TITLE_FLOOR,
+            progress=3,
         )
     return _Table(
         ("Nr", "Tytuł", "Emisja", "Stan"),
@@ -710,18 +722,16 @@ def _item(  # noqa: PLR0913, PLR0917
         canvas.put(row, 2, ("*" if item.suggested else " ") + ("!" if item.uncertain else " "), "warning")
     searching: bool = item.key in snapshot.searching
     values: list[str] = _values(snapshot, item, now)
-    right: tuple[int, ...] = _spec(snapshot.screen).right
+    spec: _Table = _spec(snapshot.screen)
     for position, start, width in columns:
-        value: str = values[position].rjust(width) if position in right else values[position]
+        value: str = values[position].rjust(width) if position in spec.right else values[position]
         status: bool = position == len(values) - 1
-        downloaded: bool = (
-            snapshot.screen is AnimeScreen.SUBSCRIPTIONS and position == 1 and not value.startswith("0/")
-        ) or (snapshot.screen is AnimeScreen.LIST and position == _DOWNLOADED_COLUMN and item.unwatched)
+        begun: bool = position == spec.progress and value[:1].isdigit() and not value.startswith("0/")
         canvas.put(
             row,
             start,
             fit(value, width),
-            "success" if downloaded else _value_style(value, active=active, item=item, searching=searching and status),
+            "success" if begun else _value_style(value, active=active, item=item, searching=searching and status),
             selectable=not (searching and status),
         )
 
