@@ -530,8 +530,8 @@ class StateController:
     def handle_key(self, key: str) -> StateResult:  # noqa: PLR0911
         """Navigate the shared list or submit one explicit action."""
         with self._lock:
-            if key == _AUTOMATION_KEY:
-                return self._action_key("o")
+            if self._finished or key == _AUTOMATION_KEY:
+                return self._key_after_end(key) if self._finished else self._action_key("o")
             logged: StateResult | None = None if self._log is None else self._log_key(key)
             if logged is not None:
                 return logged
@@ -861,6 +861,11 @@ class StateController:
             controller.link_list(self._return_to_list, self._list_notice, self._mal.known, self._mal.read_known)
 
             controller.refresh_subscriptions(self._subscriptions, paused=self._automation_paused())
+
+    def _key_after_end(self, key: str) -> StateResult:
+        self._taken_by_list(key)
+        self._invalidate()
+        return StateResult.CONTINUE
 
     def _taken_by_list(self, key: str) -> bool:
         if self._mal.editing and key.startswith(_CLICKED_TAB):

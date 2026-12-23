@@ -30,7 +30,7 @@ from anishift.cli.interactive.mal_list import MalAccount, MalListTab
 from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, found_actions, list_actions
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
-from anishift.cli.interactive.state import StateController, StateResult, tab_key
+from anishift.cli.interactive.state import _AUTOMATION_KEY, StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import TOO_MANY_CONNECTIONS, ControlError, ControlErrorCode
 from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus
@@ -1437,6 +1437,36 @@ def test_a_change_that_missed_the_ended_resident_stays_on_the_screen_until_a_key
     assert _said(panel).startswith("Brak połączenia z procesem w tle · zmiana nie weszła")
     _keys(panel, "down")
     assert panel.finished()
+
+
+@pytest.mark.parametrize("key", [tab_key(2), tab_key(4), _AUTOMATION_KEY, "tab", "text:u"])
+def test_no_key_reaches_a_resident_that_ended_while_a_missed_change_is_on_the_screen(
+    panel: StateController, owner: _Editing, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions: list[str] = []
+    _on(panel, "Alpha")
+    _end_resident(panel)
+    _keys(panel, "text:+")
+    monkeypatch.setattr(owner, "new_session", lambda: sessions.append("new"))
+    monkeypatch.setattr(panel, "_command", lambda kind, payload: sessions.append(kind))
+
+    assert panel.handle_key(key) is StateResult.CONTINUE
+    assert sessions == []
+    assert panel.finished()
+
+
+def test_a_question_about_many_entries_after_the_end_of_the_resident_names_their_number(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner: _Editing = _Editing(tuple(_entry(n, f"Title {n:03}", updated=n) for n in range(1, 26)))
+    panel: StateController = _panel(monkeypatch, owner)
+    _keys(panel, "text:a", "enter", "down", "text:7")
+    _end_resident(panel)
+
+    assert "25 wpisów" in _frame(panel)
+    _keys(panel, "escape")
+    assert owner.sent() == []
+    panel.close()
 
 
 @pytest.mark.parametrize("opened", [("enter",), ("text:/",), ("text:n",)])

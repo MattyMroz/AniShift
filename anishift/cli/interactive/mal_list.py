@@ -1274,6 +1274,8 @@ class MalListTab:
             self._form = EntryForm(targets, marked=bool(self._view.marks) and self._view.found is None, status=status)
 
     def _ask_form(self, form: EntryForm, message: Message) -> None:
+        if len(form.rows) > CONFIRM_ABOVE:
+            message = replace(message, tail=f"{message.tail} · {entries_text(len(form.rows))}")
         self._speech.question = Question("enter", frozenset(row.title.mal_id for row in form.rows), message)
 
     def _show_newer(self, form: EntryForm, newer: list[ListRow]) -> None:
