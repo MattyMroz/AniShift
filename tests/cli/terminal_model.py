@@ -23,6 +23,7 @@ SIZE: tuple[int, int] = (140, 40)
 _CSI: re.Pattern[str] = re.compile(r"\x1b\[([?>=]?)([\d;]*)([ -/]*)([@-~])")
 _RASTER: re.Pattern[str] = re.compile(r'"1;1;(\d+);(\d+)')
 _EMOJI_FORM: str = "\ufe0f"
+_FIRST_EMOJI: str = "\U0001f000"
 
 type Pixel = tuple[str, int, int] | None
 
@@ -36,7 +37,10 @@ def image(tag: object, columns: int, rows: int) -> NativeImage:
 
 
 class VtScreen:
-    def __init__(self, columns: int, rows: int, cell: tuple[float, float] = CELL) -> None:
+    def __init__(
+        self, columns: int, rows: int, cell: tuple[float, float] = CELL, *, narrow_icons: bool = False
+    ) -> None:
+        self.narrow_icons: bool = narrow_icons
         self.columns: int = columns
         self.rows: int = rows
         self.cell: tuple[float, float] = cell
@@ -111,8 +115,9 @@ class VtScreen:
 
     def _print(self, character: str) -> None:
         row, column = self.cursor
-        width: int = get_cwidth(character)
-        if character == _EMOJI_FORM and column and get_cwidth(self.text[row][column - 1]) == 1:
+        width: int = 1 if self.narrow_icons and character >= _FIRST_EMOJI else get_cwidth(character)
+        signed: bool = character == _EMOJI_FORM and not self.narrow_icons
+        if signed and column and get_cwidth(self.text[row][column - 1]) == 1:
             self.text[row][column - 1 : column + 1] = [self.text[row][column - 1], ""]
             self.cursor = (row, min(column + 1, self.columns - 1))
         if width == 0:
@@ -181,7 +186,7 @@ class Shown:
 
 
 class Terminal:
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         frames: Callable[[int, int], Text],
         images: Callable[[], NativeImage | None],
@@ -189,6 +194,7 @@ class Terminal:
         nudge: Callable[[NativeImage], int] = lambda _image: 0,
         elapsed: Callable[[], float] = lambda: 0.0,
         cell: tuple[float, float] = CELL,
+        narrow_icons: bool = False,
     ) -> None:
         self.elapsed: Callable[[], float] = elapsed
         self.frames: Callable[[int, int], Text] = frames
@@ -196,7 +202,7 @@ class Terminal:
         self.nudge: Callable[[NativeImage], int] = nudge
         self.size: Size = Size(rows=SIZE[1], columns=SIZE[0])
         self.stream: StringIO = StringIO()
-        self.screen: VtScreen = VtScreen(*SIZE, cell)
+        self.screen: VtScreen = VtScreen(*SIZE, cell, narrow_icons=narrow_icons)
         self.frame: Text = Text()
         self.shown: Shown | None = None
         output: Vt100_Output = Vt100_Output(self.stream, lambda: self.size, term="xterm-256color")
@@ -255,7 +261,11 @@ class Terminal:
         shown: Shown | None = self.shown
         lines: list[str] = self.frame.plain.replace(NATIVE_IMAGE_ANCHOR, " ").split("\n")
         for row in range(self.screen.rows):
-            expected: list[str] = _cells(lines[row] if row < len(lines) else "", self.screen.columns)
+            expected: list[str] = _cells(
+                lines[row] if row < len(lines) else "",
+                self.screen.columns,
+                tail=" " if self.screen.narrow_icons else "",
+            )
             beside: bool = shown is None or not shown.row <= row < shown.row + shown.image.cell_rows
             if beside and self.screen.text[row] == expected and not any(self.screen.pixels[row]):
                 continue
@@ -282,14 +292,14 @@ def _holds(shown: Shown, row: int, column: int) -> bool:
     )
 
 
-def _cells(line: str, columns: int) -> list[str]:
+def _cells(line: str, columns: int, *, tail: str) -> list[str]:
     cells: list[str] = []
     for character in line:
         width: int = get_cwidth(character)
         if character == _EMOJI_FORM and cells and get_cwidth(cells[-1]) == 1:
-            cells.append("")
+            cells.append(tail)
         if width:
-            cells.extend([character, *[""] * (width - 1)])
+            cells.extend([character, *[tail if character >= _FIRST_EMOJI else ""] * (width - 1)])
     return (cells + [" "] * columns)[:columns]
 
 

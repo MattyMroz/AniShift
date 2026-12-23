@@ -368,17 +368,22 @@ def test_a_zoom_while_the_panel_runs_measures_the_cell_again_and_leaves_no_pixel
     assert len(probes) == 1
 
 
-def test_lines_with_wide_icons_replacing_each_other_leave_no_shifted_cell() -> None:
+@pytest.mark.parametrize("narrow_icons", [False, True])
+def test_lines_with_icons_replacing_each_other_leave_no_shifted_cell(narrow_icons: bool) -> None:
     lines: tuple[str, ...] = (
         "emisja 2025 · ⚔️ Action · 📌 Adventure",
         "emisja 2025 · ⚔️ Action · 🛰️ Sci-Fi · School",
         "emisja 2025 · 💢 Drama · School",
+        "emisja 2019 · 😆 Comedy · 🏷️ Harem · 🏷️ Otaku Culture · 💘 Romance · 🏷️ School",
+        "日本語 🩺🪄x ☕ Slice of Life",
         "a ⚔️ Action · 🛰️ Sci-Fi",
         "⚔️",
         "",
     )
     shown: list[str] = [""]
-    terminal: model.Terminal = model.Terminal(lambda _columns, _rows: Text(f"Lista\n{shown[0]}\nkoniec"), lambda: None)
+    terminal: model.Terminal = model.Terminal(
+        lambda _columns, _rows: Text(f"Lista\n{shown[0]}\nkoniec"), lambda: None, narrow_icons=narrow_icons
+    )
 
     for first, second in itertools.permutations(lines, 2):
         for line in (first, second):

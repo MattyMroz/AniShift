@@ -38,10 +38,13 @@ _RESTORE_CURSOR: Final[str] = "\x1b8"
 
 
 _EMOJI_FORM: Final[str] = "\ufe0f"
-"""Selector that makes the terminal draw the sign before it 2 cells wide, while Prompt Toolkit still counts 1."""
+"""Selector that asks for the emoji form of the sign before it."""
 
-_CELL_BACK: Final[str] = "\x1b[D"
-"""VT sequence moving the cursor 1 cell left."""
+_FIRST_EMOJI: Final[str] = "\U0001f000"
+"""Start of the Unicode blocks whose signs some terminals count as 1 cell and others as 2."""
+
+_ICON_BACK: Final[str] = "\x1b[2D"
+"""VT sequence moving the cursor back over the 2 cells kept for an icon."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,14 +101,41 @@ def raster_frame(
 
 
 def seat_icons(fragments: StyleAndTextTuples) -> StyleAndTextTuples:
-    """Give each sign with the emoji selector a blank cell that it is drawn over, so both widths agree."""
+    """Draw each icon over 2 blanks and return the cursor, so no count of its cells by the terminal shifts the line."""
     seated: StyleAndTextTuples = []
-    for style, text, *_rest in fragments:
+    icon: str = ""
+    for own_style, text, *_rest in fragments:
+        style: str = own_style
+        if text == _EMOJI_FORM and icon:
+            icon += text
+            continue
         if text == _EMOJI_FORM and seated and get_cwidth(seated[-1][1]) == 1:
-            sign: str = seated.pop()[1]
-            seated.extend([(style, " "), (_ESCAPE_STYLE, _CELL_BACK), (style, sign)])
+            icon = seated.pop()[1] + text
+            seated.extend((style + _icon_style(icon, cell) + _KEPT, " ") for cell in range(2))
+            continue
+        if style == _ESCAPE_STYLE:
+            seated.append((style, text))
+            continue
+        if icon:
+            seated.append((_ESCAPE_STYLE, f"{_SAVE_CURSOR}{_ICON_BACK}{icon}{_RESTORE_CURSOR}"))
+            if text == "\n":
+                seated.append((_icon_style(icon, 2) + _KEPT, " "))
+            else:
+                style += _icon_style(icon, 2) + (_KEPT if text == " " else "")
+            icon = ""
+        if len(text) == 1 and text >= _FIRST_EMOJI and get_cwidth(text) == 2:  # noqa: PLR2004
+            icon = text
+            seated.extend((style + _icon_style(icon, cell) + _KEPT, " ") for cell in range(2))
+            continue
         seated.append((style, text))
+    if icon:
+        seated.append((_ESCAPE_STYLE, f"{_SAVE_CURSOR}{_ICON_BACK}{icon}{_RESTORE_CURSOR}"))
+        seated.append((_icon_style(icon, 2) + _KEPT, " "))
     return seated
+
+
+def _icon_style(icon: str, cell: int) -> str:
+    return f" class:icon-{ord(icon[0]):x}-{cell}"
 
 
 def _lines(fragments: StyleAndTextTuples) -> list[StyleAndTextTuples]:
