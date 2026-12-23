@@ -119,6 +119,7 @@ from anishift.cli.interactive.state_processing import (
     pause_toggle,
     processing_actions,
     processing_rows,
+    removal_id,
     retry_entry,
     row_ids,
     shared_removal,
@@ -132,11 +133,14 @@ from anishift.cli.interactive.state_subscriptions import (
     subscription_warning,
 )
 from anishift.cli.interactive.state_texts import (
+    ALREADY_READY,
+    REMOVAL_BROKEN,
     UNDO_WAITS,
+    DeleteRun,
     PendingRestore,
     Removal,
-    StoppedDeletion,
     batch_deletions,
+    joined,
     refusal_text,
     restoring_rows,
     rows,
@@ -144,7 +148,6 @@ from anishift.cli.interactive.state_texts import (
     settled_restores,
     state_word,
     stopped_deletions,
-    stopped_notice,
     undo_targets,
 )
 from anishift.cli.interactive.text_input import TextInput
@@ -310,7 +313,8 @@ class StateController:
         self._known_sets: dict[str, Mapping[str, object]] = {}
         self._hidden: dict[str, str] = {}
         self._deletions: set[str] = set()
-        self._stopped: list[StoppedDeletion] = []
+        self._deletes: DeleteRun = DeleteRun()
+        self._ended: dict[str, tuple[str, str]] = {}
         self._row_replaced: bool = False
         self._delete_pressed: tuple[int, float] = (0, 0.0)
         self._restoring: dict[str, PendingRestore] = {}
@@ -492,13 +496,13 @@ class StateController:
             return self._list_key(key)
 
     def _forget_deletes(self, key: str) -> None:
-        """End the run of Del presses at any other key, which also reads the notice of the deletions that stopped."""
+        """End the run of Del presses at any other key, which also reads the notice of what stayed."""
         if key == "delete":
             return
         self._row_replaced = False
         self._delete_pressed = (0, 0.0)
         if self._tab in {_Tab.FILES, _Tab.PROGRESS}:
-            self._stopped.clear()
+            self._deletes = DeleteRun()
 
     def _delete_misses(self) -> bool:
         """Answer whether this Del aimed at a row that has just left the list or the title from under the cursor."""
@@ -509,6 +513,7 @@ class StateController:
             self._delete_pressed = (view, now)
             self._notify(_LIST_REPLACED)
             self._notice_persistent = True
+            self._show_standing(_LIST_REPLACED)
             return True
         self._delete_pressed = (level, now)
         replaced: bool = self._row_replaced
@@ -807,7 +812,7 @@ class StateController:
             self._anime.reread_episode_states()
         if tab == _Tab.PROGRESS:
             self._load_processing_episodes()
-        self._show_stopped()
+        self._show_standing()
 
     def _viewport(self) -> int:
         if self._details is not None:
@@ -997,18 +1002,19 @@ class StateController:
                 target for item in chosen if deletable_set(item) is None and (target := cancel_target(item)) is not None
             )
         )
-        refusal: str = next(
-            (delete_refusal(item) for item in chosen if deletable_set(item) is None and cancel_target(item) is None), ""
-        )
+        self._deletes.again(removal_id(item) for item in chosen)
+        for item in chosen:
+            if deletable_set(item) is None and cancel_target(item) is None:
+                self._deletes.refuse((removal_id(item),), delete_refusal(item))
         if not set_ids and not targets:
-            self._notify(refusal)
-            self._notice_persistent = True
+            self._show_standing()
             return
-        cancelled: Counter[tuple[str, str]] = Counter(
-            target for item in self._processing_rows() if (target := cancel_target(item)) in targets
-        )
+        listed: list[Mapping[str, object]] = self._processing_rows()
+        cancelled: dict[tuple[str, str], tuple[str, ...]] = {
+            target: tuple(removal_id(item) for item in listed if cancel_target(item) == target) for target in targets
+        }
         batch: str = uuid4().hex
-        self._removals[batch] = Removal(single=len(set_ids) + cancelled.total() == 1, refusal=refusal)
+        self._removals[batch] = Removal(single=len(set_ids) + sum(map(len, cancelled.values())) == 1)
         if set_ids:
             self._delete_now(set_ids, batch)
         if targets:
@@ -1276,58 +1282,61 @@ class StateController:
 
     def _delete_now(self, set_ids: tuple[str, ...], batch: str) -> None:
         self._hidden.update(dict.fromkeys(set_ids, ""))
+        self._deletes.again(set_ids)
         self._marks.clear()
         self._selected = min(self._selected, max(len(self._deletable_ids()) - 1, 0))
         self._settle_title()
         self._notify("")
-        self._show_stopped()
+        self._show_standing()
         threading.Thread(
             target=self._delete_hidden, args=(set_ids, batch), name="anishift-library-delete", daemon=True
         ).start()
 
-    def _show_stopped(self, before: str = "") -> None:
-        """Name the deletions that stopped since the last key other than Del, after the notice they join."""
-        if self._stopped and self._tab in {_Tab.FILES, _Tab.PROGRESS}:
-            self._notify(" · ".join(part for part in (before, stopped_notice(self._stopped)) if part))
+    def _show_standing(self, before: str = "") -> None:
+        """Name what Del left since the last other key, after the notice it would otherwise replace."""
+        standing: str = self._deletes.standing()
+        if standing and self._tab in {_Tab.FILES, _Tab.PROGRESS}:
+            self._notify(joined(before, standing))
             self._notice_persistent = True
+            self._deletion_notice = True
 
     def _delete_hidden(self, set_ids: tuple[str, ...], batch: str) -> None:
         session: ResidentSession | None = None
         pending: list[str] = list(set_ids)
         deleted: int = 0
-        refusal: str = ""
+        broken: str = REMOVAL_BROKEN
         try:
             session = self._parent.new_session()
             while pending:
                 operation, problem = _recycle(session, pending[0], batch)
-                self._settle_deletion(pending.pop(0), operation)
+                self._settle_deletion(pending.pop(0), operation, problem)
                 deleted += bool(operation)
-                refusal = refusal or problem
         except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
-            refusal = refusal or refusal_text(error)
+            broken = refusal_text(error)
         finally:
             if session is not None:
                 session.close()
             for set_id in pending:
-                self._settle_deletion(set_id, "")
+                self._settle_deletion(set_id, "", broken)
         with self._lock:
             self._removals[batch].deleted += deleted
-            self._show_removal(batch, refusal, (_Tab.FILES, _Tab.PROGRESS))
+            self._show_removal(batch, (_Tab.FILES, _Tab.PROGRESS))
         self._invalidate()
 
-    def _show_removal(self, batch: str, refusal: str, tabs: tuple[int, ...]) -> None:
+    def _show_removal(self, batch: str, tabs: tuple[int, ...]) -> None:
         removal: Removal = self._removals[batch]
-        removal.refusal = removal.refusal or refusal
         if self._tab not in tabs or self._stop.is_set():
             return
-        notice: str = removal.notice()
-        self._notify(notice)
+        self._notify(self._deletes.notice(removal))
         self._notice_persistent = True
-        self._show_stopped(notice)
-        self._deletion_notice = removal.deleted > 0
+        self._deletion_notice = removal.deleted > 0 or bool(self._deletes.standing())
 
-    def _settle_deletion(self, set_id: str, operation: str) -> None:
+    def _settle_deletion(self, set_id: str, operation: str, problem: str) -> None:
         with self._lock:
+            if operation:
+                self._deletes.delete(set_id)
+            else:
+                self._deletes.refuse((set_id,), problem)
             listing: bool = (
                 self._tab in {_Tab.FILES, _Tab.PROGRESS} and self._details is None and not self._history_open
             )
@@ -1346,53 +1355,78 @@ class StateController:
 
     def _note_stopped(self, snapshot: Mapping[str, object]) -> bool:
         self._deletions, stopped = stopped_deletions(snapshot, self._deletions)
-        self._stopped.extend(stopped)
+        self._deletes.stopped.extend(stopped)
         return bool(stopped)
 
+    def _note_ready(self, snapshot: Mapping[str, object]) -> bool:
+        """Take back the cancellations of episodes whose files had already reached the workspace."""
+        listed: dict[str, bool] = {
+            str(item["admission_id"]): bool(item.get("handed_off"))
+            for item in rows(snapshot.get("materials"))
+            if item.get("admission_id") in self._ended
+        }
+        ready: list[str] = [row for row, handed_off in listed.items() if handed_off]
+        self._ended = {row: target for row, target in self._ended.items() if listed.get(row) is False}
+        self._deletes.refuse(ready, ALREADY_READY)
+        return bool(ready)
+
     def _cancel_now(
-        self, targets: tuple[tuple[str, str], ...], batch: str, rows: Mapping[tuple[str, str], int]
+        self,
+        targets: tuple[tuple[str, str], ...],
+        batch: str,
+        rows: Mapping[tuple[str, str], tuple[str, ...]],
     ) -> None:
         self._cancelled.update(targets)
+        self._ended.update((row, target) for target, covered in rows.items() for row in covered)
         self._marks.clear()
         self._selected = min(self._selected, max(len(self._processing_rows()) - 1, 0))
         self._notify("")
-        self._show_stopped()
+        self._show_standing()
         self._cancelling += 1
         threading.Thread(
             target=self._cancel_hidden, args=(targets, batch, rows), name="anishift-processing-cancel", daemon=True
         ).start()
 
     def _cancel_hidden(
-        self, targets: tuple[tuple[str, str], ...], batch: str, rows: Mapping[tuple[str, str], int]
+        self,
+        targets: tuple[tuple[str, str], ...],
+        batch: str,
+        rows: Mapping[tuple[str, str], tuple[str, ...]],
     ) -> None:
         session: ResidentSession | None = None
         pending: list[tuple[str, str]] = list(targets)
-        refusal: str = ""
+        broken: str = REMOVAL_BROKEN
         try:
             session = self._parent.new_session()
             while pending:
                 problem: str = _cancelled_problem(session, pending[0], batch)
                 self._settle_cancel(pending.pop(0), problem, batch, rows)
-                refusal = refusal or problem
         except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
-            refusal = refusal or refusal_text(error)
+            broken = refusal_text(error)
         finally:
             if session is not None:
                 session.close()
             for target in pending:
-                self._settle_cancel(target, refusal or "interrupted", batch, rows)
+                self._settle_cancel(target, broken, batch, rows)
         with self._lock:
             self._cancelling -= 1
-            self._show_removal(batch, refusal, (_Tab.PROGRESS,))
+            self._show_removal(batch, (_Tab.PROGRESS,))
         self._invalidate()
 
     def _settle_cancel(
-        self, target: tuple[str, str], problem: str, batch: str, rows: Mapping[tuple[str, str], int]
+        self,
+        target: tuple[str, str],
+        problem: str,
+        batch: str,
+        rows: Mapping[tuple[str, str], tuple[str, ...]],
     ) -> None:
         with self._lock:
             if not problem:
-                self._removals[batch].cancelled += rows.get(target, 1)
+                self._removals[batch].cancelled += len(rows[target])
+                self._deletes.cancel(rows[target])
                 return
+            self._deletes.refuse(rows[target], problem)
+            self._ended = {row: ended for row, ended in self._ended.items() if ended != target}
             old: list[str] = self._processing_row_ids()
             self._cancelled.discard(target)
             if self._tab == _Tab.PROGRESS and not self._history_open:
@@ -1621,11 +1655,13 @@ class StateController:
                 if moved is not None:
                     self._notify(moved_notice(moved))
                     self._notice_persistent = True
+                    self._show_standing(moved_notice(moved))
                 if restore_problem and self._tab in {_Tab.FILES, _Tab.PROGRESS}:
                     self._notify(restore_problem)
                     self._notice_persistent = True
-                if self._note_stopped(payload):
-                    self._show_stopped()
+                    self._show_standing(restore_problem)
+                if self._note_stopped(payload) | self._note_ready(payload):
+                    self._show_standing()
                 self._cancelled = self._unsettled_cancels(payload)
                 if payload.get("shutting_down"):
                     self._finished = True
@@ -2430,7 +2466,7 @@ def _undone_notice(undone: UndoneRemoval) -> str:
     problem: str = (
         refusal_text(ControlError(undone.problem, reason=undone.problem, answered=True)) if undone.problem else ""
     )
-    return " · ".join(part for part in (ordered, problem) if part)
+    return joined(ordered, problem)
 
 
 def _cancelled_problem(session: ResidentSession, target: tuple[str, str], batch: str) -> str:

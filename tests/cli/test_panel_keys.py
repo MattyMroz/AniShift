@@ -4,6 +4,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from time import time
 from types import SimpleNamespace
@@ -1258,7 +1259,7 @@ def test_the_hidden_cancel_sends_the_owner_command(
     probe.panel._parent = cast("ResidentSession", session)
     probe.panel._cancelled.add(target)
     probe.panel._removals["del"] = Removal(single=True)
-    StateController._cancel_hidden(probe.panel, (target,), "del", {target: 1})
+    StateController._cancel_hidden(probe.panel, (target,), "del", {target: ("one",)})
     assert session.calls == [command]
     assert probe.panel._cancelled == {target}
     assert probe.panel._notice == "Anulowano · Ctrl+Z cofnij"
@@ -1275,11 +1276,97 @@ def test_a_refused_cancel_brings_the_row_back_with_the_refusal(build: Callable[[
     probe.panel._parent = cast("ResidentSession", _RefusingOwner())
     probe.panel._cancelled.add(("info_hash", "hash"))
     probe.panel._removals["del"] = Removal(single=True)
-    StateController._cancel_hidden(probe.panel, (("info_hash", "hash"),), "del", {("info_hash", "hash"): 1})
+    StateController._cancel_hidden(probe.panel, (("info_hash", "hash"),), "del", {("info_hash", "hash"): ("one",)})
     assert probe.panel._cancelled == set()
     assert len(probe.panel._processing_rows()) == 1
     assert probe.panel._notice
     assert probe.panel._notice_persistent
+
+
+def test_a_refused_cancel_stays_named_beside_a_later_one_that_worked(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe: _Probe = build("processing_download")
+    _listed_downloads(probe, _download("busy", "one"), _download("busy", "two"), _download("free", "three"))
+
+    class _Half(_Library):
+        def command(self, kind: str, payload: Mapping[str, object] | None = None) -> Mapping[str, object]:
+            if payload is not None and payload.get("info_hash") == "busy":
+                raise ControlError("ended", code=ControlErrorCode.REFUSED, reason="transfer_ended", answered=True)
+            return super().command(kind, payload)
+
+    probe.panel._parent = cast("ResidentSession", _Half())
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", partial(StateController._cancel_hidden, probe.panel))
+    probe.panel.handle_key("delete")
+    _join("anishift-processing-cancel")
+    assert probe.panel._notice == "Nie usunięto 2 · To pobieranie już się skończyło"
+    probe.panel._selected = 2
+    probe.panel.handle_key("delete")
+    _join("anishift-processing-cancel")
+    assert probe.panel._notice == ("Anulowano 1 · Ctrl+Z cofnij · Nie usunięto 2 · To pobieranie już się skończyło")
+    probe.panel.handle_key("up")
+    assert probe.panel._deletes.standing() == ""
+
+
+def _join(name: str) -> None:
+    for thread in threading.enumerate():
+        if thread.name == name:
+            thread.join(5)
+
+
+@pytest.mark.parametrize("early", [False, True], ids=["after-the-answer", "before-the-answer"])
+def test_a_cancelled_episode_that_was_already_published_comes_back_with_a_sentence(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch, early: bool
+) -> None:
+    probe: _Probe = build("processing_download")
+    session: ResidentSession = cast("ResidentSession", _Library())
+    row: dict[str, object] = {**_download(), "admission_id": "a-1", "handed_off": False}
+    _listed_downloads(probe, row)
+    probe.panel._parent = session
+    sent: list[tuple[object, ...]] = []
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", lambda *args: sent.append(args))
+    probe.panel.handle_key("delete")
+    _join("anishift-processing-cancel")
+
+    def answer() -> None:
+        StateController._cancel_hidden(probe.panel, *sent[0])  # type: ignore[arg-type]
+
+    def publish() -> None:
+        ready: dict[str, object] = {
+            **row,
+            "stage": "waiting",
+            "acquisition_state": "complete",
+            "handed_off": True,
+            "set_id": "set",
+            "reason": "preparing",
+        }
+        probe.panel._receive(session, {"event": "state_changed", "payload": {"materials": [ready]}})
+
+    for step in (publish, answer) if early else (answer, publish):
+        step()
+    assert probe.panel._notice == "Odcinek był już gotowy · Del usunie jego pliki"
+    assert len(probe.panel._processing_rows()) == 1
+    probe.panel.handle_key("delete")
+    assert list(probe.panel._hidden) == ["set"]
+    assert probe.panel._notice == ""
+
+
+def test_a_ready_episode_of_a_partly_cancelled_pack_brings_no_sentence(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    session: ResidentSession = cast("ResidentSession", _Library())
+    ready: dict[str, object] = {
+        **_download(material="done"),
+        "admission_id": "a-1",
+        "stage": "waiting",
+        "acquisition_state": "complete",
+        "handed_off": True,
+        "set_id": "set",
+        "reason": "preparing",
+    }
+    _listed_downloads(probe, {**_download(), "admission_id": "a-2"}, ready)
+    probe.panel.handle_key("delete")
+    probe.panel._receive(session, {"event": "state_changed", "payload": {"materials": [ready]}})
+    assert "gotowy" not in probe.panel._notice
 
 
 def _listed_downloads(probe: _Probe, *rows: Mapping[str, object]) -> None:
@@ -1380,7 +1467,7 @@ def test_a_cancelled_pack_is_counted_in_its_notice(build: Callable[[str], _Probe
     target: tuple[str, str] = ("info_hash", "hash")
     probe.panel._parent = cast("ResidentSession", _Library())
     probe.panel._removals["del"] = Removal(single=False)
-    StateController._cancel_hidden(probe.panel, (target,), "del", {target: 2})
+    StateController._cancel_hidden(probe.panel, (target,), "del", {target: ("one", "two")})
     assert "Anulowano 2 · Ctrl+Z cofnij" in probe.panel.render(100, 24).plain
 
 
@@ -1410,6 +1497,7 @@ def test_a_cancelled_pack_is_counted_in_its_notice(build: Callable[[str], _Probe
             "set",
         ),
         ({**_failed_row("x"), "reason": "subtitle_source_missing", "set_id": "set"}, "Brak napisów", "set"),
+        ({**_failed_row("x"), "reason": "cancelled_left", "set_id": "set"}, "Zostało po anulowaniu", "set"),
     ],
 )
 def test_del_works_in_every_state_of_a_row(
@@ -1462,6 +1550,11 @@ def _undone(build: Callable[[str], _Probe], answer: UndoneRemoval | ControlError
             "Zamówiono ponownie · 2 odcinki · Odcinek jest już zlecony",
         ),
         (UndoneRemoval("operation"), ""),
+        (UndoneRemoval(problem="episode_ready"), "Odcinek był już gotowy · nie ma czego cofać"),
+        (
+            UndoneRemoval(problem="order_failed_before"),
+            "To pobieranie nie udało się już wcześniej · zamów odcinek ponownie w Anime",
+        ),
         (
             ControlError("busy", reason="library_deleting", answered=True),
             "Usuwanie jeszcze trwa · naciśnij Ctrl+Z po jego końcu",

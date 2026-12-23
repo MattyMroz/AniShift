@@ -945,6 +945,61 @@ def test_refused_set_returns_while_the_rest_go_on(monkeypatch: pytest.MonkeyPatc
         _stop(owner, panel)
 
 
+def test_a_refusal_stays_beside_the_later_deletions_until_another_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    owner.refused = {"Alpha"}
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    session: ResidentSession = cast("ResidentSession", owner)
+    owner.release.set()
+    held: str = "Źródło czeka na zwolnienie przez torrent"
+    try:
+        panel.handle_key("delete")
+        _until(lambda: panel._notice == held)
+        panel._selected = 0
+        panel.handle_key("delete")
+        _until(lambda: len(owner.batches) == 2 and "" not in panel._hidden.values())
+        _until(lambda: panel._notice == held)
+        assert owner.deleted == []
+        panel._selected = 1
+        panel.handle_key("delete")
+        _until(lambda: panel._notice == f"Usunięto 1 · Ctrl+Z cofnij · Nie usunięto 1 · {held}")
+        payload: dict[str, object] = {"library": list(_SETS), "deletions": []}
+        panel._receive(session, {"event": "state_changed", "payload": payload})
+        assert "Nie usunięto 1" in panel.render(120, 24).plain
+        panel.handle_key("down")
+        assert panel._notice == ""
+        owner.refused = set()
+        panel._selected = 0
+        panel.handle_key("delete")
+        _until(lambda: panel._notice == "Usunięto · Ctrl+Z cofnij")
+    finally:
+        _stop(owner, panel)
+
+
+def test_many_refusals_are_all_counted_with_the_most_frequent_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _DeletingOwner = _DeletingOwner()
+    reasons: dict[str, str] = {
+        "Alpha": "library_source_busy",
+        "Beta": "library_source_held",
+        "Gamma": "library_source_held",
+    }
+
+    def refuse(preview: DeletionPreview, batch: str) -> str:
+        del batch
+        raise ControlError("refused", reason=reasons[preview.set_id], answered=True)
+
+    monkeypatch.setattr(owner, "delete_set", refuse)
+    panel: StateController = _deleting_panel(monkeypatch, owner)
+    owner.release.set()
+    try:
+        panel.handle_key("text:a")
+        panel.handle_key("delete")
+        _until(lambda: panel._notice == "Nie usunięto 3 · Źródło czeka na zwolnienie przez torrent")
+        assert _shown(panel) == ["Alpha", "Beta", "Gamma"]
+    finally:
+        _stop(owner, panel)
+
+
 def test_several_deleted_notice_offers_one_undo(monkeypatch: pytest.MonkeyPatch) -> None:
     owner: _DeletingOwner = _DeletingOwner()
     panel: StateController = _deleting_panel(monkeypatch, owner)

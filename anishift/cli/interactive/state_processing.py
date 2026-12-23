@@ -71,6 +71,7 @@ _READINESS_LABELS: Final[dict[str, str]] = {
     "image_missing": "Brak okładki",
     "ambiguous_image": "Kilka okładek",
     "place_starts_no_work": "Folder bez Auto",
+    "cancelled_left": state_word("cancelled_left"),
     "processing_failed": state_word("processing_failed"),
 }
 """Short Polish cause of a workspace material that waits for the user, not for a queue."""
@@ -362,6 +363,11 @@ def cancel_target(item: Mapping[str, object]) -> tuple[str, str] | None:
     if transfer and item.get("info_hash") and not item.get("attention"):
         return "info_hash", str(item["info_hash"])
     return None
+
+
+def removal_id(item: Mapping[str, object]) -> str:
+    """Return the identity a Del counts this row under, the same before and after its files reach the workspace."""
+    return str(item.get("admission_id") or item.get("material_id") or f"{item.get('run_id')}:{item.get('group_id')}")
 
 
 def delete_refusal(item: Mapping[str, object]) -> str:
