@@ -297,11 +297,20 @@ def test_interrupting_a_batch_cancels_its_run_and_exits_cancelled(monkeypatch: p
     assert application._exit_code == EXIT_CANCELLED
 
 
-def test_an_auto_start_refused_by_the_resident_names_what_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("tts_key_missing", "Brak klucza ElevenLabs · Ustawienia → Połączenia"),
+        ("narration_times_unavailable", "Nie można przygotować wybranych odcinków"),
+    ],
+)
+def test_an_auto_start_refused_by_the_resident_names_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch, code: str, said: str
+) -> None:
     _install(monkeypatch)
     problems: tuple[PlanProblem, ...] = (
         PlanProblem("audio_source_missing", "No audio", is_blocking=False),
-        PlanProblem("tts_key_missing", "No key"),
+        PlanProblem(code, "An English sentence of the planner"),
     )
     session: SimpleNamespace = SimpleNamespace(
         discover=lambda cancel: SimpleNamespace(groups=()),
@@ -317,7 +326,7 @@ def test_an_auto_start_refused_by_the_resident_names_what_is_missing(monkeypatch
 
     refusal: object = application._prepare_resident_auto("default", EventCancellationToken())
 
-    assert refusal == AutoRunRefusal("Brak klucza ElevenLabs · Ustawienia → Połączenia")
+    assert refusal == AutoRunRefusal(said)
 
 
 def test_a_session_without_a_batch_keeps_home_and_returns_success(monkeypatch: pytest.MonkeyPatch) -> None:

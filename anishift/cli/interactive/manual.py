@@ -235,9 +235,9 @@ class _SourceChoice:
     audio_role: ExternalAudioRole | None = None
 
 
-def problem_text(problem: PlanProblem) -> str:
-    """Return the Polish cause of one plan problem, or its own message when the panel has none."""
-    return _PROBLEM_MESSAGES.get(problem.code, _safe(problem.message))
+def problem_text(problem: PlanProblem, unnamed: str | None = None) -> str:
+    """Return the Polish cause of one plan problem, or *unnamed* or its own message when the panel has none."""
+    return _PROBLEM_MESSAGES.get(problem.code, _safe(problem.message) if unnamed is None else unnamed)
 
 
 def default_draft(group: InspectedSourceGroup, preset: AutoPreset) -> ManualDraft:
