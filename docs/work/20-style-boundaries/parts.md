@@ -23,7 +23,7 @@ Przed zmianą program wysyłał cały szyld jako jeden ciąg i umiał oznaczyć 
 - **C4.** Kolejne linie tego samego stylu to jedna część: tłumaczy się je razem i łamie od nowa. Linie, które w źródle są osobnymi krótkimi pozycjami listy (menu, spis nazw), zostają osobnymi liniami.
 - **C5.** Każda część jest tłumaczona osobno, a tłumacz widzi cały szyld, więc odmiana i nazwy zgadzają się między częściami.
 - **C6.** Część zachowuje swoje tagi z początku linii. Wyróżnione słowo w środku części idzie dotychczasowymi znacznikami, w granicach jednej części.
-- **C7.** Kolejność i liczba części są takie jak w źródle, a koloru nie zgaduje się po pozycji. Program wykrywa trzy rzeczy: brak rekordu części i przekład z samych znaczników (pyta model ponownie), część bez widocznego tekstu (zostawia jej tekst źródłowy) i inną liczbę części (cały tekst dostaje styl pierwszej). Dwa ostatnie przypadki liczy `sign_parts_lost` i zapisuje log. Nie wykrywa treści przesuniętej przez model z jednej części do sąsiedniej, gdy obie mają tekst.
+- **C7.** Kolejność i liczba części są takie jak w źródle, a koloru nie zgaduje się po pozycji. Program wykrywa trzy rzeczy: brak rekordu części i przekład z samych znaczników (pyta model ponownie), część bez widocznego tekstu (zostawia jej tekst źródłowy) i inną liczbę części (cały tekst dostaje styl pierwszej). W dwóch ostatnich `sign_parts_lost` rośnie o liczbę części bez własnego przekładu (przy innej liczbie części o wszystkie) i powstaje wpis w logu. Nie wykrywa treści przesuniętej przez model z jednej części do sąsiedniej, gdy obie mają tekst.
 - **C8.** Gdy tekst nie mieści się w ramce albo ekranie, cały szyld zmniejsza się równo i zachowuje proporcje rozmiarów części.
 - **C9.** Dialogi, tytuły z literami w różnych kolorach (gradient), karaoke, rysunki i szyldy jednoczęściowe zostają bajt w bajt jak dziś.
 - **C10.** Lektor czyta to, co dziś; podział na części nie zmienia wyboru ani kolejności czytania.
@@ -47,7 +47,7 @@ Anon Hurrah                       zielony       → część 8
 ## Jak to działa
 
 - Podział liczy `sign_parts` w `anishift/services/subtitles/parts.py`.
-- Każda część jest osobnym, kolejnym rekordem `[N]` dla modelu, a nie kawałkiem jednego rekordu z podziałami wierszy. Kontrakt numerów wykrywa zgubiony rekord i prosi o niego ponownie, a Google i DeepL dostają ten sam podział. Prompt mówi jednym zdaniem i jednym przykładem, że sąsiednie rekordy mogą być jednym szyldem.
+- Każda część jest osobnym, kolejnym rekordem `[N]` dla modelu, a nie kawałkiem jednego rekordu z podziałami wierszy. Kontrakt numerów wykrywa zgubiony rekord i prosi o niego ponownie, a Google i DeepL dostają ten sam podział. Części jednego szyldu idą zawsze w jednym zapytaniu, także gdy ustawiony jest limit linii (`translation_batch_size`): paczka kończy się przed szyldem, a szyld dłuższy od limitu idzie w całości. Wyjątek: odpowiedź, która przekroczyła limit długości modelu, choć zapytanie miało sam szyld, dzieli go na pół. Prompt mówi jednym zdaniem i jednym przykładem, że sąsiednie rekordy mogą być jednym szyldem.
 - Część powtarza się tylko razem z całym szyldem (`DisplayedLine.identity`), bo ta sama rola nad dwoma imionami ma dwa przekłady. Szyldy jednoczęściowe i dialog łączą się jak przedtem.
 - Przekład szyldu wraca jako części rozdzielone znakiem nowej linii. Gdy liczba części się nie zgadza, cały tekst dostaje styl pierwszej części, log ostrzega, a podsumowanie układu liczy `sign_parts_lost`. Szyldy złożone z części liczy `signs_in_parts`.
 - Każda część układa się osobno przy jednej wspólnej skali. Jej wiersz może być tak szeroki jak najszerszy wiersz szyldu.
@@ -64,9 +64,11 @@ Anon Hurrah                       zielony       → część 8
 | koniec poprzedniej linii na `.` `!` `?` `:` przy innym stylu | średnio | |
 | ten sam styl, a następne słowo zmieściłoby się w najszerszym wierszu (autor złamał celowo) | do średnio | |
 | wielka litera na początku zwykłego zdania | mało | |
+| ten sam styl, a linia z wielką literą nie ma wcięcia, które mają inne linie bloku | dużo | |
 | przecinek, łącznik, `'s` albo słowo, którym zdanie się nie kończy (`the`, `of`, `and`) | | prawie rozstrzyga |
 | słowo, którym zdanie może się kończyć (`in`, `to`, `with`), pisane małą literą | | średnio |
 | mała litera na początku | | przy innym stylu mało albo średnio, przy tym samym dużo |
+| ten sam styl po linii zakończonej na `that` | | prawie rozstrzyga |
 | wyróżniony tylko początek linii | | średnio |
 | ten sam styl po zakończonym zdaniu (akapit) | | prawie rozstrzyga |
 | następne słowo nie zmieściłoby się (wiersz zawinęła szerokość) | | mało, a w akapicie do średnio |
@@ -96,6 +98,8 @@ Materiał: 103 angielskie ścieżki z `workspace/ready` i 183 pliki z `workspace
 | lista w jednym stylu bez nagłówka | jak dotąd | szyld jednoczęściowy (C9) |
 | trzy krótkie wiadomości małą literą pod nagłówkiem | każda osobno | mała litera nic nie mówi, gdy cały blok jest nią pisany |
 | zdanie wersalikami złamane szerokością i zakończone kropką | jedna część | następne słowa się nie mieściły, a kropka stoi dopiero na końcu |
+| lista haseł w akapicie, dalsze wiersze hasła wcięte | każde hasło osobno | autor sam oznaczył wcięciem, co jest ciągiem dalszym |
+| podpis w innym kolorze pod „I know that” | dwie części | `that` łączy tylko wiersze w jednym stylu |
 
 ### Czego nie da się rozstrzygnąć bez psucia innych
 
@@ -103,7 +107,7 @@ Materiał: 103 angielskie ścieżki z `workspace/ready` i 183 pliki z `workspace
 - **Tytuł z wielkich liter złamany szerokością, bez kropki na końcu**: wygląda tak samo jak dwa stanowiska jedno pod drugim (`042`, 12:06). Wychodzą osobne części.
 - **Tytuł z wyróżnionym ostatnim słowem wiersza** (`198`, 11:09): wygląda tak samo jak nick z szarym czasem i wypowiedź pod nim (`071`, 11:22). Wychodzą osobne części.
 - **Zdanie, w którym osobny wiersz to jedno wyróżnione słowo w nawiasie** (`160`, 4:18): słowo zostaje przy zdaniu, a wiersz po nim jest osobno, tak jak wypowiedź pod jednowyrazowym nickiem.
-- **Lista haseł w akapicie w jednym stylu** (`048`, 8:37): nowe hasło po kropce wygląda tak samo jak następne zdanie wypowiedzi z przykładu wyżej. Zostaje jednym akapitem; treść nie ginie, bo zdania mają kropki.
+- **Lista haseł w akapicie w jednym stylu, bez wcięć**: nowe hasło po kropce wygląda tak samo jak następne zdanie wypowiedzi z przykładu wyżej. Zostaje jednym akapitem; treść nie ginie, bo zdania mają kropki.
 
 ## Do decyzji właściciela
 
