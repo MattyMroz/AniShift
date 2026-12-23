@@ -2930,6 +2930,7 @@ def test_episode_batch_survives_navigation_without_late_view_change(
     assert not controller._sending
     assert controller._screen is screen
     assert panel._tab == tab
+    panel.close()
     assert len(owner.batches) == 2
     assert len({command for _, command in owner.batches}) == 1
 
