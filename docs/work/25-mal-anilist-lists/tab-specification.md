@@ -48,9 +48,12 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   miałby mniej, znikają kolejno: Typ, Sezon, MAL, Pobrane, Ocena, a dopiero po nich okładka. Tytuł i Odcinki zostają
   zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
 - **W5. Pod tabelą** są dwa osobne miejsca. Pierwsza linia należy do komunikatu, pytania o drugie naciśnięcie i stanu
-  połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Następne linie opisują wybrany wiersz: ucięty tytuł w
-  całości, nazwa z MAL, gdy tabela pokazuje angielską, ukryte kolumny, emisja od–do i gatunki. Opis ma zawsze trzy linie,
-  więc ruch kursora nie przesuwa tabeli; gdy się nie mieści, ucina się od końca, czyli od gatunków.
+  połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Gdy komunikat i stan nie mieszczą się obok siebie, stan
+  zajmuje następną linię, a opis ma o jedną mniej. Następne linie opisują wybrany wiersz: ukryte kolumny, bo ich wartości
+  nie ma nigdzie indziej, ucięty tytuł w całości, nazwa z MAL, gdy tabela pokazuje angielską, emisja od–do i gatunki.
+  Oba miejsca mają razem zawsze cztery linie, więc ruch kursora ani komunikat nie przesuwa tabeli; gdy opis się nie
+  mieści, ucina się od końca, czyli od gatunków. W niskim oknie najpierw znikają linie opisu, a filtry i co najmniej
+  jeden wiersz tabeli zostają.
 - **W6. Okładka** jak w Bibliotece: jedna, przy tabeli, idzie za kursorem i myszą. Okładka z MAL wypełnia ramkę przez
   przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,

@@ -17,7 +17,7 @@ from anishift.application.episode_selection import entry_title
 from anishift.application.mal_list.types import ListConnection, ListRow, ListStatus, LocalFacts
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions, footer_segments
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
-from anishift.cli.interactive.anime_view import AnimeFrame, fit, highlighted_row, render_anime, shown_rows
+from anishift.cli.interactive.anime_view import AnimeFrame, fit, highlighted_row, notice_lines, render_anime, shown_rows
 from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_inert, mark_target
@@ -55,6 +55,9 @@ _TITLE_CAP: Final[int] = 48
 
 _NAMES_KEPT: Final[int] = 8192
 """Title cells kept in memory, because every filter, order and change measures the whole list again."""
+
+_STATE_KEPT: Final[int] = 2
+"""Parts of the state that always stay: the connection with its next step, or with the waiting changes."""
 
 _NONE: Final[str] = "–"
 """Shown for a value MyAnimeList does not have."""
@@ -401,9 +404,14 @@ def state_parts(
 
 
 def _notice(message: str, state: Sequence[str], width: int) -> str:
-    """Return the one line under the table: the whole *message*, then as much of *state* as fits beside it."""
-    lines: tuple[str, ...] = pack_keys((message, *state), width, optional=tuple(reversed(state)), limit=1)
-    return lines[0] if lines else ""
+    """Return the *message* and the *state* on one line, or below each other when they do not fit beside each other."""
+    beside: str = " · ".join(part for part in (message, *state) if part)
+    if cell_len(beside) <= width:
+        return beside
+    kept: list[str] = list(state)
+    while len(kept) > _STATE_KEPT and cell_len(" · ".join(kept)) > width:
+        kept.pop()
+    return "\n".join((*notice_lines(message, width), *pack_keys(kept, width)))
 
 
 def list_actions(*, listed: bool) -> ScreenActions:

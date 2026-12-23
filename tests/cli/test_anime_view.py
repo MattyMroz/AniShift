@@ -21,7 +21,7 @@ from anishift.cli.interactive.anime_state import (
     AnimeViewState,
     NoticeKind,
 )
-from anishift.cli.interactive.anime_view import AnimeFrame, _notice_lines, render_anime
+from anishift.cli.interactive.anime_view import AnimeFrame, notice_lines, render_anime
 from anishift.cli.interactive.palette import BRAND_THEME
 from anishift.cli.interactive.pointer import POINTER, SELECTION_GAP_STYLE, SELECTION_STYLE, TextCell, TextPoint
 from anishift.cli.interactive.prompts import _WheelControl
@@ -856,10 +856,10 @@ def test_selection_summary_joins_consecutive_numbers_into_ranges() -> None:
 
 @pytest.mark.parametrize("width", [13, 14])
 def test_a_notice_wrapped_at_a_separator_neither_starts_nor_ends_a_row_with_it(width: int) -> None:
-    assert _notice_lines("odcinki 1/12 · gotowe 0", width) == ["odcinki 1/12", "gotowe 0"]
+    assert notice_lines("odcinki 1/12 · gotowe 0", width) == ["odcinki 1/12", "gotowe 0"]
 
 
 def test_a_notice_longer_than_two_rows_joins_its_tail_with_single_spaces() -> None:
-    lines: list[str] = _notice_lines("alpha beta ee ffffffffffff ggg", 12)
+    lines: list[str] = notice_lines("alpha beta ee ffffffffffff ggg", 12)
 
     assert lines[1:] == ["ee ffffffff…"]

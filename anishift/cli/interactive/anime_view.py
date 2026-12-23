@@ -113,7 +113,7 @@ _DESCRIPTION_ROWS: Final[int] = 3
 """Rows describing the chosen MyAnimeList entry, all kept when it needs fewer, so the cursor never moves the table."""
 
 _LIST_NOTICE_ROWS: Final[int] = 1 + _DESCRIPTION_ROWS
-"""Rows under the MyAnimeList table: the notice alone in the first, then the description."""
+"""Rows under the MyAnimeList table: the notice in the first, or in more of them, then the description."""
 
 _MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset({AnimeScreen.LIST, AnimeScreen.FOUND})
 """Tables of MyAnimeList entries: the owner's list and the titles found in a search."""
@@ -268,16 +268,26 @@ def _pinned_rows(snapshot: AnimeSnapshot) -> int:
     return FOOTER_ROWS + (_LIST_NOTICE_ROWS - _NOTICE_ROWS if snapshot.screen in _MAL_SCREENS else 0)
 
 
-def _notice_rows(snapshot: AnimeSnapshot) -> int:
+def _notice_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
     if snapshot.screen is AnimeScreen.RELEASES:
         return _RELEASE_NOTICE_ROWS
     if snapshot.screen in _MAL_SCREENS:
-        return _LIST_NOTICE_ROWS
+        return _mal_notice_rows(snapshot, columns, rows)
     return _FILL_NOTICE_ROWS if snapshot.fill else _NOTICE_ROWS
 
 
-def _footer_rows(snapshot: AnimeSnapshot) -> int:
-    return _notice_rows(snapshot) + int(snapshot.screen is AnimeScreen.EPISODES or snapshot.editing_range)
+def _mal_notice_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
+    """Return the rows under a MyAnimeList table, fewer in a low terminal so the filters and one entry stay above."""
+    if not snapshot.fill:
+        return _LIST_NOTICE_ROWS
+    above: int = _context_rows(snapshot) + 2
+    keys: int = len(_key_lines(snapshot, columns - _MARGIN))
+    return min(max(rows - above - keys - int(snapshot.editing_range), int(bool(snapshot.notice))), _LIST_NOTICE_ROWS)
+
+
+def _footer_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
+    summary: int = int(snapshot.screen is AnimeScreen.EPISODES or snapshot.editing_range)
+    return _notice_rows(snapshot, columns, rows) + summary
 
 
 def _context(snapshot: AnimeSnapshot) -> str:
@@ -288,7 +298,7 @@ def _filled(snapshot: AnimeSnapshot, columns: int, rows: int) -> tuple[int, int]
     keys: tuple[str, ...] = _key_lines(snapshot, columns - _MARGIN)
     context: int = _context_rows(snapshot)
     heading: int = context if snapshot.screen in _LIST_SCREENS else context + 1
-    spare: int = rows - heading - _footer_rows(snapshot) - len(keys)
+    spare: int = rows - heading - _footer_rows(snapshot, columns, rows) - len(keys)
     status: bool = bool(snapshot.subheading or snapshot.global_status)
     empty: int = 0 if snapshot.heading or _context(snapshot) else 1 if status else _CONTEXT_ROWS
     start: int = -min(max(empty, 1 - spare), context)
@@ -599,7 +609,8 @@ def _cover_span(canvas: _Canvas, snapshot: AnimeSnapshot, now: float, visible: i
 
 def _footer_top(canvas: _Canvas, snapshot: AnimeSnapshot) -> int:
     """Return the first row of the notices and keys pinned under a table."""
-    return len(canvas.lines) - len(_key_lines(snapshot, canvas.width - _MARGIN)) - _footer_rows(snapshot)
+    rows: int = len(canvas.lines)
+    return rows - len(_key_lines(snapshot, canvas.width - _MARGIN)) - _footer_rows(snapshot, canvas.width, rows)
 
 
 def beside_cover(width: int, cover: tuple[int, int]) -> int | None:
@@ -733,11 +744,11 @@ def _footer(  # noqa: PLR0913, PLR0917
             notice = _unshown(snapshot, item, canvas, now, visible)
     color: str = _COLORS[snapshot.notice_kind]
     room: int = canvas.width - _MARGIN
-    lines: list[str] = (
-        [fit(notice, room), *_description(snapshot, canvas, now, visible)]
-        if listed
-        else _notice_lines(notice, room, maximum=_notice_rows(snapshot))
-    )
+    maximum: int = _notice_rows(snapshot, canvas.width, len(canvas.lines))
+    lines: list[str] = notice_lines(notice, room, maximum=maximum)
+    if listed:
+        told: list[str] = [fit(line, room) for line in notice.split("\n")]
+        lines = [*told, *_description(snapshot, canvas, now, visible, _LIST_NOTICE_ROWS - len(told))][:maximum]
     bottom: int = len(canvas.lines) - len(keys)
     canvas.center(bottom - len(lines) - 1, summary, selectable=True)
     for index, line in enumerate(lines):
@@ -751,18 +762,18 @@ def _footer(  # noqa: PLR0913, PLR0917
         canvas.center(bottom + index, hints)
 
 
-def _description(snapshot: AnimeSnapshot, canvas: _Canvas, now: float, visible: int) -> list[str]:
-    """Return the fixed lines about the described row: what the table cuts or hides first, then its note."""
+def _description(snapshot: AnimeSnapshot, canvas: _Canvas, now: float, visible: int, room: int) -> list[str]:
+    """Return exactly *room* lines about the described row: hidden values, which stand nowhere else, go first."""
     item: AnimeRow | None = snapshot.described
-    if item is None:
-        return [""] * _DESCRIPTION_ROWS
+    if item is None or room < 1:
+        return [""] * room
     spec: _Table = _spec(snapshot.screen)
     widths, shown, _cover = _layout(canvas, snapshot, spec, now, visible)
     cut: str = item.detail if Text(item.detail).cell_len > widths[spec.title] else ""
-    parts: tuple[str, ...] = (cut, item.original, *_hidden(spec, shown, _values(snapshot, item, now)), item.note)
+    parts: tuple[str, ...] = (*_hidden(spec, shown, _values(snapshot, item, now)), cut, item.original, item.note)
     text: str = " · ".join(part for part in parts if part)
-    lines: list[str] = _notice_lines(text, canvas.width - _MARGIN, maximum=_DESCRIPTION_ROWS)
-    return [*lines, *[""] * (_DESCRIPTION_ROWS - len(lines))]
+    lines: list[str] = notice_lines(text, canvas.width - _MARGIN, maximum=room)
+    return [*lines, *[""] * (room - len(lines))]
 
 
 def _hidden(spec: _Table, shown: list[int], values: list[str]) -> list[str]:
@@ -796,7 +807,8 @@ def _unshown(snapshot: AnimeSnapshot, item: AnimeRow, canvas: _Canvas, now: floa
     return " · ".join(parts)
 
 
-def _notice_lines(notice: str, width: int, *, maximum: int = _NOTICE_ROWS) -> list[str]:
+def notice_lines(notice: str, width: int, *, maximum: int = _NOTICE_ROWS) -> list[str]:
+    """Wrap *notice* into at most *maximum* lines without a separator at their ends."""
     if not notice:
         return []
     lines: list[str] = [line.plain for line in Text(notice).wrap(Console(width=width), width)]

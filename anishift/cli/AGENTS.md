@@ -22,10 +22,11 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
   numer MAL (`_chosen_id`, ustawia go tylko `_point`) i czeka na swój tytuł, gdy lista jest chwilowo pusta. `/`
   filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `_spec`,
-  `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, pierwszy na
-  komunikat i stan połączenia (`_notice`: komunikat w całości, stan tylko gdy zmieści się obok), trzy na opis wpisu pod
-  kursorem (`AnimeSnapshot.described`), do którego `_description` dopisuje ukryte kolumny. Wyniki szukania w MAL (`N`)
-  to osobny ekran `AnimeScreen.FOUND` tej samej tabeli. Testy: `test_interactive_mal_list.py`.
+  `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, najpierw komunikat
+  i stan połączenia (`_notice`: obok siebie albo stan pod spodem), a w pozostałych opis wpisu pod kursorem
+  (`AnimeSnapshot.described`), od ukrytych kolumn (`_description`). W niskim oknie `_mal_notice_rows` oddaje wiersze
+  opisu, żeby filtry i wiersz kursora zostały. Wyniki szukania w MAL (`N`) to osobny ekran `AnimeScreen.FOUND` tej
+  samej tabeli. Testy: `test_interactive_mal_list.py`.
 - `interactive/mal_list_edit.py` — zmiany z zakładki Lista: `Operation` (jedna zmiana jednego albo wielu wpisów i jej
   cofnięcie), `Speech` (wiersz komunikatu), `EntryForm` (formularz). Testy: `test_interactive_mal_list_edit.py` i na
   prawdziwym rezydencie `tests/application/test_mal_list_panel.py`.

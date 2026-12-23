@@ -573,7 +573,10 @@ class MalListTab:
         """Redraw a running countdown and read an old copy again."""
         with self._lock:
             paused: bool = self._status is not None and self._status.connection is ListConnection.PAUSED
-        if paused:
+            over: bool = paused and not self._paused()
+        if over:
+            self._reload()
+        elif paused:
             self._invalidate()
         self._reread_old()
 
@@ -654,13 +657,18 @@ class MalListTab:
     def _read_at(self) -> datetime | None:
         return None if self._page is None else self._page.read_at
 
+    def _paused(self) -> bool:
+        """Answer whether MyAnimeList still holds the requests; the resident announces no end of a pause."""
+        status: ListStatus | None = self._status
+        if status is None or status.connection is not ListConnection.PAUSED:
+            return False
+        return status.paused_until is None or status.paused_until > self._clock()
+
     def _readable(self) -> bool:
-        return self._status is not None and self._status.connection not in {
-            ListConnection.SIGNED_OUT,
-            ListConnection.LOGIN_REQUIRED,
-            ListConnection.OTHER_ACCOUNT,
-            ListConnection.PAUSED,
-        }
+        blocked: frozenset[ListConnection] = frozenset(
+            {ListConnection.SIGNED_OUT, ListConnection.LOGIN_REQUIRED, ListConnection.OTHER_ACCOUNT}
+        )
+        return self._status is not None and self._status.connection not in blocked and not self._paused()
 
     def _reread_old(self) -> None:
         with self._lock:

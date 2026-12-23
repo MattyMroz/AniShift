@@ -650,7 +650,8 @@ def test_a_description_too_long_for_its_lines_loses_the_genres_first(panel: Stat
     assert lines[0] == ""
     assert ("The Black Clock " * 5).strip() in described
     assert "Kuroi Tokei Kuroi" in described
-    assert "typ Special · emisja od 01.10.2023" in described
+    assert described.startswith("sezon Jesień 2023 · typ Special · The Black Clock")
+    assert "emisja od 01.10.2023" in described
     assert "Mystery" not in described
     assert lines[3].endswith("…")
 
@@ -689,9 +690,106 @@ def test_80_columns_show_the_whole_question_and_the_whole_state_apart_from_the_d
     assert state.startswith(sentence)
     assert "…" not in state.replace("Odświeżam…", "")
     assert described[0]
-    assert _under_the_table(_frame(panel, 80, 24)) == [_QUESTION, *described]
+    asked: list[str] = _under_the_table(_frame(panel, 80, 24))
+    assert asked[:2] == [_QUESTION, state]
+    assert asked[2] == described[0]
     beside: str = f"{_QUESTION} · {sentence.partition(' · ')[0]}"
     assert _under_the_table(_frame(panel, 200, 24))[0].startswith(beside)
+
+
+@pytest.mark.parametrize("columns", [60, 80])
+@pytest.mark.parametrize(
+    ("change", "parts"),
+    [
+        ({"connection": ListConnection.OFFLINE}, ("Bez sieci", "12 zmian czeka")),
+        ({"connection": ListConnection.LOGIN_REQUIRED}, ("Zaloguj ponownie: U → Połączenia → MyAnimeList",)),
+        (
+            {"connection": ListConnection.SIGNED_OUT},
+            ("Niezalogowany do MyAnimeList", "zaloguj: U → Połączenia → MyAnimeList"),
+        ),
+    ],
+)
+def test_a_question_and_the_state_stand_whole_below_each_other_without_moving_the_table(
+    panel: StateController, owner: _Owner, columns: int, change: Mapping[str, object], parts: tuple[str, ...]
+) -> None:
+    owner.entries = _shows(60)
+    owner.waiting = 12
+    panel._mal.changed()
+    before: list[str] = _frame(panel, columns, 30).splitlines()
+    for name, value in change.items():
+        setattr(owner, name, value)
+    panel._mal.changed()
+    panel._notice = _QUESTION
+    frame: str = _frame(panel, columns, 30)
+    under: list[str] = _under_the_table(frame)
+
+    assert _QUESTION.replace("· ", "") in " ".join(under).replace("· ", "")
+    assert all(any(part in line for line in under) for part in parts)
+    after: list[str] = frame.splitlines()
+    assert after.index(_header(frame)) == before.index(_header("\n".join(before)))
+    assert _first_keys(after) == _first_keys(before)
+
+
+@pytest.mark.parametrize("columns", [60, 80])
+@pytest.mark.parametrize("rows", [12, 13, 14, 15, 16, 18, 20])
+@pytest.mark.parametrize("opened", [(), ("text:/", "text:k"), ("delete",)])
+def test_a_low_terminal_gives_up_the_description_before_the_filters_and_the_row_of_the_cursor(
+    panel: StateController, owner: _Owner, columns: int, rows: int, opened: tuple[str, ...]
+) -> None:
+    owner.entries = _shows(200)
+    panel._mal.changed()
+    _keys(panel, "mal_filter:all", *opened)
+    frame: str = _frame(panel, columns, rows)
+
+    assert len(frame.split("\n")) <= rows
+    for word in ("Wszystko 200", "Oglądam 200", "Planowane 0", "Sortowanie", "Odcinki", POINTER):
+        assert word in frame
+    assert "Szukaj: k" in frame or opened != ("text:/", "text:k")
+    assert "Usunąć" in frame or opened != ("delete",)
+
+
+def test_hidden_values_stand_before_very_long_names(panel: StateController, owner: _Owner) -> None:
+    owner.entries = (
+        _entry(
+            1,
+            "Kuroi Tokei no Monogatari " * 8,
+            english="The Black Clock and the White Shadow " * 8,
+            mean=8.45,
+            score=9,
+            season=MalSeason(2023, "fall"),
+            media_type="tv_special",
+            local=LocalFacts(downloaded=7),
+            updated=1,
+        ),
+    )
+    panel._mal.changed()
+
+    described: str = " ".join(_under_the_table(_frame(panel, 50, 24))[1:])
+
+    assert described.startswith("MAL 8.45 · ocena 9 · pobrane 7 · sezon Jesień 2023 · typ TV Special · The Black")
+
+
+def test_the_end_of_a_pause_is_noticed_without_an_event_and_r_works_again() -> None:
+    moments: list[datetime] = [_NOW]
+    owner: _Owner = _Owner()
+    owner.connection, owner.paused_until = ListConnection.PAUSED, _NOW + timedelta(seconds=30)
+    tab: MalListTab = _tab(owner, clock=lambda: moments[0])
+    tab.enter()
+    tab.tick()
+    tab.handle("text:r")
+    assert "wznowienie za 0:30" in tab.body(120, 32, None).plain
+    assert owner.kinds() == ["list_status", "list_show"]
+
+    moments[0] += timedelta(seconds=31)
+    tab.handle("text:r")
+    assert owner.kinds().count("list_refresh") == 1
+    owner.connection, owner.paused_until = ListConnection.READY, None
+    tab.tick()
+
+    assert "wznowienie" not in tab.body(120, 32, None).plain
+    reads: int = len(owner.calls)
+    tab.tick()
+    assert len(owner.calls) == reads
 
 
 def test_80_columns_name_a_missing_client_id_whole(owner: _Owner) -> None:
