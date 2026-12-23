@@ -24,13 +24,13 @@ from anishift.application.mal_list.types import (
 )
 from anishift.cli.interactive.actions import footer_segments, pack_footer
 from anishift.cli.interactive.mal_list import MalListTab
-from anishift.cli.interactive.mal_list_edit import EntryForm, Message
-from anishift.cli.interactive.mal_list_view import _DESCRIPTIONS, ListFilter, found_actions, list_actions
+from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, found_actions, list_actions
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import StateController, StateResult
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import ControlError, ControlErrorCode
-from anishift.services.mal import MalEntry, MalListed, MalStatus
+from anishift.services.mal import MalEntry, MalKind, MalListed, MalStatus
 
 pytestmark = pytest.mark.unit
 
@@ -263,7 +263,7 @@ def test_each_key_sends_one_change_shows_it_and_says_it(  # noqa: PLR0913, PLR09
     assert _edits(owner) == [edit]
     assert cells in _line(panel, name).split()
     assert _said(panel).startswith(f"{said} · {_UNDO}")
-    assert panel._mal._rows == {row.title.mal_id: row for row in owner.entries}
+    assert panel._mal._view.rows == {row.title.mal_id: row for row in owner.entries}
     assert POINTER in _line(panel, name)
 
 
@@ -356,7 +356,7 @@ def test_changed_entries_move_to_their_new_place_with_the_next_look_at_the_list(
     _keys(panel, key, *(["left"] if key == "right" else []))
     panel.handle_key("mal_filter:current")
     panel.handle_key("mal_filter:all")
-    while panel._mal._order.value != "updated":
+    while panel._mal._view.order.value != "updated":
         panel.handle_key("text:t")
 
     assert _names(panel)[0] == "Hotel"
@@ -399,7 +399,7 @@ def test_a_click_on_a_box_marks_its_row(panel: StateController) -> None:
     assert click == Click(ClickKind.TOGGLE, 1)
     assert panel.select(click.value)
     panel.handle_key("space")
-    assert panel._mal._marks == {2}
+    assert panel._mal._view.marks == {2}
 
 
 def test_escape_unmarks_then_clears_the_search_then_leaves(panel: StateController) -> None:
@@ -407,7 +407,7 @@ def test_escape_unmarks_then_clears_the_search_then_leaves(panel: StateControlle
     _keys(panel, "text:/", "text:l", "enter", "space")
 
     assert panel.handle_key("escape") is StateResult.CONTINUE
-    assert panel._mal._marks == set()
+    assert panel._mal._view.marks == set()
     assert "Szukasz: l" in _frame(panel)
     assert panel.handle_key("escape") is StateResult.CONTINUE
     assert "Szukasz" not in _frame(panel)
@@ -417,7 +417,7 @@ def test_escape_unmarks_then_clears_the_search_then_leaves(panel: StateControlle
 def test_a_mark_never_outlives_the_view_of_its_entry(panel: StateController, owner: _Editing) -> None:
     _on(panel, "Alpha")
     _keys(panel, "space", "down", "down", "space", "text:/", "text:char", "enter")
-    assert panel._mal._marks == {3}
+    assert panel._mal._view.marks == {3}
 
     _keys(panel, "escape", "escape", "text:a", "mal_filter:on_hold", "text:+")
 
@@ -433,11 +433,11 @@ def test_more_than_20_entries_need_a_second_press_of_the_same_key(monkeypatch: p
     _keys(panel, "text:8")
     assert _said(panel) == "Zmienić 21 wpisów? 8 jeszcze raz"
     _keys(panel, "escape")
-    assert len(panel._mal._marks) == 21
+    assert len(panel._mal._view.marks) == 21
     _keys(panel, "text:8", "down", "text:8", "escape", "text:-")
     assert _said(panel) == "Zmienić 21 wpisów? \u2212 jeszcze raz"
     assert owner.sent() == []
-    panel.handle_key("text:-")
+    _keys(panel, "text:-")
 
     assert len(owner.sent()) == 1
     assert {owner.listed(row.title.name)[2] for row in owner.entries} == {1}
@@ -495,12 +495,12 @@ def test_del_asks_with_the_loss_and_removes_at_the_second_press(
     panel.handle_key("delete")
     assert _said(panel, columns) == "Usunąć Bravo? Daty i notatki z MAL przepadną · Del jeszcze raz"
     assert owner.sent() == []
-    panel.handle_key("delete")
+    _keys(panel, "delete")
 
     assert owner.sent() == [("list_remove_many", {"kind": "anime", "mal_ids": [2]})]
     assert "Bravo" not in _names(panel)
     assert _said(panel, columns).startswith(f"Usunięto Bravo · {_UNDO}")
-    assert _names(panel)[panel._mal._cursor] == "Charlie"
+    assert _names(panel)[panel._mal._view.cursor] == "Charlie"
 
 
 @pytest.mark.parametrize("between", ["down", "escape", "text:t", "text:?"])
@@ -514,21 +514,76 @@ def test_another_key_withdraws_the_question_about_a_removal(
     assert "jeszcze raz" in _said(panel)
 
 
-def test_a_held_del_never_reaches_the_next_entry(
-    panel: StateController, owner: _Editing, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def moments(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     moments: list[float] = [100.0]
     monkeypatch.setattr("anishift.cli.interactive.mal_list.time.monotonic", lambda: moments[0])
+    return moments
+
+
+def _hold(controller: StateController, moments: list[float], key: str, presses: int = 40) -> None:
+    for number in range(presses):
+        controller.handle_key(key)
+        moments[0] += 0.033 if number else 0.5
+    moments[0] += 1
+
+
+def test_a_held_del_neither_confirms_its_question_nor_reaches_the_next_entry(
+    panel: StateController, owner: _Editing, moments: list[float]
+) -> None:
     _on(panel, "Bravo")
-    for _ in range(40):
-        panel.handle_key("delete")
-        moments[0] += 0.033
+    _hold(panel, moments, "delete")
+    assert owner.sent() == []
+    assert _said(panel).startswith("Usunąć Bravo?")
+
+    _hold(panel, moments, "delete")
 
     assert [payload["mal_ids"] for _kind, payload in owner.sent()] == [[2]]
     assert _said(panel).startswith("Usunięto Bravo")
-    moments[0] += 1
     panel.handle_key("delete")
     assert _said(panel).startswith("Usunąć Charlie?")
+
+
+@pytest.mark.parametrize(
+    ("key", "values"),
+    [("text:+", (None, 6)), ("text:-", (None, 4)), ("text:7", (7, 5)), ("text:c", (None, 50))],
+)
+def test_a_held_key_changes_more_than_20_entries_once_and_only_after_a_press_of_its_own(
+    monkeypatch: pytest.MonkeyPatch, moments: list[float], key: str, values: tuple[int | None, int]
+) -> None:
+    owner: _Editing = _Editing(tuple(_entry(n, f"Show {n:02}", progress=5, parts=50, updated=n) for n in range(1, 31)))
+    panel: StateController = _panel(monkeypatch, owner)
+    panel.handle_key("text:a")
+    _hold(panel, moments, key)
+    assert owner.sent() == []
+    assert "Zmienić 30 wpisów?" in _said(panel)
+
+    _hold(panel, moments, key)
+
+    assert len(owner.sent()) == 1
+    assert {owner.listed(row.title.name)[1:] for row in owner.entries} == {values}
+    assert _said(panel).startswith("Zmieniono 30 wpisów")
+    panel.close()
+
+
+def test_a_held_enter_opens_the_form_and_never_saves_it(
+    panel: StateController, owner: _Editing, moments: list[float]
+) -> None:
+    _keys(panel, "text:n", "text:kuroi")
+    _hold(panel, moments, "enter")
+    assert _form(panel)["Status"] == "Planowane"
+    assert owner.sent() == []
+
+    _hold(panel, moments, "enter")
+
+    assert [kind for kind, _payload in owner.sent()] == ["list_add_many"]
+
+
+def test_a_held_plus_still_counts_on_one_entry(panel: StateController, owner: _Editing, moments: list[float]) -> None:
+    _on(panel, "Bravo")
+    _hold(panel, moments, "text:+", 10)
+
+    assert owner.listed("Bravo")[2] == 11
 
 
 def test_marked_entries_are_removed_together_and_come_back_together(panel: StateController, owner: _Editing) -> None:
@@ -618,11 +673,11 @@ def test_ctrl_z_after_mal_changed_the_length_restores_what_the_title_still_allow
 def test_ctrl_z_points_at_the_entry_it_restored_only_when_the_view_shows_it(panel: StateController) -> None:
     _on(panel, "Alpha")
     _keys(panel, "text:+", "down", "down", "undo")
-    assert _names(panel)[panel._mal._cursor] == "Alpha"
+    assert _names(panel)[panel._mal._view.cursor] == "Alpha"
     _keys(panel, "text:+", "mal_filter:on_hold", "undo")
 
-    assert _names(panel)[panel._mal._cursor] == "Echo"
-    assert panel._mal._chosen_id == 5
+    assert _names(panel)[panel._mal._view.cursor] == "Echo"
+    assert panel._mal._view.chosen_id == 5
 
 
 def test_ctrl_z_before_the_answer_restores_what_the_resident_really_had(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -726,7 +781,7 @@ def test_the_form_shows_every_step_and_saves_only_what_changed(  # noqa: PLR0913
     shown: tuple[str, ...] = tuple(_form(panel).values())
     assert [value for value, wanted in zip(shown, values, strict=True) if wanted] == [v for v in values if v]
     assert owner.sent() == []
-    panel.handle_key("enter")
+    _keys(panel, "enter")
 
     assert panel._mal._form is None
     if edit is None:
@@ -759,9 +814,159 @@ def test_a_score_from_the_form_never_moves_the_episodes_marked_on_the_phone(
     _keys(panel, "enter", "down", "text:9")
     owner.phone("Alpha", progress=9)
     panel._mal.changed()
-    panel.handle_key("enter")
+    _keys(panel, "enter")
+    assert owner.sent() == []
+    assert tuple(_form(panel).values()) == ("Oglądam", "9: ma fajny pomysł", "9/13")
+    _keys(panel, "enter")
 
     assert owner.listed("Alpha") == (MalStatus.CURRENT, 9, 9)
+
+
+def test_a_form_of_an_entry_changed_meanwhile_saves_nothing_and_shows_the_new_values(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "down", "right")
+    owner.phone("Alpha", progress=13, status=MalStatus.COMPLETED)
+    panel._mal.changed()
+    _keys(panel, "enter")
+
+    assert owner.sent() == []
+    assert tuple(_form(panel).values()) == ("Obejrzane", "8: coś ją wyróżnia", "13/13")
+    assert "Alpha · zmieniono na MAL, nic nie zapisano · Enter zapisuje to, co widać" in _frame(panel)
+    _keys(panel, "enter")
+    assert owner.sent() == []
+    assert panel._mal._form is None
+
+
+def test_a_form_of_marked_entries_keeps_its_choices_when_one_of_them_changed_meanwhile(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "space", "down", "space", "enter", "down", "text:7")
+    owner.phone("Bravo", progress=5)
+    panel._mal.changed()
+    _keys(panel, "enter")
+    assert owner.sent() == []
+    assert "Bravo · zmieniono na MAL" in _frame(panel)
+    assert _form(panel)["Ocena"] == "7: normalna"
+    _keys(panel, "enter")
+
+    assert (owner.listed("Alpha"), owner.listed("Bravo")) == ((MalStatus.CURRENT, 7, 2), (MalStatus.CURRENT, 7, 5))
+
+
+@pytest.mark.parametrize("key", ["text:1", "text:+", "text:-", "text:c", "delete", "enter"])
+def test_marks_that_went_away_without_a_key_are_told_and_the_next_change_does_nothing(
+    panel: StateController, owner: _Editing, key: str
+) -> None:
+    _on(panel, "Alpha", chosen=ListFilter.CURRENT)
+    _keys(panel, "space")
+    owner.phone("Alpha", status=MalStatus.ON_HOLD)
+    panel._mal.changed()
+    assert _said(panel) == "Zniknęło zaznaczenie: Alpha · nie należy już do tego widoku"
+    before: tuple[ListRow, ...] = owner.entries
+    _keys(panel, "down", key)
+    for _ in range(3):
+        panel.handle_key(key)
+
+    assert _said(panel).startswith("Zniknęło zaznaczenie: Alpha · nie należy już do tego widoku · nic nie zmieniono")
+    assert (owner.sent(), owner.entries, panel._mal._form) == ([], before, None)
+    _keys(panel, "text:9")
+    assert len(owner.sent()) == 1
+
+
+def test_a_change_of_several_marked_entries_waits_when_some_of_them_went_away(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha", chosen=ListFilter.CURRENT)
+    _keys(panel, "text:a")
+    owner.phone("Alpha", status=MalStatus.ON_HOLD)
+    owner.phone("Bravo", status=MalStatus.ON_HOLD)
+    panel._mal.changed()
+    assert _said(panel) == "Zniknęło zaznaczenie: 2 wpisy · nie należą już do tego widoku"
+    _keys(panel, "text:5")
+    assert owner.sent() == []
+    _keys(panel, "text:5")
+
+    assert owner.listed("Charlie")[1] == 5
+
+
+@pytest.mark.parametrize("key", ["text:f", "text:t", "text:r"])
+def test_marks_taken_off_by_a_key_need_no_warning(panel: StateController, owner: _Editing, key: str) -> None:
+    _on(panel, "Alpha", chosen=ListFilter.CURRENT)
+    _keys(panel, "space", "text:c", key, "text:5")
+
+    assert "Zniknęło" not in _said(panel)
+    assert len(owner.sent()) == 2
+
+
+def test_an_answer_that_skips_a_revision_brings_the_change_made_elsewhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _Editing = _Editing()
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _panel(monkeypatch, owner, jobs)
+    jobs.finish()
+    _on(panel, "Alpha")
+    panel.handle_key("text:+")
+    owner.phone("Bravo", progress=7)
+    owner.notices = (_notice(9, "Red Cat"),)
+    panel._mal.changed(owner.revision)
+    jobs.finish()
+
+    assert "7/?" in _line(panel, "Bravo")
+    _keys(panel, "down")
+    assert _said(panel).startswith("Red Cat · MyAnimeList odrzucił zmianę")
+    panel.close()
+
+
+@pytest.mark.parametrize("account", [None, 6])
+def test_ctrl_z_forgets_the_changes_of_an_account_that_signed_out(
+    panel: StateController, owner: _Editing, account: int | None
+) -> None:
+    owner.account = 5
+    panel._mal.changed()
+    _on(panel, "Alpha")
+    _keys(panel, "text:+", "delete", "delete")
+    panel._switch_tab(2)
+    owner.account = account
+    owner.entries = _LISTED[1:]
+    panel._switch_tab(1)
+    sent: int = len(owner.sent())
+    _keys(panel, "undo", "undo")
+
+    assert _said(panel).startswith("Nie ma czego cofnąć na Liście")
+    assert len(owner.sent()) == sent
+
+
+def test_ctrl_z_of_a_watched_episode_survives_the_first_look_at_the_list(
+    monkeypatch: pytest.MonkeyPatch, owner: _Editing
+) -> None:
+    owner.account = 5
+    panel: StateController = _panel(monkeypatch, owner)
+    panel._mal._undo.append(removal([_LISTED[0]], _NOW))
+    panel._mal.changed()
+
+    assert len(panel._mal._undo) == 1
+    panel.close()
+
+
+def test_a_notice_shown_in_one_panel_leaves_the_other_at_its_next_reading(
+    monkeypatch: pytest.MonkeyPatch, owner: _Editing
+) -> None:
+    first: StateController = _panel(monkeypatch, owner)
+    second: StateController = _panel(monkeypatch, owner)
+    owner.notices = (_notice(7, "Red Cat"), _notice(8, "Blue Sea"))
+    first._mal.changed()
+    second._mal.changed()
+    assert _said(first).startswith("Red Cat")
+    second._mal.changed()
+
+    assert _said(second).startswith("Blue Sea")
+    first._mal.changed()
+    assert _said(first).startswith("Red Cat")
+    _keys(first, "down")
+    assert _said(first) == ""
+    first.close()
+    second.close()
 
 
 def test_escape_leaves_the_form_without_a_change(panel: StateController, owner: _Editing) -> None:
@@ -893,7 +1098,7 @@ def test_the_form_of_more_than_20_entries_asks_before_it_saves(monkeypatch: pyte
     assert _form(panel)["Ocena"] == "7: normalna"
     _keys(panel, "enter", "right", "enter")
     assert owner.sent() == []
-    panel.handle_key("enter")
+    _keys(panel, "enter")
 
     assert {owner.listed(row.title.name)[1] for row in owner.entries} == {8}
     assert panel._mal._form is None
@@ -950,7 +1155,7 @@ def test_n_searches_mal_and_adds_a_title_only_after_the_form_is_saved(panel: Sta
     assert _said(panel).startswith("Cofnięto dodanie: Kuroi Tokei")
     assert all(row.title.mal_id != 21 for row in owner.entries)
     _keys(panel, "escape")
-    assert _names(panel)[panel._mal._cursor] == "Charlie"
+    assert _names(panel)[panel._mal._view.cursor] == "Charlie"
 
 
 @pytest.mark.parametrize(
@@ -1004,7 +1209,7 @@ def test_the_search_says_that_it_runs_that_it_failed_and_that_it_found_nothing(
     _keys(panel, "text:n", "enter", "escape")
     jobs.finish()
 
-    assert panel._mal._found is None
+    assert panel._mal._view.found is None
     assert "Alpha" in _frame(panel)
     panel.close()
 
@@ -1169,7 +1374,7 @@ def test_the_footer_names_the_most_important_keys_and_shortens_like_the_others(p
 
     assert shown == (
         "+ \u2212 odcinek · 1\u20130 ocena · C obejrzane · Enter edytuj · Space zaznacz"
-        " · F filtr · T sortowanie · / szukaj · ? klawisze · Esc wróć"
+        " · F filtr · T sortowanie · / szukaj · G mangi · ? klawisze · Esc wróć"
     )
     narrow: tuple[str, ...] = pack_footer(footer_segments(panel._actions()), 50)
     assert narrow[0].startswith("+ \u2212 odcinek · 1\u20130 ocena")
@@ -1180,18 +1385,22 @@ def test_the_footer_names_the_most_important_keys_and_shortens_like_the_others(p
 def test_the_help_describes_every_key_with_the_words_of_the_list(panel: StateController) -> None:
     actions = [
         action
-        for screen in (list_actions(listed=True), list_actions(listed=False), *map(found_actions, (None, *_LISTED[:1])))
+        for screen in (
+            *(list_actions(MalKind.ANIME, listed=listed) for listed in (True, False)),
+            *(found_actions(MalKind.ANIME, row) for row in (None, _LISTED[0], _OUTSIDE[0])),
+        )
         for action in screen.listed
     ]
     panel.handle_key("text:?")
     frame: str = _frame(panel, 120, 44)
 
     assert {("Del", "usuń z listy"), ("Ctrl+Z", "cofnij"), ("Space", "zaznacz"), ("N", "dodaj")} <= set(actions)
-    for action in list_actions(listed=True).listed:
+    shown: tuple[tuple[str, str], ...] = list_actions(MalKind.ANIME, listed=True).listed
+    for action in shown:
         assert " ".join(action) in " ".join(frame.split())
-    for action, sentence in _DESCRIPTIONS.items():
-        assert action in actions or action in found_actions(_OUTSIDE[0]).listed
-        assert action not in list_actions(listed=True).listed or sentence in " ".join(frame.split())
+    for action, sentence in WORDS[MalKind.ANIME].descriptions.items():
+        assert action in actions
+        assert action not in shown or sentence in " ".join(frame.split())
     assert "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu" in frame
     assert "P objęło kilka" not in frame
 
@@ -1203,7 +1412,7 @@ def test_an_empty_list_offers_only_the_keys_that_work(monkeypatch: pytest.Monkey
         panel.handle_key(key)
 
     assert owner.sent() == []
-    assert "F filtr · T sortowanie · / szukaj · ? klawisze · Esc wróć" in _frame(panel)
+    assert "F filtr · T sortowanie · / szukaj · G mangi · ? klawisze · Esc wróć" in _frame(panel)
     panel.close()
 
 
@@ -1214,7 +1423,7 @@ def test_a_question_survives_neither_the_loss_of_its_entry_nor_a_visit_elsewhere
     panel.handle_key("delete")
     owner.entries = tuple(row for row in owner.entries if row.title.name != "Bravo")
     panel._mal.changed()
-    panel.handle_key("delete")
+    _keys(panel, "delete")
     assert _said(panel).startswith("Usunąć Charlie?")
     _keys(panel, "right", "left", "delete")
 

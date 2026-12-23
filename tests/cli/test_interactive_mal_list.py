@@ -25,7 +25,7 @@ from anishift.application.mal_list.types import (
 from anishift.cli.interactive import mal_list as module
 from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.covers import CoverImages
-from anishift.cli.interactive.mal_list import MalAccount, MalListTab, download_cover
+from anishift.cli.interactive.mal_list import CoverStore, MalAccount, MalListTab, download_cover
 from anishift.cli.interactive.mal_list_view import ListFilter, ListModel, ListOrder, ListPainted, render_list
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
@@ -129,6 +129,7 @@ class _Owner:
         self.waiting: int = 0
         self.reading: bool = False
         self.revision: int = 1
+        self.account: int | None = None
         self.calls: list[tuple[str, Mapping[str, object] | None, float | None]] = []
         self.failures: dict[str, ControlError] = {}
 
@@ -161,6 +162,7 @@ class _Owner:
                 False,
                 (KindStatus(MalKind.ANIME, self.read_at, False, len(self.entries)),),
                 (),
+                account=self.account,
             )
         )
 
@@ -231,8 +233,7 @@ def _with_covers(controller: StateController, owner: _Owner, directory: Path) ->
         cast("ResidentSession", owner),
         lambda: None,
         clock=lambda: _NOW,
-        covers=cast("CoverImages", _Covers()),
-        covers_directory=lambda: directory,
+        covers={MalKind.ANIME: CoverStore(cast("CoverImages", _Covers()), lambda: directory)},
         download=lambda address: None if address.endswith("missing.jpg") else _png(),
         run=_now,
     )
@@ -262,11 +263,12 @@ def _shows(count: int) -> tuple[ListRow, ...]:
 
 
 def _names(controller: StateController) -> list[str]:
-    return [row.title.name for row in controller._mal._shown]
+    return [row.title.name for row in controller._mal._view.shown]
 
 
 def _keys(controller: StateController, *keys: str) -> None:
     for key in keys:
+        controller._mal._pressed = ("", 0.0)
         controller.handle_key(key)
 
 
@@ -300,7 +302,7 @@ def test_f_steps_through_all_filters_and_returns(panel: StateController) -> None
     seen: list[ListFilter] = []
     for _ in ListFilter:
         panel.handle_key("text:F")
-        seen.append(panel._mal._filter)
+        seen.append(panel._mal._view.filter)
 
     assert seen == [
         ListFilter.COMPLETED,
@@ -374,7 +376,7 @@ def test_titles_are_named_and_ordered_in_english_and_ties_follow_that_name(
 
     for order in (ListOrder.TITLE, ListOrder.SCORE):
         panel.handle_key("text:t")
-        assert panel._mal._order is order
+        assert panel._mal._view.order is order
         assert _names(panel) == ["Zenbu no Kage", "Kuroi Tokei", "Aoi Umi"]
     frame: str = _frame(panel)
     assert [line.split("  ")[0].strip(f" {POINTER}") for line in _rows(frame)] == [
@@ -555,7 +557,7 @@ def test_a_narrow_terminal_breaks_the_filters_into_two_lines_and_keeps_every_cou
 
     assert lines[first + 1 : first + 3] == [
         "Odłożone 500 · Porzucone 500 · Planowane 500",
-        "Sortowanie: domyślne",
+        "Anime · Mangi · Sortowanie: domyślne",
     ]
     assert _click(panel, "Planowane", columns).key == "mal_filter:planned"
     assert len(lines) <= 24
@@ -991,7 +993,7 @@ def test_the_search_filters_while_it_is_typed_like_the_library_and_escape_clears
     panel.handle_key("mal_filter:all")
     _keys(panel, "down", "text:/", "text:l")
     assert _names(panel) == ["Alpha", "Charlie", "Delta", "Golf"]
-    assert panel._mal._cursor == 0
+    assert panel._mal._view.cursor == 0
 
     _keys(panel, "text:t")
     assert _names(panel) == ["Delta"]
@@ -1015,7 +1017,7 @@ def test_escape_clears_the_search_on_the_found_title_and_then_leaves(panel: Stat
 
     assert panel.handle_key("escape") is StateResult.CONTINUE
     assert _names(panel) == ["Alpha", "Charlie", "Delta"]
-    assert panel._mal._cursor == 2
+    assert panel._mal._view.cursor == 2
     assert panel.handle_key("escape") is StateResult.HOME
 
 
@@ -1029,7 +1031,7 @@ def test_trouble_with_the_list_keeps_the_cursor_and_the_typed_text(
     _frame(panel)
     _keys(panel, *(["down"] * 50), "text:/")
     before: str = _frame(panel)
-    chosen: str = _names(panel)[panel._mal._cursor]
+    chosen: str = _names(panel)[panel._mal._view.cursor]
     answer: Callable[..., Mapping[str, object]] = owner.command
 
     if trouble == "no resident":
@@ -1049,7 +1051,7 @@ def test_trouble_with_the_list_keeps_the_cursor_and_the_typed_text(
     assert _frame(panel) == before
     assert panel._mal.input is not None
     _keys(panel, "enter")
-    assert _names(panel)[panel._mal._cursor] == chosen
+    assert _names(panel)[panel._mal._view.cursor] == chosen
 
 
 def test_a_failed_reading_is_forgotten_after_the_next_good_one(panel: StateController, owner: _Owner) -> None:
@@ -1066,8 +1068,8 @@ def test_a_failed_reading_is_forgotten_after_the_next_good_one(panel: StateContr
 def test_letters_typed_into_the_search_field_never_act_as_keys(panel: StateController, owner: _Owner) -> None:
     _keys(panel, "text:/", "text:f", "text:t", "text:r", "text:o")
 
-    assert panel._mal._filter is ListFilter.CURRENT
-    assert panel._mal._order is ListOrder.DEFAULT
+    assert panel._mal._view.filter is ListFilter.CURRENT
+    assert panel._mal._view.order is ListOrder.DEFAULT
     assert owner.kinds().count("list_refresh") == 0
     assert panel._mal.input is not None
     assert panel._mal.input.text == "ftro"
@@ -1085,7 +1087,7 @@ def test_a_click_on_a_row_moves_the_cursor_there(panel: StateController) -> None
 
     assert click.kind is ClickKind.ROW
     assert panel.select(click.value)
-    assert panel._mal._cursor == 2
+    assert panel._mal._view.cursor == 2
 
 
 @pytest.mark.parametrize(
@@ -1110,7 +1112,7 @@ def test_the_wheel_moves_the_window_without_the_cursor(panel: StateController, o
 
     assert "Title 001" not in frame
     assert "Title 004" in frame
-    assert panel._mal._cursor == 0
+    assert panel._mal._view.cursor == 0
 
 
 def test_only_the_rows_of_the_window_are_built_for_a_long_list(
@@ -1131,7 +1133,7 @@ def test_only_the_rows_of_the_window_are_built_for_a_long_list(
         built.append(painted.visible)
         return painted
 
-    monkeypatch.setattr("anishift.cli.interactive.mal_list.column_widths", measure)
+    monkeypatch.setattr("anishift.cli.interactive.mal_list_rows.column_widths", measure)
     monkeypatch.setattr("anishift.cli.interactive.mal_list.render_list", spy)
     _keys(panel, "down", "down")
     _frame(panel)
@@ -1220,8 +1222,7 @@ def test_covers_are_fetched_only_around_the_cursor_and_once(tmp_path: Path) -> N
         cast("ResidentSession", _Owner(entries)),
         lambda: None,
         clock=lambda: _NOW,
-        covers=cast("CoverImages", covers),
-        covers_directory=lambda: tmp_path,
+        covers={MalKind.ANIME: CoverStore(cast("CoverImages", covers), lambda: tmp_path)},
         download=download,
         run=_now,
     )
@@ -1246,8 +1247,7 @@ def test_a_cover_that_failed_is_tried_again_on_the_next_visit(tmp_path: Path) ->
         cast("ResidentSession", _Owner((_entry(1, "Alpha", picture_url="https://cdn.myanimelist.net/1.jpg"),))),
         lambda: None,
         clock=lambda: _NOW,
-        covers=cast("CoverImages", _Covers()),
-        covers_directory=lambda: tmp_path,
+        covers={MalKind.ANIME: CoverStore(cast("CoverImages", _Covers()), lambda: tmp_path)},
         download=download,
         run=_now,
     )
@@ -1292,8 +1292,7 @@ def test_the_stored_covers_stay_inside_their_room(tmp_path: Path, monkeypatch: p
         cast("ResidentSession", _Owner(entries)),
         lambda: None,
         clock=lambda: _NOW,
-        covers=cast("CoverImages", _Covers()),
-        covers_directory=lambda: tmp_path,
+        covers={MalKind.ANIME: CoverStore(cast("CoverImages", _Covers()), lambda: tmp_path)},
         download=lambda address: _png(),
         run=_now,
     )

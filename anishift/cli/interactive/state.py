@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 from uuid import uuid4
 
@@ -28,6 +29,7 @@ from anishift.application import (
     LibraryFileIdentity,
     LibraryLabel,
     LibrarySet,
+    MalKind,
     PlanPreview,
     RetryProposal,
     RunProgressSnapshot,
@@ -36,6 +38,7 @@ from anishift.application import (
 from anishift.application.events import RunEvent
 from anishift.cli.interactive.actions import (
     ACTION_NOTICES,
+    HELD_KEY_S,
     ScreenActions,
     footer_segments,
     help_lines,
@@ -58,7 +61,7 @@ from anishift.cli.interactive.anime_view import (
     shown_rows,
 )
 from anishift.cli.interactive.covers import CoverImages
-from anishift.cli.interactive.mal_list import MalListTab, Opening, WatchedAnswer
+from anishift.cli.interactive.mal_list import CoverStore, MalListTab, Opening, WatchedAnswer
 from anishift.cli.interactive.menu import (
     append_wrapped_row,
     pack_keys,
@@ -156,7 +159,7 @@ from anishift.cli.interactive.state_texts import (
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession, UndoneRemoval
 from anishift.errors import AniShiftError
-from anishift.paths import log_path, mal_covers_dir
+from anishift.paths import log_path
 from anishift.platform.local_control import ControlError
 from anishift.platform.tray import open_path as _open_path
 from anishift.text.plural import plural
@@ -238,8 +241,6 @@ _MOVE_KEYS: Final[frozenset[str]] = frozenset({"up", "down", "pageup", "pagedown
 _MARK_COLUMNS: Final[int] = 4
 """Cells the mark takes before a processing row while any row is marked."""
 
-_DELETE_BURST_S: Final[float] = 0.7
-"""Longest gap between presses of one held or hammered Del, longer than the slowest keyboard repeat delay."""
 
 _ALREADY_SUBSCRIBED: Final[str] = "subskrypcja już jest"
 """Answer to S on a title of the Lista tab that is followed already."""
@@ -297,7 +298,7 @@ class StateController:
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         covers: CoverImages | None = None,
-        list_covers: CoverImages | None = None,
+        list_covers: Mapping[MalKind, CoverStore] = MappingProxyType({}),
         has_client_id: Callable[[], bool] = lambda: True,
     ) -> None:
         self._parent: ResidentSession = session
@@ -307,7 +308,6 @@ class StateController:
             invalidate,
             clock=clock,
             covers=list_covers,
-            covers_directory=mal_covers_dir,
             has_client_id=has_client_id,
             open_anime=self._open_from_list,
         )
@@ -582,7 +582,7 @@ class StateController:
         view, pressed_at = self._delete_pressed
         now: float = time.monotonic()
         level: int = self._viewport()
-        if self._tab == _Tab.FILES and now - pressed_at < _DELETE_BURST_S and view != level:
+        if self._tab == _Tab.FILES and now - pressed_at < HELD_KEY_S and view != level:
             self._delete_pressed = (view, now)
             self._notify(_LIST_REPLACED)
             self._notice_persistent = True

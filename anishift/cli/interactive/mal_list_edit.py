@@ -24,6 +24,7 @@ from anishift.application import (
     MalListed,
     MalListError,
     MalStatus,
+    MalTitle,
     encode_view,
     entry_added,
     entry_changed,
@@ -31,7 +32,7 @@ from anishift.application import (
     list_notice_sentence,
 )
 from anishift.cli.interactive.anime_view import fit
-from anishift.cli.interactive.mal_list_view import FILTER_LABELS, ListFilter, progress_text, shown_name
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, progress_text, shown_name, volumes_text
 from anishift.cli.interactive.menu import with_footer
 from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_row
 from anishift.cli.interactive.state_texts import safe_text
@@ -88,7 +89,7 @@ _BEST_SCORE: Final[int] = 10
 """Score the key 0 gives."""
 
 _LONGEST: Final[int] = 99_999
-"""Largest number of episodes the form takes for a title of unknown length."""
+"""Largest number of episodes, chapters or volumes the form takes for a title of unknown length."""
 
 _STATUSES: Final[tuple[MalStatus, ...]] = tuple(MalStatus)
 """Statuses in the order of the filters."""
@@ -97,7 +98,10 @@ _UNCHANGED: Final[str] = "bez zmian"
 """Value of a form row that leaves every marked entry as it is."""
 
 _FULL_NUMBER: Final[str] = "pełna liczba"
-"""Episodes of marked entries that all become completed."""
+"""Episodes, chapters or volumes of marked entries that all become completed."""
+
+_SCORE_ROW: Final[int] = 1
+"""Place of the score in the form, between the status and the numbers."""
 
 _FORM_CELLS: Final[int] = 40
 """Width by which the form is centered, so a changed value never moves it."""
@@ -151,6 +155,7 @@ class Action(StrEnum):
 class Operation:
     """One change of one or many entries, first as the panel expects it and later as the resident answered it."""
 
+    kind: MalKind
     action: Action
     at: datetime
     edits: Mapping[int, EntryEdit]
@@ -190,11 +195,11 @@ class Operation:
         if self.undoes is not None:
             self.edits = {mal_id: _restoring(self.undoes, mal_id) for mal_id in self.edits}
 
-    def payload(self, kind: MalKind) -> dict[str, object]:
+    def payload(self) -> dict[str, object]:
         """Return the content of the resident command."""
         seen: dict[int, dict[str, object]] = self._seen()
         if self.action is Action.REMOVE:
-            removal: dict[str, object] = {"kind": kind.value, "mal_ids": list(self.edits)}
+            removal: dict[str, object] = {"kind": self.kind.value, "mal_ids": list(self.edits)}
             if not self.hides:
                 removal["hide"] = False
             if self.undoes is not None:
@@ -204,7 +209,7 @@ class Operation:
             {"mal_id": mal_id, "edit": encode_view(edit), **({"seen": seen[mal_id]} if mal_id in seen else {})}
             for mal_id, edit in self.edits.items()
         ]
-        return {"kind": kind.value, "changes": changes}
+        return {"kind": self.kind.value, "changes": changes}
 
     def _seen(self) -> dict[int, dict[str, object]]:
         """Return the state the undone operation left, because only that one may be taken back."""
@@ -251,18 +256,19 @@ def change(rows: Sequence[ListRow], edits: Mapping[int, EntryEdit], at: datetime
         written: MalChange = entry_edited(MalEntry(row.title, row.listed), edit)
         if not same_values(row, entry_changed(row, written, at)):
             differing[row.title.mal_id] = edit
-    return Operation(Action.CHANGE, at, differing) if differing else None
+    return Operation(rows[0].title.kind, Action.CHANGE, at, differing) if differing else None
 
 
 def addition(row: ListRow, edit: EntryEdit, at: datetime) -> Operation:
     """Return the operation that adds the title of *row*, which is outside the list."""
     mal_id: int = row.title.mal_id
-    return Operation(Action.ADD, at, {mal_id: edit}, outside={mal_id: replace(row, listed=None)})
+    return Operation(row.title.kind, Action.ADD, at, {mal_id: edit}, outside={mal_id: replace(row, listed=None)})
 
 
 def removal(rows: Sequence[ListRow], at: datetime) -> Operation:
     """Return the operation that removes *rows* from the list and hides downloaded titles outside it."""
-    return Operation(Action.REMOVE, at, {row.title.mal_id: EntryEdit() for row in rows}, hides=True)
+    kind: MalKind = rows[0].title.kind
+    return Operation(kind, Action.REMOVE, at, {row.title.mal_id: EntryEdit() for row in rows}, hides=True)
 
 
 def undo(done: Operation, rows: Mapping[int, ListRow], at: datetime) -> Operation:
@@ -275,6 +281,7 @@ def undo(done: Operation, rows: Mapping[int, ListRow], at: datetime) -> Operatio
     if _hid_outside(done):
         action = Action.REMOVE
     return Operation(
+        done.kind,
         action,
         at,
         {mal_id: _restoring(done, mal_id) for mal_id in kept},
@@ -300,6 +307,7 @@ def watched(answer: ListChanged, at: datetime) -> tuple[Operation | None, Messag
     before: dict[int, ListRow] = {item.title.mal_id: item for item in answer.before}
     older: ListRow | None = before.get(mal_id)
     operation: Operation = Operation(
+        row.title.kind,
         Action.ADD if older is None or older.listed is None else Action.CHANGE,
         at,
         {mal_id: EntryEdit()},
@@ -350,14 +358,22 @@ def _restoring(done: Operation, mal_id: int) -> EntryEdit:
     if after is not None and _watched(before) == _watched(after):
         return edit
     edit = replace(edit, status=listed.status)
-    parts: int | None = before.title.parts
-    progress: int = listed.progress or 0
-    if listed.status is MalStatus.COMPLETED and parts is not None and progress < parts:
+    title: MalTitle = before.title
+    progress: int | None = _allowed(listed.progress, title.parts, status=listed.status)
+    if title.kind is MalKind.ANIME:
+        return replace(edit, progress=progress)
+    return replace(edit, progress=progress, volumes=_allowed(listed.volumes, title.volumes, status=listed.status))
+
+
+def _allowed(number: int | None, limit: int | None, *, status: MalStatus | None) -> int | None:
+    """Return the old *number* as far as MAL takes it back, none when the status alone decides it."""
+    if limit is None:
+        return number or 0
+    if status is MalStatus.COMPLETED and (number or 0) < limit:
         # MAL gives a completed entry its full number, so the smaller one that was there cannot come back.
-        return edit
-    volumes: int | None = None if before.title.kind is MalKind.ANIME else listed.volumes or 0
+        return None
     # A title that MAL shortened since keeps more episodes than it has, and the resident refuses that number.
-    return replace(edit, progress=progress if parts is None else min(progress, parts), volumes=volumes)
+    return min(number or 0, limit)
 
 
 # ── Messages ──────────────────────────────────────────────────────────────────
@@ -395,8 +411,15 @@ class Speech:
         self._answer = self._about = None
         self._news.insert(0, _News(message))
 
+    def add(self, message: Message) -> None:
+        """Tell what happened without a key, after the failures of the keys and before the resident's notices."""
+        self._answer = self._about = None
+        self._news.insert(sum(item.number is None for item in self._news), _News(message))
+
     def hear(self, notices: Sequence[ListNotice]) -> None:
-        """Queue the resident's *notices* that were not queued before."""
+        """Queue the resident's *notices* that were not queued before, without the ones another panel has shown."""
+        kept: set[int] = {notice.number for notice in notices}
+        self._news = [item for item in self._news if item.number is None or item.painted or item.number in kept]
         for notice in notices:
             if notice.number <= self._heard:
                 continue
@@ -488,6 +511,8 @@ def _row_differences(before: ListRow | None, after: ListRow) -> list[str]:
     parts: list[str] = []
     if (old.progress or 0) != (new.progress or 0):
         parts.append(progress_text(after.title, new))
+    if (old.volumes or 0) != (new.volumes or 0):
+        parts.append(f"tomy {volumes_text(after.title, new)}")
     if old.status is not new.status:
         parts.append(_status_text(after))
     if (old.score or 0) != (new.score or 0):
@@ -504,24 +529,74 @@ def _rating_hint(operation: Operation) -> str:
 
 
 def _status_text(row: ListRow) -> str:
-    return "" if row.listed is None or row.listed.status is None else _label(row.listed.status)
+    return "" if row.listed is None or row.listed.status is None else _label(row.title.kind, row.listed.status)
 
 
-def _label(status: MalStatus) -> str:
-    return FILTER_LABELS[ListFilter(status.value)]
+def _label(kind: MalKind, status: MalStatus) -> str:
+    return WORDS[kind].filters[ListFilter(status.value)]
 
 
 # ── Form ──────────────────────────────────────────────────────────────────────
 
 
-class _FormRow(StrEnum):
-    STATUS = "Status"
-    SCORE = "Ocena"
-    PROGRESS = "Odcinki"
+class _Count:
+    """One number of the form: episodes, chapters or volumes; none leaves every marked entry as it is."""
+
+    def __init__(self, label: str, number: int | None, limit: int | None, *, completed: bool) -> None:
+        self.label: str = label
+        self.number: int | None = number
+        self.limit: int = limit or _LONGEST
+        self.typing: bool = False
+        self._opened: int | None = number
+        self._known: int | None = limit
+        self._full: int | None = number if completed else None
+        self._replaced: int | None = None
+        self._filled: bool = False
+
+    @property
+    def moved(self) -> bool:
+        """Whether the owner chose another number than the entry had."""
+        return self.number != self._opened
+
+    @property
+    def lowered(self) -> bool:
+        """Whether the number is below the full one, which a completed entry always has."""
+        return self.number is not None and (self._full is None or self.number < self._full)
+
+    def text(self) -> str:
+        """Return the number beside the length of the title."""
+        return f"{self.number}/{self._known or '?'}"
+
+    def put(self, number: int | None) -> None:
+        """Set the number, at most the length of the title."""
+        self.number = None if number is None else min(number, self.limit)
+        self._filled = False
+
+    def type(self, digit: int) -> None:
+        """Replace the number with the first typed *digit* and put the next ones behind it."""
+        self.put((self.number or 0) * 10 + digit if self.typing else digit)
+        self.typing = True
+
+    def erase(self, *, optional: bool) -> None:
+        """Take the last digit away."""
+        shorter: int = (self.number or 0) // 10
+        self.put(None if optional and not shorter else shorter)
+        self.typing = True
+
+    def fill(self, *, marked: bool) -> None:
+        """Take the full number of a completed entry, which every marked entry has on its own."""
+        self._replaced, self._filled = self.number, True
+        self._full = None if marked else self._known or self.number
+        self.number = self._full
+
+    def restore(self) -> None:
+        """Bring the number from before the full one back."""
+        if self._filled:
+            self.number, self._filled = self._replaced, False
 
 
 class EntryForm:
-    """Status, score and episodes of one entry, or of all marked ones, where every row starts unchanged."""
+    """Status, score and numbers of one entry, or of all marked ones, where every row starts unchanged."""
 
     def __init__(self, rows: Sequence[ListRow], *, marked: bool = False, status: MalStatus = MalStatus.PLANNED) -> None:
         self.rows: tuple[ListRow, ...] = tuple(rows)
@@ -529,117 +604,140 @@ class EntryForm:
         self.marked: bool = marked
         self.adding: bool = not marked and rows[0].listed is None
         self.row: int = 0
+        self.kind: MalKind = rows[0].title.kind
+        title: MalTitle = rows[0].title
         listed: MalListed = rows[0].listed or MalListed(status=status)
-        self._parts: int | None = None if marked else rows[0].title.parts
         self._chosen: MalStatus | None = None if marked else listed.status
         self._score: int | None = None if marked else listed.score or 0
-        self._number: int | None = None if marked else listed.progress or 0
-        self._full: int | None = self._number if self._chosen is MalStatus.COMPLETED else None
-        self._replaced: int | None = None
-        self._filled: bool = False
-        self._typing: bool = False
-        self._opened: tuple[MalStatus | None, int | None, int | None] = (self._chosen, self._score, self._number)
-        name: str = safe_text(shown_name(rows[0].title))
-        self.title: str = f"ZAZNACZONE: {len(rows)}" if marked else name
+        self._opened: tuple[MalStatus | None, int | None] = (self._chosen, self._score)
+        numbers: list[tuple[str, int | None, int | None]] = [(WORDS[self.kind].parts, listed.progress, title.parts)]
+        if self.kind is MalKind.MANGA:
+            numbers.append(("Tomy", listed.volumes, title.volumes))
+        completed: bool = self._chosen is MalStatus.COMPLETED
+        self._counts: tuple[_Count, ...] = tuple(
+            _Count(label, None if marked else number or 0, None if marked else limit, completed=completed)
+            for label, number, limit in numbers
+        )
+        self.title: str = f"ZAZNACZONE: {len(rows)}" if marked else safe_text(shown_name(title))
 
     @property
     def status(self) -> MalStatus | None:
         """Chosen status, except that fewer episodes than the full number are never completed."""
-        lowered: bool = self._number is not None and (self._full is None or self._number < self._full)
+        lowered: bool = any(count.lowered for count in self._counts)
         return MalStatus.CURRENT if self._chosen is MalStatus.COMPLETED and lowered else self._chosen
 
     def values(self) -> tuple[tuple[str, str], ...]:
         """Return the label and the shown value of every row."""
         status: str = _UNCHANGED if self.marked else "–"
         if self.status is not None:
-            status = _label(self.status)
+            status = _label(self.kind, self.status)
         score: str = _UNCHANGED if self._score is None else "brak"
         if self._score:
             score = f"{self._score}: {_SCORE_WORDS[self._score]}"
-        number: str = _FULL_NUMBER if self.status is MalStatus.COMPLETED else _UNCHANGED
-        if self._number is not None:
-            number = str(self._number) if self.marked else f"{self._number}/{self._parts or '?'}"
-        return tuple(zip(_FormRow, (status, score, number), strict=True))
+        return ("Status", status), ("Ocena", score), *((count.label, self._shown(count)) for count in self._counts)
+
+    def _shown(self, count: _Count) -> str:
+        if count.number is None:
+            return _FULL_NUMBER if self.status is MalStatus.COMPLETED else _UNCHANGED
+        return str(count.number) if self.marked else count.text()
 
     def point(self, index: int) -> None:
         """Put the cursor on the row *index*."""
-        self.row = min(max(index, 0), len(_FormRow) - 1)
-        self._typing = False
+        self.row = min(max(index, 0), _SCORE_ROW + len(self._counts))
+        self._end_typing()
+
+    def _end_typing(self) -> None:
+        for count in self._counts:
+            count.typing = False
 
     def handle(self, key: str) -> None:
         """Change the form by one *key*."""
-        row: _FormRow = tuple(_FormRow)[self.row]
+        count: _Count | None = self._counts[self.row - _SCORE_ROW - 1] if self.row > _SCORE_ROW else None
         digit: str = key.removeprefix("text:")
         if key in {"up", "down"}:
             self.point(self.row + (1 if key == "down" else -1))
         elif key in {"left", "right"}:
-            self._typing = False
-            self._step(row, 1 if key == "right" else -1)
-        elif row is _FormRow.PROGRESS and key == "backspace":
-            shorter: int = (self._number or 0) // 10
-            self._set_number(None if self.marked and not shorter else shorter)
-            self._typing = True
-        elif len(digit) == 1 and digit in "0123456789":
-            self._type(row, int(digit))
+            self._end_typing()
+            self._step(count, 1 if key == "right" else -1)
+        elif count is not None and key == "backspace":
+            count.erase(optional=self.marked)
+        elif len(digit) != 1 or digit not in "0123456789":
+            return
+        elif count is not None:
+            count.type(int(digit))
+        elif self.row == _SCORE_ROW:
+            self._score = int(digit) or _BEST_SCORE
+
+    def renewed(self, rows: Sequence[ListRow]) -> EntryForm:
+        """Return the form of the same entries as *rows* have them now, with the choices that still stand on them."""
+        form: EntryForm = EntryForm(rows, marked=self.marked)
+        form.row = self.row
+        if self.marked or _scored(rows[0]) == _scored(self.rows[0]):
+            form._score = self._score
+        if self.marked or _watched(rows[0]) == _watched(self.rows[0]):
+            form._chosen, form._counts = self._chosen, self._counts
+        return form
 
     def edits(self, rows: Sequence[ListRow]) -> dict[int, EntryEdit]:
         """Return what the owner changed in the form as the edit of each of *rows*."""
         if self.marked:
             return {row.title.mal_id: self._marked_edit(row) for row in rows}
-        status, score, number = self._opened
-        edit: EntryEdit = EntryEdit(status=self.status, score=self._score, progress=self._number)
-        if not self.adding:
+        status, score = self._opened
+        if self.adding:
+            edit: EntryEdit = _written(self.status, self._score, [count.number for count in self._counts])
+        else:
             # The full number alone would complete the entry, so episodes always go with the status beside them.
-            moved: bool = self._number != number
-            edit = EntryEdit(
-                status=self.status if moved or self.status is not status else None,
-                score=self._score if self._score != score else None,
-                progress=self._number if moved else None,
+            moved: bool = any(count.moved for count in self._counts)
+            edit = _written(
+                self.status if moved or self.status is not status else None,
+                self._score if self._score != score else None,
+                [count.number if count.moved else None for count in self._counts],
             )
         return {row.title.mal_id: edit for row in rows}
 
     def _marked_edit(self, row: ListRow) -> EntryEdit:
         listed: MalListed = row.listed or MalListed()
-        if self._number is None:
-            return EntryEdit(status=self.status, score=self._score)
-        number: int = min(self._number, _LONGEST if row.title.parts is None else row.title.parts)
-        status: MalStatus | None = self.status or listed.status
-        if status is MalStatus.COMPLETED and number < (row.title.parts or listed.progress or 0):
-            status = MalStatus.CURRENT
-        return EntryEdit(status=status, score=self._score, progress=number)
+        lengths: tuple[tuple[int | None, int | None], ...] = (
+            (row.title.parts, listed.progress),
+            (row.title.volumes, listed.volumes),
+        )
+        numbers: list[int | None] = []
+        status: MalStatus | None = self.status
+        for count, (limit, current) in zip(self._counts, lengths, strict=False):
+            number: int | None = None if count.number is None else min(count.number, limit or _LONGEST)
+            numbers.append(number)
+            if number is None:
+                continue
+            status = status or listed.status
+            if status is MalStatus.COMPLETED and number < (limit or current or 0):
+                status = MalStatus.CURRENT
+        return _written(status, self._score, numbers)
 
-    def _step(self, row: _FormRow, direction: int) -> None:
-        if row is _FormRow.STATUS:
+    def _step(self, count: _Count | None, direction: int) -> None:
+        if count is not None:
+            count.put(_stepped(count.number, direction, count.limit, optional=self.marked))
+        elif self.row == _SCORE_ROW:
+            self._score = _stepped(self._score, direction, _BEST_SCORE, optional=self.marked)
+        else:
             statuses: tuple[MalStatus | None, ...] = (None, *_STATUSES) if self.marked else _STATUSES
             position: int = statuses.index(self.status) if self.status in statuses else -1
             self._choose(statuses[min(max(position + direction, 0), len(statuses) - 1)])
-        elif row is _FormRow.SCORE:
-            self._score = _stepped(self._score, direction, _BEST_SCORE, optional=self.marked)
-        else:
-            self._set_number(_stepped(self._number, direction, self._parts or _LONGEST, optional=self.marked))
-
-    def _type(self, row: _FormRow, digit: int) -> None:
-        if row is _FormRow.SCORE:
-            self._score = digit or _BEST_SCORE
-        elif row is _FormRow.PROGRESS:
-            self._set_number((self._number or 0) * 10 + digit if self._typing else digit)
-            self._typing = True
-
-    def _set_number(self, number: int | None) -> None:
-        self._number = None if number is None else min(number, self._parts or _LONGEST)
-        self._filled = False
 
     def _choose(self, status: MalStatus | None) -> None:
         if status is self.status:
             return
-        if status is MalStatus.COMPLETED:
-            self._replaced, self._filled = self._number, True
-            self._full = None if self.marked else self._parts or self._number
-            self._number = self._full
-        elif self._filled:
-            # Passing by Obejrzane on the way to another status must not leave the full number behind.
-            self._number, self._filled = self._replaced, False
+        for count in self._counts:
+            if status is MalStatus.COMPLETED:
+                count.fill(marked=self.marked)
+            else:
+                # Passing by Obejrzane on the way to another status must not leave the full number behind.
+                count.restore()
         self._chosen = status
+
+
+def _written(status: MalStatus | None, score: int | None, numbers: Sequence[int | None]) -> EntryEdit:
+    """Return the edit of the form rows, where only manga have a second number, the volumes."""
+    return EntryEdit(status, score, numbers[0], numbers[1] if len(numbers) > 1 else None)
 
 
 def _stepped(value: int | None, direction: int, highest: int, *, optional: bool) -> int | None:

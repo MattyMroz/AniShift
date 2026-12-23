@@ -30,6 +30,7 @@ __all__ = [
     "logs_dir",
     "mal_covers_dir",
     "mal_dir",
+    "mal_manga_covers_dir",
     "quality_dir",
     "ready_dir",
     "relocation_journal_dir",
@@ -145,6 +146,11 @@ def mal_dir() -> Path:
 def mal_covers_dir() -> Path:
     """Return the cache of MyAnimeList covers, apart from AniList covers because their numbers overlap."""
     return config_dir() / "mal-covers"
+
+
+def mal_manga_covers_dir() -> Path:
+    """Return the cache of MyAnimeList manga covers, whose numbers overlap with those of the anime."""
+    return config_dir() / "mal-manga-covers"
 
 
 def covers_dir() -> Path:

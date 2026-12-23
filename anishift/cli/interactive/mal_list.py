@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal
+from typing import Final, Literal
 
 import httpx
-from natsort import os_sort_keygen
 from rich.text import Text
 
 from anishift.application import (
@@ -24,18 +23,15 @@ from anishift.application import (
     ListRow,
     ListStatus,
     MalKind,
-    MalListed,
     MalListError,
-    MalSeason,
     MalStatus,
     MalTitle,
     decode_view,
     prune_covers,
     store_cover,
     stored_covers,
-    title_matches,
 )
-from anishift.cli.interactive.actions import ScreenActions
+from anishift.cli.interactive.actions import HELD_KEY_S, ScreenActions
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list_edit import (
     CONFIRM_ABOVE,
@@ -56,14 +52,16 @@ from anishift.cli.interactive.mal_list_edit import (
     undo,
     watched,
 )
+from anishift.cli.interactive.mal_list_rows import Found, KindView
 from anishift.cli.interactive.mal_list_view import (
     FILTER_KEY,
+    KIND_KEY,
     MINUS,
+    WORDS,
+    KindWords,
     ListFilter,
     ListModel,
-    ListOrder,
     ListPainted,
-    column_widths,
     found_actions,
     list_actions,
     render_list,
@@ -77,12 +75,14 @@ from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
 from anishift.paths import COVER_PAYLOADS, cover_name
 from anishift.platform.local_control import ControlError
+from anishift.text.plural import plural
 from anishift.utils.logger import get_logger
 
 __all__ = [
     "COVER_HOSTS",
     "REREAD_AFTER",
     "AccountRow",
+    "CoverStore",
     "MalAccount",
     "MalListTab",
     "Opening",
@@ -97,8 +97,6 @@ logger = get_logger(__name__)
 REREAD_AFTER: Final[timedelta] = timedelta(minutes=15)
 """Age of the list copy after which the open tab asks the resident to read MyAnimeList again."""
 
-_KIND: Final[str] = MalKind.ANIME.value
-"""The only list the tab shows."""
 
 _REFRESH_TIMEOUT_S: Final[float] = 600.0
 """Longest wait for one reading of the list; MyAnimeList gets one request per second."""
@@ -127,11 +125,16 @@ _PASSING: Final[frozenset[str]] = frozenset({ListRefusal.UNAVAILABLE, ListRefusa
 _SEARCH_LETTERS: Final[int] = 3
 """Fewest letters MyAnimeList searches for."""
 
-_HELD_DELETE_S: Final[float] = 0.7
-"""Longest gap between presses of one held Del, longer than the slowest keyboard repeat delay."""
+_DIGITS: Final[str] = "0123456789"
+"""Keys that rate an entry."""
 
 _MINUS_KEYS: Final[frozenset[str]] = frozenset({"text:-", f"text:{MINUS}"})
-"""Keys that take one episode back."""
+"""Keys that take one episode or chapter back."""
+
+_CHANGE_KEYS: Final[frozenset[str]] = frozenset(
+    {"text:+", "text:c", "enter", "delete", *_MINUS_KEYS, *(f"text:{digit}" for digit in _DIGITS)}
+)
+"""Keys that change the marked entries or the one under the cursor."""
 
 _TICK_S: Final[float] = 1.0
 """Pace of the countdown and of the check for an old copy while the tab is open."""
@@ -160,16 +163,8 @@ _BACK_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt", "backspace
 _KEY_NAMES: Final[Mapping[str, str]] = MappingProxyType({"enter": "Enter", "text:-": MINUS})
 """Names of the keys a question asks to press again, where the key itself does not show it."""
 
-_END_OF_EPISODES: Final[Mapping[bool, str]] = MappingProxyType(
-    {True: "wszystkie odcinki obejrzane", False: "nie ma obejrzanego odcinka do odjęcia"}
-)
-"""Answers to a step up at the last episode and to a step down at none."""
-
-_NAME_KEY: Final = os_sort_keygen()
-"""Alphanumeric order of titles, with numbers by value."""
-
-_SEASON_ORDER: Final[Mapping[str, int]] = MappingProxyType({"winter": 0, "spring": 1, "summer": 2, "fall": 3})
-"""Order of the seasons inside one year."""
+_LOST_MARKS: Final[str] = "Zniknęło zaznaczenie: "
+"""Beginning of the sentence about marks that went away without a key."""
 
 _FIRST_READING: Final[str] = "Pierwsze czytanie listy z MyAnimeList…"
 """Empty table before the first reading ends."""
@@ -180,10 +175,10 @@ _CONNECTING: Final[str] = "Wczytuję listę…"
 _NO_RESIDENT: Final[str] = "Brak połączenia z procesem w tle"
 """Answer of the panel when the resident cannot be reached."""
 
-_EMPTY_LIST: Final[str] = "Lista jest pusta"
+_EMPTY_LIST: Final[str] = "Lista jest pusta · N dodaj tytuł"
 """Empty table of a list with no entry at all."""
 
-_EMPTY_FILTER: Final[str] = "Brak wpisów w tym filtrze · F następny filtr"
+_EMPTY_FILTER: Final[str] = "Brak wpisów w tym filtrze · N dodaj tytuł · F następny filtr"
 """Empty table of a filter with no entry."""
 
 _NOTHING_FOUND: Final[str] = "Nic nie znaleziono"
@@ -215,8 +210,8 @@ _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
         ListRefusal.ALREADY_ON_LIST: "Tytuł jest już na liście",
         ListRefusal.CHANGED_ON_MAL: "Tytuł zmieniono na MyAnimeList",
         ListRefusal.UNKNOWN_TITLE: "MyAnimeList nie zna tego tytułu",
-        ListRefusal.PROGRESS_ABOVE: "Tytuł nie ma tylu odcinków",
-        ListRefusal.COMPLETED_PARTIAL: "Obejrzane ma zawsze pełną liczbę odcinków",
+        ListRefusal.PROGRESS_ABOVE: "Tytuł nie ma tylu odcinków, rozdziałów albo tomów",
+        ListRefusal.COMPLETED_PARTIAL: "Obejrzane i Przeczytane mają zawsze pełną liczbę",
         ListRefusal.NO_PAIR: "Ten tytuł nie ma wspólnego numeru w MyAnimeList i AniList",
         ListRefusal.PAIR_UNAVAILABLE: "Nie można teraz sprawdzić numeru tytułu w MyAnimeList i AniList",
     }
@@ -263,14 +258,12 @@ class WatchedAnswer:
     failed: bool = False
 
 
-@dataclass(slots=True)
-class _Found:
-    """Titles found in MyAnimeList and the place on the owner's list to return to."""
+@dataclass(frozen=True, slots=True)
+class CoverStore:
+    """Pictures of one kind and the directory they are kept in, because the numbers of both kinds overlap."""
 
-    text: str
-    back: tuple[int, int, int | None]
-    titles: tuple[MalTitle, ...] | None = None
-    problem: str = ""
+    images: CoverImages
+    directory: Callable[[], Path]
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,65 +319,6 @@ def _passing_refusal(problem: BaseException) -> str:
 
 def _status(answer: Mapping[str, object]) -> ListStatus:
     return decode_view(ListStatus, dict(answer))
-
-
-# ── Order ─────────────────────────────────────────────────────────────────────
-
-
-def _sorted(entries: Iterable[ListRow], order: ListOrder, places: Mapping[str, int]) -> list[ListRow]:
-    by_name: list[ListRow] = sorted(entries, key=lambda row: places[shown_name(row.title)])
-    if order is ListOrder.TITLE:
-        return by_name
-    known: list[ListRow] = [row for row in by_name if _value(row, order) is not None]
-    unknown: list[ListRow] = [row for row in by_name if _value(row, order) is None]
-    known.sort(key=lambda row: _value(row, order), reverse=order is not ListOrder.REMAINING)
-    ordered: list[ListRow] = [*known, *unknown]
-    return sorted(ordered, key=_urgency) if order is ListOrder.DEFAULT else ordered
-
-
-def _urgency(row: ListRow) -> int:
-    if row.listed is None:
-        return 0
-    if row.local is not None and (row.local.downloaded or 0) > (row.listed.progress or 0):
-        return 1
-    return 2 if row.title.airing or (row.local is not None and row.local.subscribed) else 3
-
-
-def _value(row: ListRow, order: ListOrder) -> Any:
-    listed: MalListed = row.listed or MalListed()
-    match order:
-        case ListOrder.SCORE:
-            return listed.score or None
-        case ListOrder.MEAN:
-            return row.title.mean
-        case ListOrder.AIRED:
-            return row.title.start_date
-        case ListOrder.SEASON:
-            season: MalSeason | None = row.title.season
-            return None if season is None else (season.year, _SEASON_ORDER.get(season.name, -1))
-        case ListOrder.REMAINING:
-            return None if row.title.parts is None else max(row.title.parts - (listed.progress or 0), 0)
-        case _:
-            return listed.updated_at
-
-
-def _in_filter(row: ListRow, chosen: ListFilter) -> bool:
-    if chosen is ListFilter.ALL:
-        return True
-    if row.listed is None:
-        return chosen is ListFilter.CURRENT
-    return row.listed.status is MalStatus(chosen.value)
-
-
-def _counted(entries: Sequence[ListRow]) -> dict[ListFilter, int]:
-    counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
-    counts[ListFilter.ALL] = len(entries)
-    for row in entries:
-        if row.listed is None:
-            counts[ListFilter.CURRENT] += 1
-        elif row.listed.status is not None:
-            counts[ListFilter(row.listed.status.value)] += 1
-    return counts
 
 
 # ── Covers ────────────────────────────────────────────────────────────────────
@@ -529,8 +463,7 @@ class MalListTab:
         invalidate: Callable[[], None],
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-        covers: CoverImages | None = None,
-        covers_directory: Callable[[], Path] | None = None,
+        covers: Mapping[MalKind, CoverStore] = MappingProxyType({}),
         has_client_id: Callable[[], bool] = lambda: True,
         download: Callable[[str], bytes | None] = download_cover,
         run: Runner = _background,
@@ -541,50 +474,32 @@ class MalListTab:
         self._opening: object = None
         self._invalidate: Callable[[], None] = invalidate
         self._clock: Callable[[], datetime] = clock
-        self._covers: CoverImages | None = covers
+        self._covers: Mapping[MalKind, CoverStore] = covers
         self._has_client_id: Callable[[], bool] = has_client_id
         self._run: Runner = run
-        self._fetcher: _Fetcher | None = None
-        if covers is not None and covers_directory is not None:
-            self._fetcher = _Fetcher(covers_directory, download, run, invalidate)
+        self._fetchers: dict[MalKind, _Fetcher] = {
+            kind: _Fetcher(store.directory, download, run, invalidate) for kind, store in covers.items()
+        }
         self._lock: threading.RLock = threading.RLock()
+        self._views: Mapping[MalKind, KindView] = {kind: KindView(kind) for kind in MalKind}
+        self._view: KindView = self._views[MalKind.ANIME]
         self._status: ListStatus | None = None
-        self._page: ListPage | None = None
+        self._account: int | None = None
         self._unread: str = ""
-        self._unrefreshed: str = ""
-        self._filter: ListFilter = ListFilter.CURRENT
-        self._order: ListOrder = ListOrder.DEFAULT
-        self._query: str = ""
         self.input: TextInput | None = None
-        self._base: dict[int, ListRow] = {}
-        self._rows: dict[int, ListRow] = {}
-        self._held: dict[int, ListRow] = {}
         self._sending: list[Operation] = []
         self._undo: list[Operation] = []
-        self._marks: set[int] = set()
         self._form: EntryForm | None = None
-        self._found: _Found | None = None
         self._asking: bool = False
         self._speech: Speech = Speech()
         self._seen: int | None = None
-        self._deleted_at: float | None = None
-        self._places: dict[str, int] = {}
-        self._matched: list[ListRow] = []
-        self._counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
-        self._shown: list[ListRow] = []
-        self._widths: tuple[int, ...] = ()
-        self._chosen_id: int | None = None
-        self._cursor: int = 0
-        self._offset: int = 0
-        self._follow: bool = True
-        self._visible: int = 1
+        self._pressed: tuple[str, float] = ("", 0.0)
         self._cover_id: int | None = None
         self._working: bool = False
         self._dirty: bool = False
         self._revision: int = 0
         self._announced: int = 0
         self._refreshing: bool = False
-        self._attempted: datetime | None = None
         self._open: threading.Event | None = None
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
@@ -596,11 +511,11 @@ class MalListTab:
                 return
             opened: threading.Event = threading.Event()
             self._open = opened
-            self._attempted = None
-            self._held.clear()
-            self._arrange()
-        if self._fetcher is not None:
-            self._fetcher.retry_failed()
+            for view in self._views.values():
+                view.attempted = None
+            self._look_anew()
+        for fetcher in self._fetchers.values():
+            fetcher.retry_failed()
         self._reload()
         self._run_ticker(opened)
 
@@ -697,7 +612,7 @@ class MalListTab:
 
     def _read(self, line: _Line) -> None:
         try:
-            status, page = self._fetch(line)
+            status, page = self._fetch(line, self._view.kind)
         except (AniShiftError, OSError, ValueError) as problem:
             line.close()
             logger.warning("The MAL list was not read", error_class=type(problem).__name__)
@@ -707,20 +622,58 @@ class MalListTab:
         with self._lock:
             self._take(status, page)
 
-    def _fetch(self, line: _Line) -> tuple[ListStatus, ListPage]:
+    def _fetch(self, line: _Line, kind: MalKind) -> tuple[ListStatus, ListPage]:
         session: ResidentSession = line.open()
         status: ListStatus = _status(session.command("list_status"))
-        return status, decode_view(ListPage, dict(session.command("list_show", {"kind": _KIND})))
+        return status, decode_view(ListPage, dict(session.command("list_show", {"kind": kind.value})))
 
     def _take(self, status: ListStatus, page: ListPage) -> None:
         self._status = status
         self._unread = ""
         self._revision = page.revision
         self._speech.hear(status.notices)
-        self._adopt(page)
+        self._follow_account(status)
+        self._views[page.kind].adopt(page)
+        self._overlay(page.kind)
+
+    def _follow_account(self, status: ListStatus) -> None:
+        """Forget the changes made on an account that is signed out, so Ctrl+Z never writes them to another one."""
+        if self._account is not None and status.account != self._account:
+            self._undo.clear()
+            self._sending.clear()
+        self._account = status.account
+
+    def _overlay(self, kind: MalKind) -> None:
+        """Show the list of *kind* as the resident has it with the changes on their way."""
+        view: KindView = self._views[kind]
+        self._tell_lost(view, view.overlay(self._sending))
+
+    def _look_anew(self) -> None:
+        """Let the changed entries of the opened list move to their places."""
+        self._view.held.clear()
+        self._tell_lost(self._view, self._view.arrange())
+
+    def _tell_lost(self, view: KindView, lost: frozenset[int]) -> None:
+        """Say that marks went away without a key, and keep the next change from reaching the row under the cursor."""
+        if not lost:
+            return
+        names: list[str] = [shown_name(view.rows[mal_id].title) for mal_id in lost if mal_id in view.rows]
+        ending: str = f" · nie {plural(len(lost), 'należy', 'należą', 'należy')} już do tego widoku"
+        view.lost_marks = Message(f"{_LOST_MARKS}{entries_text(len(lost))}{ending}")
+        if len(lost) == 1 and names:
+            view.lost_marks = Message(_LOST_MARKS, safe_text(names[0]), ending)
+        view.lost_told = False
+        self._speech.add(view.lost_marks)
+
+    def _switch_kind(self) -> None:
+        self._view = self._views[MalKind.MANGA if self._view.kind is MalKind.ANIME else MalKind.ANIME]
+        self._view.follow = True
+        self._cover_id = None
+        self._look_anew()
+        self._reload()
 
     def _read_at(self) -> datetime | None:
-        return None if self._page is None else self._page.read_at
+        return None if self._view.page is None else self._view.page.read_at
 
     def _paused(self) -> bool:
         """Answer whether MyAnimeList still holds the requests; the resident announces no end of a pause."""
@@ -740,7 +693,7 @@ class MalListTab:
             now: datetime = self._clock()
             read_at: datetime | None = self._read_at()
             old: bool = read_at is None or now - read_at > REREAD_AFTER
-            tried: bool = self._attempted is not None and now - self._attempted <= REREAD_AFTER
+            tried: bool = self._view.attempted is not None and now - self._view.attempted <= REREAD_AFTER
             if self._open is None or not old or tried:
                 return
         self.refresh()
@@ -752,16 +705,17 @@ class MalListTab:
             if self._refreshing or not self._readable() or (status is not None and status.reading):
                 return
             self._refreshing = True
-            self._attempted = self._clock()
-            self._unrefreshed = ""
-        self._run(self._refresh)
+            view: KindView = self._view
+            view.attempted = self._clock()
+            view.unrefreshed = ""
+        self._run(lambda: self._refresh(view))
 
-    def _refresh(self) -> None:
+    def _refresh(self, view: KindView) -> None:
         session: ResidentSession | None = None
         problem_text: str = ""
         try:
             session = self._parent.new_session()
-            session.command("list_refresh", {"kinds": [_KIND]}, timeout_s=_REFRESH_TIMEOUT_S)
+            session.command("list_refresh", {"kinds": [view.kind.value]}, timeout_s=_REFRESH_TIMEOUT_S)
         except (AniShiftError, OSError, ValueError) as problem:
             logger.info("The MAL list was not refreshed", error_class=type(problem).__name__)
             reason: str = problem.reason if isinstance(problem, ControlError) else ""
@@ -772,89 +726,30 @@ class MalListTab:
             with self._lock:
                 self._refreshing = False
         with self._lock:
-            self._unrefreshed = problem_text
+            view.unrefreshed = problem_text
         self._reload()
-
-    def _adopt(self, page: ListPage) -> None:
-        self._page = page
-        self._base = {row.title.mal_id: row for row in page.entries}
-        self._overlay()
-
-    def _overlay(self) -> None:
-        """Show the resident's entries with every change it has not answered yet."""
-        rows: dict[int, ListRow] = dict(self._base)
-        for operation in self._sending:
-            operation.put_on(rows)
-        if rows == self._rows:
-            return
-        self._rows = rows
-        names: set[str] = {shown_name(row.title) for row in rows.values()}
-        if names != self._places.keys():
-            self._places = {name: place for place, name in enumerate(sorted(names, key=_NAME_KEY))}
-        self._arrange()
-
-    def _arrange(self) -> None:
-        """Filter and sort the list; the cursor stays on its title and screen line, and waits while no row is shown."""
-        before: int = self._cursor
-        if self._found is None:
-            self._arrange_list()
-        else:
-            titles: tuple[MalTitle, ...] = self._found.titles or ()
-            self._shown = [self._rows.get(title.mal_id) or ListRow(title, None) for title in titles]
-        self._widths = column_widths(self._shown, found=self._found is not None)
-        if not self._shown:
-            return
-        chosen: int | None = self._chosen_id
-        found: int | None = next((index for index, row in enumerate(self._shown) if row.title.mal_id == chosen), None)
-        if found is None:
-            self._point(min(before, len(self._shown) - 1))
-            return
-        self._point(found)
-        self._offset = max(self._offset + found - before, 0)
-
-    def _arrange_list(self) -> None:
-        """Order the list with a changed entry at its old place, so a repeated key never lands on its neighbour."""
-        query: str = self._query.strip()
-        entries: Iterable[ListRow] = self._rows.values()
-        self._matched = [row for row in entries if title_matches(row.title, query)] if query else list(entries)
-        self._counts = _counted(self._matched)
-        settled: Iterable[ListRow] = (self._held.get(row.title.mal_id, row) for row in self._matched)
-        ordered: list[ListRow] = _sorted(
-            (row for row in settled if _in_filter(row, self._filter)), self._order, self._places
-        )
-        self._shown = [self._rows[row.title.mal_id] for row in ordered]
-        self._marks &= {row.title.mal_id for row in self._shown}
-
-    def _settle(self) -> None:
-        """Let the changed entries move to where the filter and the order put them now."""
-        self._held.clear()
-        self._follow = True
-        self._arrange()
-
-    def _point(self, index: int) -> None:
-        self._cursor = index
-        self._chosen_id = self._shown[index].title.mal_id
 
     # ── Sending ───────────────────────────────────────────────────────────────
 
     def _push(self, operation: Operation) -> None:
         """Show *operation* at once and hand it to the worker; the entries keep their places on the screen."""
-        operation.expect(self._rows)
-        for mal_id in operation.edits:
-            if mal_id in self._rows:
-                self._held.setdefault(mal_id, self._rows[mal_id])
+        view: KindView = self._views[operation.kind]
+        operation.expect(view.rows)
+        view.hold(operation.edits)
+        if operation.action is Action.REMOVE:
+            view.marks -= operation.edits.keys()
         self._sending.append(operation)
         if operation.undoes is None:
             self._undo.append(operation)
         self._speech.say(outcome(operation), operation)
-        self._follow = True
-        self._overlay()
+        view.follow = True
+        self._overlay(operation.kind)
         self._work_soon()
 
     def _send(self, line: _Line, operation: Operation) -> None:
         with self._lock:
             operation.rebase()
-            payload: dict[str, object] = operation.payload(MalKind(_KIND))
+            payload: dict[str, object] = operation.payload()
         try:
             session: ResidentSession = line.open()
         except (AniShiftError, OSError, ValueError) as problem:
@@ -885,16 +780,19 @@ class MalListTab:
     def _accept(self, operation: Operation, answer: ListChanged) -> None:
         operation.before = {row.title.mal_id: row for row in answer.before}
         operation.after = {row.title.mal_id: row for row in answer.entries}
+        base: dict[int, ListRow] = self._views[operation.kind].base
         for mal_id in operation.edits:
             if mal_id in operation.after:
-                self._base[mal_id] = operation.after[mal_id]
+                base[mal_id] = operation.after[mal_id]
             else:
-                self._base.pop(mal_id, None)
+                base.pop(mal_id, None)
+        # Any other step of the number means a change made elsewhere, which this answer does not bring.
+        self._dirty |= answer.revision != self._revision + 1
         self._revision = answer.revision
         if self._status is not None:
             self._status = replace(self._status, waiting=answer.waiting)
         self._sending.remove(operation)
-        self._overlay()
+        self._overlay(operation.kind)
         if operation.changes_anything:
             self._speech.correct(operation, outcome(operation))
             return
@@ -907,7 +805,8 @@ class MalListTab:
         refused: int = named if isinstance(named, int) else ids[0] if len(ids) == 1 else 0
         reason: str = _refusal(problem)
         with self._lock:
-            sides: tuple[Mapping[int, ListRow], ...] = (self._rows, operation.before, operation.after)
+            rows: Mapping[int, ListRow] = self._views[operation.kind].rows
+            sides: tuple[Mapping[int, ListRow], ...] = (rows, operation.before, operation.after)
             row: ListRow | None = next((side[refused] for side in sides if refused in side), None)
             lead: str = "Zmiana nie weszła · " if len(ids) == 1 else f"Zmiana nie weszła: {entries_text(len(ids))} · "
             name: str = "" if row is None else safe_text(shown_name(row.title))
@@ -918,7 +817,7 @@ class MalListTab:
     def _check_lost(self, line: _Line, operation: Operation) -> None:
         """Ask the resident what became of a change whose answer was lost, and never send it a second time."""
         try:
-            status, page = self._fetch(line)
+            status, page = self._fetch(line, operation.kind)
         except AniShiftError, OSError, ValueError:
             line.close()
             with self._lock:
@@ -956,7 +855,7 @@ class MalListTab:
         operation.failed = True
         if operation.undoes is not None and not operation.undoes.failed:
             self._undo = sorted((*self._undo, operation.undoes), key=lambda item: item.at)
-        self._overlay()
+        self._overlay(operation.kind)
 
     def _tell_seen(self, line: _Line, number: int) -> None:
         try:
@@ -970,65 +869,103 @@ class MalListTab:
     def handle(self, key: str) -> bool:
         """Consume a key of this tab and report whether it was one."""
         with self._lock:
-            if key == "delete" and self._holds_delete():
+            self._opening = None
+            repeated: bool = self._repeats(key)
+            if self.input is None and (self._holds(key, repeated=repeated) or self._misses(key, repeated=repeated)):
                 return True
             question: Question | None = self._speech.begin()
-            self._opening = None
             if self.input is not None:
                 self._input_key(key)
             elif self._form is not None:
                 self._form_key(self._form, key, question)
             elif question is not None and key in _BACK_KEYS:
                 return True
-            elif self._found is not None:
+            elif self._view.found is not None:
                 return self._entry_key(key, question) or self._found_key(key)
             else:
                 return self._entry_key(key, question) or self._list_key(key)
             return True
 
+    def _repeats(self, key: str) -> bool:
+        """Answer whether *key* came as fast as the one before it, as it does while the owner holds it down."""
+        last, at = self._pressed
+        now: float = time.monotonic()
+        self._pressed = (key, now)
+        return key == last and now - at < HELD_KEY_S
+
+    def _holds(self, key: str, *, repeated: bool) -> bool:
+        """Answer whether a held key does nothing, because a removal, a save and a big change need their own press."""
+        if not repeated:
+            return False
+        if self._speech.question is not None or key == "delete" or (key == "enter" and self._form is not None):
+            return True
+        many: bool = len(self._view.marks) > CONFIRM_ABOVE and self._form is None and self._view.found is None
+        return many and key.casefold() in _CHANGE_KEYS
+
+    def _misses(self, key: str, *, repeated: bool) -> bool:
+        """Answer whether this change was meant for marks that went away without a key; it then only says so."""
+        view: KindView = self._view
+        elsewhere: bool = self._form is not None or view.found is not None
+        if view.lost_marks is None or elsewhere or key.casefold() not in _CHANGE_KEYS:
+            return False
+        if view.lost_told and not repeated:
+            view.lost_marks = None
+            return False
+        view.lost_told = True
+        self._speech.begin()
+        self._speech.say(replace(view.lost_marks, tail=f"{view.lost_marks.tail} · nic nie zmieniono"))
+        return True
+
     def _list_key(self, key: str) -> bool:
         letter: str = key.casefold()
+        view: KindView = self._view
         if key.startswith(FILTER_KEY):
-            self._choose(ListFilter(key.removeprefix(FILTER_KEY)))
+            view.choose(ListFilter(key.removeprefix(FILTER_KEY)))
         elif letter == "text:f":
-            order: tuple[ListFilter, ...] = tuple(ListFilter)
-            self._choose(order[(order.index(self._filter) + 1) % len(order)])
+            view.next_filter()
         elif letter == "text:t":
-            self._next_order()
+            view.next_order()
+        elif letter == KIND_KEY:
+            self._switch_kind()
         elif letter in {"space", "text:a"}:
-            self._mark(every=letter == "text:a")
+            view.mark(every=letter == "text:a")
         elif letter in {"text:d", "text:s"}:
-            self._open_entry(subscribes=letter == "text:s")
+            if view.kind is MalKind.ANIME:
+                self._open_entry(subscribes=letter == "text:s")
         elif letter == "text:/":
-            self.input = TextInput(self._query)
+            self.input = TextInput(view.query)
         elif letter == "text:r":
-            self._settle()
+            view.settle()
             self.refresh()
-        elif key in _BACK_KEYS and self._marks:
-            self._marks.clear()
-        elif key in _BACK_KEYS and self._query:
-            self._search("")
+        elif key in _BACK_KEYS and view.marks:
+            view.marks.clear()
+        elif key in _BACK_KEYS and view.query:
+            view.search("")
         else:
             return False
         return True
 
     def _found_key(self, key: str) -> bool:
-        if key in _BACK_KEYS and self._found is not None:
-            self._cursor, self._offset, self._chosen_id = self._found.back
-            self._found = None
-            self._follow = True
-            self._arrange()
+        if key in _BACK_KEYS:
+            self._tell_lost(self._view, self._view.close_search())
             return True
-        return key.startswith(FILTER_KEY) or key.casefold() in {"text:f", "text:t", "text:/", "text:r", "space"}
+        return key.startswith(FILTER_KEY) or key.casefold() in {
+            "text:f",
+            "text:t",
+            KIND_KEY,
+            "text:/",
+            "text:r",
+            "space",
+        }
 
     def _entry_key(self, key: str, question: Question | None) -> bool:
         letter: str = key.casefold()
         digit: str = key.removeprefix("text:")
         if key in _MOVES:
-            self._move(key)
+            self._view.move(key)
         elif key == "text:+" or key in _MINUS_KEYS:
             self._step(key, 1 if key == "text:+" else -1, question)
-        elif len(digit) == 1 and digit in "0123456789":
+        elif len(digit) == 1 and digit in _DIGITS:
             self._rate(key, int(digit) or 10, question)
         elif letter == "text:c":
             self._complete(key, question)
@@ -1040,7 +977,7 @@ class MalListTab:
             self._take_back()
         elif letter == "text:n":
             self._asking = True
-            self.input = TextInput("" if self._found is None else self._found.text)
+            self.input = TextInput("" if self._view.found is None else self._view.found.text)
         else:
             return False
         return True
@@ -1055,33 +992,22 @@ class MalListTab:
 
     # ── Changes ───────────────────────────────────────────────────────────────
 
-    def _targets(self) -> list[ListRow]:
-        """Return the marked entries in the order of the table, or the one under the cursor."""
-        if self._marks and self._found is None:
-            return [row for row in self._shown if row.title.mal_id in self._marks]
-        return self._shown[self._cursor : self._cursor + 1]
-
-    def _mark(self, *, every: bool) -> None:
-        listed: set[int] = {row.title.mal_id for row in self._shown if row.listed is not None}
-        if every:
-            self._marks = set() if listed <= self._marks else listed
-        elif self._shown:
-            self._marks ^= {self._shown[self._cursor].title.mal_id} & listed
-
     def _step(self, key: str, step: int, question: Question | None) -> None:
-        targets: list[ListRow] = self._targets()
+        targets: list[ListRow] = self._view.targets()
         if len(targets) == 1 and targets[0].listed is None and step > 0:
             self._push(addition(targets[0], EntryEdit(step=step), self._clock()))
             return
-        self._change(key, targets, EntryEdit(step=step), question, _END_OF_EPISODES[step > 0])
+        words: KindWords = WORDS[self._view.kind]
+        self._change(key, targets, EntryEdit(step=step), question, words.all_seen if step > 0 else words.none_seen)
 
     def _rate(self, key: str, score: int, question: Question | None) -> None:
-        self._change(key, self._targets(), EntryEdit(score=score), question, f"ma już ocenę {score}")
+        self._change(key, self._view.targets(), EntryEdit(score=score), question, f"ma już ocenę {score}")
 
     def _complete(self, key: str, question: Question | None) -> None:
-        targets: list[ListRow] = self._targets()
-        rated: bool = all(row.listed is not None and row.listed.score for row in targets)
-        idle: str = "ma już Obejrzane" if rated else f"ma już Obejrzane · {RATE_HINT}"
+        targets: list[ListRow] = self._view.targets()
+        idle: str = f"ma już {WORDS[self._view.kind].filters[ListFilter.COMPLETED]}"
+        if any(row.listed is None or not row.listed.score for row in targets):
+            idle = f"{idle} · {RATE_HINT}"
         self._change(key, targets, EntryEdit(status=MalStatus.COMPLETED), question, idle)
 
     def _change(self, key: str, targets: list[ListRow], edit: EntryEdit, question: Question | None, idle: str) -> None:
@@ -1130,22 +1056,14 @@ class MalListTab:
         self._speech.question = wanted
         return False
 
-    def _holds_delete(self) -> bool:
-        """Answer whether this Del only repeats the one that removed an entry, so it must not reach the next one."""
-        now: float = time.monotonic()
-        held: bool = self._deleted_at is not None and now - self._deleted_at < _HELD_DELETE_S
-        self._deleted_at = now if held else None
-        return held
-
     def _delete(self, question: Question | None) -> None:
-        targets: list[ListRow] = self._targets()
+        targets: list[ListRow] = self._view.targets()
         outside: bool = any(row.listed is None for row in targets)
-        if not targets or (outside and self._found is not None):
+        if not targets or (outside and self._view.found is not None):
             return
         operation: Operation = removal(targets, self._clock())
         if outside:
             # Nothing on MyAnimeList is lost, so one press is enough.
-            self._deleted_at = time.monotonic()
             self._push(operation)
             return
         warning: str = "? Daty i notatki z MAL przepadną · Del jeszcze raz"
@@ -1153,50 +1071,57 @@ class MalListTab:
         asked: Message = Message("Usunąć ", name, warning)
         if len(targets) > 1:
             asked = Message(f"Usunąć {entries_text(len(targets))}{warning}")
-        if not self._confirmed("delete", operation, question, asked):
-            return
-        self._deleted_at = time.monotonic()
-        self._push(operation)
+        if self._confirmed("delete", operation, question, asked):
+            self._push(operation)
 
     def _take_back(self) -> None:
-        if not self._undo or self._page is None:
-            self._speech.say(Message(_NOTHING_TO_UNDO if not self._undo else _CONNECTING))
+        """Take the newest change back, also one of the kind that is not shown, such as an episode marked by E."""
+        view: KindView | None = self._views[self._undo[-1].kind] if self._undo else None
+        if view is None or view.page is None:
+            self._speech.say(Message(_NOTHING_TO_UNDO if view is None else _CONNECTING))
             return
         done: Operation = self._undo.pop()
-        operation: Operation = undo(done, self._rows, self._clock())
+        operation: Operation = undo(done, view.rows, self._clock())
         if not operation.edits:
             single: ListRow | None = next(iter({**done.before, **done.after}.values())) if operation.left == 1 else None
             name: str = "" if single is None else safe_text(shown_name(single.title))
             self._speech.say(Message(name or entries_text(operation.left), "", " · zmienione później, nie cofam"))
             return
         self._push(operation)
-        restored: int = next(iter(operation.edits))
-        shown: int | None = next((i for i, row in enumerate(self._shown) if row.title.mal_id == restored), None)
+        shown: int | None = view.place(next(iter(operation.edits)))
         if shown is not None:
-            self._point(shown)
+            view.point(shown)
 
     # ── Form ──────────────────────────────────────────────────────────────────
 
     def _open_form(self) -> None:
-        targets: list[ListRow] = self._targets()
-        status: MalStatus = MalStatus.CURRENT if self._found is None else MalStatus.PLANNED
+        targets: list[ListRow] = self._view.targets()
+        status: MalStatus = MalStatus.CURRENT if self._view.found is None else MalStatus.PLANNED
         if targets:
-            self._form = EntryForm(targets, marked=bool(self._marks) and self._found is None, status=status)
+            self._form = EntryForm(targets, marked=bool(self._view.marks) and self._view.found is None, status=status)
 
     def _save_form(self, form: EntryForm, question: Question | None) -> None:
         if form.adding:
             self._save_addition(form)
             return
-        targets: list[ListRow] = [self._rows[row.title.mal_id] for row in form.rows if row.title.mal_id in self._rows]
+        rows: Mapping[int, ListRow] = self._view.rows
+        opened: dict[int, ListRow] = {row.title.mal_id: row for row in form.rows if row.title.mal_id in rows}
+        targets: list[ListRow] = [rows[mal_id] for mal_id in opened]
+        newer: list[ListRow] = [row for row in targets if not same_values(row, opened[row.title.mal_id])]
         if not targets:
             self._form = None
             self._speech.say(Message(_REFUSALS[ListRefusal.NOT_ON_LIST]))
+        elif newer:
+            self._form = form.renewed(targets)
+            unsaved: str = " · zmieniono na MAL, nic nie zapisano · Enter zapisuje to, co widać"
+            name: str = safe_text(shown_name(newer[0].title)) if len(newer) == 1 else entries_text(len(newer))
+            self._speech.say(Message("", name, unsaved))
         elif self._apply("enter", targets, form.edits(targets), question, "bez zmian"):
             self._form = None
 
     def _save_addition(self, form: EntryForm) -> None:
         row: ListRow = form.rows[0]
-        current: ListRow | None = self._rows.get(row.title.mal_id)
+        current: ListRow | None = self._view.rows.get(row.title.mal_id)
         self._form = None
         if current is not None and current.listed is not None:
             self._speech.say(Message("", form.title, " · jest już na liście"))
@@ -1207,9 +1132,9 @@ class MalListTab:
 
     def _open_entry(self, *, subscribes: bool) -> None:
         """Open the entry under the cursor in the Anime tab, asking the resident first when its number is unknown."""
-        if not self._shown:
+        if not self._view.shown:
             return
-        row: ListRow = self._shown[self._cursor]
+        row: ListRow = self._view.shown[self._view.cursor]
         seen: int = 0 if row.listed is None else row.listed.progress or 0
         title: str = shown_name(row.title)
         if row.local is not None and row.local.anilist_id is not None:
@@ -1251,6 +1176,10 @@ class MalListTab:
         line: _Line = _Line(self._parent)
         payload: dict[str, object] = {"anilist_id": anilist_id, "episode": episode}
         try:
+            if self._account is None:
+                status: ListStatus = _status(line.open().command("list_status"))
+                with self._lock:
+                    self._follow_account(status)
             answer: ListChanged = decode_view(
                 ListChanged, dict(line.open().command("list_watched", payload, timeout_s=_KEY_TIMEOUT_S))
             )
@@ -1267,9 +1196,10 @@ class MalListTab:
         with self._lock:
             if operation is not None:
                 self._undo = sorted((*self._undo, operation), key=lambda item: item.at)
-            if self._page is not None:
-                self._base |= {row.title.mal_id: row for row in answer.entries}
-                self._overlay()
+            anime: KindView = self._views[MalKind.ANIME]
+            if anime.page is not None:
+                anime.base |= {row.title.mal_id: row for row in answer.entries}
+                self._overlay(anime.kind)
         return message.fitted(_NOTICE_CELLS)
 
     def tell(self, sentence: str) -> None:
@@ -1280,19 +1210,16 @@ class MalListTab:
     # ── Search in MyAnimeList ─────────────────────────────────────────────────
 
     def _find(self, text: str) -> None:
-        back: tuple[int, int, int | None] = (self._cursor, self._offset, self._chosen_id)
-        found: _Found = _Found(text, back if self._found is None else self._found.back)
-        self._found = found
-        self._to_top()
-        self._arrange()
-        self._run(lambda: self._ask_mal(found))
+        view: KindView = self._view
+        found: Found = view.open_search(text)
+        self._run(lambda: self._ask_mal(view, found))
 
-    def _ask_mal(self, found: _Found) -> None:
+    def _ask_mal(self, view: KindView, found: Found) -> None:
         line: _Line = _Line(self._parent)
         rows: tuple[ListRow, ...] = ()
         try:
             answer: Mapping[str, object] = line.open().command(
-                "list_find", {"kind": _KIND, "text": found.text}, timeout_s=_SEARCH_TIMEOUT_S
+                "list_find", {"kind": view.kind.value, "text": found.text}, timeout_s=_SEARCH_TIMEOUT_S
             )
             rows = decode_view(_FoundRows, dict(answer)).entries
         except (AniShiftError, OSError, ValueError) as problem:
@@ -1304,11 +1231,11 @@ class MalListTab:
             found.titles = tuple(row.title for row in rows)
             for row in rows:
                 if row.listed is not None:
-                    self._base.setdefault(row.title.mal_id, row)
-            self._overlay()
-            if self._found is found:
-                self._to_top()
-                self._arrange()
+                    view.base.setdefault(row.title.mal_id, row)
+            self._overlay(view.kind)
+            if view.found is found:
+                view.to_top()
+                view.arrange()
         self._invalidate()
 
     # ── Fields and place ──────────────────────────────────────────────────────
@@ -1320,14 +1247,14 @@ class MalListTab:
         if self._asking:
             self._asking_key(field, key)
         elif field.handle(key):
-            if field.text.strip() != self._query:
-                self._to_top()
-                self._search(field.text)
+            if field.text.strip() != self._view.query:
+                self._view.to_top()
+                self._view.search(field.text)
         elif key == "enter":
             self.input = None
         elif key in {"escape", "interrupt"}:
             self.input = None
-            self._search("")
+            self._view.search("")
 
     def _asking_key(self, field: TextInput, key: str) -> None:
         if field.handle(key):
@@ -1340,60 +1267,27 @@ class MalListTab:
             if key == "enter":
                 self._find(text)
 
-    def _search(self, query: str) -> None:
-        self._query = query.strip()
-        self._settle()
-
-    def _to_top(self) -> None:
-        self._cursor = self._offset = 0
-        self._chosen_id = None
-
-    def _choose(self, chosen: ListFilter) -> None:
-        if chosen is self._filter:
-            return
-        self._filter = chosen
-        self._to_top()
-        self._settle()
-
-    def _next_order(self) -> None:
-        order: tuple[ListOrder, ...] = tuple(ListOrder)
-        self._order = order[(order.index(self._order) + 1) % len(order)]
-        self._settle()
-
-    def _move(self, key: str) -> None:
-        count: int = len(self._shown)
-        self._follow = True
-        if not count:
-            return
-        if key in {"home", "end"}:
-            self._point(0 if key == "home" else count - 1)
-        elif key in {"up", "down"}:
-            self._point((self._cursor + (-1 if key == "up" else 1)) % count)
-        else:
-            step: int = -self._visible if key == "pageup" else self._visible
-            self._point(min(max(self._cursor + step, 0), count - 1))
-
     def select(self, index: int) -> bool:
         """Put the cursor on the clicked row *index* of the shown window or of the form."""
         with self._lock:
             if self._form is not None:
                 self._form.point(index)
                 return True
-            position: int = self._offset + index
-            if not 0 <= position < len(self._shown):
+            position: int = self._view.offset + index
+            if not 0 <= position < len(self._view.shown):
                 return False
-            self._point(position)
-            self._follow = False
+            self._view.point(position)
+            self._view.follow = False
         return True
 
     def scroll(self, direction: int) -> None:
         """Move the window by three rows without moving the cursor."""
         with self._lock:
-            if not self._shown or self._form is not None:
+            if not self._view.shown or self._form is not None:
                 return
-            last: int = max(len(self._shown) - self._visible, 0)
-            self._offset = min(max(self._offset + direction * 3, 0), last)
-            self._follow = False
+            last: int = max(len(self._view.shown) - self._view.visible, 0)
+            self._view.offset = min(max(self._view.offset + direction * 3, 0), last)
+            self._view.follow = False
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Put the search cursor before a clicked character."""
@@ -1404,15 +1298,17 @@ class MalListTab:
     def actions(self) -> ScreenActions:
         """Return the actions of this tab."""
         with self._lock:
-            if self._found is None:
-                return list_actions(listed=bool(self._shown))
-            return found_actions(self._shown[self._cursor] if self._shown else None)
+            view: KindView = self._view
+            if view.found is None:
+                return list_actions(view.kind, listed=bool(view.shown))
+            return found_actions(view.kind, view.shown[view.cursor] if view.shown else None)
 
     def view_key(self) -> tuple[object, ...]:
         """Identify the shown rows, so a text selection never outlives them."""
         with self._lock:
-            found: str | None = None if self._found is None else self._found.text
-            return self._filter, self._order, self._query, found, self._form is not None
+            view: KindView = self._view
+            found: str | None = None if view.found is None else view.found.text
+            return view.kind, view.filter, view.order, view.query, found, self._form is not None
 
     # ── Frame ─────────────────────────────────────────────────────────────────
 
@@ -1428,8 +1324,8 @@ class MalListTab:
                 now: datetime = self._clock()
                 model: ListModel = self._model(columns, hovered, now, shown)
                 painted: ListPainted = render_list(model, columns, rows, now.timestamp())
-                self._offset = painted.offset
-                self._visible = max(painted.visible, 1)
+                self._view.offset = painted.offset
+                self._view.visible = max(painted.visible, 1)
                 self._cover_id = painted.cover_id
                 self._want_covers()
                 painted_text = painted.text
@@ -1441,75 +1337,84 @@ class MalListTab:
 
     def _model(self, columns: int, hovered: int | None, now: datetime, notice: str) -> ListModel:
         field: TextInput | None = self.input
-        stored: frozenset[int] = frozenset() if self._fetcher is None else self._fetcher.stored()
+        view: KindView = self._view
+        fetcher: _Fetcher | None = self._fetchers.get(view.kind)
+        stored: frozenset[int] = frozenset() if fetcher is None else fetcher.stored()
         return ListModel(
-            self._filter,
-            self._counts,
-            self._order,
-            self._shown,
-            self._widths,
+            view.kind,
+            view.filter,
+            view.counts,
+            view.order,
+            view.shown,
+            view.widths,
             self.actions(),
-            cursor=self._cursor,
-            offset=self._offset,
-            follow=self._follow,
+            cursor=view.cursor,
+            offset=view.offset,
+            follow=view.follow,
             hovered=hovered,
-            query=self._query,
+            query=view.query,
             field=None if field is None else field.render(max(min(columns, 80) - 12, 1)),
             empty=self._empty_text(),
             message=notice,
             state=self._state(now),
             cover=self._cover_box(stored),
             stored=stored,
-            marked=frozenset(self._marks) if self._found is None else frozenset(),
-            found=None if self._found is None else self._found.text,
+            marked=frozenset(view.marks) if view.found is None else frozenset(),
+            found=None if view.found is None else view.found.text,
             asking=self._asking,
         )
 
     def _cover_box(self, stored: frozenset[int]) -> tuple[int, int] | None:
-        if self._covers is None or self._fetcher is None:
+        store: CoverStore | None = self._covers.get(self._view.kind)
+        if store is None:
             return None
-        if not any(row.title.picture_url or row.title.mal_id in stored for row in self._shown[:64]):
+        if not any(row.title.picture_url or row.title.mal_id in stored for row in self._view.shown[:64]):
             return None
-        return self._covers.box()
+        return store.images.box()
 
     def _want_covers(self) -> None:
-        if self._covers is None or self._fetcher is None or self._covers.box() is None or not self._shown:
+        view: KindView = self._view
+        store: CoverStore | None = self._covers.get(view.kind)
+        if store is None or store.images.box() is None or not view.shown:
             return
-        centre: int = self._cursor
-        if self._cover_id is not None and self._cover_id != self._shown[centre].title.mal_id:
-            window: range = range(self._offset, min(self._offset + self._visible, len(self._shown)))
-            centre = next((i for i in window if self._shown[i].title.mal_id == self._cover_id), centre)
+        centre: int = view.cursor
+        if self._cover_id is not None and self._cover_id != view.shown[centre].title.mal_id:
+            window: range = range(view.offset, min(view.offset + view.visible, len(view.shown)))
+            centre = next((i for i in window if view.shown[i].title.mal_id == self._cover_id), centre)
         near: list[int] = sorted(
-            range(max(centre - _COVER_NEIGHBOURS, 0), min(centre + _COVER_NEIGHBOURS + 1, len(self._shown))),
+            range(max(centre - _COVER_NEIGHBOURS, 0), min(centre + _COVER_NEIGHBOURS + 1, len(view.shown))),
             key=lambda index: abs(index - centre),
         )
-        titles: list[MalTitle] = [self._shown[index].title for index in near]
-        self._fetcher.want([(title.mal_id, title.picture_url) for title in titles if title.picture_url])
-        stored: frozenset[int] = self._fetcher.stored()
-        self._covers.prepare(title.mal_id for title in titles if title.mal_id in stored)
+        titles: list[MalTitle] = [view.shown[index].title for index in near]
+        fetcher: _Fetcher = self._fetchers[view.kind]
+        fetcher.want([(title.mal_id, title.picture_url) for title in titles if title.picture_url])
+        stored: frozenset[int] = fetcher.stored()
+        store.images.prepare(title.mal_id for title in titles if title.mal_id in stored)
 
     def cover(self) -> NativeImage | None:
         """Return the cover of the followed row, or ``None`` while it is missing."""
-        mal_id: int | None = self._cover_id
-        return None if self._covers is None or mal_id is None else self._covers.image(mal_id)
+        with self._lock:
+            mal_id: int | None = self._cover_id
+            store: CoverStore | None = self._covers.get(self._view.kind)
+        return None if store is None or mal_id is None else store.images.image(mal_id)
 
     def _empty_text(self) -> str:
-        if self._found is not None:
-            return self._found.problem or (_SEARCHING if self._found.titles is None else _NOTHING_FOUND)
-        if self._status is None:
+        if self._view.found is not None:
+            return self._view.found.problem or (_SEARCHING if self._view.found.titles is None else _NOTHING_FOUND)
+        if self._status is None or self._view.page is None:
             return self._unread or _CONNECTING
-        if self._page is None or self._page.read_at is None:
+        if self._view.page.read_at is None:
             if self._status.reading or self._refreshing:
                 return _FIRST_READING
             return "Brak listy"
-        if not self._rows:
+        if not self._view.rows:
             return _EMPTY_LIST
         return self._nothing_text()
 
     def _nothing_text(self) -> str:
-        if not self._query:
+        if not self._view.query:
             return _EMPTY_FILTER
-        return _FOUND_ELSEWHERE.format(count=len(self._matched)) if self._matched else _NOTHING_FOUND
+        return _FOUND_ELSEWHERE.format(count=len(self._view.matched)) if self._view.matched else _NOTHING_FOUND
 
     def _state(self, now: datetime) -> tuple[str, ...]:
         return state_parts(
@@ -1517,8 +1422,8 @@ class MalListTab:
             self._read_at(),
             has_client_id=self._has_client_id(),
             now=now,
-            problem=self._unread or self._unrefreshed,
-            unpaired=0 if self._page is None else self._page.unpaired,
+            problem=self._unread or self._view.unrefreshed,
+            unpaired=0 if self._view.page is None else self._view.page.unpaired,
         )
 
 

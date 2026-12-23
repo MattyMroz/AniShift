@@ -152,7 +152,7 @@ def _on(panel: StateController, name: str) -> None:
 
 
 def _chosen(panel: StateController) -> str:
-    return panel._mal._shown[panel._mal._cursor].title.name
+    return panel._mal._view.shown[panel._mal._view.cursor].title.name
 
 
 def _said(panel: StateController) -> str:
@@ -178,33 +178,57 @@ def _set(number: int, **changes: object) -> dict[str, object]:
     )
 
 
-def test_d_marks_the_three_next_episodes_also_when_one_is_ready_and_one_not_aired(
+def _season(owner: _Owner, aired: int, total: int = 12) -> None:
+    owner.listings[1] = replace(owner.listings[1], episodes=drafts._weekly(aired, total), episode_count=total)
+
+
+def test_d_marks_the_three_next_episodes_that_are_neither_here_nor_ordered(
     panel: StateController, owner: _Owner
 ) -> None:
-    owner.states = (EpisodeStatus(EpisodeKey(1, 1), "ready", set_id="set-1"),)
-    _on(panel, "Alpha")
+    _season(owner, 10)
+    owner.states = (
+        EpisodeStatus(EpisodeKey(1, 2), "ready", set_id="set-2"),
+        EpisodeStatus(EpisodeKey(1, 3), "downloading"),
+        EpisodeStatus(EpisodeKey(1, 4), "downloaded"),
+        EpisodeStatus(EpisodeKey(1, 5), "not_ordered", EpisodeReason.RESULT_MISSING),
+        EpisodeStatus(EpisodeKey(1, 6), "processing_failed", retry_group="group-6"),
+        EpisodeStatus(EpisodeKey(1, 7), "processing_failed", EpisodeReason.TRANSFER_FAILED),
+        EpisodeStatus(EpisodeKey(1, 8), "ordered"),
+    )
+    _on(panel, "Charlie")
     drafts._keys(panel, "text:d")
 
     anime: AnimeController = drafts._anime(panel)
     frame: str = _frame(panel)
     assert (panel._tab, anime._screen) == (_Tab.ANIME, _Screen.EPISODES)
-    assert anime._episode_marks == {1, 2, 3}
+    assert anime._episode_marks == {5, 7, 9}
+    assert anime._positions[_Screen.EPISODES] == 1
     assert frame.count("[x]") == 3
-    assert "Zaznaczone: 3 (1-3)" in frame
+    assert "Zaznaczone: 3" in frame
     drafts._keys(panel, "text:d")
-    assert owner.sent("episode_download") == [(1, 2)]
+    assert owner.sent("episode_download") == [(5, 7, 9)]
     assert owner.mal.sent() == []
 
 
-def test_d_starts_after_the_watched_episodes_with_the_cursor_on_the_next_one(panel: StateController) -> None:
+@pytest.mark.parametrize(
+    ("aired", "total", "ready", "sentence"),
+    [
+        (4, 12, 4, "następne odcinki są już pobrane albo zlecone · E5 jeszcze nie wyemitowano"),
+        (4, 4, 4, "następne odcinki są już pobrane albo zlecone"),
+        (1, 12, 0, "E2 jeszcze nie wyemitowano"),
+        (1, 1, 0, "obejrzane są wszystkie odcinki"),
+    ],
+)
+def test_d_says_why_it_marks_no_episode(  # noqa: PLR0913, PLR0917
+    panel: StateController, owner: _Owner, aired: int, total: int, ready: int, sentence: str
+) -> None:
+    _season(owner, aired, total)
+    owner.states = tuple(EpisodeStatus(EpisodeKey(1, n), "ready", set_id=f"set-{n}") for n in range(1, ready + 1))
     _on(panel, "Charlie")
     drafts._keys(panel, "text:d")
 
-    anime: AnimeController = drafts._anime(panel)
-    assert anime._episode_marks == {2, 3, 4}
-    assert anime._positions[_Screen.EPISODES] == 1
-    drafts._keys(panel, "text:a")
-    assert anime._episode_marks == {1, 2}
+    assert drafts._anime(panel)._episode_marks == set()
+    assert f"Nic nie zaznaczono · {sentence}" in _frame(panel)
 
 
 @pytest.mark.parametrize("name", ["Alpha", "Bravo", "Charlie", "Zulu"])
@@ -424,7 +448,7 @@ def test_plus_on_a_title_outside_the_list_adds_it_and_ctrl_z_shows_it_outside_ag
         ],
     }
     assert _said(panel).startswith("Cofnięto dodanie: Yankee")
-    assert next(row for row in panel._mal._shown if row.title.name == "Yankee").listed is None
+    assert next(row for row in panel._mal._view.shown if row.title.name == "Yankee").listed is None
     _on(panel, "Zulu")
     panel.handle_key("text:+")
     assert _said(panel).startswith("Dodano Zulu · 1/1 · Obejrzane")
@@ -445,9 +469,9 @@ def test_marking_leaves_out_the_title_outside_the_list_and_its_form_starts_with_
 ) -> None:
     _on(panel, "Zulu")
     panel.handle_key("space")
-    assert panel._mal._marks == set()
+    assert panel._mal._view.marks == set()
     panel.handle_key("text:a")
-    assert panel._mal._marks == {11, 12, 13}
+    assert panel._mal._view.marks == {11, 12, 13}
     panel.handle_key("escape")
     panel.handle_key("enter")
     form = panel._mal._form

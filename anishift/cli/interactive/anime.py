@@ -128,7 +128,10 @@ _MAYBE_ORDERED: Final[str] = "E{number} może być już zlecony · naciśnij P, 
 
 
 _NEXT_EPISODES: Final[int] = 3
-"""Episodes after the watched ones that an entry opened from the Lista tab marks."""
+"""Missing episodes after the watched ones that an entry opened from the Lista tab marks."""
+
+_MISSING_STATES: Final[frozenset[str]] = frozenset({"not_ordered", "processing_failed"})
+"""States of an episode the owner does not have and does not wait for; a failed one with its video has a retry group."""
 
 _UNKNOWN_BATCH: Final[str] = "Wynik nieznany · Enter sprawdź wynik"
 """Notice of an order whose answer was lost."""
@@ -374,11 +377,10 @@ class AnimeController:
             self._notify_mal = notify_list
 
     def open_entry(self, anilist_id: int, watched: int) -> None:
-        """Show the episodes of one entry of the Lista tab with the next ones after *watched* marked."""
+        """Show the episodes of one entry of the Lista tab with the next missing ones after *watched* marked."""
         with self._lock:
             self._leave_subscriptions()
             self._from_list = anilist_id
-            self._episode_marks = set(range(watched + 1, watched + 1 + _NEXT_EPISODES))
             generation: int = self._start_work("Wczytuję odcinki…", _Screen.QUERY)
             self._spawn(self._load_entry, (anilist_id, {}, generation, self._work_cancel, watched + 1))
 
@@ -1958,11 +1960,34 @@ class AnimeController:
             self._episode_marks.intersection_update(item.number for item in shown)
             if first is not None:
                 self._positions[_Screen.EPISODES] = sum(item.number < first for item in shown)
+                self._mark_missing([item for item in shown if item.number >= first])
             self._positions[_Screen.EPISODES] = min(self._positions.get(_Screen.EPISODES, 0), max(len(shown) - 1, 0))
             self._follow_cursor = True
             self._screen = _Screen.EPISODES
             self._worker = None
         self._invalidate()
+
+    def _mark_missing(self, ahead: Sequence[ListedEpisode]) -> None:
+        """Mark the first episodes *ahead* that the owner neither has nor waits for, or say why there are none."""
+        self._episode_marks = set([item.number for item in ahead if self._missing(item)][:_NEXT_EPISODES])
+        if self._episode_marks:
+            return
+        reasons: list[str] = [] if ahead else ["obejrzane są wszystkie odcinki"]
+        if any(item.aired for item in ahead):
+            reasons.append("następne odcinki są już pobrane albo zlecone")
+        waiting: int | None = next((item.number for item in ahead if not item.aired), None)
+        if waiting is not None:
+            reasons.append(f"E{waiting} jeszcze nie wyemitowano")
+        self._notice = " · ".join(("Nic nie zaznaczono", *reasons))
+        self._notice_kind = NoticeKind.INFO
+
+    def _missing(self, episode: ListedEpisode) -> bool:
+        if self._listing is None or not self._episode_available(episode):
+            return False
+        status: EpisodeStatus | None = self._episode_states.get(EpisodeKey(self._listing.anilist_id, episode.number))
+        return status is None or (
+            status.state in _MISSING_STATES and status.reason != AdmissionConflict.TRANSFER_RECORDED
+        )
 
     def _start_offers(self, highlighted: ListedEpisode) -> None:
         self._files = None

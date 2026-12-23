@@ -310,3 +310,5 @@ class ListStatus:
     notices: tuple[Notice, ...]
     unpaired: tuple[str, ...] = field(default=(), repr=False)
     """Names in AniShift of the downloaded titles that MyAnimeList has no number for."""
+    account: int | None = field(default=None, repr=False)
+    """MyAnimeList number of the account the list belongs to, so a panel notices another one."""

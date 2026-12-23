@@ -34,6 +34,9 @@ MORE: Final[str] = "? klawisze"
 _DESCRIPTION_MIN: Final[int] = 24
 """Fewest cells the description column keeps beside its key; below that it moves under the key."""
 
+HELD_KEY_S: Final[float] = 0.7
+"""Longest gap between presses of one held or hammered key, longer than the slowest keyboard repeat delay."""
+
 ACTION_NOTICES: Final[frozenset[str]] = frozenset({"Ctrl+Z cofnij", "P pobierz ponownie"})
 """Key hints a notice may end with, clickable like the footer."""
 

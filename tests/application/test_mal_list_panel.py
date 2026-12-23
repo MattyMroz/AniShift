@@ -35,24 +35,25 @@ class _Panel:
 
         self.state: StateController = StateController(ResidentSession(root, reach), lambda: None)
         self.state.handle_key("left")
-        world.wait(lambda: bool(self.state._mal._shown))
+        world.wait(lambda: bool(self.state._mal._view.shown))
         self.settle()
         self.keys("mal_filter:all")
 
     def keys(self, *keys: str) -> None:
         for key in keys:
+            self.state._mal._pressed = ("", 0.0)
             self.state.handle_key(key)
 
     def on(self, key: EntryKey) -> None:
         self.keys("home")
-        shown: list[int] = [row.title.mal_id for row in self.state._mal._shown]
+        shown: list[int] = [row.title.mal_id for row in self.state._mal._view.shown]
         self.keys(*["down"] * shown.index(key[1]))
 
     def settle(self) -> None:
         self.world.wait(lambda: not self.state._mal._working and not self.state._mal._refreshing)
 
     def shown(self, key: EntryKey) -> tuple[MalStatus | None, int, int] | None:
-        row = self.state._mal._rows.get(key[1])
+        row = self.state._mal._view.rows.get(key[1])
         if row is None or row.listed is None:
             return None
         return row.listed.status, row.listed.score or 0, row.listed.progress or 0
@@ -164,7 +165,7 @@ def test_a_title_added_on_the_phone_after_the_search_stays_as_the_phone_has_it(
     panel: _Panel, world: World, keys: tuple[str, ...]
 ) -> None:
     panel.keys("text:n", "text:aoi", "enter")
-    world.wait(lambda: bool(panel.state._mal._shown) and panel.state._mal._shown[0].title.mal_id == NEW[1])
+    world.wait(lambda: bool(panel.state._mal._view.shown) and panel.state._mal._view.shown[0].title.mal_id == NEW[1])
     world.server.now += 60
     world.server.phone(NEW, status="completed", score=9, num_episodes_watched=12)
     world.server.now += 60
@@ -189,7 +190,7 @@ def downloads(world: World, tmp_path: Path) -> None:
 
 
 def _outside(panel: _Panel, key: EntryKey) -> bool:
-    row = panel.state._mal._rows.get(key[1])
+    row = panel.state._mal._view.rows.get(key[1])
     return row is not None and row.listed is None
 
 
@@ -197,8 +198,8 @@ def _outside(panel: _Panel, key: EntryKey) -> bool:
 def test_a_downloaded_title_outside_the_list_is_added_hidden_and_taken_back_through_the_real_resident(
     panel: _Panel, world: World
 ) -> None:
-    world.wait(lambda: _outside(panel, NEW) and panel.state._mal._rows[NEW[1]].title.parts == 12)
-    assert panel.state._mal._shown[0].title.mal_id == NEW[1]
+    world.wait(lambda: _outside(panel, NEW) and panel.state._mal._view.rows[NEW[1]].title.parts == 12)
+    assert panel.state._mal._view.shown[0].title.mal_id == NEW[1]
     assert _on_mal(world, NEW) is None
     panel.on(NEW)
     panel.keys("text:+")
@@ -260,7 +261,7 @@ def test_twenty_quick_presses_end_in_one_value_everywhere(panel: _Panel, world: 
 
 def test_a_title_found_with_n_reaches_mal_after_the_form_and_leaves_with_ctrl_z(panel: _Panel, world: World) -> None:
     panel.keys("text:n", "text:aoi", "enter")
-    world.wait(lambda: bool(panel.state._mal._shown) and panel.state._mal._shown[0].title.mal_id == NEW[1])
+    world.wait(lambda: bool(panel.state._mal._view.shown) and panel.state._mal._view.shown[0].title.mal_id == NEW[1])
     panel.keys("enter", "escape")
     assert _on_mal(world, NEW) is None
     panel.keys("enter", "enter")

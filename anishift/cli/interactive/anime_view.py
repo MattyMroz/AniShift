@@ -115,11 +115,13 @@ _DESCRIPTION_ROWS: Final[int] = 3
 _LIST_NOTICE_ROWS: Final[int] = 1 + _DESCRIPTION_ROWS
 """Rows under the MyAnimeList table: the notice in the first, or in more of them, then the description."""
 
-_MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset({AnimeScreen.LIST, AnimeScreen.FOUND})
+_MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
+    {AnimeScreen.LIST, AnimeScreen.FOUND, AnimeScreen.MANGA_LIST, AnimeScreen.MANGA_FOUND}
+)
 """Tables of MyAnimeList entries: the owner's list and the titles found in a search."""
 
 _BOXED_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
-    {AnimeScreen.EPISODES, AnimeScreen.RELEASES, AnimeScreen.LIST}
+    {AnimeScreen.EPISODES, AnimeScreen.RELEASES, AnimeScreen.LIST, AnimeScreen.MANGA_LIST}
 )
 """Tables whose rows can be marked."""
 
@@ -472,9 +474,11 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             optional=(1,),
             right=(1,),
         )
-    if screen is AnimeScreen.LIST:
+    if screen in {AnimeScreen.LIST, AnimeScreen.MANGA_LIST}:
+        anime: bool = screen is AnimeScreen.LIST
+        counted: tuple[str, ...] = ("Odcinki", "Pobrane", "Sezon") if anime else ("Rozdziały", "Tomy", "Start")
         return _Table(
-            ("Tytuł", "MAL", "Ocena", "Odcinki", "Pobrane", "Sezon", "Typ"),
+            ("Tytuł", "MAL", "Ocena", *counted, "Typ"),
             lambda item: (item.title, item.mean, item.score, item.progress, item.ready, item.date, item.kind),
             6,
             0,
@@ -483,9 +487,12 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             right=(1, 2),
             floor=_LIST_TITLE_FLOOR,
         )
-    if screen is AnimeScreen.FOUND:
+    if screen in {AnimeScreen.FOUND, AnimeScreen.MANGA_FOUND}:
+        counted = (
+            ("Odcinki", "Na liście", "Sezon") if screen is AnimeScreen.FOUND else ("Rozdziały", "Na liście", "Start")
+        )
         return _Table(
-            ("Tytuł", "MAL", "Ocena", "Odcinki", "Na liście", "Sezon", "Typ"),
+            ("Tytuł", "MAL", "Ocena", *counted, "Typ"),
             lambda item: (item.title, item.mean, item.score, item.progress, item.status, item.date, item.kind),
             2,
             0,

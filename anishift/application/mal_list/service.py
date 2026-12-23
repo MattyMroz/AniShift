@@ -213,6 +213,7 @@ class MalList:
                 ),
                 notices=self._queue.notices,
                 unpaired=self._local.unpaired,
+                account=self._copy.account if self._account is None and self._copy is not None else self._account,
             )
 
     def show(self, kind: MalKind) -> ListPage:

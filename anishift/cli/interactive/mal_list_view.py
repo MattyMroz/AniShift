@@ -18,6 +18,7 @@ from anishift.application import (
     ListRow,
     ListStatus,
     LocalFacts,
+    MalKind,
     MalListed,
     MalStatus,
     MalTitle,
@@ -34,9 +35,11 @@ from anishift.text.plural import plural
 
 __all__ = [
     "FILTER_KEY",
-    "FILTER_LABELS",
+    "KIND_KEY",
     "LOGIN_PATH",
     "MINUS",
+    "WORDS",
+    "KindWords",
     "ListFilter",
     "ListModel",
     "ListOrder",
@@ -48,6 +51,7 @@ __all__ = [
     "render_list",
     "shown_name",
     "state_parts",
+    "volumes_text",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -57,6 +61,9 @@ FILTER_KEY: Final[str] = "mal_filter:"
 
 _SORT_KEY: Final[str] = "text:t"
 """Key a click on the sort name sends."""
+
+KIND_KEY: Final[str] = "text:g"
+"""Key that switches between anime and manga, sent too by a click on the kind that is not shown."""
 
 _TITLE_CAP: Final[int] = 48
 """Widest title cell of the table, so one very long title does not stretch every row."""
@@ -86,6 +93,8 @@ _TYPES: Final[Mapping[str, str]] = MappingProxyType(
         "music": "Music",
         "cm": "CM",
         "pv": "PV",
+        "one_shot": "One-shot",
+        "oel": "OEL",
     }
 )
 """MAL media types in the spelling of the MAL site."""
@@ -102,34 +111,23 @@ MINUS: Final[str] = "\u2212"
 _VIEW_ACTIONS: Final[tuple[Action, ...]] = (("F", "filtr"), ("T", "sortowanie"), ("/", "szukaj"))
 """Actions that work without any entry shown."""
 
-_ENTRY_ACTIONS: Final[tuple[Action, ...]] = (
-    (f"+ {MINUS}", "odcinek"),
-    ("1\u20130", "ocena"),
-    ("C", "obejrzane"),
-    ("Enter", "edytuj"),
-    ("Space", "zaznacz"),
-)
-"""Actions on the entry under the cursor or on the marked ones."""
+_ANIME_ACTIONS: Final[tuple[Action, ...]] = (("D", "pobierz"), ("S", "subskrybuj"))
+"""Actions that only anime have, because AniShift downloads no manga."""
 
-_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
+_SHARED_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
     {
-        (f"+ {MINUS}", "odcinek"): "Zmienia liczbę obejrzanych odcinków o jeden; ostatni ustawia Obejrzane",
         ("1\u20130", "ocena"): "Ustawia ocenę od 1 do 10; klawisz 0 to 10",
-        ("C", "obejrzane"): "Ustawia Obejrzane z pełną liczbą odcinków",
-        ("Enter", "edytuj"): "Otwiera status, ocenę i odcinki wpisu albo zaznaczonych wpisów",
         ("Enter", "dodaj"): "Otwiera formularz nowego wpisu; na listę trafia dopiero po zapisie",
         ("Space", "zaznacz"): "Zaznacza wpis, żeby jeden klawisz zmienił kilka naraz",
         ("A", "wszystkie"): "Zaznacza albo odznacza wszystkie pokazane wpisy",
         ("/", "szukaj"): "Pokazuje tylko wpisy z wpisanym tekstem w nazwie",
         ("N", "dodaj"): "Szuka tytułu w MyAnimeList, żeby dodać go do listy",
         ("N", "szukaj"): "Szuka innego tytułu w MyAnimeList",
-        ("D", "pobierz"): "Otwiera odcinki tytułu z zaznaczonymi trzema następnymi do obejrzenia",
-        ("S", "subskrybuj"): "Otwiera wybór odcinków i dodaje subskrypcję tytułu",
         ("Del", "usuń z listy"): "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu; tytuł spoza listy tylko ukrywa",
         ("Ctrl+Z", "cofnij"): "Cofa ostatnią zmianę zrobioną na Liście albo klawiszem E, także usunięcie",
     }
 )
-"""What the keys do on this tab, where some of them mean something else than on the others."""
+"""What the keys do on this tab for both kinds, where some of them mean something else than on the others."""
 
 
 class ListFilter(StrEnum):
@@ -156,40 +154,48 @@ class ListOrder(StrEnum):
     UPDATED = "updated"
 
 
-FILTER_LABELS: Final[Mapping[ListFilter, str]] = MappingProxyType(
+_TABLES: Final[Mapping[tuple[MalKind, bool], AnimeScreen]] = MappingProxyType(
     {
-        ListFilter.ALL: "Wszystko",
-        ListFilter.CURRENT: "Oglądam",
-        ListFilter.COMPLETED: "Obejrzane",
-        ListFilter.ON_HOLD: "Odłożone",
-        ListFilter.DROPPED: "Porzucone",
-        ListFilter.PLANNED: "Planowane",
+        (MalKind.ANIME, False): AnimeScreen.LIST,
+        (MalKind.ANIME, True): AnimeScreen.FOUND,
+        (MalKind.MANGA, False): AnimeScreen.MANGA_LIST,
+        (MalKind.MANGA, True): AnimeScreen.MANGA_FOUND,
     }
 )
-"""Polish name of every filter."""
-
-_ORDER_LABELS: Final[Mapping[ListOrder, str]] = MappingProxyType(
-    {
-        ListOrder.DEFAULT: "domyślne",
-        ListOrder.TITLE: "tytuł",
-        ListOrder.SCORE: "ocena",
-        ListOrder.MEAN: "średnia MAL",
-        ListOrder.AIRED: "data emisji",
-        ListOrder.SEASON: "sezon",
-        ListOrder.REMAINING: "ile odcinków zostało",
-        ListOrder.UPDATED: "ostatnio zmienione",
-    }
-)
-"""Polish name of every order."""
+"""Table of each kind: the owner's list, or the titles found in MyAnimeList."""
 
 
 # ── Types ─────────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True, slots=True)
+class KindWords:
+    """Words of the tab that differ between anime and manga."""
+
+    name: str
+    filters: Mapping[ListFilter, str]
+    orders: Mapping[ListOrder, str]
+    """Name of every order this kind has; manga have no season."""
+    parts: str
+    """What the progress counts, as in the form."""
+    released: str
+    finding: str
+    asking: str
+    all_seen: str
+    """Answer to a step up at the last episode or chapter."""
+    none_seen: str
+    """Answer to a step down at none."""
+    entry_actions: tuple[Action, ...]
+    """Actions on the entry under the cursor or on the marked ones."""
+    other_kind: Action
+    descriptions: Mapping[Action, str]
+
+
+@dataclass(frozen=True, slots=True)
 class ListModel:
     """Everything one frame of the Lista tab shows."""
 
+    kind: MalKind
     chosen: ListFilter
     counts: Mapping[ListFilter, int]
     order: ListOrder
@@ -224,6 +230,102 @@ class ListPainted:
     cover_id: int | None
 
 
+# ── Words ─────────────────────────────────────────────────────────────────────
+
+
+WORDS: Final[Mapping[MalKind, KindWords]] = MappingProxyType(
+    {
+        MalKind.ANIME: KindWords(
+            name="Anime",
+            filters={
+                ListFilter.ALL: "Wszystko",
+                ListFilter.CURRENT: "Oglądam",
+                ListFilter.COMPLETED: "Obejrzane",
+                ListFilter.ON_HOLD: "Odłożone",
+                ListFilter.DROPPED: "Porzucone",
+                ListFilter.PLANNED: "Planowane",
+            },
+            orders={
+                ListOrder.DEFAULT: "domyślne",
+                ListOrder.TITLE: "tytuł",
+                ListOrder.SCORE: "ocena",
+                ListOrder.MEAN: "średnia MAL",
+                ListOrder.AIRED: "data emisji",
+                ListOrder.SEASON: "sezon",
+                ListOrder.REMAINING: "ile odcinków zostało",
+                ListOrder.UPDATED: "ostatnio zmienione",
+            },
+            parts="Odcinki",
+            released="emisja",
+            finding="Szukanie w MyAnimeList",
+            asking="Szukaj w MyAnimeList",
+            all_seen="wszystkie odcinki obejrzane",
+            none_seen="nie ma obejrzanego odcinka do odjęcia",
+            entry_actions=(
+                (f"+ {MINUS}", "odcinek"),
+                ("1\u20130", "ocena"),
+                ("C", "obejrzane"),
+                ("Enter", "edytuj"),
+                ("Space", "zaznacz"),
+            ),
+            other_kind=("G", "mangi"),
+            descriptions={
+                **_SHARED_DESCRIPTIONS,
+                (f"+ {MINUS}", "odcinek"): "Zmienia liczbę obejrzanych odcinków o jeden; ostatni ustawia Obejrzane",
+                ("C", "obejrzane"): "Ustawia Obejrzane z pełną liczbą odcinków",
+                ("Enter", "edytuj"): "Otwiera status, ocenę i odcinki wpisu albo zaznaczonych wpisów",
+                ("G", "mangi"): "Pokazuje listę mang, manhw i nowelek",
+                ("D", "pobierz"): "Otwiera odcinki tytułu z zaznaczonymi trzema następnymi, których jeszcze nie masz",
+                ("S", "subskrybuj"): "Otwiera wybór odcinków i dodaje subskrypcję tytułu",
+            },
+        ),
+        MalKind.MANGA: KindWords(
+            name="Mangi",
+            filters={
+                ListFilter.ALL: "Wszystko",
+                ListFilter.CURRENT: "Czytam",
+                ListFilter.COMPLETED: "Przeczytane",
+                ListFilter.ON_HOLD: "Odłożone",
+                ListFilter.DROPPED: "Porzucone",
+                ListFilter.PLANNED: "Planowane",
+            },
+            orders={
+                ListOrder.DEFAULT: "domyślne",
+                ListOrder.TITLE: "tytuł",
+                ListOrder.SCORE: "ocena",
+                ListOrder.MEAN: "średnia MAL",
+                ListOrder.AIRED: "data startu",
+                ListOrder.REMAINING: "ile rozdziałów zostało",
+                ListOrder.UPDATED: "ostatnio zmienione",
+            },
+            parts="Rozdziały",
+            released="publikacja",
+            finding="Szukanie mang w MyAnimeList",
+            asking="Szukaj mang w MyAnimeList",
+            all_seen="wszystkie rozdziały przeczytane",
+            none_seen="nie ma przeczytanego rozdziału do odjęcia",
+            entry_actions=(
+                (f"+ {MINUS}", "rozdział"),
+                ("1\u20130", "ocena"),
+                ("C", "przeczytane"),
+                ("Enter", "edytuj"),
+                ("Space", "zaznacz"),
+            ),
+            other_kind=("G", "anime"),
+            descriptions={
+                **_SHARED_DESCRIPTIONS,
+                (f"+ {MINUS}", "rozdział"): "Zmienia liczbę przeczytanych rozdziałów; ostatni ustawia Przeczytane",
+                ("C", "przeczytane"): "Ustawia Przeczytane z pełną liczbą rozdziałów i tomów",
+                ("Enter", "edytuj"): "Otwiera status, ocenę, rozdziały i tomy wpisu albo zaznaczonych wpisów",
+                ("G", "anime"): "Pokazuje listę anime",
+                ("Del", "usuń z listy"): "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu",
+            },
+        ),
+    }
+)
+"""Words of both kinds."""
+
+
 # ── Values ────────────────────────────────────────────────────────────────────
 
 
@@ -242,8 +344,13 @@ def _mean(title: MalTitle) -> str:
 
 
 def progress_text(title: MalTitle, listed: MalListed | None) -> str:
-    """Return the watched episodes beside the length of the title."""
+    """Return the watched episodes or read chapters beside the length of the title."""
     return _NONE if listed is None else f"{listed.progress or 0}/{title.parts or '?'}"
+
+
+def volumes_text(title: MalTitle, listed: MalListed | None) -> str:
+    """Return the read volumes beside their number."""
+    return _NONE if listed is None else f"{listed.volumes or 0}/{title.volumes or '?'}"
 
 
 def _downloaded(local: LocalFacts | None) -> str:
@@ -260,34 +367,43 @@ def _season(title: MalTitle) -> str:
     return f"{_SEASONS.get(title.season.name, title.season.name.title())} {title.season.year}"
 
 
+def _start(title: MalTitle) -> str:
+    return _NONE if title.start_date is None else title.start_date.partition("-")[0]
+
+
 def _type(title: MalTitle) -> str:
     if title.media_type is None or title.media_type == _UNKNOWN_TYPE:
         return _NONE
     return _TYPES.get(title.media_type, title.media_type.replace("_", " ").title())
 
 
-def _aired(title: MalTitle) -> str:
+def _released(title: MalTitle) -> str:
+    word: str = WORDS[title.kind].released
     first, last = (".".join(reversed((date or "").split("-"))) for date in (title.start_date, title.end_date))
     if first and last:
-        return f"emisja {first}" if first == last else f"emisja {first}–{last}"
+        return f"{word} {first}" if first == last else f"{word} {first}–{last}"
     if first:
-        return f"emisja od {first}"
-    return f"emisja do {last}" if last else ""
+        return f"{word} od {first}"
+    return f"{word} do {last}" if last else ""
 
 
-def _status(listed: MalListed | None) -> str:
-    return _NONE if listed is None or listed.status is None else FILTER_LABELS[ListFilter(listed.status.value)]
+def _status(row: ListRow) -> str:
+    if row.listed is None or row.listed.status is None:
+        return _NONE
+    return WORDS[row.title.kind].filters[ListFilter(row.listed.status.value)]
 
 
 def _cells(row: ListRow, *, found: bool = False) -> tuple[str, ...]:
     title: MalTitle = row.title
+    anime: bool = title.kind is MalKind.ANIME
+    owned: str = _downloaded(row.local) if anime else volumes_text(title, row.listed)
     return (
         _name_cell(shown_name(title)),
         _mean(title),
         _score(row.listed),
         progress_text(title, row.listed),
-        _status(row.listed) if found else _downloaded(row.local),
-        _season(title),
+        _status(row) if found else owned,
+        _season(title) if anime else _start(title),
         _type(title),
     )
 
@@ -300,64 +416,75 @@ def column_widths(entries: Sequence[ListRow], *, found: bool = False) -> tuple[i
 
 def _anime_row(row: ListRow) -> AnimeRow:
     title: MalTitle = row.title
-    name, mean, score, progress, downloaded, season, kind = _cells(row)
+    name, mean, score, progress, owned, date, kind = _cells(row)
     return AnimeRow(
         str(title.mal_id),
         name,
         mean=mean,
         score=score,
         progress=progress,
-        ready=downloaded,
-        date=season,
+        ready=owned,
+        date=date,
         kind=kind,
-        status=_status(row.listed),
+        status=_status(row),
         eligible=row.listed is not None,
         detail=safe_text(shown_name(title)),
         original="" if shown_name(title) == title.name else safe_text(title.name),
-        note=" · ".join(part for part in (_aired(title), safe_text(", ".join(title.genres))) if part),
+        note=" · ".join(part for part in (_released(title), safe_text(", ".join(title.genres))) if part),
     )
 
 
 # ── Lines ─────────────────────────────────────────────────────────────────────
 
 
-def _filters(chosen: ListFilter, counts: Mapping[ListFilter, int], width: int) -> Text:
+def _filters(model: ListModel, width: int) -> Text:
     order: tuple[ListFilter, ...] = tuple(ListFilter)
-    line: Text = _filter_line(order, chosen, counts)
+    line: Text = _filter_line(order, model)
     if line.cell_len <= width:
         return line
     half: int = len(order) // 2
-    return Text("\n").join(_filter_line(part, chosen, counts) for part in (order[:half], order[half:]))
+    return Text("\n").join(_filter_line(part, model) for part in (order[:half], order[half:]))
 
 
-def _filter_line(shown: Sequence[ListFilter], chosen: ListFilter, counts: Mapping[ListFilter, int]) -> Text:
+def _filter_line(shown: Sequence[ListFilter], model: ListModel) -> Text:
     line: Text = Text()
     for value in shown:
-        label: str = f"{FILTER_LABELS[value]} {counts.get(value, 0)}"
+        label: str = f"{WORDS[model.kind].filters[value]} {model.counts.get(value, 0)}"
         if line:
             line.append(" · ", style="gray")
-        line.append(label, style="brand_accent" if value is chosen else "gray")
+        line.append(label, style="brand_accent" if value is model.chosen else "gray")
         mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=f"{FILTER_KEY}{value}"))
     return line
 
 
-def _order_line(order: ListOrder, query: str, marked: int) -> Text:
-    name: str = f"Sortowanie: {_ORDER_LABELS[order]}"
-    line: Text = Text(name, style="gray")
-    mark_target(line, 0, len(line), Click(ClickKind.KEY, key=_SORT_KEY))
-    if query:
-        line.append(f" · Szukasz: {safe_text(query)}", style="brand_accent")
-    if marked:
-        line.append(f" · Zaznaczone: {marked}", style="brand_accent")
+def _order_line(model: ListModel, width: int) -> Text:
+    line: Text = _order_parts(model, tuple(MalKind))
+    return line if line.cell_len <= width else _order_parts(model, (model.kind,))
+
+
+def _order_parts(model: ListModel, kinds: Sequence[MalKind]) -> Text:
+    line: Text = Text()
+    for kind in kinds:
+        name: str = WORDS[kind].name
+        line.append(name, style="brand_accent" if kind is model.kind else "gray")
+        if kind is not model.kind:
+            mark_target(line, len(line) - len(name), len(line), Click(ClickKind.KEY, key=KIND_KEY))
+        line.append(" · ", style="gray")
+    sorting: str = f"Sortowanie: {WORDS[model.kind].orders[model.order]}"
+    line.append(sorting, style="gray")
+    mark_target(line, len(line) - len(sorting), len(line), Click(ClickKind.KEY, key=_SORT_KEY))
+    if model.query and (model.field is None or model.asking):
+        line.append(f" · Szukasz: {safe_text(model.query)}", style="brand_accent")
+    if model.marked:
+        line.append(f" · Zaznaczone: {len(model.marked)}", style="brand_accent")
     return line
 
 
 def _headings(model: ListModel, width: int) -> tuple[Text, Text]:
     if model.found is None:
-        query: str = "" if model.field is not None and not model.asking else model.query
-        return _filters(model.chosen, model.counts, width), _order_line(model.order, query, len(model.marked))
+        return _filters(model, width), _order_line(model, width)
     count: str = f"Wyniki: {len(model.entries)}" if model.entries else ""
-    searched: Text = Text("Szukanie w MyAnimeList", style="gray")
+    searched: Text = Text(WORDS[model.kind].finding, style="gray")
     searched.append(f" · {safe_text(model.found)}", style="brand_accent")
     return searched, Text(count, style="gray")
 
@@ -430,28 +557,31 @@ def _notice(message: str, state: Sequence[str], width: int) -> str:
     return "\n".join((*notice_lines(message, width), *pack_keys(kept, width)))
 
 
-def list_actions(*, listed: bool) -> ScreenActions:
-    """Return the actions of the owner's list, those on entries only while some are *listed*."""
+def list_actions(kind: MalKind, *, listed: bool) -> ScreenActions:
+    """Return the actions of the owner's list of *kind*, those on entries only while some are *listed*."""
+    words: KindWords = WORDS[kind]
+    local: tuple[Action, ...] = _ANIME_ACTIONS if kind is MalKind.ANIME else ()
     more: tuple[Action, ...] = (
         ("N", "dodaj"),
-        *((("D", "pobierz"), ("S", "subskrybuj"), ("A", "wszystkie"), ("Del", "usuń z listy")) if listed else ()),
+        *((*local, ("A", "wszystkie"), ("Del", "usuń z listy")) if listed else ()),
         ("Ctrl+Z", "cofnij"),
         ("R", "odśwież"),
         *PANEL_ACTIONS,
     )
-    return ScreenActions((*(_ENTRY_ACTIONS if listed else ()), *_VIEW_ACTIONS), more, _DESCRIPTIONS)
+    footer: tuple[Action, ...] = (*(words.entry_actions if listed else ()), *_VIEW_ACTIONS, words.other_kind)
+    return ScreenActions(footer, more, words.descriptions)
 
 
-def found_actions(row: ListRow | None) -> ScreenActions:
-    """Return the actions of the titles found in MyAnimeList with the cursor on *row*."""
+def found_actions(kind: MalKind, row: ListRow | None) -> ScreenActions:
+    """Return the actions of the titles of *kind* found in MyAnimeList with the cursor on *row*."""
+    words: KindWords = WORDS[kind]
+    more: tuple[Action, ...] = (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS)
     if row is None:
-        return ScreenActions((("N", "szukaj"),), (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS), _DESCRIPTIONS)
+        return ScreenActions((("N", "szukaj"),), more, words.descriptions)
     if row.listed is None:
-        return ScreenActions(
-            (("Enter", "dodaj"), ("N", "szukaj")), (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS), _DESCRIPTIONS
-        )
-    entry: tuple[Action, ...] = (("Enter", "edytuj"), *_ENTRY_ACTIONS[:3], ("N", "szukaj"))
-    return ScreenActions(entry, (("Del", "usuń z listy"), ("Ctrl+Z", "cofnij"), *PANEL_ACTIONS), _DESCRIPTIONS)
+        return ScreenActions((("Enter", "dodaj"), ("N", "szukaj")), more, words.descriptions)
+    entry: tuple[Action, ...] = (("Enter", "edytuj"), *words.entry_actions[:3], ("N", "szukaj"))
+    return ScreenActions(entry, (("Del", "usuń z listy"), *more), words.descriptions)
 
 
 # ── Frame ─────────────────────────────────────────────────────────────────────
@@ -461,7 +591,7 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     """Paint the tab in *columns* x *rows*, building only the rows of the shown window."""
     width: int = max(columns - 4, 1)
     total: int = len(model.entries)
-    table: AnimeScreen = AnimeScreen.LIST if model.found is None else AnimeScreen.FOUND
+    table: AnimeScreen = _TABLES[model.kind, model.found is not None]
     heading, subheading = _headings(model, width)
     probe: AnimeSnapshot = AnimeSnapshot(
         table if total else AnimeScreen.DETAILS,
@@ -472,7 +602,7 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
         subheading=subheading,
         notice=_notice(model.message, model.state, width),
         editing_range=model.field is not None,
-        field_label="Szukaj w MyAnimeList" if model.asking else "Szukaj",
+        field_label=WORDS[model.kind].asking if model.asking else "Szukaj",
         rendered_field=model.field,
         widths=model.widths,
     )
