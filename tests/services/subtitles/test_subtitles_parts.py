@@ -45,6 +45,7 @@ def _parts(text: str, *, style: str = "Sign") -> list[str]:
             ["Name: Mira", "Age: 20", "Town: Port"],
         ),
         (rf"{_BIG}The Guide to\N{_SMALL}Small Ports\N{_BIG}New Edition", ["The Guide to Small Ports", "New Edition"]),
+        (rf"{_BIG}Tales of a\NLamplighter:\N{_SMALL}Second Winter", ["Tales of a Lamplighter:", "Second Winter"]),
         (r"{\fnGeorgia}Prom Night\N{\fnArial}Dance Party", ["Prom Night", "Dance Party"]),
     ],
 )

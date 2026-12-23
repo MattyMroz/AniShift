@@ -38,7 +38,10 @@ _LITTLE: Final[float] = 0.25
 _MEDIUM: Final[float] = 0.5
 """Weight of evidence that needs support against its equal."""
 
-_MUCH: Final[float] = 0.85
+_MUCH: Final[float] = 0.7
+"""Weight of evidence that yields only to a line plainly left open."""
+
+_NEARLY_ALL: Final[float] = 0.85
 """Weight of evidence that yields only to several others together."""
 
 _LABEL_WORDS: Final[int] = 5
@@ -135,7 +138,7 @@ def _list_items(verses: Sequence[StyledVerse], block: Sequence[int]) -> list[int
     items: list[int] = []
     for index, (ended, opened) in zip(block[1:], pairwise(lines), strict=True):
         wrapped: bool = prose and len(f"{ended} {opened.split()[0]}") > widest
-        paragraph: float = nor(_MUCH * (ended[-1] in SENTENCE_ENDINGS), _MEDIUM * wrapped)
+        paragraph: float = nor(_NEARLY_ALL * (ended[-1] in SENTENCE_ENDINGS), _MEDIUM * wrapped)
         if _stands_apart(ended, opened) > nor(_runs_on(ended, opened), paragraph):
             items.append(index)
     return items
@@ -144,14 +147,15 @@ def _list_items(verses: Sequence[StyledVerse], block: Sequence[int]) -> list[int
 def _stands_apart(ended: str, opened: str) -> float:
     label: bool = any(word.endswith(":") for word in opened.split()[:_LABEL_WORDS])
     return nor(
-        _MUCH * (label or bool(_RE_LIST_ITEM.match(opened))),
+        _MUCH * label,
+        _NEARLY_ALL * bool(_RE_LIST_ITEM.match(opened)),
         _MEDIUM * (ended[-1] in _FINISHED_ENDS),
         _LITTLE * (not _continues(opened)),
     )
 
 
 def _runs_on(ended: str, opened: str) -> float:
-    return nor(_MUCH * bool(_RE_OPEN_END.search(ended)), _MEDIUM * _continues(opened))
+    return nor(_NEARLY_ALL * bool(_RE_OPEN_END.search(ended)), _MEDIUM * _continues(opened))
 
 
 def _continues(opened: str) -> bool:
