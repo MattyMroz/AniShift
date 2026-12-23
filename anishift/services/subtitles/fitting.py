@@ -108,6 +108,9 @@ _RE_INK: Final[re.Pattern[str]] = re.compile(
 )
 """Overrides deciding whether a character draws any ink: alphas, border and shadow sizes and resets."""
 
+_RE_ALPHA_TAG: Final[re.Pattern[str]] = re.compile(r"\\(?:alpha|[1-4]a)(?![a-z])\s*&?H?[0-9A-Fa-f]*&?")
+"""Override setting how transparent a part of the text is; a sign that fades in is measured without it."""
+
 _TRANSPARENT: Final[int] = 0xFF
 """ASS alpha of a fully transparent part."""
 
@@ -340,7 +343,10 @@ def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile
     shown: str = wrap_text(source, source.text, profile)
     moves, forced = _structure(source, shown, event, words, profile)
     tagged: str = _moved(event.text, words, moves)
-    field: Field = _field(source, shown, event, tagged, forced, profile)
+    drawn: str = shown
+    if not any(measure_text(source, shown, profile).line_widths):
+        drawn, tagged = _RE_ALPHA_TAG.sub("", shown), _RE_ALPHA_TAG.sub("", tagged)
+    field: Field = _field(source, drawn, event, tagged, forced, profile)
     return _Prepared(shown, moves, field, tagged_measure(event, tagged, profile))
 
 
@@ -455,7 +461,7 @@ def _field(  # noqa: PLR0913, PLR0917 - the source as shown, the anchored transl
     blocks, runs = _blocks(verses)
     field: Field = sign_field(
         source_lines=max(1, len(template)),
-        template=() if sung(source) else template,
+        template=() if sung(source) or width == 0 else template,
         letter_height=font_size(event, profile) * _SCREEN_HEIGHT / profile.play_res_y,
         max_width=math.inf if rotated(event, event.text, profile) else max(width, reach),
         height_lines=_height_lines(event, rects, region, profile),

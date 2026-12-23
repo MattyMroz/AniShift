@@ -4,8 +4,9 @@ import re
 from pathlib import Path
 
 import pytest
-from pysubs2 import SSAEvent, SSAFile, SSAStyle
+from pysubs2 import Color, SSAEvent, SSAFile, SSAStyle
 
+from anishift.services.fonts import FontIndex, system_font_paths
 from anishift.services.subtitles import fitting
 from anishift.services.subtitles.fitting import fit_signs
 from anishift.services.subtitles.geometry import Rect, RenderProfile, screen_rects
@@ -493,6 +494,43 @@ def test_malformed_sign_or_drawing_overrides_keep_the_translation(sign_tags: str
     )
     fitted: dict[int, str] = fit_signs(subs, translated, [0], profile, LayoutReport())
     assert visible_text(fitted[0]) == "BRAMA SZKOŁY"
+
+
+def _fit_measured(source: str, target: str, style: SSAStyle) -> str:
+    paths: tuple[Path, ...] = system_font_paths()
+    if not any(path.name.casefold() == "arial.ttf" for path in paths):
+        pytest.skip("system Arial is not available")
+    subs, translated, _ = _files([SSAEvent(text=source, end=5000)], [target], {"Default": style}, _FULL_HD)
+    profile: RenderProfile = RenderProfile.from_subs(subs, FontIndex.build((), paths))
+    return fit_signs(subs, translated, [0], profile, LayoutReport())[0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "fade",
+    [
+        r"\alpha&HFF&\t(2860,2900,\alpha&H00&)",
+        r"\1a&HFF&\3a&HFF&\4a&HFF&\t(2860,2900,1,\1a&H00&\3a&H00&)",
+    ],
+)
+def test_a_sign_that_fades_in_is_laid_out_like_the_same_sign_shown_from_the_start(fade: str) -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an7\pos(100,100)"
+    target: str = "Uwaga, bardzo groźny pies na podwórku"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog", f"{{{place}{fade}}}{target}", style)
+    assert len(visible_verses(plain)) > 1
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+def test_a_sign_with_a_transparent_style_keeps_its_translation() -> None:
+    hidden: Color = Color(255, 255, 255, 255)
+    style: SSAStyle = SSAStyle(
+        fontname="Arial", fontsize=60, primarycolor=hidden, outlinecolor=hidden, backcolor=hidden
+    )
+    fitted: str = _fit_measured(r"{\pos(960,540)}Beware of\Nthe dog", "Uwaga, bardzo groźny pies na podwórku", style)
+    assert " ".join(visible_verses(fitted)) == "Uwaga, bardzo groźny pies na podwórku"
 
 
 @pytest.mark.unit
