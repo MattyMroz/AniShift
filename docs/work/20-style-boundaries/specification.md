@@ -221,4 +221,5 @@ Niesprawdzone:
 Zostaje słabe:
 
 - Gdy znacznik przegrywa według W13, tytuł bywa rozcięty w połowie jak dotąd, także wtedy, gdy trzeci wiersz dałby większe litery.
+- Dwa szyldy obok siebie w jednym czasie: szerszy wiersz pierwszego może wymusić trzeci wiersz drugiego, choć osobno oba są dobre. W próbie na wymyślonych szyldach 1 na 500. Porównanie całego zestawu zamiast jednego szyldu to większa zmiana, więc zostaje do prawdziwego przypadku.
 - Zmiana samego koloru nie wymusza podziału wiersza w szyldzie, więc krótki przekład dwóch wierszy może stanąć w jednym, jak przed zmianą.

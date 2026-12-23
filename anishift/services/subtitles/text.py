@@ -613,7 +613,9 @@ def _marked_positions(source: _TextLayout, target: _TextLayout, marking: _Markin
     placed: dict[int, int] = {end: span[1] for (_, end), span in zip(marking.ranges, spans, strict=True)}
     placed.update((start, span[0]) for (start, _), span in zip(marking.ranges, spans, strict=True))
     placed = {cut: placed[cut] for cut in marking.cuts}
-    if len(marking.cuts) > 1 and marking.seams.issuperset(marking.cuts) and _loses_a_part(source, target, placed):
+    seams: set[int] = set(marking.cuts) - {0}
+    parted: bool = bool(seams) and len(marking.cuts) > 1 and marking.seams.issuperset(seams)
+    if parted and _loses_a_part(source, target, placed):
         return "misplaced"
     if not _has_unmarked_words(source, marking, marking.cuts) or _has_unmarked_words(
         target, marking, tuple(placed.values())

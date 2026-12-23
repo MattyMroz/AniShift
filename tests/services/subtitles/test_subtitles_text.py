@@ -701,6 +701,7 @@ def test_replace_visible_text_can_guess_only_the_verse_breaks(name: str) -> None
         (r"{\fs34}Rules\N{\fs18}No running", "Regulamin Nie biegaj", False),
         (r"I {\i1}really{\i0} hate this.", "Nie cierpię tego <s1>naprawdę</s1>.", False),
         (r"{\fs34}Rules\N{\fs18}Rules", "Rules <s1>Rules</s1>", False),
+        (r"{\fs70\b1}Magic Beast\N{\fs44\b0}Anna", "<s1>Groźna bestia</s1> Anna", True),
     ],
 )
 def test_marks_a_break_only_where_an_intact_marker_holds_a_verse_break(
@@ -735,6 +736,13 @@ def test_marked_text_keeps_the_mid_verse_ranges_when_a_speaker_boundary_does_not
         ),
         (r"-Ready?\N{\i1}-No.{\i0}", "– Gotowy? – Ni<s1>e, jeszcze nie.</s1>", None, "misplaced"),
         (r"I saw {\i1}Zork{\i0} there", "Widziałem <s1>Zork</s1>a wczoraj", None, "misplaced"),
+        (r"{\fs70\b1}Magic Beast\N{\fs44\b0}Anna", "Anna, <s1>groźna magiczna bestia</s1>", None, "misplaced"),
+        (
+            r"{\i1\c&H00FFFF&}-Go!\N{\i0\c&HFFFFFF&}-Why?",
+            "– Dlaczego? <s1>– Ruszaj!</s1>",
+            None,
+            "misplaced",
+        ),
         (r"-Hi.\N{\i1}-Hello.{\i0}", "– Cześć.<s1> </s1>– Witaj.", None, "empty"),
         (
             r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
