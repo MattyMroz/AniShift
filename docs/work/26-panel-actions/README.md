@@ -55,3 +55,17 @@ ten sam obraz.
   Kosza (20 zestawów po 3 pliki, 0,5 s na plik): 15,9 s przed zmianą, 8,1 s po niej.
 - Plik otwarty w innym programie jest sprawdzany ponownie przez 7,5 s, zanim usuwanie stanie.
 - Trzymane Del kończy się na ostatnim odcinku tytułu i nie przechodzi na następny tytuł.
+- Odmowy i zatrzymane usunięcia zbierają się do pierwszego klawisza innego niż Del, więc późniejsze udane Del ich nie
+  zasłania: „Usunięto 1 · Ctrl+Z cofnij · Nie usunięto 1 · <powód>”. Liczba obejmuje wszystkie, powód jest najczęstszy.
+- Bez otwartego panelu o tym, co zostało na dysku, mówi jedno powiadomienie po końcu ostatniego usuwania. Pliki, które
+  zostały po anulowanym pobieraniu, dają je zawsze, bo panel nie ma dla nich wiersza.
+
+## Anulowanie w chwili zapisu odcinka
+
+- Odcinek zapisany w całości, zanim doszło anulowanie, jest gotowy: zostaje wierszem, panel mówi „Odcinek był już
+  gotowy · Del usunie jego pliki”, a Ctrl+Z odpowiada, że nie ma czego cofać.
+- Odcinek zapisany w części trafia do Kosza razem z plikami pobierania. Plik, którego nie da się zabrać, ma wiersz
+  „Zostało po anulowaniu”, działa na nim Del i automat nigdy go nie zaczyna.
+- Ctrl+Z nie zamawia pobrań, które nie udały się przed tym Del, bo Del tylko zamknęło ich wiersz.
+- Stare pobrania zamknięte anulowaniem nie mają wiersza. Na kopii stanu właściciela lista Przetwarzania jest taka sama
+  przed zmianą i po niej.

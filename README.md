@@ -104,10 +104,14 @@ uv run anishift subs remove ID   # remove one subscription
 
 ### Processing and the library
 
-**Przetwarzanie** shows downloads and processing: **W** pauses or resumes a transfer,
-**Del** cancels a running download or processing at once, without confirmation, and **H** opens
-the history. On an episode whose processing failed, **P** retries it at once and **Del** moves its
-files to the Recycle Bin as in Biblioteka; **Ctrl+Z** restores them.
+**Przetwarzanie** shows ordered, downloading, waiting, failed and processed episodes: **W** pauses
+or resumes a transfer and **H** opens the history. **Del** works on every row, at once and without
+confirmation: it cancels the download or processing and moves files already on disk to the Recycle
+Bin. An episode that was ready before the cancellation stays, and the panel says so. **P** retries
+a failed download or processing. **Space** marks a row and **A** marks all of them for one **Del**
+or **P**. **Ctrl+Z** takes back the last Del made in this tab: it restores the files and orders the
+cancelled episodes again, or says why it cannot. A subscription does not download a cancelled
+episode again until you order it.
 
 `workspace/` may hold one subfolder per series. Discovery reads the root and every subfolder
 except the managed `tmp/` directory and hidden directories. With the automation on,
@@ -121,9 +125,11 @@ Files put into `workspace/` by hand keep their own names.
 
 In **Biblioteka**, Enter opens the result, **F** shows it in Explorer and **Del** moves the
 whole set, a whole title or the marked episodes to the Recycle Bin without confirmation.
-**Ctrl+Z** restores everything the last Del removed, also after a resident restart; each
-further Ctrl+Z restores the previous Del made while the resident runs. A deletion whose files are no longer in the Recycle Bin is skipped. It never
-overwrites an occupied destination.
+When something stays, the panel says how much and why until you press a key other than Del;
+without an open panel a notification says how much.
+**Ctrl+Z** restores everything the last Del of this tab removed, also after a resident restart; each
+further Ctrl+Z restores the previous Del made while the resident runs. A deletion whose files are
+no longer in the Recycle Bin is skipped. It never overwrites an occupied destination.
 
 The resident state in `config/watch/state.json` is versioned (schema 5). A build reads
 older schemas and migrates them, but an older build refuses a newer state, so do not run

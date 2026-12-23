@@ -123,8 +123,11 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - Del trafia w wiersz, który pokazała ostatnia klatka: wiersz zabrany spod kursora przez ownera pochłania to naciśnięcie
   (`_row_replaced`), a Del trzymane po ostatnim odcinku tytułu nie przechodzi na listę tytułów (`_DELETE_BURST_S`), bo
   skasowałoby cały następny tytuł.
-- Usunięcie, które stanęło, zostawia komunikat z liczbą plików i powodem (`stopped_notice`) do pierwszego klawisza innego
-  niż Del, także po powrocie z innej zakładki; powód każdego nowego `DeletionStop` ma tekst w `LIBRARY_PROBLEMS`.
+- Odmowy i usunięcia, które stanęły, zbiera `DeleteRun` (`_deletes`) do pierwszego klawisza innego niż Del, także przez
+  zmianę zakładki; każdy komunikat, który by je zasłonił, dokleja je przez `_show_standing`. Wiersz liczy się raz
+  (`removal_id`). Powód każdego nowego `DeletionStop` ma tekst w `LIBRARY_PROBLEMS`.
+- Anulowany odcinek, który wraca w snapshocie jako `handed_off`, był gotowy przed anulowaniem: `_note_ready` zdejmuje go
+  z liczby anulowanych i mówi to właścicielowi.
 - Ctrl+Z dotyczy zakładki, w której je naciśnięto (`undo_removal(processing=...)`), i zawsze odpowiada: podczas trwającego
   usuwania albo cofania komunikatem. Wejście na zakładkę Anime odświeża stany odcinków w tle (`_switch_tab` →
   `reread_episode_states`).

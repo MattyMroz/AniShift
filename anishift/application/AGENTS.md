@@ -185,8 +185,14 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Anulowanie właściciela to `requested_action=cancel` z `action_id` obecnym w `command_receipts`
   (`cancelled_transfers`); automat zamyka próby tym samym działaniem bez receipt. Cel subskrypcji dostaje wtedy powód
   `OWNER_CANCELLED`, przez który żadne sprawdzenie go nie szuka, dopóki jawne zamówienie nie ustawi `MANUAL`.
-- Po anulowaniu właściciela pliki ze stagingu tej operacji idą do Kosza (`recycle_staging`), nigdy trwale; pliki próby
-  zamkniętej przez automat zostają.
+- Po anulowaniu właściciela pliki ze stagingu tej operacji i niedokończonej publikacji idą do Kosza (`recycle_staging`),
+  nigdy trwale; pliki próby zamkniętej przez automat zostają. Nazwa z workspace idzie tylko ze stemplem naszej kopii, a
+  plik, który został, dostaje wiersz `cancelled_left` (`_cancelled_names`), bo Auto go nie zaczyna (`_file_origin`).
+- Komplet plików w workspace zapisuje `_hand_off` bez względu na `requested_action`, bo publikacja jest faktem, którego
+  późniejsze anulowanie nie cofa; bez tego zapisu pliki zostawały bez wiersza.
+- Pobrania nieudane przed anulowaniem wymienia receipt (`FAILED_BEFORE`), a Ctrl+Z je pomija.
+- To, co zostało na dysku, zbiera `_left_files`, a `_tell_left_files` wysyła jedno powiadomienie, gdy skończy się ostatnie
+  usuwanie; zatrzymane usunięcie trafia tam tylko bez podłączonego panelu.
 - Kontrola po pobraniu subskrypcji (`_check_episode`) odrzuca wydanie z werdyktem napisów `none` (brak ścieżek tekstowych
   albo same szyldy, także niepewnie) przed nazwaniem pliku, również w trybie `record_only`; subskrypcja bierze następne
   wydanie w budżecie prób, właściciel dostaje toast. Rolę ścieżki liczy jedna reguła `selection.subtitle_role`;
