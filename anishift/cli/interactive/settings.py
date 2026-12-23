@@ -1261,7 +1261,8 @@ class SettingsController:
     ) -> _MenuItem:
         spec: SettingSpec = _required_spec(snapshot.specs, setting_id)
         value: SettingValue = self._effective_value(snapshot, spec)
-        return _MenuItem(f"setting:{setting_id}", label, _format_value(spec, value), section)
+        shown: str = _field_label(setting_id, label, snapshot.settings.tts_engine)
+        return _MenuItem(f"setting:{setting_id}", shown, _format_value(spec, value), section)
 
     def _voice_menu_items(self) -> tuple[_MenuItem, ...]:
         items: list[_MenuItem] = [
@@ -1413,7 +1414,7 @@ class SettingsController:
             )
             return
         self._editor = _Editor(
-            title=_field_title(setting_id),
+            title=_field_title(setting_id, snapshot.settings.tts_engine),
             kind=_EditorKind.TEXT,
             action=action,
             setting_id=setting_id,
@@ -2132,7 +2133,13 @@ def _selected_model_option(options: tuple[_Option, ...], provider_id: str, model
     )
 
 
-def _field_title(setting_id: str) -> str:
+def _field_label(setting_id: str, label: str, tts_engine: str) -> str:
+    if setting_id == "tts_profile.concurrency" and tts_engine == "elevenreader":
+        return "Odcinków jednocześnie"
+    return label
+
+
+def _field_title(setting_id: str, tts_engine: str = "") -> str:
     labels: dict[str, str] = {
         field_id: label
         for field_id, label, _section in (
@@ -2145,7 +2152,7 @@ def _field_title(setting_id: str) -> str:
             *(item for recipe in _RECIPE_FIELDS.values() for item in recipe),
         )
     }
-    return labels.get(setting_id, setting_id).upper()
+    return _field_label(setting_id, labels.get(setting_id, setting_id), tts_engine).upper()
 
 
 def _choice_label(setting_id: str, value: str) -> str:
