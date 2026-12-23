@@ -362,7 +362,7 @@ class _LlmTranslationEngine:
     def input_policy(self, stream: TranslationStream) -> TranslationInputPolicy:
         return "preserve" if stream == "spoken" else "deduplicate"
 
-    def translate_batch(
+    def translate_batch(  # noqa: PLR0913 - the engine protocol
         self,
         texts: list[str],
         *,
@@ -370,6 +370,7 @@ class _LlmTranslationEngine:
         target_lang: str,
         observer: TranslationObserver | None = None,
         cancel: TranslationCancellation | None = None,
+        tied: frozenset[int] = frozenset(),
     ) -> list[BatchedLine]:
         service = LlmService(
             self._config,
@@ -382,7 +383,7 @@ class _LlmTranslationEngine:
         self._service = service
         self._engine = engine
         return engine.translate_batch(
-            texts, source_lang=source_lang, target_lang=target_lang, observer=observer, cancel=cancel
+            texts, source_lang=source_lang, target_lang=target_lang, observer=observer, cancel=cancel, tied=tied
         )
 
     def close(self) -> None:

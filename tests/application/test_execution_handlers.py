@@ -1049,16 +1049,7 @@ def test_a_part_shared_by_two_signs_is_sent_with_each_and_a_repeated_sign_once()
 
         def close(self) -> None: ...
 
-        def translate_batch(
-            self,
-            texts: list[str],
-            *,
-            source_lang: str,
-            target_lang: str,
-            observer: TranslationObserver | None = None,
-            cancel: TranslationCancellation | None = None,
-        ) -> list[BatchedLine]:
-            del source_lang, target_lang, observer, cancel
+        def translate_batch(self, texts: list[str], **_: object) -> list[BatchedLine]:
             sent.extend(texts)
             return [BatchedLine(f"{number} {text}") for number, text in enumerate(texts)]
 

@@ -338,6 +338,37 @@ def test_stream_progress_never_runs_past_the_batch_total() -> None:
     assert max(update[1] for update in observer.progress_updates) == 2
 
 
+@pytest.mark.parametrize(
+    ("limit", "tied", "sizes"),
+    [
+        (2, {2}, [1, 2, 2]),
+        (2, {1, 2, 3}, [4, 1]),
+        (3, {3, 4}, [2, 3]),
+        (1, {4}, [1, 1, 1, 2]),
+        (2, {1, 2, 3, 4}, [5]),
+    ],
+)
+def test_translate_batch_keeps_tied_texts_in_one_request(limit: int, tied: set[int], sizes: list[int]) -> None:
+    completer = _FakeCompleter([_result(_numbered(*(f"line {index}" for index in range(size)))) for size in sizes])
+    engine = LlmTranslateService(LlmTranslateConfig(max_batch_lines=limit), completer=completer)
+
+    result = engine.translate_batch(list("abcde"), source_lang="auto", target_lang="pl", tied=frozenset(tied))
+
+    assert len(completer.requests) == len(sizes)
+    assert [line.text for line in result] == [f"line {index}" for size in sizes for index in range(size)]
+
+
+@pytest.mark.parametrize(("tied", "sizes"), [({2}, [1, 3]), ({2, 3}, [1, 3]), ({1, 2}, [3, 1]), ({1, 2, 3}, [2, 2])])
+def test_split_batch_cuts_a_sign_only_when_nothing_else_is_left(tied: set[int], sizes: list[int]) -> None:
+    answers = [_result(_numbered(*(f"line {index}" for index in range(size)))) for size in sizes]
+    completer = _FakeCompleter([_result("[0] partial", "length"), *answers])
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    result = engine.translate_batch(list("abcd"), source_lang="auto", target_lang="pl", tied=frozenset(tied))
+
+    assert [line.text for line in result] == [f"line {index}" for size in sizes for index in range(size)]
+
+
 def test_stream_progress_ignores_blank_lines_and_fences() -> None:
     observer = _Observer()
     completer = _ChunkedCompleter("```text\n\n[0] jeden\n\n[1] dwa\n```\n", chunk=1)
