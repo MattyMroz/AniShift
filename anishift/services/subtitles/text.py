@@ -96,6 +96,9 @@ _EDGE_PRIORITY: Final[tuple[_Edge, ...]] = ("start", "end", "inside", "outside")
 """Edge kept when tags from both sides of a verse break meet at one position."""
 
 
+# ── Types ─────────────────────────────────────────────────────────────────────
+
+
 @dataclass(frozen=True, slots=True)
 class _Anchor:
     """One non-visible token anchored before a visible character offset."""
@@ -143,6 +146,9 @@ class _Marking:
     ranges: tuple[tuple[int, int], ...]
     opened: frozenset[str] = frozenset()
     seams: frozenset[int] = frozenset()
+
+
+# ── Texts ─────────────────────────────────────────────────────────────────────
 
 
 def is_drawing(text: str) -> bool:
@@ -282,6 +288,9 @@ def reflow_visible_text(text: str, verses: tuple[str, ...]) -> str:
     return "".join(parts)
 
 
+# ── Boundaries ────────────────────────────────────────────────────────────────
+
+
 def _parse_layout(text: str) -> _TextLayout:
     """Parse visible segments without sending formatting tokens downstream."""
     segments: list[str] = [""]
@@ -336,6 +345,9 @@ def _edge(graphemes: tuple[str, ...], offset: int) -> _Edge:
     if after:
         return "start"
     return "end" if before else "outside"
+
+
+# ── Markings ──────────────────────────────────────────────────────────────────
 
 
 def _marking(layout: _TextLayout, style: SSAStyle | None) -> _Marking | None:
@@ -489,6 +501,9 @@ def _hugged_offset(graphemes: tuple[str, ...], offset: int, *, closing: bool) ->
     while not closing and offset < len(graphemes) and graphemes[offset].isspace():
         offset += 1
     return offset
+
+
+# ── Placements ────────────────────────────────────────────────────────────────
 
 
 def _placed_tags(source: _TextLayout, target: _TextLayout, style: SSAStyle | None) -> tuple[_Anchor, ...]:
@@ -789,6 +804,9 @@ def _nearest_boundary(offset: int, spans: tuple[tuple[int, int], ...]) -> int:
 def _segment_starts(segments: tuple[str, ...]) -> tuple[int, ...]:
     """Return the global grapheme offset where every verse starts."""
     return tuple(accumulate((_grapheme_count(segment) for segment in segments), initial=0))
+
+
+# ── Verses ────────────────────────────────────────────────────────────────────
 
 
 def _render_segment(
