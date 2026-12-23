@@ -380,6 +380,25 @@ def test_a_change_after_the_resident_ended_is_told_and_leaves_the_screen(
     assert world.server.progress(SHOW) == 5
 
 
+def test_an_unsaved_form_holds_the_panel_open_after_the_real_resident_ended(
+    panel: _Panel, resident: _Resident, world: World
+) -> None:
+    panel.on(SHOW)
+    panel.keys("enter", "down", "text:9")
+    resident.stop()
+    world.wait(lambda: panel.state._finished)
+    assert not panel.state.finished()
+    assert "Proces w tle się zakończył · zmiana nie poszła" in panel.state.render(120, 32).plain
+    panel.keys("enter")
+    panel.settle()
+
+    assert not panel.state.finished()
+    assert panel.said().startswith("Brak połączenia z procesem w tle · zmiana nie weszła")
+    panel.keys("down")
+    assert panel.state.finished()
+    assert _on_mal(world, SHOW) == ("watching", 0, 5)
+
+
 def test_a_change_refused_by_mal_is_told_once_with_its_title_and_the_old_value(panel: _Panel, world: World) -> None:
     world.server.refuse["PATCH", SHOW[1]] = 400
     panel.on(SHOW)

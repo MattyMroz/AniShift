@@ -1739,6 +1739,12 @@ class StateController:
         if event == "subscription_checked":
             self._receive_check(payload)
             return
+        if event == "state_changed" and payload.get("shutting_down"):
+            self._stop.set()
+            self._mal.end()
+            self._finished = True
+            self._invalidate()
+            return
         if event == "state_changed":
             if not self._connected:
                 self._mal.changed()
@@ -1799,10 +1805,6 @@ class StateController:
                 if self._note_stopped(payload) | self._note_ready(payload):
                     self._show_standing()
                 self._cancelled = self._unsettled_cancels(payload)
-                if payload.get("shutting_down"):
-                    self._finished = True
-                    self._stop.set()
-                    self._mal.end()
         elif event == "run_event":
             self._receive_progress(session, decode_view(RunEvent, payload))
         self._invalidate()
