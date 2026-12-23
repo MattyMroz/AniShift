@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Final
 
 from natsort import os_sort_keygen
 
-from anishift.application import ListPage, ListRow, MalKind, MalListed, MalSeason, MalStatus, MalTitle, title_matches
+from anishift.application import ListPage, ListRow, MalKind, MalListed, MalSeason, MalStatus, title_matches
 from anishift.cli.interactive.mal_list_edit import Message, Operation
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, column_widths, shown_name, unwatched
 
@@ -34,7 +34,7 @@ class Found:
 
     text: str
     back: tuple[int, int, int | None]
-    titles: tuple[MalTitle, ...] | None = None
+    rows: tuple[ListRow, ...] | None = None
     problem: str = ""
 
 
@@ -167,8 +167,8 @@ class KindView:
             lost = self._arrange_list()
             self.widths = self._list_widths
         else:
-            titles: tuple[MalTitle, ...] = self.found.titles or ()
-            self.shown = [self.rows.get(title.mal_id) or ListRow(title, None) for title in titles]
+            found_rows: tuple[ListRow, ...] = self.found.rows or ()
+            self.shown = [self.rows.get(row.title.mal_id) or replace(row, listed=None) for row in found_rows]
             self.widths = column_widths(self.shown, found=True)
         if not self.shown:
             return lost

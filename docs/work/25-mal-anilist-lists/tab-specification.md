@@ -140,7 +140,8 @@ wierszu pod kursorem.
 - **W16. `Del`** usuwa wpis z listy MAL po drugim naciśnięciu. Pytanie mówi, że daty i notatki z MAL przepadną, bo ich
   `Ctrl+Z` nie przywróci.
 - **W17. `N`** dodaje tytuł: szukanie w MAL, wyniki w tej samej tabeli ze stanem na liście. `Enter` otwiera formularz ze
-  statusem Planowane, a tytuł trafia na listę dopiero po zapisie. Tytuł, który już jest na liście, otwiera swój wpis.
+  statusem Planowane, a tytuł trafia na listę dopiero po zapisie. Tytuł spoza listy, który AniShift pobrał, ma status
+  Oglądam jak w W22. Tytuł, który już jest na liście, otwiera swój wpis.
 
 ## Wymagania: połączenie z AniShift
 

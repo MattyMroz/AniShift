@@ -372,6 +372,118 @@ def _episodes(controller: StateController) -> tuple[object, ...]:
     return controller._shown_tab(), anime._screen, anime._view.cursor, frozenset(anime._episode_marks)
 
 
+def _slow(monkeypatch: pytest.MonkeyPatch, owner: _Owner, jobs: _Jobs) -> StateController:
+    panel: StateController = _built(monkeypatch, owner, jobs)
+    _search(panel)
+    jobs.finish()
+    return panel
+
+
+@pytest.mark.parametrize(
+    "away",
+    [
+        lambda controller: _mouse(controller, "Alpha"),
+        lambda controller: controller.select(0),
+        lambda controller: _press(controller, "text:l"),
+    ],
+)
+def test_a_click_or_a_key_of_the_whole_panel_calls_the_form_off_while_the_title_is_read(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, away: Callable[[StateController], object]
+) -> None:
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _slow(monkeypatch, owner, jobs)
+    _at(panel, "Kuroi Tokei")
+    _press(panel, "text:n")
+    away(panel)
+    jobs.finish()
+
+    assert not panel._mal.editing
+    assert "Wczytuję tytuł" not in _frame(panel)
+    panel.close()
+
+
+def test_a_click_leaves_the_message_of_a_saved_change(panel: StateController) -> None:
+    _at(panel, "Kuroi Tokei")
+    _press(panel, "text:n", "enter")
+    _mouse(panel, "Alpha")
+
+    assert "Dodano Kuroi Tokei" in _frame(panel)
+
+
+def test_a_late_title_never_opens_its_form_after_the_tab_was_left(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner
+) -> None:
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _slow(monkeypatch, owner, jobs)
+    _at(panel, "Alpha")
+    _press(panel, "text:n", "down", "text:9", "enter")
+    jobs.finish()
+    _press(panel, "down", "text:n")
+    late: list[Callable[[], None]] = list(jobs.waiting)
+    jobs.waiting.clear()
+    panel._switch_tab(_Tab.LIST)
+    assert "Wczytuję tytuł" not in _frame(panel)
+    panel._switch_tab(_Tab.ANIME)
+    _press(panel, "undo")
+    jobs.waiting.extend(late)
+    jobs.finish()
+
+    assert not panel._mal.editing
+    assert "Cofnięto: Alpha" in _frame(panel)
+    panel.close()
+
+
+@pytest.mark.usefixtures("alone")
+@pytest.mark.parametrize(
+    "screen",
+    [_Screen.QUERY, _Screen.BUSY, _Screen.PROBLEM, _Screen.CANDIDATES, _Screen.FILES, _Screen.DRAFT, None],
+)
+@pytest.mark.parametrize(("columns", "rows"), [(120, 32), (60, 16)])
+def test_a_change_that_missed_the_resident_is_told_on_every_screen_of_anime(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, screen: _Screen | None, columns: int, rows: int
+) -> None:
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _slow(monkeypatch, owner, jobs)
+    _press(panel, "text:n", "down", "text:9", "enter", "text:z")
+    anime: AnimeController = drafts._anime(panel)
+    assert anime._range == ""
+    if screen is not None:
+        anime._range = None
+        anime._screen = screen
+    _end_resident(panel)
+    jobs.finish()
+
+    assert not panel.finished()
+    assert "Brak połączenia z procesem w tle · zmiana nie" in _frame(panel, columns, rows)
+    _press(panel, "text:a")
+    assert panel.finished()
+    panel.close()
+
+
+def test_an_older_resident_is_named_as_the_reason(panel: StateController, owner: _Owner) -> None:
+    owner.mal.failures["list_title"] = ControlError("no", code=ControlErrorCode.UNKNOWN_COMMAND, answered=True)
+    _at(panel, "Kuroi Tokei")
+    _press(panel, "text:n")
+
+    assert "Kuroi Tokei · Proces w tle jest starszy niż panel · uruchom go ponownie" in _frame(panel)
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_a_downloaded_title_found_on_the_lista_tab_starts_with_watching_too(
+    panel: StateController, owner: _Owner, hidden: bool
+) -> None:
+    if hidden:
+        owner.mal.entries = _LISTED
+        owner.mal.outside = (_OUTSIDE, _NEW)
+    panel._switch_tab(_Tab.LIST)
+    panel._mal._reload()
+    _press(panel, "text:n", "text:zulu", "enter", "enter")
+    assert _form(panel)["Status"] == "Oglądam"
+    _press(panel, "escape", "escape", "text:n", "text:kuroi", "enter", "enter")
+
+    assert _form(panel)["Status"] == "Planowane"
+
+
 def _from_search(controller: StateController) -> None:
     _press(controller, "text:/", "enter")
 

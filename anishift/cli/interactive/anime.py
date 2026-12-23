@@ -11,7 +11,7 @@ from functools import partial
 from math import ceil
 from time import sleep, time
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Protocol
 from uuid import uuid4
 
 from natsort import natsorted
@@ -178,6 +178,13 @@ _BATCH_WAIT_S: Final[float] = 180.0
 """Longest time the panel follows one episode batch before leaving it to the owner."""
 
 
+class FoundNotice(Protocol):
+    """Give the line of the Lista tab for the width of the screen."""
+
+    def __call__(self, width: int, /, *, on_title: bool) -> str:
+        """Return the line, which needs no title under the cursor only when the window waits for the owner."""
+
+
 class AnimeResult(StrEnum):
     """Signal whether the anime controller stays open, returns Home or returns to the tab that opened it."""
 
@@ -241,7 +248,7 @@ class AnimeController:
         self._notify_mal: Callable[[str], None] | None = None
         self._known_list: Callable[[], Mapping[int, ListRow] | None] = lambda: None
         self._read_list: Callable[[], None] = lambda: None
-        self._found_notice: Callable[[int], str] = lambda _: ""
+        self._found_notice: FoundNotice = lambda _, **__: ""
         self._from_list: int | None = None
         self._draft_to_list: bool = False
         self._draft_closed: bool = False
@@ -389,7 +396,7 @@ class AnimeController:
         notify_list: Callable[[str], None],
         known_list: Callable[[], Mapping[int, ListRow] | None],
         read_list: Callable[[], None],
-        found_notice: Callable[[int], str],
+        found_notice: FoundNotice,
     ) -> None:
         """Receive the panel callbacks to the Lista tab, its anime entries and its line under the search results."""
         with self._lock:
@@ -1031,7 +1038,6 @@ class AnimeController:
         with self._lock:
             self._columns = min(columns - 4, WIDE_COLUMNS)
             self._sync_view()
-
             self._view.cover = cover
             self._view.fill = overflows(self._view.screen, len(self._view.items), rows)
             self._visible_count = max(shown_rows(self._view.snapshot(columns), columns, rows), 1)
@@ -1046,7 +1052,7 @@ class AnimeController:
                 self._offsets[self._screen] = offset
             shown: range = range(offset, min(offset + self._visible_count, len(self._view.items)))
             self._view.highlight = highlighted_row(hovered, self._view.cursor, shown, self.cover_ids())
-            told: str = "" if self.chosen_title() is None else self._found_notice(max(columns - 4, 1))
+            told: str = self._found_notice(max(columns - 4, 1), on_title=self.chosen_title() is not None)
             if told:
                 self._view.notice, self._view.notice_kind = told, NoticeKind.INFO
             return self._panel.frame(columns, rows)

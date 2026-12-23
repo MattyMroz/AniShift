@@ -255,6 +255,7 @@ _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
         ListRefusal.PAIR_UNAVAILABLE: "Nie można teraz sprawdzić numeru tytułu w MyAnimeList i AniList",
         ListRefusal.NOT_COUNTED: "MyAnimeList nie liczy tego odcinka",
         TOO_MANY_CONNECTIONS: TOO_MANY_WINDOWS,
+        ControlErrorCode.UNKNOWN_COMMAND: "Proces w tle jest starszy niż panel · uruchom go ponownie",
     }
 )
 """Polish words of the refusals a reading, a change or a sign-in can end with."""
@@ -351,7 +352,7 @@ def _background(job: Job) -> None:
 
 
 def _refusal(problem: BaseException) -> str:
-    reason: str = problem.reason if isinstance(problem, ControlError) else ""
+    reason: str = problem.reason or problem.code if isinstance(problem, ControlError) else ""
     if isinstance(problem, ControlError) and problem.connection_lost and reason not in _REFUSALS:
         return _NO_RESIDENT
     return _REFUSALS.get(reason, "Polecenie listy nie powiodło się")
@@ -606,6 +607,7 @@ class MalListTab:
                 self._open.set()
             self._open = None
             self._visiting = False
+            self.call_off()
             self.input, self._asking = None, False
             if self._form is None:
                 self._speech.question = None
@@ -1087,6 +1089,13 @@ class MalListTab:
             self._failed = False
             self._speech.begin()
 
+    def call_off(self) -> None:
+        """Forget a title that is still being read, so its late answer opens nothing."""
+        with self._lock:
+            if self._opening is not None:
+                self._opening = None
+                self._speech.begin()
+
     def _repeats(self, key: str) -> bool:
         last, at = self._pressed
         now: float = time.monotonic()
@@ -1316,9 +1325,9 @@ class MalListTab:
 
     def _open_form(self) -> None:
         targets: list[ListRow] = self._view.targets()
-        status: MalStatus = MalStatus.CURRENT if self._view.found is None else MalStatus.PLANNED
         if targets:
-            self._form = EntryForm(targets, marked=bool(self._view.marks) and self._view.found is None, status=status)
+            marked: bool = bool(self._view.marks) and self._view.found is None
+            self._form = EntryForm(targets, marked=marked, status=self._first_status(targets[0]))
 
     def _start_visit(self) -> None:
         self._visiting = True
@@ -1530,7 +1539,7 @@ class MalListTab:
         finally:
             line.close()
         with self._lock:
-            found.titles = tuple(row.title for row in rows)
+            found.rows = rows
             for row in rows:
                 if row.listed is not None:
                     view.base.setdefault(row.title.mal_id, row)
@@ -1639,10 +1648,14 @@ class MalListTab:
             self._seen = seen
             self._work_soon()
 
-    def found_notice(self, width: int) -> str:
-        """Return the line under the results or episodes about the last key handled there for the list, or nothing."""
+    def found_notice(self, width: int, *, on_title: bool) -> str:
+        """Return the line about the last key handled for the list in Anime, off a title only after the resident's end.
+
+        A change that missed the ended resident keeps the window open, so every screen has to say why.
+        """
         with self._lock:
-            sentence: Message | None = self._speech.current() if self._visiting else None
+            shown: bool = self._visiting and (on_title or self._ended)
+            sentence: Message | None = self._speech.current() if shown else None
             if sentence is None:
                 return ""
             self._note_painted()
@@ -1716,7 +1729,7 @@ class MalListTab:
 
     def _empty_text(self) -> str:
         if self._view.found is not None:
-            return self._view.found.problem or (_SEARCHING if self._view.found.titles is None else _NOTHING_FOUND)
+            return self._view.found.problem or (_SEARCHING if self._view.found.rows is None else _NOTHING_FOUND)
         if self._status is None or self._view.page is None:
             return self._unread or _CONNECTING
         if self._view.page.read_at is None:

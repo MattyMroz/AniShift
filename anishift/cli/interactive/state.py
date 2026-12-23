@@ -950,6 +950,8 @@ class StateController:
                     event.modifiers,
                 )
             )
+            if click.kind is not ClickKind.NONE:
+                self._mal.call_off()
         self._invalidate()
         return click
 
@@ -990,6 +992,7 @@ class StateController:
                 self._invalidate()
                 return True
             if self._tab == _Tab.ANIME:
+                self._mal.call_off()
                 return self._anime is not None and self._anime.points_at(index)
             if self._retry is not None or self._help or not 0 <= index < len(self._entries(120)):
                 return False
@@ -1036,6 +1039,7 @@ class StateController:
             self._invalidate()
             return StateResult.CONTINUE
         if key.casefold() in {"text:o", "text:k", "text:l"} and not anime.accepts_text:
+            self._mal.call_off()
             return self._action_key(key.casefold().removeprefix("text:"))
         found: tuple[int | None, str] | None = anime.chosen_title()
         if found is not None and self._mal.handle_found(key, *found):
