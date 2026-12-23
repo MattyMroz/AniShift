@@ -34,7 +34,9 @@ o niezgodności. Szczegóły:
 
 `anishift` bez podkomendy otwiera ekran startowy z czterema pozycjami:
 
-- **Panel** — główne okno z czterema zakładkami: Anime, Subskrypcje, Przetwarzanie i Biblioteka.
+- **Panel** — główne okno z pięcioma zakładkami: Anime, Lista, Subskrypcje, Przetwarzanie i Biblioteka. Lista
+  pokazuje twoją listę anime z MyAnimeList (logowanie w Ustawieniach, w Połączeniach), a `anishift list` czyta ją
+  i zmienia z wiersza poleceń.
 - **Ręczny** — wybór źródeł, wyniku i ustawień jednorazowego przebiegu.
 - **Ustawienia** — preferencje, silniki, modele, źródła pobierania i połączenia.
 - **Wyjście** — zamyka interfejs; przyjęta praca trwa dalej w rezydencie.

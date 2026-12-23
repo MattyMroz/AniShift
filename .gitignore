@@ -297,6 +297,7 @@ config/qbittorrent/
 config/elevenreader/
 config/covers/
 config/mal/
+config/mal-covers/
 config/subscriptions.json
 
 # ── Re-includes ───────────────────────────────────────────────────────────────

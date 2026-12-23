@@ -15,6 +15,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - `interactive/state.py` — `StateController`: szkielet panelu, klawisze, workery, zdarzenia ownera. Treść zakładek
   w czystych `state_subscriptions.py`, `state_processing.py` (z Historią), `state_library.py` i liściu
   `state_texts.py`; importy tylko `state` → `state_*` → `state_texts`. `PANEL_ACTIONS` leży w `actions.py`.
+- `interactive/mal_list.py` — zakładka Lista (`MalListTab`) i logowanie w Ustawieniach (`MalAccount`); render w
+  `mal_list_view.py`. Lista idzie poleceniami `list_*` z własnych sesji poza wątkiem interfejsu, nigdy w `status`
+  ani w zdarzeniu (`list_changed` niesie tylko rewizję). Tabela dostaje tylko wiersze widocznego okna, a szerokości
+  kolumn liczy się raz z całej listy, więc ruch kursora nie przelicza listy.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
   `AnimePanel` posiada zaznaczenie, kopiowanie i wiersze.

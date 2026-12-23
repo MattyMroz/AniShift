@@ -32,6 +32,8 @@ the code:
   resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and the last 20 notices;
   deleting it loses those changes. A damaged queue is renamed to `queue-damaged-<number>.json`, never overwritten.
   `anishift list logout` removes the sign-in, the copy and the queue.
+- `mal-covers/` caches the MyAnimeList cover images of the titles shown in the Lista tab, apart from `covers/`
+  because MyAnimeList and AniList numbers overlap. The panel keeps it under 64 MB, oldest first.
 
 `ANISHIFT_CONFIG_DIR` replaces this directory entirely, so a test or a second
 account can keep its own preferences and watch state elsewhere.

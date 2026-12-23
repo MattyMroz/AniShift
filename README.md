@@ -33,7 +33,9 @@ mismatch warning. See the
 
 Running `anishift` without a subcommand opens Home with four items:
 
-- **Panel** — the main window with four tabs: Anime, Subskrypcje, Przetwarzanie and Biblioteka.
+- **Panel** — the main window with five tabs: Anime, Lista, Subskrypcje, Przetwarzanie and Biblioteka. Lista shows
+  your MyAnimeList anime list (sign in under Ustawienia → Połączenia); `anishift list` reads and changes it from the
+  command line.
 - **Ręczny** — choose sources, output and per-run overrides before execution.
 - **Ustawienia** — edit preferences, engines, models, download sources and connections.
 - **Wyjście** — close the interface; accepted work continues in the resident.

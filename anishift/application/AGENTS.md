@@ -105,6 +105,12 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   Trwałe ścieżki przechodzą `require_relative_paths`. Nie usuwaj dowodów recovery (downgrade). Testy:
   `test_watch_state.py`.
 
+## Lista MyAnimeList
+
+- `mal_list/` należy do rezydenta: `MalList` jest jedynym autorem kopii i kolejki, a `ListCommands` tłumaczy
+  polecenia `list_*`. Panel (`cli/interactive/mal_list.py`) i `anishift list` pytają przez IPC i nie czytają jej
+  plików.
+
 ## Biblioteka, gotowe wyniki i historia
 
 - Powiadomienie o wyniku wynika z zapisanego ukończenia i pochodzenia, nigdy z samego `GROUP_FINISHED`; `notified`
