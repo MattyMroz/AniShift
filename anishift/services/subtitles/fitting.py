@@ -111,6 +111,9 @@ _RE_INK: Final[re.Pattern[str]] = re.compile(
 _RE_ALPHA_TAG: Final[re.Pattern[str]] = re.compile(r"\\(?:alpha|[1-4]a)(?![a-z])\s*&?H?[0-9A-Fa-f]*&?")
 """Override setting how transparent a part of the text is."""
 
+_RE_ALPHA_CHANGE: Final[re.Pattern[str]] = re.compile(rf"\\t\s*\((?:[^(){{}}]|\([^(){{}}]*\))*?{_RE_ALPHA_TAG.pattern}")
+"""Transparency set by an animation, so hidden text is shown later."""
+
 _RE_RESET: Final[re.Pattern[str]] = re.compile(r"\\r[^\\}()]*")
 """Return to the style of the event or to a named one, with its transparency."""
 
@@ -357,6 +360,8 @@ def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile
 
 
 def _reveal(source: SSAEvent, profile: RenderProfile) -> Callable[[str], str]:
+    if not _RE_ALPHA_CHANGE.search(source.text):
+        return str
     changes: tuple[Callable[[str], str], ...] = (str, _without_alpha, _opaque)
     return min(changes, key=lambda change: _hidden_lines(source, change(source.text), profile))
 

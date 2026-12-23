@@ -552,6 +552,25 @@ def test_a_sign_that_fades_in_by_the_edge_stays_on_the_screen(fade: str) -> None
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("fade", "kept"), [("", True), (r"\t(0,99,\clip(0,0,1920,1080)\alpha&H00&)", False)])
+def test_only_a_sign_that_is_ever_shown_grows_the_panel_under_it(fade: str, kept: bool) -> None:
+    paths: tuple[Path, ...] = system_font_paths()
+    if not any(path.name.casefold() == "arial.ttf" for path in paths):
+        pytest.skip("system Arial is not available")
+    panel: str = r"{\an7\pos(760,480)\p1}m 0 0 l 400 0 400 120 0 120"
+    place: str = rf"{{\an5\pos(960,540)\alpha&HFF&{fade}}}"
+    subs, translated, _ = _files(
+        [SSAEvent(text=panel, end=5000), SSAEvent(text=f"{place}Exit", end=5000)],
+        [panel, f"{place}Wyjście ewakuacyjne na drugim piętrze"],
+        {"Default": SSAStyle(fontname="Arial", fontsize=60)},
+        _FULL_HD,
+    )
+    profile: RenderProfile = RenderProfile.from_subs(subs, FontIndex.build((), paths))
+    fitted: dict[int, str] = fit_signs(subs, translated, [0, 1], profile, LayoutReport())
+    assert (fitted.get(0, panel) == panel) is kept
+
+
+@pytest.mark.integration
 def test_a_line_of_hard_spaces_leaves_the_clip_frame_of_a_faded_sign_alone() -> None:
     style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
     place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
