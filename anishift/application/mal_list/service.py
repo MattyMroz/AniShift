@@ -992,7 +992,7 @@ class MalList:
             for entry in found:
                 key: EntryKey = (kind, entry.title.mal_id)
                 if self._queue.find(key) is None:
-                    result.append(ListRow(entry.title, entry.listed))
+                    result.append(self._with_local(entry))
                 else:
                     result.append(self._row(key) or ListRow(entry.title, None, waiting=True))
             return tuple(result)

@@ -295,6 +295,13 @@ def test_plus_on_a_title_outside_the_list_starts_it_and_taking_it_back_shows_it_
     assert _rows(world)[NEW[1]].listed is None
 
 
+def test_a_found_title_says_what_anishift_downloaded_of_it(world: World) -> None:
+    world.read()
+    world.list.follow((_finished(_ENTRY),))
+    _named(world, "Aoi Umi")
+    assert [row.local for row in world.list.find(MalKind.ANIME, "Aoi")] == [LocalFacts(3, anilist_id=_ENTRY)]
+
+
 def test_hidden_title_stays_out_of_the_tab_until_it_is_taken_back(world: World) -> None:
     world.read()
     world.list.follow((_finished(_ENTRY),))
