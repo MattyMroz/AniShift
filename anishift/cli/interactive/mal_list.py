@@ -50,6 +50,7 @@ from anishift.cli.interactive.mal_list_edit import (
     removal,
     render_form,
     same_values,
+    skipped_text,
     undo,
     watched,
 )
@@ -169,6 +170,9 @@ _LEAVE_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt"})
 
 _FORM_WAITS: Final[str] = "Nic nie zapisano · formularz czeka na Enter"
 """Sentence of a form that stayed open behind another tab, because nobody answered its question."""
+
+_ALL_LEFT: Final[str] = "Zaznaczonych wpisów nie ma już na liście"
+"""Answer to a form of marked entries that all left the list."""
 
 _ONE_UNDO: Final[str] = "Przytrzymane Ctrl+Z cofa jedną zmianę · puść i naciśnij jeszcze raz"
 """Answer to an undo that came too fast after the one before it."""
@@ -1135,13 +1139,15 @@ class MalListTab:
             return
         self._apply(key, targets, {row.title.mal_id: edit for row in targets}, question, idle)
 
-    def _apply(
+    def _apply(  # noqa: PLR0913 - one parameter for each fact of the change
         self,
         key: str,
         targets: list[ListRow],
         edits: Mapping[int, EntryEdit],
         question: Question | None,
         idle: str,
+        *,
+        skipped: int = 0,
     ) -> bool:
         if not targets:
             return True
@@ -1151,14 +1157,18 @@ class MalListTab:
         except MalListError as refusal:
             self._speech.say(Message("", name, f" · {_REFUSALS.get(refusal.reason, 'tej zmiany nie da się zapisać')}"))
             return False
+        left_out: str = skipped_text(skipped)
         if operation is None:
             self._speech.say(
-                Message("", name, f" · {idle}") if len(targets) == 1 else Message("Nic do zmiany w zaznaczonych")
+                Message("", name, f" · {idle}{left_out}")
+                if len(targets) == 1
+                else Message(f"Nic do zmiany w zaznaczonych{left_out}")
             )
             return True
+        operation.skipped = skipped
         pressed: str = MINUS if key == "text:-" else key.removeprefix("text:").upper()
         again: str = "" if self._form is not None else f" {pressed} jeszcze raz"
-        asked: Message = Message(f"Zmienić {entries_text(len(operation.edits))}?{again}")
+        asked: Message = Message(f"Zmienić {entries_text(len(operation.edits))}?{again}{left_out}")
         if len(operation.edits) > CONFIRM_ABOVE and not self._confirmed(key, operation, question, asked):
             return False
         self._push(operation)
@@ -1231,18 +1241,19 @@ class MalListTab:
         rows: Mapping[int, ListRow] = self._view.rows
         opened: dict[int, ListRow] = {row.title.mal_id: row for row in form.rows if row.title.mal_id in rows}
         targets: list[ListRow] = [rows[mal_id] for mal_id in opened]
+        skipped: int = form.skipped + len(form.rows) - len(targets)
         newer: list[ListRow] = [
             row for row in targets if form.touched and not same_values(row, opened[row.title.mal_id])
         ]
         if not targets:
             self._form = None
-            self._speech.say(Message(_REFUSALS[ListRefusal.NOT_ON_LIST]))
+            self._speech.say(Message(_ALL_LEFT if form.marked else _REFUSALS[ListRefusal.NOT_ON_LIST]))
         elif newer:
             self._form = form.renewed(targets)
             unsaved: str = " · zmieniono na MAL, nic nie zapisano · wyjście zapisuje to, co widać"
             name: str = safe_text(shown_name(newer[0].title)) if len(newer) == 1 else entries_text(len(newer))
             self._speech.say(Message("", name, unsaved))
-        elif self._apply("enter", targets, form.edits(targets), question, "bez zmian") or (
+        elif self._apply("enter", targets, form.edits(targets), question, "bez zmian", skipped=skipped) or (
             leaving and self._speech.question is None
         ):
             self._form = None

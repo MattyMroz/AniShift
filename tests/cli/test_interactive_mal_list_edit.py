@@ -996,6 +996,28 @@ def test_an_untouched_form_of_an_entry_changed_meanwhile_closes_at_once(
     assert _said(panel) == "Alpha · bez zmian"
 
 
+@pytest.mark.parametrize(
+    ("gone", "value", "said"),
+    [
+        ((1,), "text:7", "Zmieniono 2 wpisy · ocena 7 · pominięto 1 wpis spoza listy · Ctrl+Z cofnij"),
+        ((1, 2), "text:7", "Charlie · ocena 7 · pominięto 2 wpisy spoza listy · Ctrl+Z cofnij"),
+        ((1, 2), "text:6", "Charlie · bez zmian · pominięto 2 wpisy spoza listy"),
+        ((1, 2, 3), "text:7", "Zaznaczonych wpisów nie ma już na liście"),
+    ],
+)
+def test_marked_entries_that_left_the_list_are_counted_in_the_answer(
+    panel: StateController, owner: _Editing, gone: tuple[int, ...], value: str, said: str
+) -> None:
+    panel.handle_key(f"mal_filter:{ListFilter.CURRENT}")
+    _keys(panel, "text:a", "enter", "down", value)
+    owner._store((), gone)
+    panel._mal.changed()
+    _keys(panel, "escape")
+
+    assert panel._mal._form is None
+    assert said in _frame(panel)
+
+
 def test_a_held_escape_never_saves_values_nobody_has_read(
     panel: StateController, owner: _Editing, moments: list[float]
 ) -> None:

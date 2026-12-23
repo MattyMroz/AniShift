@@ -62,6 +62,7 @@ __all__ = [
     "render_form",
     "same_values",
     "score_text",
+    "skipped_text",
     "undo",
     "watched",
 ]
@@ -178,6 +179,7 @@ class Operation:
     hides: bool = False
     undoes: Operation | None = field(default=None, repr=False)
     left: int = 0
+    skipped: int = 0
     failed: bool = False
 
     def put_on(self, rows: MutableMapping[int, ListRow]) -> None:
@@ -456,6 +458,11 @@ def entries_text(count: int) -> str:
     return f"{count} {plural(count, 'wpis', 'wpisy', 'wpisów')}"
 
 
+def skipped_text(count: int) -> str:
+    """Return the sentence part about *count* marked entries that left the list, empty for none."""
+    return f" · pominięto {entries_text(count)} spoza listy" if count else ""
+
+
 def outcome(operation: Operation) -> Message:
     """Return what *operation* did, for the line under the table."""
     ids: list[int] = list(operation.edits)
@@ -489,7 +496,8 @@ def _outcome_parts(  # noqa: PLR0911 - one sentence for each outcome
     left: str = f" · zmienione później, zostają: {operation.left}" if operation.left else ""
     match operation.action, operation.undoes:
         case Action.CHANGE, None:
-            return "" if single is not None else "Zmieniono ", f"{details}{_rating_hint(operation)} · {UNDO_HINT}"
+            details += _rating_hint(operation) + skipped_text(operation.skipped)
+            return "" if single is not None else "Zmieniono ", f"{details} · {UNDO_HINT}"
         case Action.ADD, None:
             return "Dodano ", f"{details} · {UNDO_HINT}"
         case Action.REMOVE, None if _hid_outside(operation):
@@ -635,6 +643,7 @@ class EntryForm:
         self.marked: bool = marked
         self.adding: bool = not marked and rows[0].listed is None
         self.row: int = 0
+        self.skipped: int = 0
         self.kind: MalKind = rows[0].title.kind
         title: MalTitle = rows[0].title
         listed: MalListed = rows[0].listed or MalListed(status=status)
@@ -742,6 +751,7 @@ class EntryForm:
         """Return the form of the same entries as *rows* have them now, with the choices that still stand on them."""
         form: EntryForm = EntryForm(rows, marked=self.marked)
         form.row = self.row
+        form.skipped = self.skipped + len(self.rows) - len(rows)
         if self.marked or _scored(rows[0]) == _scored(self.rows[0]):
             form._score = self._score
         if self.marked or _watched(rows[0]) == _watched(self.rows[0]):

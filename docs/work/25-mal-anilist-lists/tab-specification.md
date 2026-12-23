@@ -117,7 +117,8 @@ wierszu pod kursorem.
   drugie naciśnięcie i podaje liczbę. Przytrzymany klawisz liczy się jak jedno naciśnięcie: potwierdza dopiero osobne,
   co najmniej 0,7 s po poprzednim. Tak samo działa `Del` i zapis formularza. Zmiana wielu wpisów wchodzi w całości albo
   wcale. Gdy zaznaczony wpis zniknie z widoku bez udziału właściciela, panel mówi to jednym zdaniem, a najbliższy klawisz
-  zmiany niczego nie zmienia. `Esc` najpierw odznacza, potem
+  zmiany niczego nie zmienia. Formularz zaznaczonych, z których część zniknęła z listy, zmienia pozostałe i mówi, ile
+  wpisów pominięto. `Esc` najpierw odznacza, potem
   czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”,
   a `Backspace` w ocenie do tego wraca. Wyjście z formularza z więcej niż 20 zmienionymi wpisami zadaje to samo pytanie:
   `Enter` zapisuje, a `Esc` wychodzi bez zapisu i mówi to. Zmiana zakładki nie odpowiada na pytanie za właściciela:
