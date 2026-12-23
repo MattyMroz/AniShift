@@ -106,13 +106,13 @@ BATCH_SIZE_RANGE: Final[tuple[int, int]] = (0, 500)
 """Allowed inclusive range for the translation batch size (0 = engine default)."""
 
 CONCURRENCY_RANGE: Final[tuple[int, int]] = (1, 16)
-"""Allowed inclusive range for the translation batch concurrency."""
+"""Allowed inclusive range for the files Google or DeepL translates at once."""
 
 MAX_RETRIES_RANGE: Final[tuple[int, int]] = (0, 10)
 """Allowed inclusive range for the translation retry count."""
 
 CHUNK_CHARS_RANGE: Final[tuple[int, int]] = (200, 4000)
-"""Allowed inclusive range for the characters packed into one translation request."""
+"""Allowed inclusive range for the characters of one plain-text narration fragment."""
 
 LLM_TEMPERATURE_RANGE: Final[tuple[float, float]] = (0.0, 2.0)
 """Allowed inclusive range for the LLM sampling temperature."""

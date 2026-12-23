@@ -322,7 +322,7 @@ from anishift.platform.directory_watch import DirectoryChange, source_is_availab
 from anishift.platform.local_control import ControlErrorCode, ControlRequest, ControlResponse
 from anishift.platform.recycle import RecycleStep, RestoreRequest, RestoreStep
 from anishift.platform.recycle_worker import RECYCLE_HELD, RecycleResult
-from anishift.services.catalog import TitleCandidate
+from anishift.services.catalog import BroadcastSeason, TitleCandidate
 from anishift.services.torrents.query import EpisodeRange
 from anishift.text.plural import plural
 from anishift.utils.logger import get_logger
@@ -11920,6 +11920,12 @@ def _catalog_read(
     operation: object = payload.get("operation")
     if operation == "search":
         return ControlResponse.succeeded(encode_view(acquisition.search(str(payload.get("query", "")))))
+    if operation == "season_titles":
+        season: BroadcastSeason = decode_view(BroadcastSeason, payload.get("season"))
+        refresh: bool = payload.get("refresh") is True
+        return ControlResponse.succeeded(
+            {"items": [encode_view(item) for item in acquisition.season_titles(season, refresh=refresh)]}
+        )
     if operation == "episodes":
         return ControlResponse.succeeded(encode_view(acquisition.episodes(decode_view(int, payload.get("anilist_id")))))
     if operation != "offer":

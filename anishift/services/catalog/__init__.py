@@ -8,9 +8,12 @@ from anishift.services.catalog.kitsu import KitsuCatalog
 from anishift.services.catalog.outage import SavedAniListCatalog
 from anishift.services.catalog.tvmaze import TvMazeCatalog
 from anishift.services.catalog.types import (
+    BroadcastSeason,
     EpisodeAiring,
     PrequelEntry,
     SeasonAiring,
+    SeasonName,
+    SeasonTitle,
     TitleCandidate,
     TitleStatus,
     is_cour_title,
@@ -21,11 +24,14 @@ __all__ = [
     "AniZipCatalog",
     "ArmCatalog",
     "ArmIds",
+    "BroadcastSeason",
     "EpisodeAiring",
     "KitsuCatalog",
     "PrequelEntry",
     "SavedAniListCatalog",
     "SeasonAiring",
+    "SeasonName",
+    "SeasonTitle",
     "TitleCandidate",
     "TitleCatalogError",
     "TitleStatus",
