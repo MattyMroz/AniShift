@@ -29,12 +29,10 @@ from anishift.cli.interactive.state_texts import (
 
 __all__ = [
     "EMPTY_LIBRARY",
-    "LIBRARY_DELETED",
     "NO_MATCHING_TITLES",
     "UNRECOGNIZED_KEY",
     "EpisodeInfo",
     "LibraryTitle",
-    "deleted_notice",
     "detail_actions",
     "detail_entries",
     "detail_file",
@@ -64,14 +62,10 @@ EMPTY_LIBRARY: Final[str] = "Biblioteka jest pusta"
 NO_MATCHING_TITLES: Final[str] = "Brak tytułów pasujących do filtra"
 """Only line of a Library whose titles the filter leaves out."""
 
-LIBRARY_DELETED: Final[str] = "Usunięto · Ctrl+Z cofnij"
-"""Library notice kept after a deleted set leaves the list, until the next move."""
 
 _MOVED: Final[str] = "Przeniesiono do {title}"
 """Library notice after the sets of the open or selected title move to another title, filled with its name."""
 
-_DELETED_SEVERAL: Final[str] = "Usunięto {count} · Ctrl+Z cofnij"
-"""Library notice after several sets are deleted at once, filled with the number deleted."""
 
 UNRECOGNIZED_KEY: Final[str] = "none"
 """Key of the one Library title gathering the sets whose names carry no title, season or episode."""
@@ -238,14 +232,6 @@ def episodes_actions(*, listed: bool) -> ScreenActions:
         else (),
         ((("A", "wszystkie"),) if listed else ()) + (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS),
     )
-
-
-def deleted_notice(deleted: int, total: int, refusal: str) -> str:
-    """Return the notice after deleting *total* sets: the deleted count, Ctrl+Z and the first refusal."""
-    if total == 1:
-        return LIBRARY_DELETED if deleted else refusal
-    done: str = _DELETED_SEVERAL.format(count=deleted) if deleted else ""
-    return " · ".join(part for part in (done, refusal) if part)
 
 
 def detail_entries(details: LibrarySet) -> list[str]:

@@ -500,7 +500,32 @@ def test_a_panel_download_read_without_season_numbering_holds_the_whole_entry(
     assert legacy == ([] if admitted_first else [LegacyScope(_ENTRY, None)])
 
 
-@pytest.mark.parametrize("action", ["resume", "stop", "cancel"])
+@pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
+def test_cancelling_an_admission_ends_it_at_once_without_asking_the_client(tmp_path: Path, restart: bool) -> None:
+    library: _Library = _library(tmp_path, managed=True)
+    with _running(library) as owner:
+        assert owner.admit_episode("admit-1", _choice(3)).ok
+        if not restart:
+            assert owner.handle(
+                _request("transfer", {"info_hash": "t500-3", "action": "cancel"}, command_id="action-1")
+            ).ok
+    if restart:
+        with _running(library) as later:
+            assert later.handle(
+                _request("transfer", {"info_hash": "t500-3", "action": "cancel"}, command_id="action-1")
+            ).ok
+            again: ControlResponse = later.handle(
+                _request("transfer", {"info_hash": "t500-3", "action": "cancel"}, command_id="action-2")
+            )
+            assert (again.ok, again.reason) == (False, "transfer_ended")
+
+    stored: AcquisitionConfirmation = library.store.load().acquisitions[0]
+    assert (stored.state, stored.requested_action, stored.action_pending) == (AcquisitionState.FAILED, "cancel", False)
+    assert stored.active_assignments == ()
+    assert library.network.actions == []
+
+
+@pytest.mark.parametrize("action", ["resume", "stop"])
 @pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 def test_a_transfer_action_on_an_admission_is_refused_and_leaves_it_untouched(
     tmp_path: Path, action: str, restart: bool

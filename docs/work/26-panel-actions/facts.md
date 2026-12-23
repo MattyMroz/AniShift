@@ -1,5 +1,7 @@
 # Panel AniShift: akcje na odcinku w każdym stanie (issue #97), `main` @ `bb03252a`
 
+Stan: zapis kodu sprzed zmiany; zrobione zmiany opisuje [README.md](README.md).
+
 Skróty plików: `state.py`, `sp` = `state_processing.py`, `st` = `state_texts.py`, `anime.py` (wszystkie w `anishift/cli/interactive/`); `auto` = `anishift/application/automation.py`; `control` = `anishift/application/control.py`.
 
 ## Dwie rzeczy z treści issue, które są już nieaktualne

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from types import MappingProxyType
 from typing import Final
@@ -12,16 +13,23 @@ from anishift.application import AdmissionConflict, EpisodeReason, RefusalReason
 from anishift.application.events import sanitize_event_message
 from anishift.cli.resident import WORKSPACE_CHANGING_REASON
 from anishift.platform.local_control import ControlError, ControlErrorCode
+from anishift.text.plural import plural
 
 __all__ = [
+    "ALREADY_READY",
     "ANILIST_DOWN",
     "LIBRARY_FROM_NAME",
     "LIBRARY_PROBLEMS",
     "LIBRARY_READY",
     "LIBRARY_TO_CHECK",
     "LIBRARY_UNRECOGNIZED",
+    "REMOVAL_BROKEN",
     "STATES",
+    "UNDO_WAITS",
+    "DeleteRun",
     "PendingRestore",
+    "Removal",
+    "StoppedDeletion",
     "batch_deletions",
     "clock_time",
     "date_time",
@@ -34,6 +42,8 @@ __all__ = [
     "settled_restores",
     "state_style",
     "state_word",
+    "stopped_deletions",
+    "stopped_notice",
     "undo_targets",
 ]
 
@@ -61,6 +71,7 @@ STATES: Final[Mapping[str, tuple[str, str | None]]] = MappingProxyType(
         "paused": ("Wstrzymane", None),
         EpisodeReason.SUBSCRIPTION_PAUSED: ("Wstrzymane", None),
         "cancelled": ("Anulowane", None),
+        EpisodeReason.SUBSCRIPTION_CANCELLED: ("Anulowane", None),
         EpisodeReason.SUBSCRIPTION_EXHAUSTED: ("Próby wyczerpane", None),
         "attention": ("Do sprawdzenia", None),
         EpisodeReason.TRANSFER_FAILED: ("Błąd pobierania", "error"),
@@ -79,6 +90,7 @@ STATES: Final[Mapping[str, tuple[str, str | None]]] = MappingProxyType(
         EpisodeReason.EPISODE_FILE_UNRESOLVED: ("Wskaż plik", None),
         EpisodeReason.EPISODE_NAME_WAITING: ("Czeka na AniList", None),
         EpisodeReason.PUBLICATION_MISSING: ("Brak pliku", None),
+        EpisodeReason.CANCELLED_LEFT: ("Zostało po anulowaniu", None),
         EpisodeReason.PACK_IN_PROGRESS: ("Czeka na paczkę", None),
         EpisodeReason.SUBSCRIPTION_CHECK_SKIPPED: ("Niesprawdzony", None),
     }
@@ -185,6 +197,8 @@ LIBRARY_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         "recycle_unsupported": "Kosz jest niedostępny dla tego środowiska",
         "recycle_unavailable": "Nie udało się potwierdzić dostępności operacji Kosza",
         "recycle_refused": "System odmówił przeniesienia pliku do Kosza",
+        "recycle_held": "Plik jest otwarty w innym programie",
+        "deletion_state_unsaved": "Nie udało się zapisać stanu programu",
         "recycle_timeout": "Upłynął limit operacji · jej wynik pozostaje niepewny",
         "recycle_cleanup_timeout": "Upłynął limit zamykania operacji · jej wynik pozostaje niepewny",
         "recycle_interrupted": "Operacja została przerwana · jej wynik pozostaje niepewny",
@@ -192,6 +206,14 @@ LIBRARY_PROBLEMS: Final[Mapping[str, str]] = MappingProxyType(
         "recycle_incomplete": "System nie potwierdził pełnego wyniku operacji",
         "library_release_unavailable": "Nie można odczytać potwierdzenia zwolnienia torrenta",
         "restore_nothing": "Brak usuniętego zestawu do przywrócenia",
+        "undo_nothing": "Nie ma czego cofnąć w Przetwarzaniu",
+        "undo_cancelling": "Anulowanie jeszcze trwa · naciśnij Ctrl+Z za chwilę",
+        "transfer_ended": "To pobieranie już się skończyło",
+        "episode_ready": "Odcinek był już gotowy · nie ma czego cofać",
+        "order_failed_before": "To pobieranie nie udało się już wcześniej · zamów odcinek ponownie w Anime",
+        AdmissionConflict.ADMITTED.value: "Odcinek jest już zlecony",
+        AdmissionConflict.POSSIBLY_ADMITTED.value: "Odcinek może być już zlecony · sprawdź go w Anime",
+        AdmissionConflict.TRANSFER_RECORDED.value: "To wydanie już się pobiera",
         "restore_destination_occupied": "Miejsce przywracania jest zajęte · istniejący plik pozostawiono bez zmian",
         "restore_receipt_missing": "Brak dokładnego elementu w Koszu · mógł zostać opróżniony",
         "restore_unsupported_destination": "Przywracanie wymaga dostępnego miejsca na tym samym woluminie NTFS",
@@ -236,9 +258,128 @@ class PendingRestore:
     answered: bool = False
 
 
-def undo_targets(snapshot: Mapping[str, object]) -> list[Mapping[str, object]]:
-    """Return the deletions Ctrl+Z restores, chosen as the owner chooses them, or none when it would refuse."""
-    shown: list[Mapping[str, object]] = _deletions(snapshot)
+UNDO_WAITS: Final[str] = "Usuwanie jeszcze trwa · naciśnij Ctrl+Z po jego końcu"
+"""Notice of a Ctrl+Z pressed while a Del is still being carried out."""
+
+
+REMOVAL_BROKEN: Final[str] = "Usuwanie przerwane"
+"""Reason of a removal that ended without any reason of its own."""
+
+ALREADY_READY: Final[str] = "Odcinek był już gotowy · Del usunie jego pliki"
+"""Reason a cancelled episode comes back: its files reached the workspace before the cancellation."""
+
+
+@dataclass(slots=True)
+class Removal:
+    """What one Del has taken away so far, counted by the workers sharing it."""
+
+    single: bool
+    deleted: int = 0
+    cancelled: int = 0
+
+    def notice(self) -> str:
+        """Return the counts and the Ctrl+Z hint once anything is gone."""
+        deleted: str = "Usunięto" if self.single else f"Usunięto {self.deleted}"
+        cancelled: str = "Anulowano" if self.single else f"Anulowano {self.cancelled}"
+        return joined(
+            deleted if self.deleted else "",
+            cancelled if self.cancelled else "",
+            "Ctrl+Z cofnij" if self.deleted or self.cancelled else "",
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StoppedDeletion:
+    """One accepted deletion that ended with files left on disk."""
+
+    left: int
+    total: int
+    reason: str
+
+
+@dataclass(slots=True)
+class DeleteRun:
+    """What every Del since the last other key took and left, so a later success never hides an earlier refusal."""
+
+    deleted: set[str] = field(default_factory=set)
+    cancelled: set[str] = field(default_factory=set)
+    refusals: dict[str, str] = field(default_factory=dict)
+    stopped: list[StoppedDeletion] = field(default_factory=list)
+
+    def again(self, rows: Iterable[str]) -> None:
+        """Forget the refusals of *rows* a new Del aims at."""
+        for row in rows:
+            self.refusals.pop(row, None)
+
+    def delete(self, row: str) -> None:
+        """Count one row whose files are on their way to the Recycle Bin."""
+        self.deleted.add(row)
+
+    def cancel(self, rows: Iterable[str]) -> None:
+        """Count the cancelled *rows*, except those already known to have been ready."""
+        self.cancelled.update(row for row in rows if row not in self.refusals)
+
+    def refuse(self, rows: Iterable[str], reason: str) -> None:
+        """Count *rows* Del did not take, each once and with its newest reason."""
+        for row in rows:
+            self.cancelled.discard(row)
+            self.refusals[row] = reason
+
+    def standing(self) -> str:
+        """Return what has to stay on screen until a key other than Del, or nothing when everything worked."""
+        stopped: str = stopped_notice(self.stopped)
+        if not self.refusals:
+            return stopped
+        taken: str = Removal(single=False, deleted=len(self.deleted), cancelled=len(self.cancelled)).notice()
+        reason: str = Counter(self.refusals.values()).most_common(1)[0][0]
+        count: str = f"Nie usunięto {len(self.refusals)}" if taken or len(self.refusals) > 1 else ""
+        return joined(taken, count, reason, stopped)
+
+    def notice(self, latest: Removal) -> str:
+        """Return the outcome of the *latest* Del, or of all of them once one was refused."""
+        return self.standing() if self.refusals else joined(latest.notice(), stopped_notice(self.stopped))
+
+
+def joined(*parts: str) -> str:
+    """Join the notice *parts* that say anything."""
+    return " · ".join(part for part in parts if part)
+
+
+def stopped_deletions(
+    snapshot: Mapping[str, object], accepted: Collection[str]
+) -> tuple[set[str], list[StoppedDeletion]]:
+    """Return the *accepted* operations the owner has not settled yet and those it settled with files left."""
+    entries: dict[str, Mapping[str, object]] = {
+        str(item.get("operation_id")): item for item in rows(snapshot.get("deletions"))
+    }
+    waiting: set[str] = {item for item in accepted if item not in entries or entries[item].get("active")}
+    return waiting, [
+        StoppedDeletion(int(str(item.get("remaining", 0))), int(str(item.get("total", 0))), str(item["problem"]))
+        for operation, item in entries.items()
+        if operation in accepted and operation not in waiting and item.get("problem")
+    ]
+
+
+def stopped_notice(stopped: Collection[StoppedDeletion]) -> str:
+    """Return how many files the stopped deletions left and why the first one stopped, or nothing without one."""
+    if not stopped:
+        return ""
+    left: int = sum(item.left for item in stopped)
+    total: int = sum(item.total for item in stopped)
+    reason: str = next(iter(stopped)).reason
+    text: str = LIBRARY_PROBLEMS.get(reason) or _REFUSAL_TEXTS.get(reason) or REMOVAL_BROKEN
+    kept: str = plural(left, "został", "zostały", "zostało")
+    return f"Nie usunięto wszystkiego · {kept} {left} z {total} {plural(total, 'pliku', 'plików', 'plików')} · {text}"
+
+
+def undo_targets(snapshot: Mapping[str, object], *, processing: bool) -> list[Mapping[str, object]]:
+    """Return the deletions Ctrl+Z of one tab restores, chosen as the owner chooses them, or none when it refuses."""
+    shown: list[Mapping[str, object]] = [
+        item for item in _deletions(snapshot) if bool(item.get("unrecorded")) is processing
+    ]
+    cancelled: object = snapshot.get("cancelled_batch") if processing else None
+    if cancelled is not None:
+        return [item for item in shown if item.get("batch") == cancelled and _restorable(item)]
     newest: Mapping[str, object] | None = next((item for item in reversed(shown) if _restorable(item)), None)
     if newest is None:
         return []

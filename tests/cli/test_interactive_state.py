@@ -16,6 +16,7 @@ from test_anime_episodes import _searching_panel
 
 import anishift.application.automation as automation_module
 from anishift.application import (
+    DELETION_BATCH,
     AppService,
     EpisodeOfferView,
     GroupIntent,
@@ -96,6 +97,15 @@ def test_catalog_session_closed_expires_offer(tmp_path: Path) -> None:
         while controller._screen is not _Screen.PROBLEM and monotonic() < deadline:
             time.sleep(0.01)
         assert "Oferta wygasła — otwórz ponownie" in controller.render(80, 24).plain
+
+
+def _sent_cancels(targets: tuple[tuple[str, str], ...]) -> list[tuple[str, dict[str, object]]]:
+    sent: list[tuple[str, dict[str, object]]] = []
+    for target in targets:
+        kind, payload = cancel_command(target, "batch")
+        assert payload[DELETION_BATCH] == "batch"
+        sent.append((kind, {key: value for key, value in payload.items() if key != DELETION_BATCH}))
+    return sent
 
 
 def _cancel_row(controller: StateController) -> None:
@@ -194,7 +204,7 @@ def test_processing_renders_named_owner_download_states_without_invented_measure
     }
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         frame: str = controller.render(columns, rows).plain
         assert "Episode 01.mkv" in frame
@@ -248,7 +258,7 @@ def test_processing_toggles_one_download_with_w(
     }
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         assert hint in controller.render(120, 40).plain
         controller.handle_key("text:w")
@@ -383,7 +393,7 @@ def test_processing_tells_a_download_the_owner_has_not_started_from_a_stopped_on
     }
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         frame: str = controller.render(120, 40).plain
         assert label in frame
@@ -428,7 +438,7 @@ def test_processing_only_allows_cancel_for_metadata_and_client_errors(
     }
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         frame: str = controller.render(120, 40).plain
         assert "W wstrzymaj" not in frame
@@ -602,7 +612,7 @@ def test_download_handoff_keeps_selection_until_real_task_start_and_removes_fini
     controller._snapshot = {"materials": [item], "requests": [{"request_id": "run", "state": "accepted"}]}
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         identity: list[str] = controller._processing_row_ids()
         item.update(material_id="hash:0", group_id="a", state="downloading", progress=0.37)
@@ -667,7 +677,7 @@ def test_local_admitted_material_is_preparing_before_progress_restore_and_first_
     controller._notice = ""
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         initial: str = controller.render(80, 24).plain
         assert "Local.mkv" in initial
@@ -967,7 +977,7 @@ def test_processing_hides_uncertain_downloads_and_handoffs_without_changing_live
     controller.show_processing()
     calls: list[object] = []
     monkeypatch.setattr(controller, "_command", lambda *args: calls.append(args))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     hidden: list[dict[str, object]] = [
         {
             "material_id": f"ghost-{stage}-{state}",
@@ -1050,7 +1060,7 @@ def test_processing_footer_names_the_explicit_owner_action_and_current_pause_sta
     controller._notice = ""
     calls: list[tuple[str, Mapping[str, object]]] = []
     monkeypatch.setattr(controller, "_command", lambda kind, payload: calls.append((kind, payload)))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     try:
         frame: str = controller.render(80, 24).plain
         assert frame.splitlines()[-1].strip() == status
@@ -1076,7 +1086,7 @@ def test_processing_only_shows_live_material_bars_from_a_mixed_legacy_snapshot( 
     controller: StateController = StateController(session, lambda: None)
     controller.show_processing()
     monkeypatch.setattr(controller, "_command", lambda kind, payload: calls.append((kind, payload)))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     labels: dict[str, str] = {"a": "Episode 01.mkv", "b": "Episode 02.mkv", "queued": "Queued.mkv"}
     view: RunProgressSnapshot = _live_snapshot(
         "run",
@@ -1582,7 +1592,7 @@ def test_deletion_operations_are_not_selectable_materials(monkeypatch: pytest.Mo
     calls: list[tuple[str, Mapping[str, object]]] = []
     controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
     monkeypatch.setattr(controller, "_command", lambda kind, payload: calls.append((kind, payload)))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     operations: list[dict[str, object]] = [
         {
             "operation_id": f"delete-{name}",
@@ -2281,7 +2291,7 @@ def test_processing_preserves_selected_identity_when_material_counts_change(
     controller.show_processing()
     calls: list[tuple[str, Mapping[str, object]]] = []
     monkeypatch.setattr(controller, "_command", lambda kind, payload: calls.append((kind, payload)))
-    monkeypatch.setattr(controller, "_cancel_hidden", lambda target: calls.append(cancel_command(target)))
+    monkeypatch.setattr(controller, "_cancel_hidden", lambda targets, *_: calls.extend(_sent_cancels(targets)))
     materials: list[dict[str, object]] = [_live_material(f"material-{index}", f"run-{index}") for index in range(3)]
     deletions: list[dict[str, object]] = [
         {"operation_id": "delete", "set_id": "set", "name": "Deleted", "total": 2, "recycled": 1}
