@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -27,7 +29,7 @@ from anishift.cli.interactive.mal_list import MalListTab
 from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, found_actions, list_actions
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
-from anishift.cli.interactive.state import StateController, StateResult
+from anishift.cli.interactive.state import StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import ControlError, ControlErrorCode
 from anishift.services.mal import MalEntry, MalKind, MalListed, MalStatus
@@ -35,6 +37,7 @@ from anishift.services.mal import MalEntry, MalKind, MalListed, MalStatus
 pytestmark = pytest.mark.unit
 
 _UNDO: Final[str] = "Ctrl+Z cofnij"
+_ACCENT: Final[str] = "brand_accent"
 
 _LISTED: Final[tuple[ListRow, ...]] = (
     _entry(1, "Alpha", score=8, progress=2, parts=13, updated=1),
@@ -733,17 +736,85 @@ def test_a_refused_ctrl_z_can_be_pressed_again(panel: StateController, owner: _E
 def _form(controller: StateController) -> dict[str, str]:
     form: EntryForm | None = controller._mal._form
     assert form is not None
-    return dict(form.values())
+    return {line.label: line.value.strip() for line in form.lines()}
 
 
-def test_the_form_shows_the_entry_in_the_rows_of_the_settings(panel: StateController) -> None:
+def _block(controller: StateController, columns: int, rows: int = 32) -> list[str]:
+    lines: list[str] = _frame(controller, columns, rows).splitlines()
+    title: int = next(index for index, line in enumerate(lines) if "Biblioteka" in line or "Lista (" in line) + 1
+    last: int = next(index for index, line in enumerate(lines) if "wybierz" in line or "Esc wyjdź" in line)
+    return [line.rstrip() for line in lines[title:last] if line.strip()]
+
+
+def _chosen(controller: StateController) -> list[str]:
+    frame: Text = controller.render(120, 32)
+    chosen: list[str] = [frame.plain[span.start : span.end].strip() for span in frame.spans if span.style == _ACCENT]
+    return [text for text in chosen[chosen.index(POINTER) :] if text]
+
+
+def _click(controller: StateController, label: str, target: str, columns: int = 120) -> None:
+    frame: Text = controller.render(columns, 32)
+    lines: list[str] = frame.plain.splitlines()
+    row: int = next(index for index, line in enumerate(lines) if f" {label} " in line)
+    click: Click = click_at(frame, TextPoint(row, lines[row].index(target)))
+    assert click.kind is ClickKind.KEY
+    controller.handle_key(click.key)
+
+
+def test_the_form_shows_every_choice_in_one_column_and_lights_the_chosen_ones(panel: StateController) -> None:
     _on(panel, "Alpha")
     panel.handle_key("enter")
-    lines: list[str] = [line.strip() for line in _frame(panel).splitlines() if line.strip()]
 
-    assert lines[2:6] == ["Alpha", f"{POINTER} Status · Oglądam", "Ocena · 8", "Odcinki · 2/13"]
-    assert lines[6] == "↑↓ wybierz · ←→ zmień · Enter zapisz · Esc anuluj"
+    assert _block(panel, 120) == [
+        " " * 29 + "Alpha",
+        " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
+        " " * 29 + "Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
+        " " * 29 + "Odcinki   \u2212  2/13 +",
+    ]
+    assert _chosen(panel) == [POINTER, "Status", "Oglądam", "8", "2/13"]
+    assert "↑↓ wybierz · ←→ zmień · cyfry wpisz · Backspace kasuj · Esc zapisz i wróć" in _frame(panel)
     assert panel.cover() is None
+
+
+@pytest.mark.parametrize("columns", [120, 80, 60, 50])
+@pytest.mark.parametrize("marked", [False, True])
+def test_no_value_moves_the_form_and_nothing_leaves_a_narrow_window(
+    panel: StateController, columns: int, *, marked: bool
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, *(["text:a"] if marked else []), "enter")
+    shapes: set[tuple[tuple[int, int], ...]] = set()
+    for key in ("right", "right", "down", "text:0", "backspace", "down", "text:1", "text:3", *["right"] * 3, "text:7"):
+        _keys(panel, key)
+        block: list[str] = _block(panel, columns)
+        assert max(map(len, block)) < columns
+        shapes.add(tuple((len(line) - len(line.replace(POINTER, " ").lstrip()), len(line)) for line in block))
+
+    assert len(shapes) == 1
+
+
+def test_a_form_without_room_for_every_choice_shows_the_chosen_ones(panel: StateController) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "right")
+
+    assert [" ".join(line.split()) for line in _block(panel, 50, 13)] == [
+        "Alpha",
+        f"{POINTER} Status Obejrzane",
+        "Ocena 8",
+        "Odcinki \u2212 13/13 +",
+    ]
+
+
+@pytest.mark.parametrize("key", ["backspace", "delete"])
+def test_backspace_takes_the_score_back_to_none(panel: StateController, owner: _Editing, key: str) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:1", key)
+    assert _form(panel)["Ocena"] == "brak"
+    _keys(panel, "escape")
+    assert owner.listed("Alpha") == (MalStatus.CURRENT, 0, 2)
+    _keys(panel, "text:a", "enter", "down", "text:1", key)
+
+    assert _form(panel)["Ocena"] == "bez zmian"
 
 
 @pytest.mark.parametrize(
@@ -768,6 +839,7 @@ def test_the_form_shows_the_entry_in_the_rows_of_the_settings(panel: StateContro
         ("Alpha", (), ("Oglądam", "8", "2/13"), None),
     ],
 )
+@pytest.mark.parametrize("leave", ["enter", "escape", "interrupt"])
 def test_the_form_shows_every_step_and_saves_only_what_changed(  # noqa: PLR0913, PLR0917
     panel: StateController,
     owner: _Editing,
@@ -775,13 +847,15 @@ def test_the_form_shows_every_step_and_saves_only_what_changed(  # noqa: PLR0913
     keys: tuple[str, ...],
     values: tuple[str, str, str],
     edit: dict[str, object] | None,
+    leave: str,
 ) -> None:
+    edit = None if edit is None else dict(edit)
     _on(panel, name)
     _keys(panel, "enter", *keys)
     shown: tuple[str, ...] = tuple(_form(panel).values())
     assert [value for value, wanted in zip(shown, values, strict=True) if wanted] == [v for v in values if v]
     assert owner.sent() == []
-    _keys(panel, "enter")
+    _keys(panel, leave)
 
     assert panel._mal._form is None
     if edit is None:
@@ -833,10 +907,40 @@ def test_a_form_of_an_entry_changed_meanwhile_saves_nothing_and_shows_the_new_va
 
     assert owner.sent() == []
     assert tuple(_form(panel).values()) == ("Obejrzane", "8", "13/13")
-    assert "Alpha · zmieniono na MAL, nic nie zapisano · Enter zapisuje to, co widać" in _frame(panel)
+    assert "Alpha · zmieniono na MAL, nic nie zapisano · wyjście zapisuje to, co widać" in _frame(panel)
     _keys(panel, "enter")
     assert owner.sent() == []
     assert panel._mal._form is None
+
+
+def test_an_untouched_form_of_an_entry_changed_meanwhile_closes_at_once(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter")
+    owner.phone("Alpha", progress=9)
+    panel._mal.changed()
+    _keys(panel, "escape")
+
+    assert owner.sent() == []
+    assert panel._mal._form is None
+    assert _said(panel) == "Alpha · bez zmian"
+
+
+def test_a_held_escape_never_saves_values_nobody_has_read(
+    panel: StateController, owner: _Editing, moments: list[float]
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:9")
+    owner.phone("Alpha", progress=9)
+    panel._mal.changed()
+    _hold(panel, moments, "escape")
+    assert owner.sent() == []
+    assert tuple(_form(panel).values()) == ("Oglądam", "9", "9/13")
+
+    panel.handle_key("escape")
+
+    assert owner.listed("Alpha") == (MalStatus.CURRENT, 9, 9)
 
 
 def test_a_form_of_marked_entries_keeps_its_choices_when_one_of_them_changed_meanwhile(
@@ -1008,13 +1112,85 @@ def test_a_notice_shown_in_one_panel_leaves_the_other_at_its_next_reading(
     second.close()
 
 
-def test_escape_leaves_the_form_without_a_change(panel: StateController, owner: _Editing) -> None:
+def test_escape_saves_the_shown_values_as_one_change_with_one_undo(panel: StateController, owner: _Editing) -> None:
     _on(panel, "Alpha")
-    _keys(panel, "enter", "right", "down", "text:1", "escape")
+    _keys(panel, "enter", "right", "right", "right", "left", "down", "text:1", "text:4", "escape")
+
+    assert panel._mal._form is None
+    assert _edits(owner) == [{"status": "on_hold", "score": 4}]
+    assert _said(panel).startswith(f"Alpha · Odłożone · ocena 4 · {_UNDO}")
+    _keys(panel, "undo")
+    assert owner.listed("Alpha") == (MalStatus.CURRENT, 8, 2)
+    _keys(panel, "undo")
+    assert _said(panel).startswith("Nie ma czego cofnąć na Liście")
+
+
+def _click_tab(controller: StateController) -> None:
+    controller.handle_key(tab_key(2))
+    assert controller._tab == 2
+
+
+def _open_library(controller: StateController) -> None:
+    controller.show_library({})
+
+
+@pytest.mark.parametrize(
+    "leave",
+    [_click_tab, _open_library, StateController.show_processing, StateController.suspend, StateController.close],
+)
+def test_every_way_out_of_the_form_saves_what_it_shows(
+    panel: StateController, owner: _Editing, leave: Callable[[StateController], None]
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:9")
+    leave(panel)
+
+    assert panel._mal._form is None
+    assert _edits(owner) == [{"score": 9}]
+    panel._mal.enter()
+    assert panel._mal._speech.current() == Message("", "Alpha", f" · ocena 9 · {_UNDO}")
+
+
+@pytest.mark.parametrize("leave", [_click_tab, StateController.close])
+def test_leaving_an_untouched_form_sends_nothing(
+    panel: StateController, owner: _Editing, leave: Callable[[StateController], None]
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter")
+    leave(panel)
 
     assert owner.sent() == []
     assert panel._mal._form is None
-    assert "2/13" in _line(panel, "Alpha")
+
+
+def test_a_closing_panel_waits_until_the_resident_has_the_last_change(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _Editing = _Editing()
+    panel: StateController = _panel(monkeypatch, owner)
+    _on(panel, "Alpha")
+    slow: Callable[[Mapping[str, Any]], Mapping[str, object]] = owner._change
+
+    def change(payload: Mapping[str, Any]) -> Mapping[str, object]:
+        time.sleep(0.2)
+        return slow(payload)
+
+    monkeypatch.setattr(owner, "_change", change)
+    monkeypatch.setattr(panel._mal, "_run", lambda job: threading.Thread(target=job, daemon=True).start())
+    _keys(panel, "enter", "down", "text:9")
+    panel.close()
+
+    assert owner.listed("Alpha") == (MalStatus.CURRENT, 9, 2)
+
+
+def test_a_panel_closed_by_the_end_of_the_resident_never_calls_a_new_one(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:9")
+    panel._finished = True
+    calls: int = len(owner.calls)
+    panel.close()
+
+    assert len(owner.calls) == calls
 
 
 @pytest.mark.parametrize("opened", [("enter",), ("text:/",), ("text:n",)])
@@ -1132,10 +1308,10 @@ def test_the_form_of_more_than_20_entries_asks_before_it_saves(monkeypatch: pyte
     owner: _Editing = _Editing(tuple(_entry(n, f"Title {n:03}", updated=n) for n in range(1, 26)))
     panel: StateController = _panel(monkeypatch, owner)
     _keys(panel, "text:a", "enter", "down", "text:7", "enter")
-    assert "Zmienić 25 wpisów? Enter jeszcze raz" in _frame(panel)
-    panel.handle_key("escape")
-    assert _form(panel)["Ocena"] == "7"
-    _keys(panel, "enter", "right", "enter")
+    assert "Zmienić 25 wpisów?" in _frame(panel)
+    assert "Enter zapisz · Esc wyjdź bez zapisu" in _frame(panel)
+    _keys(panel, "right", "escape")
+    assert "Zmienić 25 wpisów?" in _frame(panel)
     assert owner.sent() == []
     _keys(panel, "enter")
 
@@ -1144,18 +1320,49 @@ def test_the_form_of_more_than_20_entries_asks_before_it_saves(monkeypatch: pyte
     panel.close()
 
 
-def test_a_click_points_at_a_row_of_the_form_and_a_double_click_never_saves(panel: StateController) -> None:
+def test_escape_at_the_question_leaves_the_form_without_saving_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _Editing = _Editing(tuple(_entry(n, f"Title {n:03}", updated=n) for n in range(1, 26)))
+    panel: StateController = _panel(monkeypatch, owner)
+    _keys(panel, "text:a", "enter", "down", "text:7", "escape", "escape")
+
+    assert owner.sent() == []
+    assert panel._mal._form is None
+    assert _said(panel) == "Nic nie zapisano · 25 wpisów bez zmian"
+    panel.close()
+
+
+def test_a_form_of_more_than_20_entries_waits_behind_another_tab(monkeypatch: pytest.MonkeyPatch) -> None:
+    owner: _Editing = _Editing(tuple(_entry(n, f"Title {n:03}", updated=n) for n in range(1, 26)))
+    panel: StateController = _panel(monkeypatch, owner)
+    _keys(panel, "text:a", "enter", "down", "text:7")
+    _click_tab(panel)
+    panel.handle_key("left")
+    assert owner.sent() == []
+    assert _form(panel)["Ocena"] == "7"
+    assert "Nic nie zapisano · formularz czeka na Enter" in _frame(panel)
+    _keys(panel, "enter", "enter")
+
+    assert {owner.listed(row.title.name)[1] for row in owner.entries} == {7}
+    panel.close()
+
+
+@pytest.mark.parametrize("columns", [120, 60])
+def test_a_click_chooses_in_the_form_and_never_saves(panel: StateController, owner: _Editing, columns: int) -> None:
     _on(panel, "Alpha")
     panel.handle_key("enter")
-    frame: Text = panel.render(120, 32)
-    lines: list[str] = frame.plain.splitlines()
-    row: int = next(index for index, line in enumerate(lines) if "Odcinki" in line)
-    click: Click = click_at(frame, TextPoint(row, lines[row].index("Odcinki")))
+    _click(panel, "Status", "Odłożone", columns)
+    _click(panel, "Ocena", "4", columns)
+    for _ in range(9):
+        _click(panel, "Odcinki", "+", columns)
+    assert tuple(_form(panel).values()) == ("Odłożone", "4", "11/13")
+    _click(panel, "Odcinki", "\u2212", columns)
+    _click(panel, "Ocena", "brak", columns)
+    _click(panel, "Odcinki", "Odcinki", columns)
+    _keys(panel, "right")
 
-    assert click == Click(ClickKind.LINE, 2)
-    panel.select(click.value)
-    panel.handle_key("right")
-    assert _form(panel)["Odcinki"] == "3/13"
+    assert tuple(_form(panel).values()) == ("Odłożone", "brak", "11/13")
+    assert owner.sent() == []
+    assert panel.select(2) is False
 
 
 def test_n_searches_mal_and_adds_a_title_only_after_the_form_is_saved(panel: StateController, owner: _Editing) -> None:
@@ -1173,9 +1380,13 @@ def test_n_searches_mal_and_adds_a_title_only_after_the_form_is_saved(panel: Sta
 
     _keys(panel, "enter")
     assert tuple(_form(panel).values()) == ("Planowane", "brak", "0/12")
+    assert "Enter dodaj na listę · Esc wróć bez dodania" in _frame(panel)
     _keys(panel, "escape")
     assert owner.sent() == []
-    _keys(panel, "enter", "down", "text:8", "enter")
+    assert _said(panel) == "Kuroi Tokei · nie dodano na listę"
+    _keys(panel, "enter", "down", "text:8")
+    assert "Esc zapisz i wróć" in _frame(panel)
+    _keys(panel, "escape")
 
     assert owner.sent() == [
         (

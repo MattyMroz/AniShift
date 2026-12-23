@@ -109,6 +109,7 @@ def _on_mal(world: World, key: EntryKey) -> tuple[object, object, object] | None
         (SHOW, ("text:c", "text:-"), ("watching", 0, 12)),
         (SHOW, ("enter", "down", "down", "text:1", "text:3", "enter"), ("watching", 0, 13)),
         (_LONG, ("enter", "down", *["left"] * 7, "enter"), ("plan_to_watch", 0, 0)),
+        (SHOW, ("enter", "right", "right", "down", "text:9", "escape"), ("on_hold", 9, 5)),
         (SHOW, ("space", "text:8"), ("watching", 8, 5)),
         (SHOW, ("text:+", "text:8", "undo", "undo"), ("watching", 0, 5)),
         (SHOW, ("delete", "delete"), None),

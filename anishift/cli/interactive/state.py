@@ -389,7 +389,7 @@ class StateController:
     def close(self) -> None:
         """Detach this panel without stopping resident work."""
         self._stop.set()
-        self._mal.leave()
+        self._mal.close(resident_ended=self._finished)
         if self._anime is not None:
             self._anime.cancel()
         with self._lock:
@@ -553,7 +553,8 @@ class StateController:
                 return self._anime_key(key)
             if self._help:
                 return self._help_key(key)
-            if self._tab == _Tab.LIST and self._mal.handle(key):
+            leaves_form: bool = self._mal.editing and key.startswith(_CLICKED_TAB)
+            if self._tab == _Tab.LIST and not leaves_form and self._mal.handle(key):
                 self._invalidate()
                 return StateResult.CONTINUE
             if key == "undo" and self._acts_on_rows():

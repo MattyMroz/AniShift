@@ -31,9 +31,17 @@ from anishift.application import (
     list_notice_sentence,
 )
 from anishift.cli.interactive.anime_view import fit
-from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, progress_text, shown_name, volumes_text
-from anishift.cli.interactive.menu import with_footer
-from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_row
+from anishift.cli.interactive.mal_list_view import (
+    MINUS,
+    NO_VALUE,
+    WORDS,
+    ListFilter,
+    progress_text,
+    shown_name,
+    volumes_text,
+)
+from anishift.cli.interactive.menu import pack_keys, with_footer
+from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, mark_inert, mark_target
 from anishift.cli.interactive.state_texts import safe_text
 from anishift.text.plural import plural
 
@@ -81,6 +89,9 @@ _BEST_SCORE: Final[int] = 10
 _LONGEST: Final[int] = 99_999
 """Largest number of episodes, chapters or volumes the form takes for a title of unknown length."""
 
+_SPARE_NUMBER: Final[int] = 999
+"""Number the form leaves room for when the length of a title is unknown."""
+
 _STATUSES: Final[tuple[MalStatus, ...]] = tuple(MalStatus)
 """Statuses in the order of the filters."""
 
@@ -93,11 +104,23 @@ _FULL_NUMBER: Final[str] = "pełna liczba"
 _SCORE_ROW: Final[int] = 1
 """Place of the score in the form, between the status and the numbers."""
 
-_FORM_CELLS: Final[int] = 40
-"""Width by which the form is centered, so a changed value never moves it."""
+_LABEL_GAP: Final[int] = 3
+"""Blank cells between the longest label of the form and the values."""
 
-_FORM_HINT: Final[str] = "↑↓ wybierz · ←→ zmień · Enter zapisz · Esc anuluj"
-"""Keys of the form."""
+_FORM_KEY: Final[str] = "mal_form:"
+"""Prefix of the key a click in the form sends, followed by the row and by what was clicked in it."""
+
+_MOVE_HINT: Final[str] = "↑↓ wybierz · ←→ zmień"
+"""Keys of the form that change nothing in the list."""
+
+_SAVE_HINT: Final[str] = f"{_MOVE_HINT} · cyfry wpisz · Backspace kasuj · Esc zapisz i wróć"
+"""Keys of a form that saves what it shows when the owner leaves it."""
+
+_ADD_HINT: Final[str] = f"{_MOVE_HINT} · Enter dodaj na listę · Esc wróć bez dodania"
+"""Keys of an untouched form of a title outside the list."""
+
+_QUESTION_HINT: Final[str] = "Enter zapisz · Esc wyjdź bez zapisu"
+"""Keys of a form that asks whether to change many entries."""
 
 
 # ── Types ─────────────────────────────────────────────────────────────────────
@@ -548,6 +571,7 @@ class _Count:
         self._full: int | None = number if completed else None
         self._replaced: int | None = None
         self._filled: bool = False
+        self._digits: int = len(str(limit or max(number or 0, _SPARE_NUMBER)))
 
     @property
     def moved(self) -> bool:
@@ -560,8 +584,8 @@ class _Count:
         return self.number is not None and (self._full is None or self.number < self._full)
 
     def text(self) -> str:
-        """Return the number beside the length of the title."""
-        return f"{self.number}/{self._known or '?'}"
+        """Return the number beside the length of the title, as wide for every number."""
+        return f"{self.number:>{self._digits}}/{self._known or '?'}"
 
     def put(self, number: int | None) -> None:
         """Set the number, at most the length of the title."""
@@ -591,6 +615,15 @@ class _Count:
             self.number, self._filled = self._replaced, False
 
 
+@dataclass(frozen=True, slots=True)
+class FormLine:
+    """One row of the form with its shown value and every value to choose from; a number has none to choose from."""
+
+    label: str
+    value: str
+    options: tuple[str, ...] = ()
+
+
 class EntryForm:
     """Status, score and numbers of one entry, or of all marked ones, where every row starts unchanged."""
 
@@ -604,6 +637,8 @@ class EntryForm:
         listed: MalListed = rows[0].listed or MalListed(status=status)
         self._chosen: MalStatus | None = None if marked else listed.status
         self._score: int | None = None if marked else listed.score or 0
+        self._statuses: tuple[MalStatus | None, ...] = (None, *_STATUSES) if marked else _STATUSES
+        self._scores: tuple[int | None, ...] = (*((None,) if marked else ()), *range(_BEST_SCORE + 1))
         self._opened: tuple[MalStatus | None, int | None] = (self._chosen, self._score)
         numbers: list[tuple[str, int | None, int | None]] = [(WORDS[self.kind].parts, listed.progress, title.parts)]
         if self.kind is MalKind.MANGA:
@@ -621,20 +656,35 @@ class EntryForm:
         lowered: bool = any(count.lowered for count in self._counts)
         return MalStatus.CURRENT if self._chosen is MalStatus.COMPLETED and lowered else self._chosen
 
-    def values(self) -> tuple[tuple[str, str], ...]:
-        """Return the label and the shown value of every row."""
-        status: str = _UNCHANGED if self.marked else "–"
-        if self.status is not None:
-            status = _label(self.kind, self.status)
-        score: str = _UNCHANGED if self._score is None else "brak"
-        if self._score:
-            score = str(self._score)
-        return ("Status", status), ("Ocena", score), *((count.label, self._shown(count)) for count in self._counts)
+    @property
+    def touched(self) -> bool:
+        """Whether the form shows anything else than it opened with."""
+        return (self.status, self._score) != self._opened or any(count.moved for count in self._counts)
+
+    def lines(self) -> tuple[FormLine, ...]:
+        """Return the rows of the form from the top."""
+        numbers: list[str] = [self._shown(count) for count in self._counts]
+        slot: int = max(map(len, numbers))
+        return (
+            FormLine("Status", self._status_name(self.status), tuple(map(self._status_name, self._statuses))),
+            FormLine("Ocena", self._score_name(self._score), tuple(map(self._score_name, self._scores))),
+            *(FormLine(count.label, text.rjust(slot)) for count, text in zip(self._counts, numbers, strict=True)),
+        )
+
+    def _status_name(self, status: MalStatus | None) -> str:
+        if status is None:
+            return _UNCHANGED if self.marked else NO_VALUE
+        return _label(self.kind, status)
+
+    @staticmethod
+    def _score_name(score: int | None) -> str:
+        return _UNCHANGED if score is None else str(score or "brak")
 
     def _shown(self, count: _Count) -> str:
-        if count.number is None:
-            return _FULL_NUMBER if self.status is MalStatus.COMPLETED else _UNCHANGED
-        return str(count.number) if self.marked else count.text()
+        if not self.marked:
+            return count.text()
+        value: str = _FULL_NUMBER if self.status is MalStatus.COMPLETED else _UNCHANGED
+        return (value if count.number is None else str(count.number)).center(len(_FULL_NUMBER))
 
     def point(self, index: int) -> None:
         """Put the cursor on the row *index*."""
@@ -645,23 +695,45 @@ class EntryForm:
         for count in self._counts:
             count.typing = False
 
+    @property
+    def _count(self) -> _Count | None:
+        return self._counts[self.row - _SCORE_ROW - 1] if self.row > _SCORE_ROW else None
+
     def handle(self, key: str) -> None:
         """Change the form by one *key*."""
-        count: _Count | None = self._counts[self.row - _SCORE_ROW - 1] if self.row > _SCORE_ROW else None
         digit: str = key.removeprefix("text:")
-        if key in {"up", "down"}:
+        if key.startswith(_FORM_KEY):
+            self._click(key.removeprefix(_FORM_KEY))
+        elif key in {"up", "down"}:
             self.point(self.row + (1 if key == "down" else -1))
         elif key in {"left", "right"}:
-            self._end_typing()
-            self._step(count, 1 if key == "right" else -1)
-        elif count is not None and key == "backspace":
-            count.erase(optional=self.marked)
-        elif len(digit) != 1 or digit not in "0123456789":
-            return
-        elif count is not None:
-            count.type(int(digit))
-        elif self.row == _SCORE_ROW:
-            self._score = int(digit) or _BEST_SCORE
+            self._step(1 if key == "right" else -1)
+        elif key in {"backspace", "delete"}:
+            self._erase(key)
+        elif len(digit) == 1 and digit in "0123456789":
+            self._type(int(digit))
+
+    def _click(self, target: str) -> None:
+        row, _, place = target.partition(":")
+        self.point(int(row))
+        if place in {"+", "-"}:
+            self._step(1 if place == "+" else -1)
+        elif place and self.row == _SCORE_ROW:
+            self._score = self._scores[int(place)]
+        elif place:
+            self._choose(self._statuses[int(place)])
+
+    def _erase(self, key: str) -> None:
+        if self.row == _SCORE_ROW:
+            self._score = self._scores[0]
+        elif self._count is not None and key == "backspace":
+            self._count.erase(optional=self.marked)
+
+    def _type(self, digit: int) -> None:
+        if self.row == _SCORE_ROW:
+            self._score = digit or _BEST_SCORE
+        elif self._count is not None:
+            self._count.type(digit)
 
     def renewed(self, rows: Sequence[ListRow]) -> EntryForm:
         """Return the form of the same entries as *rows* have them now, with the choices that still stand on them."""
@@ -707,15 +779,15 @@ class EntryForm:
                 status = MalStatus.CURRENT
         return _written(status, self._score, numbers)
 
-    def _step(self, count: _Count | None, direction: int) -> None:
+    def _step(self, direction: int) -> None:
+        self._end_typing()
+        count: _Count | None = self._count
         if count is not None:
             count.put(_stepped(count.number, direction, count.limit, optional=self.marked))
         elif self.row == _SCORE_ROW:
-            self._score = _stepped(self._score, direction, _BEST_SCORE, optional=self.marked)
+            self._score = _neighbour(self._scores, self._score, direction)
         else:
-            statuses: tuple[MalStatus | None, ...] = (None, *_STATUSES) if self.marked else _STATUSES
-            position: int = statuses.index(self.status) if self.status in statuses else -1
-            self._choose(statuses[min(max(position + direction, 0), len(statuses) - 1)])
+            self._choose(_neighbour(self._statuses, self.status, direction))
 
     def _choose(self, status: MalStatus | None) -> None:
         if status is self.status:
@@ -732,6 +804,11 @@ def _written(status: MalStatus | None, score: int | None, numbers: Sequence[int 
     return EntryEdit(status, score, numbers[0], numbers[1] if len(numbers) > 1 else None)
 
 
+def _neighbour[T](choices: Sequence[T], chosen: T, direction: int) -> T:
+    position: int = choices.index(chosen) if chosen in choices else -1
+    return choices[min(max(position + direction, 0), len(choices) - 1)]
+
+
 def _stepped(value: int | None, direction: int, highest: int, *, optional: bool) -> int | None:
     if value is None:
         return 0 if direction > 0 else None
@@ -740,22 +817,72 @@ def _stepped(value: int | None, direction: int, highest: int, *, optional: bool)
     return min(max(value + direction, 0), highest)
 
 
-def render_form(form: EntryForm, columns: int, rows: int, message: str) -> Text:
-    """Paint *form* in the layout of the settings rows with *message* above its keys."""
-    left: int = max((columns - _FORM_CELLS) // 2, 1)
-    values: tuple[tuple[str, str], ...] = form.values()
-    content: Text = Text("\n" * max((rows - len(values) - 5) // 2, 0))
-    title: str = fit(form.title, max(columns - left - 1, 1))
-    content.append(" " * left)
-    content.append_text(mark_inert(Text(title, style="white_bold")))
-    content.append("\n\n")
-    for index, (label, value) in enumerate(values):
-        chosen: bool = index == form.row
-        content.append(" " * left)
-        content.append_text(mark_inert(Text(f"{POINTER} " if chosen else "  ", style="brand_accent")))
-        content.append_text(mark_inert(Text(label, style="brand_accent" if chosen else "white_bold")))
-        content.append_text(mark_inert(Text(" · ", style="gray")))
-        content.append(value, style="gray")
-        mark_row(content, index, opens=False)
+def _append_target(line: Text, label: str, style: str, row: int, place: str) -> None:
+    line.append(label, style=style)
+    mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=f"{_FORM_KEY}{row}:{place}"))
+
+
+def _number(line: FormLine, row: int) -> list[Text]:
+    painted: Text = Text()
+    _append_target(painted, MINUS, "gray", row, "-")
+    painted.append(f" {line.value} ", style="brand_accent")
+    _append_target(painted, "+", "gray", row, "+")
+    return [painted]
+
+
+def _options(line: FormLine, row: int, width: int) -> list[Text]:
+    painted: list[Text] = [Text()]
+    for place, option in enumerate(line.options):
+        if painted[-1] and painted[-1].cell_len + cell_len(f" · {option}") > width:
+            painted.append(Text())
+        if painted[-1]:
+            painted[-1].append(" · ", style="gray")
+        _append_target(painted[-1], option, "brand_accent" if option == line.value else "gray", row, str(place))
+    return painted
+
+
+def _form_row(line: FormLine, row: int, values: Sequence[Text], label_cells: int, *, pointed: bool) -> list[Text]:
+    label: Text = Text()
+    label.append(f"{POINTER} " if pointed else "  ", style="brand_accent")
+    _append_target(label, line.label, "brand_accent" if pointed else "white_bold", row, "")
+    heads: list[Text] = [mark_inert(label), *(Text() for _ in values[1:])]
+    for head, value in zip(heads, values, strict=True):
+        head.pad_right(label_cells - head.cell_len)
+        head.append_text(value)
+    return heads
+
+
+def _form_hint(form: EntryForm, *, asking: bool) -> str:
+    if asking:
+        return _QUESTION_HINT
+    return _ADD_HINT if form.adding and not form.touched else _SAVE_HINT
+
+
+def render_form(form: EntryForm, columns: int, rows: int, message: str, *, asking: bool = False) -> Text:
+    """Paint every choice of *form* in one centered block that no value moves, with *message* above its keys."""
+    lines: tuple[FormLine, ...] = form.lines()
+    hints: tuple[str, ...] = pack_keys((_form_hint(form, asking=asking),), max(columns - 2, 1))
+    label_cells: int = 2 + max(cell_len(line.label) for line in lines) + _LABEL_GAP
+    room: int = max(columns - label_cells - 2, 1)
+    values: list[list[Text]] = [
+        _options(line, row, room) if line.options else _number(line, row) for row, line in enumerate(lines)
+    ]
+    width: int = label_cells + max(value.cell_len for painted in values for value in painted)
+    left: int = max((columns - width) // 2, 1)
+    budget: int = rows - len(hints) - 2
+    if 2 + sum(map(len, values)) > budget:
+        values = [
+            [Text(line.value, style="brand_accent")] if line.options else painted
+            for line, painted in zip(lines, values, strict=True)
+        ]
+    title: Text = mark_inert(Text(f"  {fit(form.title, max(columns - left - 3, 1))}", style="white_bold"))
+    block: list[Text] = [title, Text()]
+    for row, (line, painted) in enumerate(zip(lines, values, strict=True)):
+        block += _form_row(line, row, painted, label_cells, pointed=row == form.row)
+    content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
+    for painted_line in block:
+        painted_line.truncate(max(columns - left - 1, 1))
+        painted_line.pad_left(left)
+        content.append_text(painted_line)
         content.append("\n")
-    return with_footer(content, (Text(message, style="gray"), _FORM_HINT), columns, rows)
+    return with_footer(content, (Text(message, style="gray"), *hints), columns, rows)

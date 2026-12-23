@@ -81,10 +81,31 @@ wierszu pod kursorem.
 - **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat i formularz podają samą liczbę, bez opisu, bo ocena jest
   właściciela.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
-- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. `↑↓` wybiera wiersz, `Enter` zapisuje,
-  `Esc` wychodzi bez zmian. Klawisze całego panelu (`Tab`, `O`, `K`, `L`, `M`, `U`) w formularzu nie działają.
+- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Każdy wiersz pokazuje naraz wszystkie
+  możliwości, a wybrana jest niebieska:
+
+  ```text
+    The Apothecary Diaries Season 3
+
+  ❯ Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
+    Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
+    Odcinki   −  0/12 +
+  ```
+
+  `↑↓` wybiera wiersz, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Blok stoi na środku i
+  żadna zmiana wartości go nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. W wąskim oknie możliwości
+  łamią się pod swoją kolumną, a gdy brakuje wierszy, widać samą wybraną. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
+  `M`, `U`) w formularzu nie działają; kliknięcie w zakładkę działa.
+  - Zapis jest automatyczny: wyjście z formularza zapisuje to, co widać. Tak działa `Esc` i `Enter`, zmiana zakładki,
+    wyjście z panelu i zamknięcie okna przez program. Jeden formularz to jedna zmiana na MAL i jedno `Ctrl+Z`; wartości
+    miniętych po drodze MAL nie dostaje, bo samo przejście przez Obejrzane ustawiłoby pełną liczbę i datę końca.
+    Komunikat po wyjściu mówi, co zapisano, i podpowiada `Ctrl+Z`. Wyjątkiem jest koniec procesu w tle, który od tej
+    chwili nie przyjmuje zmian listy.
+  - Wyjście bez żadnej zmiany niczego nie wysyła. Tytuł spoza listy wchodzi na nią po `Enter` albo gdy właściciel coś
+    w formularzu zmienił; `Esc` bez zmian go nie dodaje i mówi to.
   - Status: `←→` po pięciu statusach. Wybranie Obejrzane wpisuje pełną liczbę odcinków.
-  - Ocena: `←→` od „brak” przez 1 do 10, z opisem słownym; cyfry jak poza formularzem (`0` to 10). „Brak” kasuje ocenę.
+  - Ocena: `←→` od „brak” przez 1 do 10; cyfry jak poza formularzem (`0` to 10). `Backspace` i `Del` wracają do „brak”,
+    które kasuje ocenę.
   - Odcinki: `←→` o jeden; pierwsza cyfra zastępuje liczbę, następne dopisują, `Backspace` kasuje ostatnią. Liczba
     większa niż długość serii zatrzymuje się na długości.
   - Zmniejszenie odcinków przy statusie Obejrzane przełącza go w formularzu na Oglądam.
@@ -97,7 +118,10 @@ wierszu pod kursorem.
   co najmniej 0,7 s po poprzednim. Tak samo działa `Del` i zapis formularza. Zmiana wielu wpisów wchodzi w całości albo
   wcale. Gdy zaznaczony wpis zniknie z widoku bez udziału właściciela, panel mówi to jednym zdaniem, a najbliższy klawisz
   zmiany niczego nie zmienia. `Esc` najpierw odznacza, potem
-  czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”.
+  czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”,
+  a `Backspace` w ocenie do tego wraca. Wyjście z formularza z więcej niż 20 zmienionymi wpisami zadaje to samo pytanie:
+  `Enter` zapisuje, a `Esc` wychodzi bez zapisu i mówi to. Zmiana zakładki nie odpowiada na pytanie za właściciela:
+  formularz czeka otwarty.
 - **W15. `Ctrl+Z`** cofa ostatnią zmianę zrobioną na Liście albo klawiszem `E` w całości, także zbiorową i usunięcie:
   status, ocena i postęp wracają, również bez sieci. Kolejne cofają wcześniejsze, do zamknięcia panelu, wylogowania albo
   zmiany konta MAL. Cofa ostatnią zmianę także wtedy, gdy dotyczy rodzaju, który nie jest pokazany (W23). Przytrzymane
@@ -155,7 +179,9 @@ wierszu pod kursorem.
 - **W26.** Panel bez połączenia z rezydentem, z uszkodzoną albo pustą listą nie traci kursora ani wpisanego tekstu.
 - **W27.** Pomoc `?` opisuje każdy klawisz zakładki słowami Listy (`Del usuń z listy`, nie „usuń pliki”), a stopka mieści
   najważniejsze: `+ − odcinek`, `1–0 ocena`, `C obejrzane`, `Enter edytuj`, `Space zaznacz`, `F`, `T`, `/`. Gdy brak
-  miejsca, skraca się jak stopki innych zakładek.
+  miejsca, skraca się jak stopki innych zakładek. Stopka formularza mówi, co zrobi wyjście: `Esc zapisz i wróć`, przy
+  nietkniętym tytule spoza listy `Enter dodaj na listę` i `Esc wróć bez dodania`, a przy pytaniu `Enter zapisz` i
+  `Esc wyjdź bez zapisu`.
 - **W28. Wyniki wyszukiwarki** w zakładce Anime mają po tytule kolumny `Ocena` i `Odcinki` z listy MAL właściciela, więc
   jedno wpisanie tytułu pokazuje jego oceny wszystkich sezonów. Tytuł spoza listy ma kreski. Zmiana na liście zmienia
   otwarte wyniki. Bez odczytanej listy, na przykład bez konta MAL, kolumn nie ma, a w wąskim oknie znikają `Odcinki`,

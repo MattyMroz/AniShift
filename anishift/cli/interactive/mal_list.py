@@ -111,6 +111,9 @@ _SEARCH_TIMEOUT_S: Final[float] = 120.0
 _KEY_TIMEOUT_S: Final[float] = 10.0
 """Longest wait for an answer to D, S or E, above the 8 s in which the resident ends its two questions."""
 
+_CLOSE_TIMEOUT_S: Final[float] = 10.0
+"""Longest wait of a closing panel until the resident takes its last changes, which the panel would lose with itself."""
+
 _NOTICE_CELLS: Final[int] = 76
 """Room of a message shown on another tab, which fits the narrowest panel with a table."""
 
@@ -161,8 +164,11 @@ _MOVES: Final[frozenset[str]] = frozenset({"up", "down", "pageup", "pagedown", "
 _BACK_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt", "backspace"})
 """Keys going one step back."""
 
-_KEY_NAMES: Final[Mapping[str, str]] = MappingProxyType({"enter": "Enter", "text:-": MINUS})
-"""Names of the keys a question asks to press again, where the key itself does not show it."""
+_LEAVE_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt"})
+"""Keys leaving a form or a field."""
+
+_FORM_WAITS: Final[str] = "Nic nie zapisano · formularz czeka na Enter"
+"""Sentence of a form that stayed open behind another tab, because nobody answered its question."""
 
 _ONE_UNDO: Final[str] = "Przytrzymane Ctrl+Z cofa jedną zmianę · puść i naciśnij jeszcze raz"
 """Answer to an undo that came too fast after the one before it."""
@@ -516,6 +522,7 @@ class MalListTab:
             kind: _Fetcher(store.directory, download, run, invalidate) for kind, store in covers.items()
         }
         self._lock: threading.RLock = threading.RLock()
+        self._sent: threading.Condition = threading.Condition(self._lock)
         self._views: Mapping[MalKind, KindView] = {kind: KindView(kind) for kind in MalKind}
         self._view: KindView = self._views[MalKind.ANIME]
         self._status: ListStatus | None = None
@@ -559,13 +566,37 @@ class MalListTab:
         self._run_ticker(opened)
 
     def leave(self) -> None:
-        """Stop watching; the last read list stays for the next visit."""
+        """Save an open form and stop watching; the last read list stays for the next visit."""
         with self._lock:
             if self._open is not None:
                 self._open.set()
+                self._leave_form()
             self._open = None
             self.input, self._asking = None, False
             self._speech.question = None
+
+    def close(self, *, resident_ended: bool = False) -> None:
+        """Leave the tab as the panel closes and wait a bounded time until the resident has its last changes."""
+        with self._sent:
+            form: EntryForm | None = self._form
+            if resident_ended:
+                self._form = None
+            self.leave()
+            if not resident_ended:
+                self._sent.wait_for(lambda: not self._sending, _CLOSE_TIMEOUT_S)
+                form = self._form
+            unsaved: bool = form is not None and form.touched
+            if self._sending or unsaved:
+                logger.warning(
+                    "The panel closed with changes of the MAL list left out",
+                    waiting=len(self._sending),
+                    unsaved_form=unsaved,
+                )
+
+    @property
+    def editing(self) -> bool:
+        """Whether a form is open."""
+        return self._form is not None
 
     def known(self) -> Mapping[int, ListRow] | None:
         """Return the anime entries by their MyAnimeList number and keep them fresh from the first call on."""
@@ -646,6 +677,7 @@ class MalListTab:
             with self._lock:
                 self._working = self._dirty = self._known_old = False
                 self._drop_sending("Polecenie listy nie powiodło się")
+                self._sent.notify_all()
             raise
         finally:
             line.close()
@@ -655,6 +687,7 @@ class MalListTab:
         with self._lock:
             if self._sending:
                 return self._sending[0]
+            self._sent.notify_all()
             if self._seen is not None:
                 number, self._seen = self._seen, None
                 return number
@@ -975,7 +1008,8 @@ class MalListTab:
         if key == "undo" and self._speech.question is None:
             self._speech.say(Message(_ONE_UNDO))
             return True
-        if self._speech.question is not None or key == "delete" or (key == "enter" and self._form is not None):
+        leaves: bool = self._form is not None and (key == "enter" or key in _LEAVE_KEYS)
+        if self._speech.question is not None or key == "delete" or leaves:
             return True
         many: bool = len(self._view.marks) > CONFIRM_ABOVE and self._form is None and self._view.found is None
         return many and key.casefold() in _CHANGE_KEYS
@@ -1060,10 +1094,12 @@ class MalListTab:
         return True
 
     def _form_key(self, form: EntryForm, key: str, question: Question | None) -> None:
-        if key in {"escape", "interrupt"}:
-            self._form = None if question is None else form
-        elif key == "enter":
-            self._save_form(form, question)
+        leaving: bool = key in _LEAVE_KEYS
+        if leaving and question is not None:
+            self._form = None
+            self._speech.say(Message(f"Nic nie zapisano · {entries_text(len(question.mal_ids))} bez zmian"))
+        elif leaving or key == "enter":
+            self._save_form(form, question, leaving=leaving)
         else:
             form.handle(key)
 
@@ -1117,10 +1153,9 @@ class MalListTab:
                 Message("", name, f" · {idle}") if len(targets) == 1 else Message("Nic do zmiany w zaznaczonych")
             )
             return True
-        count: str = entries_text(len(operation.edits))
-        asked: Message = Message(
-            f"Zmienić {count}? {_KEY_NAMES.get(key, key.removeprefix('text:').upper())} jeszcze raz"
-        )
+        pressed: str = MINUS if key == "text:-" else key.removeprefix("text:").upper()
+        again: str = "" if self._form is not None else f" {pressed} jeszcze raz"
+        asked: Message = Message(f"Zmienić {entries_text(len(operation.edits))}?{again}")
         if len(operation.edits) > CONFIRM_ABOVE and not self._confirmed(key, operation, question, asked):
             return False
         self._push(operation)
@@ -1179,29 +1214,43 @@ class MalListTab:
         if targets:
             self._form = EntryForm(targets, marked=bool(self._view.marks) and self._view.found is None, status=status)
 
-    def _save_form(self, form: EntryForm, question: Question | None) -> None:
+    def _leave_form(self) -> None:
+        if self._form is None:
+            return
+        self._save_form(self._form, None, leaving=True)
+        if self._form is not None and self._speech.question is not None:
+            self._speech.say(Message(_FORM_WAITS))
+
+    def _save_form(self, form: EntryForm, question: Question | None, *, leaving: bool) -> None:
         if form.adding:
-            self._save_addition(form)
+            self._save_addition(form, wanted=form.touched or not leaving)
             return
         rows: Mapping[int, ListRow] = self._view.rows
         opened: dict[int, ListRow] = {row.title.mal_id: row for row in form.rows if row.title.mal_id in rows}
         targets: list[ListRow] = [rows[mal_id] for mal_id in opened]
-        newer: list[ListRow] = [row for row in targets if not same_values(row, opened[row.title.mal_id])]
+        newer: list[ListRow] = [
+            row for row in targets if form.touched and not same_values(row, opened[row.title.mal_id])
+        ]
         if not targets:
             self._form = None
             self._speech.say(Message(_REFUSALS[ListRefusal.NOT_ON_LIST]))
         elif newer:
             self._form = form.renewed(targets)
-            unsaved: str = " · zmieniono na MAL, nic nie zapisano · Enter zapisuje to, co widać"
+            unsaved: str = " · zmieniono na MAL, nic nie zapisano · wyjście zapisuje to, co widać"
             name: str = safe_text(shown_name(newer[0].title)) if len(newer) == 1 else entries_text(len(newer))
             self._speech.say(Message("", name, unsaved))
-        elif self._apply("enter", targets, form.edits(targets), question, "bez zmian"):
+        elif self._apply("enter", targets, form.edits(targets), question, "bez zmian") or (
+            leaving and self._speech.question is None
+        ):
             self._form = None
 
-    def _save_addition(self, form: EntryForm) -> None:
+    def _save_addition(self, form: EntryForm, *, wanted: bool) -> None:
         row: ListRow = form.rows[0]
         current: ListRow | None = self._view.rows.get(row.title.mal_id)
         self._form = None
+        if not wanted:
+            self._speech.say(Message("", form.title, " · nie dodano na listę"))
+            return
         if current is not None and current.listed is not None:
             self._speech.say(Message("", form.title, " · jest już na liście"))
             return
@@ -1329,7 +1378,7 @@ class MalListTab:
                 self._view.search(field.text)
         elif key == "enter":
             self.input = None
-        elif key in {"escape", "interrupt"}:
+        elif key in _LEAVE_KEYS:
             self.input = None
             self._view.search("")
 
@@ -1339,19 +1388,16 @@ class MalListTab:
         text: str = field.text.strip()
         if key == "enter" and len(text) < _SEARCH_LETTERS:
             self._speech.say(Message(f"Wpisz co najmniej {_SEARCH_LETTERS} litery"))
-        elif key in {"enter", "escape", "interrupt"}:
+        elif key == "enter" or key in _LEAVE_KEYS:
             self.input, self._asking = None, False
             if key == "enter":
                 self._find(text)
 
     def select(self, index: int) -> bool:
-        """Put the cursor on the clicked row *index* of the shown window or of the form."""
+        """Put the cursor on the clicked row *index* of the shown window."""
         with self._lock:
-            if self._form is not None:
-                self._form.point(index)
-                return True
             position: int = self._view.offset + index
-            if not 0 <= position < len(self._view.shown):
+            if self._form is not None or not 0 <= position < len(self._view.shown):
                 return False
             self._view.point(position)
             self._view.forget_cursor()
@@ -1397,7 +1443,8 @@ class MalListTab:
             shown: str = notice if sentence is None else sentence.fitted(max(columns - 4, 1))
             if self._form is not None:
                 self._cover_id = None
-                painted_text: Text = render_form(self._form, columns, rows + 1, shown)
+                asking: bool = self._speech.question is not None
+                painted_text: Text = render_form(self._form, columns, rows + 1, shown, asking=asking)
             else:
                 now: datetime = self._clock()
                 model: ListModel = self._model(columns, hovered, now, shown)

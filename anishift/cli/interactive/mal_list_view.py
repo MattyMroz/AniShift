@@ -216,7 +216,7 @@ _ANIME_ACTIONS: Final[tuple[Action, ...]] = (("D", "pobierz"), ("S", "subskrybuj
 _SHARED_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
     {
         ("1\u20130", "ocena"): "Ustawia ocenę od 1 do 10; klawisz 0 to 10",
-        ("Enter", "dodaj"): "Otwiera formularz nowego wpisu; na listę trafia dopiero po zapisie",
+        ("Enter", "dodaj"): "Otwiera formularz nowego wpisu; na listę trafia dopiero po Enter albo zmianie w nim",
         ("Space", "zaznacz"): "Zaznacza wpis, żeby jeden klawisz zmienił kilka naraz",
         ("A", "wszystkie"): "Zaznacza albo odznacza wszystkie pokazane wpisy",
         ("/", "szukaj"): "Pokazuje tylko wpisy z wpisanym tekstem w nazwie",
@@ -365,7 +365,7 @@ WORDS: Final[Mapping[MalKind, KindWords]] = MappingProxyType(
                 **_SHARED_DESCRIPTIONS,
                 (f"+ {MINUS}", "odcinek"): "Zmienia liczbę obejrzanych odcinków o jeden; ostatni ustawia Obejrzane",
                 ("C", "obejrzane"): "Ustawia Obejrzane z pełną liczbą odcinków",
-                ("Enter", "edytuj"): "Otwiera status, ocenę i odcinki wpisu albo zaznaczonych wpisów",
+                ("Enter", "edytuj"): "Otwiera status, ocenę i odcinki wpisu albo zaznaczonych; wyjście zapisuje",
                 ("G", "mangi"): "Pokazuje listę mang, manhw i nowelek",
                 ("D", "pobierz"): "Otwiera odcinki tytułu z zaznaczonymi trzema następnymi, których jeszcze nie masz",
                 ("S", "subskrybuj"): "Otwiera wybór odcinków i dodaje subskrypcję tytułu",
@@ -408,7 +408,10 @@ WORDS: Final[Mapping[MalKind, KindWords]] = MappingProxyType(
                 **_SHARED_DESCRIPTIONS,
                 (f"+ {MINUS}", "rozdział"): "Zmienia liczbę przeczytanych rozdziałów; ostatni ustawia Przeczytane",
                 ("C", "przeczytane"): "Ustawia Przeczytane z pełną liczbą rozdziałów i tomów",
-                ("Enter", "edytuj"): "Otwiera status, ocenę, rozdziały i tomy wpisu albo zaznaczonych wpisów",
+                (
+                    "Enter",
+                    "edytuj",
+                ): "Otwiera status, ocenę, rozdziały i tomy wpisu albo zaznaczonych; wyjście zapisuje",
                 ("G", "anime"): "Pokazuje listę anime",
                 ("Del", "usuń z listy"): "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu",
             },
