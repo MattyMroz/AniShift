@@ -13,6 +13,7 @@ import pytest
 from test_automation import _await, _real_service, _request, _serving
 from test_subscription_scenarios import _published
 
+from anishift.application.acquisition_staging import file_stamp
 from anishift.application.artifacts import create_group_id
 from anishift.application.automation import AutomationOwner
 from anishift.application.control import (
@@ -21,10 +22,12 @@ from anishift.application.control import (
     AcquisitionState,
     AutomationPolicy,
     DeletionStatus,
+    FileStamp,
     PendingDeletion,
     WatchState,
 )
 from anishift.application.control_views import DeletionPreview, decode_view
+from anishift.application.deletions import recycle_staging
 from anishift.application.intents import RequestOrigin
 from anishift.application.service import AppService
 from anishift.application.watch_state import WatchStateStore
@@ -404,6 +407,37 @@ def test_deletions_that_stop_without_a_panel_are_told_in_one_notification(
         release.set()
         assert _await(lambda: not owner._deleting)
         assert owner._on_owner(lambda: list(messages)) == expected
+
+
+@pytest.mark.parametrize("swapped", [False, True], ids=["ours", "swapped"])
+def test_a_published_name_is_recycled_only_while_it_holds_our_copy_however_long_it_was_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, swapped: bool
+) -> None:
+    monkeypatch.setattr("anishift.application.deletions.HELD_RETRY_DELAYS_S", (0.0, 0.0))
+    target: Path = tmp_path / "episode.mkv"
+    target.write_bytes(b"ours")
+    stamp: FileStamp | None = file_stamp(target)
+    assert stamp is not None
+    asked: list[_Identity] = []
+
+    def recycle(path: Path, identity: _Identity) -> RecycleResult:
+        asked.append(identity)
+        if len(asked) == 1:
+            if swapped:
+                path.rename(tmp_path / "moved.mkv")
+                path.write_bytes(b"the owner's own file")
+            return RecycleResult("refused", RECYCLE_HELD)
+        path.unlink()
+        return RecycleResult("recycled", "recycle_completed")
+
+    left: int = recycle_staging(
+        tmp_path, "one", {target.name: stamp}, lambda: nullcontext(recycle), lambda _delay: False
+    )
+    assert left == 0
+    assert asked == ([stamp] if swapped else [stamp, stamp])
+    assert [path.read_bytes() for path in tmp_path.glob("episode.mkv")] == (
+        [b"the owner's own file"] if swapped else []
+    )
 
 
 def test_a_finished_deletion_reports_no_problem(tmp_path: Path) -> None:

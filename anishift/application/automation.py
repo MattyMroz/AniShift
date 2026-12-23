@@ -2004,6 +2004,8 @@ class AutomationOwner:
             for assignment in acquisition.assignments:
                 if assignment.group_id is not None and assignment.group_id == group.group_id:
                     return RequestOrigin.USER if acquisition.manual else RequestOrigin.BACKGROUND
+                if _ended_by_cancel(acquisition) and not assignment.handed_off and not self._left_copies(acquisition):
+                    continue
                 publication: EpisodePublication | None = assignment.publication
                 if publication is not None and any(
                     self._service.workspace_root / item.name in paths for item in publication.files
@@ -2555,14 +2557,20 @@ class AutomationOwner:
         return list(materials.values())
 
     def _cancelled_names(self) -> frozenset[str]:
-        """Return the workspace names of the sets a cancellation ended half published, which Auto never starts."""
+        """Return the workspace names that hold our copies of the sets a cancellation ended half published."""
         return frozenset(
             name
             for item in self._state.acquisitions
-            if item.state is AcquisitionState.FAILED
-            and item.requested_action == "cancel"
-            and item.operation_id not in self._recycling
-            for name in _half_published(item)
+            if _ended_by_cancel(item) and item.operation_id not in self._recycling
+            for name in self._left_copies(item)
+        )
+
+    def _left_copies(self, item: AcquisitionConfirmation) -> frozenset[str]:
+        """Return the names of an unfinished publication that still hold its copy, not a file put there since."""
+        return frozenset(
+            name
+            for name, stamp in _half_published(item).items()
+            if file_stamp(self._service.workspace_root / name) == stamp
         )
 
     def _deletable_groups(self) -> frozenset[str]:
@@ -6434,8 +6442,7 @@ class AutomationOwner:
             if done is not None:
                 return "ready", reason, done
             return "processing_failed" if failed else "processing", reason, None
-        cancelled: bool = transfer.state is AcquisitionState.FAILED and transfer.requested_action == "cancel"
-        if not (handed_off and cancelled) and (
+        if not (handed_off and _ended_by_cancel(transfer)) and (
             transfer.state in {AcquisitionState.FAILED, AcquisitionState.UNCERTAIN}
             or (transfer.problem and transfer.state is not AcquisitionState.COMPLETE)
         ):
@@ -10899,8 +10906,12 @@ def _closed_by_subscription(transfer: AcquisitionConfirmation, assignment: Episo
         assignment.replaced
         or assignment.rejected
         or assignment.stopped is not None
-        or transfer.state is AcquisitionState.FAILED
+        or (transfer.state is AcquisitionState.FAILED and not assignment.handed_off)
     )
+
+
+def _ended_by_cancel(transfer: AcquisitionConfirmation) -> bool:
+    return transfer.state is AcquisitionState.FAILED and transfer.requested_action == "cancel"
 
 
 def _awaits_file(transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> bool:
