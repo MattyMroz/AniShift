@@ -151,6 +151,7 @@ TEMPORARY_FAILURES: Final[frozenset[str]] = frozenset(
     {
         ErrorCode.TIMEOUT,
         ErrorCode.NETWORK_ERROR,
+        ErrorCode.BINARY_NOT_FOUND,
         ErrorCode.LLM_PROVIDER_UNAVAILABLE,
         ErrorCode.LLM_RATE_LIMITED,
         ErrorCode.MAL_PAUSED,
@@ -163,7 +164,7 @@ TEMPORARY_FAILURES: Final[frozenset[str]] = frozenset(
         ErrorCode.TTS_TIMEOUT,
     }
 )
-"""Codes of a task failure that may pass on its own: a busy provider, a request limit, the network or a timeout."""
+"""Codes of a task failure that may pass on its own: a busy provider, a limit, the network, a timeout or a lost tool."""
 
 WORK_RETRY_DELAYS_MIN: Final[tuple[int, ...]] = (10, 30, 60)
 """Minutes before each automatic repeat of temporarily failed work, counted from its latest failure."""

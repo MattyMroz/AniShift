@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     import httpx
 
     from anishift.application.acquisition import AcquisitionService
+    from anishift.application.artifacts import SourceGroup
     from anishift.application.cancellation import CancellationToken
     from anishift.application.discovery import DiscoveryResult
     from anishift.application.mal_list import MalList
@@ -185,6 +186,13 @@ def _acquisition_service(
     )
 
 
+def _reads_documents(group: SourceGroup) -> bool:
+    """Whether the place of *group* reads its documents aloud, which needs FFmpeg like any recording."""
+    from anishift.application.workflows import WorkflowTarget  # noqa: PLC0415
+
+    return group.route.target in {WorkflowTarget.AUDIOBOOK, WorkflowTarget.COVER}
+
+
 def _prepare_workspace_binaries(discovery: DiscoveryResult, cancel: CancellationToken) -> None:
     """Prepare media tools before probing without opening another renderer."""
     from anishift.application.artifacts import ArtifactKind  # noqa: PLC0415
@@ -203,7 +211,7 @@ def _prepare_workspace_binaries(discovery: DiscoveryResult, cancel: Cancellation
             ArtifactKind.NARRATION_AUDIO,
             ArtifactKind.SOURCE_AUDIO,
         }
-    ):
+    ) or any(_reads_documents(group) for group in discovery.groups):
         binaries.extend((Binary.FFMPEG, Binary.FFPROBE))
     for binary in binaries:
         cancel.raise_if_cancelled()

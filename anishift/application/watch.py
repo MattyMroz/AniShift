@@ -90,13 +90,21 @@ def needs_work(
     recipes: RecipePreferences | None = None,
 ) -> bool:
     """Whether *group* may be run and still misses a product its own place asks for."""
-    if not group_is_ready(group):
-        return False
+    return group_is_ready(group) and misses_product(group, preset, recipes, frozenset({ArtifactState.READY}))
+
+
+def misses_product(
+    group: InspectedSourceGroup,
+    preset: AutoPreset,
+    recipes: RecipePreferences | None,
+    present: frozenset[ArtifactState],
+) -> bool:
+    """Whether a product the place of *group* asks for exists in none of the *present* states."""
     requested: frozenset[ProductKind] = auto_group_products(group, preset.products, recipes).requested_products
-    ready_kinds: frozenset[ArtifactKind] = frozenset(
-        artifact.kind for artifact in group.artifacts if artifact.state is ArtifactState.READY
+    kinds: frozenset[ArtifactKind] = frozenset(
+        artifact.kind for artifact in group.artifacts if artifact.state in present
     )
-    return any(_PRODUCT_ARTIFACTS[product] not in ready_kinds for product in requested)
+    return any(_PRODUCT_ARTIFACTS[product] not in kinds for product in requested)
 
 
 def source_fingerprint(snapshots: Sequence[SourceSnapshot]) -> tuple[tuple[str, int, int], ...]:

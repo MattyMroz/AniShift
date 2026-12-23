@@ -35,7 +35,7 @@ import anishift.application.service as service_module
 import anishift.application.watch as watch_module
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
-from anishift.application.cancellation import CancellationToken, EventCancellationToken
+from anishift.application.cancellation import CancellationToken, EventCancellationToken, NeverCancelledToken
 from anishift.application.control import AcquisitionConfirmation, ProcessingRequest, ReadyGroup, RequestState
 from anishift.application.control_views import (
     DeletionPreview,
@@ -45,7 +45,7 @@ from anishift.application.control_views import (
     decode_view,
     encode_view,
 )
-from anishift.application.discovery import DiscoveryResult
+from anishift.application.discovery import DiscoveryResult, discover_groups
 from anishift.application.handlers import (
     ExecutionHandlers,
     ExtractionTaskHandler,
@@ -86,7 +86,7 @@ from anishift.application.service import AppService, AutoPresetDraft
 from anishift.application.tts_handler import TtsExecutor
 from anishift.application.watch_state import WATCH_STATE_FILE_NAME, WatchStateStore
 from anishift.application.workflows import WorkflowTarget
-from anishift.bootstrap import AppContext, bootstrap, create_app_service
+from anishift.bootstrap import AppContext, _prepare_workspace_binaries, bootstrap, create_app_service
 from anishift.cli.interactive.app import _InteractiveApplication, _ViewMode
 from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun
 from anishift.cli.interactive.state import StateController, StateResult
@@ -97,8 +97,9 @@ from anishift.config.presets import AutoPresetFile, default_preset_file
 from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
 from anishift.config.workspace import cleanup_orphaned_tmp
-from anishift.errors import ErrorCode, ExecutionError, RunConflictError
+from anishift.errors import ErrorCode, ErrorContext, ExecutionError, RunConflictError
 from anishift.paths import TRANSLATE_DIRECTORY, relocation_journal_dir
+from anishift.platform.binaries import Binary, BinaryNotFoundError
 from anishift.platform.directory_watch import DirectoryChange
 from anishift.platform.local_control import (
     MAX_FRAME_BYTES,
@@ -1753,6 +1754,44 @@ def test_engine_availability_reports_the_palantir_token_in_both_directions(
     assert ready["llm", "palantir"].is_available
     assert ready["llm", "palantir"].reason == "ready"
     assert _PALANTIR_TOKEN not in str(ready["llm", "palantir"])
+
+
+@pytest.mark.parametrize(
+    ("place", "tools"),
+    [("audiobook", {"ffmpeg", "ffprobe"}), ("cover", {"ffmpeg", "ffprobe"}), ("translate", set()), ("ready", set())],
+)
+def test_a_document_that_is_read_aloud_gets_ffmpeg_before_its_work_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str, tools: set[str]
+) -> None:
+    (tmp_path / place).mkdir(exist_ok=True)
+    write_text_source(tmp_path / place / "Book.txt", "Zdanie do przeczytania.")
+    prepared: list[str] = []
+    monkeypatch.setattr(
+        "anishift.setup.installer.ensure_binary", lambda binary, **_options: prepared.append(binary.value)
+    )
+
+    _prepare_workspace_binaries(discover_groups(tmp_path), NeverCancelledToken())
+
+    assert set(prepared) == tools
+
+
+def test_a_document_in_the_workspace_root_is_translated_without_ffmpeg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(binary: Binary, **_options: object) -> Path:
+        context: ErrorContext = ErrorContext(code=ErrorCode.BINARY_NOT_FOUND, message=binary.value)
+        raise BinaryNotFoundError(context=context)
+
+    monkeypatch.setattr("anishift.setup.installer.ensure_binary", missing)
+    write_text_source(tmp_path / "Book.txt", "Zdanie do przeczytania.")
+    service: AppService = _service(tmp_path, FakeTranslationService(), prepare_workspace=_prepare_workspace_binaries)
+    group_id: str = service.discover().groups[0].group_id
+    subtitles: AutoPreset = AutoPreset("text", "Text", ProductIntent(frozenset({ProductKind.FULL_PL})))
+
+    result: RunResult = service.execute(service.plan_auto((group_id,), subtitles), CollectingRunSink())
+
+    assert result.succeeded
+    assert (tmp_path / "Book.pl.srt").is_file()
 
 
 def test_bootstrap_builds_the_shared_service_without_creating_provider_clients(tmp_path: Path) -> None:

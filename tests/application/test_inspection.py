@@ -13,7 +13,7 @@ from anishift.application.discovery import discover_groups
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.intents import ExternalAudioRole
 from anishift.application.selection import choose_auto_sidecar
-from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
+from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError, ToolsUnavailableError
 from anishift.services.media._process import (
     ProcessExecutionError,
     ProcessFailureReason,
@@ -413,6 +413,15 @@ def test_cancel_during_probe_is_not_downgraded_to_invalid_artifact(tmp_path: Pat
     with pytest.raises(MediaProbeError) as raised:
         inspector.inspect(discover_groups(tmp_path), cancel=NeverCancelledToken())
     assert raised.value.context.code is ErrorCode.CANCELLED
+
+
+def test_audio_is_not_blamed_for_a_tool_the_system_refuses_to_start(tmp_path: Path) -> None:
+    write_image_source(tmp_path / "cover" / "Book.png")
+    _write_text_file(tmp_path / "cover" / "Book.mp3", "audio")
+    runner: _FakeRunner = _FakeRunner(0, failure=ProcessFailureReason.START_FAILED)
+    inspector: WorkspaceInspector = WorkspaceInspector(_FakeProbe({}), runner=runner, ffmpeg=Path("ffmpeg.exe"))
+    with pytest.raises(ToolsUnavailableError):
+        inspector.inspect(discover_groups(tmp_path), cancel=NeverCancelledToken())
 
 
 def test_invalid_media_is_retained_for_manual_diagnostics(tmp_path: Path) -> None:

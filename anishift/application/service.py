@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from secrets import token_hex
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 
 from anishift.application.cancellation import CancellationToken, EventCancellationToken, NeverCancelledToken
@@ -34,7 +35,13 @@ from anishift.application.intents import (
 from anishift.application.planner import plan_auto as build_auto_plan
 from anishift.application.planner import plan_manual as build_manual_plan
 from anishift.application.planner import replan as build_replan
-from anishift.application.planning import ExecutionPlan, ProcessingOrderPolicy, RunSettingsSnapshot
+from anishift.application.planning import (
+    ExecutionPlan,
+    PlanTask,
+    ProcessingOrderPolicy,
+    RunSettingsSnapshot,
+    TaskKind,
+)
 from anishift.application.results import RunResult
 from anishift.application.scheduler import GraphCoordinator, RunHandle
 from anishift.application.scheduler_contracts import RunRequest, TaskHandler
@@ -62,6 +69,7 @@ from anishift.errors import (
     ExecutionError,
     PlanningError,
     RunConflictError,
+    ToolsUnavailableError,
 )
 from anishift.paths import elevenreader_dir, ready_dir
 from anishift.services.llm.engines import (
@@ -122,6 +130,20 @@ type WorkspaceFingerprint = tuple[tuple[str, int, int], ...]
 
 _PALANTIR_ENGINE_ID: Final[str] = "palantir"
 """LLM engine whose readiness needs an enrollment address and a catalog alias."""
+
+_ENGINE_SECRETS: Final[Mapping[tuple[str, str], str]] = MappingProxyType(
+    {
+        ("translation", "deepl"): "deepl_api_key",
+        ("tts", "elevenlabs"): "elevenlabs_api_key",
+        ("llm", "anthropic"): "anthropic_api_keys",
+        ("llm", "deepseek"): "deepseek_api_keys",
+        ("llm", "gemini"): "gemini_api_keys",
+        ("llm", "openai"): "openai_api_keys",
+        ("llm", "openrouter"): "openrouter_api_keys",
+        ("llm", "palantir"): "palantir_token",
+    }
+)
+"""Environment secret each engine cannot work without, keyed by its domain and engine ID."""
 
 _DISCOVERY_LOCK_POLL_S: Final[float] = 0.1
 """Maximum cancellation delay while another discovery prepares media tools."""
@@ -306,8 +328,7 @@ class AppService:
         try:
             token.raise_if_cancelled()
             discovery: DiscoveryResult = self._discovery.discover(changed_paths)
-            if self._prepare_workspace is not None:
-                self._prepare_workspace(discovery, token)
+            self._prepare_tools(discovery, token)
             token.raise_if_cancelled()
             fingerprint: WorkspaceFingerprint = _workspace_fingerprint(discovery)
             unchanged: InspectedWorkspace | None = self._unchanged_workspace(fingerprint, changed_paths or ())
@@ -319,6 +340,15 @@ class AppService:
             return inspected
         finally:
             self._discover_lock.release()
+
+    def _prepare_tools(self, discovery: DiscoveryResult, cancel: CancellationToken) -> None:
+        if self._prepare_workspace is None:
+            return
+        try:
+            self._prepare_workspace(discovery, cancel)
+        except ExecutionError as error:
+            cancel.raise_if_cancelled()
+            raise ToolsUnavailableError(context=error.context) from error
 
     def library_inventory(self, changed_paths: Sequence[Path] | None = None) -> tuple[SourceGroup, ...]:
         """Reconcile ready filenames through the shared index without probing or admitting work."""
@@ -448,15 +478,17 @@ class AppService:
         groups: Sequence[InspectedSourceGroup],
         saved: ExecutionPlan,
         *,
+        done: tuple[PlanTask, ...] = (),
         rebuild: RebuildRequest | None = None,
         published: frozenset[Path] | None = None,
     ) -> ExecutionPlan:
-        """Plan the saved intents of an unfinished run again under the current settings."""
+        """Plan the saved intents of an unfinished run again under the current settings, knowing its *done* steps."""
         settings: RunSettingsSnapshot = self.run_settings()
         return build_replan(
             groups,
             saved,
             settings,
+            done=done,
             rebuild=rebuild,
             published=published,
             dialogue_font_unusable=_dialogue_font_error(settings.dialogue_font_file) is not None,
@@ -668,19 +700,6 @@ class AppService:
 
     def engine_availability(self, *, require_selected_model: bool = True) -> tuple[EngineAvailability, ...]:
         """Describe configured engine readiness without creating provider clients."""
-        secret_by_engine: tuple[tuple[str, str, str], ...] = (
-            ("translation", "deepl", "deepl_api_key"),
-            ("tts", "elevenlabs", "elevenlabs_api_key"),
-            ("llm", "anthropic", "anthropic_api_keys"),
-            ("llm", "deepseek", "deepseek_api_keys"),
-            ("llm", "gemini", "gemini_api_keys"),
-            ("llm", "openai", "openai_api_keys"),
-            ("llm", "openrouter", "openrouter_api_keys"),
-            ("llm", "palantir", "palantir_token"),
-        )
-        configured: dict[tuple[str, str], str] = {
-            (domain, engine_id): secret_id for domain, engine_id, secret_id in secret_by_engine
-        }
         engines: tuple[tuple[str, str], ...] = (
             *(("translation", engine_id) for engine_id in available_translation_engine_ids()),
             *(("tts", engine_id) for engine_id in available_tts_engine_ids()),
@@ -688,7 +707,7 @@ class AppService:
         )
         statuses: list[EngineAvailability] = []
         for domain, engine_id in engines:
-            secret_id: str | None = configured.get((domain, engine_id))
+            secret_id: str | None = _ENGINE_SECRETS.get((domain, engine_id))
             available: bool = secret_id is None or bool(getattr(self._settings, secret_id, ""))
             reason: str = "ready" if available else f"missing {secret_id}; configure environment or open Tools"
             if domain == "llm" and engine_id == "openai_compatible":
@@ -782,7 +801,8 @@ class AppService:
         """Return the validated settings that the next plan and every task starting now use."""
         with self._run_lock:
             preferences: UserSettings = deepcopy(self._user_settings)
-        return _run_settings_snapshot(preferences)
+            settings: Settings = self._settings
+        return replace(_run_settings_snapshot(preferences), missing_keys=_missing_keys(preferences, settings))
 
     def save_settings(self, draft: SettingsDraft) -> UserSettings:
         """Validate and persist an explicit detached settings draft."""
@@ -1209,6 +1229,24 @@ def _dialogue_font_error(font_file: str) -> SubtitleError | None:
     except SubtitleError as error:
         return error
     return None
+
+
+def _missing_keys(preferences: UserSettings, settings: Settings) -> frozenset[TaskKind]:
+    """Return the task kinds whose chosen engine needs a secret that *settings* do not hold."""
+    translator: tuple[str, str] = (
+        ("llm", preferences.llm_provider)
+        if preferences.translation_engine == "llm"
+        else ("translation", preferences.translation_engine)
+    )
+    engines: dict[TaskKind, tuple[str, str]] = {
+        TaskKind.TRANSLATE_SUBTITLES: translator,
+        TaskKind.SYNTHESIZE_SPEECH: ("tts", preferences.tts_engine),
+    }
+    return frozenset(
+        kind
+        for kind, engine in engines.items()
+        if engine in _ENGINE_SECRETS and not getattr(settings, _ENGINE_SECRETS[engine])
+    )
 
 
 def _run_settings_snapshot(preferences: UserSettings) -> RunSettingsSnapshot:

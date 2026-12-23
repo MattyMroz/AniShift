@@ -607,6 +607,11 @@ samej nazwie ma pierwszeństwo (wiersz pokazuje `skonfigurowane · system`).
 Panel maskuje wartości kluczy. `Usuń klucz` kasuje wpis z `.env`;
 reset panelu kluczy nie rusza.
 
+Bez klucza wybranego silnika Auto nie zaczyna odcinka, który tego silnika potrzebuje, także
+jego darmowych kroków, i mówi o tym jednym powiadomieniem. Po dodaniu klucza albo zmianie
+silnika w panelu praca rusza sama. Klucz dopisany ręcznie do `.env` działa dopiero po
+następnej zmianie ustawień w panelu albo po restarcie rezydenta.
+
 Dostawcy LLM (Gemini, OpenAI, Anthropic, DeepSeek, OpenRouter, OpenAI-compatible)
 przyjmują dowolnie wiele kluczy w jednej zmiennej, rozdzielonych przecinkami, np.
 `ANISHIFT_GEMINI_API_KEYS=klucz-prywatny,klucz-firmowy`. Panel pokazuje je jako

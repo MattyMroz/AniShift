@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final
 
 from anishift.application.artifacts import Artifact, ArtifactLifetime, ArtifactState
@@ -38,6 +39,23 @@ class TaskKind(StrEnum):
     COMPOSE_MP4 = "compose_mp4"
     COMPOSE_COVER = "compose_cover"
     PUBLISH_ARTIFACT = "publish_artifact"
+
+
+_KEY_PROBLEMS: Final[Mapping[TaskKind, str]] = MappingProxyType(
+    {
+        TaskKind.TRANSLATE_SUBTITLES: "translation_key_missing",
+        TaskKind.SYNTHESIZE_SPEECH: "tts_key_missing",
+    }
+)
+"""Blocking plan problem of each task kind whose chosen service has no key."""
+
+_VOICE_PROBLEM: Final[str] = "tts_voice_missing"
+"""Blocking plan problem of a narration on ElevenLabs without a voice of its own."""
+
+SERVICE_PROBLEMS: Final[Mapping[str, TaskKind]] = MappingProxyType(
+    {**{problem: kind for kind, problem in _KEY_PROBLEMS.items()}, _VOICE_PROBLEM: TaskKind.SYNTHESIZE_SPEECH}
+)
+"""Task kind that each blocking problem of a chosen service stops."""
 
 
 def resource_family(kind: TaskKind) -> str:  # noqa: PLR0911 - one return per family keeps the closed mapping visible
@@ -193,7 +211,14 @@ class RunSettingsSnapshot:
     voice_mix_offset_db: float = 0.0
     original_gain_db: float = 0.0
     sign_narration: str = "off"
+    missing_keys: frozenset[TaskKind] = frozenset()
     tts_voice_missing: bool = False
+
+    @property
+    def service_problems(self) -> frozenset[str]:
+        """Return the problems of the chosen services, whichever step they would stop."""
+        keys: frozenset[str] = frozenset(_KEY_PROBLEMS[kind] for kind in self.missing_keys)
+        return keys | {_VOICE_PROBLEM} if self.tts_voice_missing else keys
 
     def __post_init__(self) -> None:
         _validate_profile_settings(self)
@@ -321,6 +346,27 @@ class ExecutionPlan:
         if referenced_task_ids != set(task_by_id):
             msg = "Every execution task must belong to exactly one group plan"
             raise PlanningError(msg)
+
+
+def finished_steps(saved: ExecutionPlan, done: Sequence[PlanTask], planned: Sequence[PlanTask]) -> dict[str, PlanTask]:
+    """Return the *done* steps of *saved* that *planned* repeats identically over sources or other kept steps."""
+    finished: dict[str, PlanTask] = {task.task_id: task for task in done}
+    results: dict[str, Artifact] = {artifact.artifact_id: artifact for artifact in saved.artifacts}
+    producers: dict[str, str] = {artifact_id: task.task_id for task in planned for artifact_id in task.produces}
+    kept: dict[str, PlanTask] = {}
+    for task in planned:
+        if finished.get(task.task_id) != replace(task, depends_on=()):
+            continue
+        made: bool = all(
+            artifact_id in results and results[artifact_id].state in {ArtifactState.READY, ArtifactState.ABSENT}
+            for artifact_id in task.produces
+        )
+        kept_inputs: bool = all(
+            producers.get(artifact_id) is None or producers[artifact_id] in kept for artifact_id in task.requires
+        )
+        if made and kept_inputs:
+            kept[task.task_id] = finished[task.task_id]
+    return kept
 
 
 def stable_topological_order(tasks: Sequence[PlanTask]) -> tuple[PlanTask, ...]:

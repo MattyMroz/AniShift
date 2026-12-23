@@ -42,6 +42,7 @@ from anishift.application.cancellation import CancellationToken
 from anishift.application.control import (
     AcquisitionConfirmation,
     AcquisitionState,
+    EpisodeAssignment,
     EpisodePublication,
     FileStamp,
     PendingDeletion,
@@ -53,7 +54,7 @@ from anishift.application.control import (
 from anishift.application.control_views import LibrarySet
 from anishift.application.episode_commands import EpisodeReason
 from anishift.application.episode_search import SourceSwitches
-from anishift.application.episode_selection import AniZipMapping, EpisodeKey, FranchiseGraph
+from anishift.application.episode_selection import AniZipMapping, EpisodeKey, EpisodeName, FranchiseGraph
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.intents import AutoPreset, ProductIntent, ProductKind
 from anishift.application.ready import ReadyMove, ReadyStore
@@ -1091,6 +1092,94 @@ def test_a_series_title_with_nothing_usable_waits_visibly_without_stopping_the_r
 
     assert problem is None
     assert _root_files(setup) == set()
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_an_episode_without_a_usable_name_is_reported_once_also_across_a_restart(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch, *, down: bool
+) -> None:
+    monkeypatch.setattr(automation_module, "NAME_NOTICE_S", 0.0)
+    setup.catalogue.english = "???"
+    setup.catalogue.romaji = "???"
+    setup.catalogue.down = down
+    notices: list[str] = []
+    monkeypatch.setattr(
+        AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
+    )
+    with _running(setup) as owner:
+        _download(setup, owner)
+        _until(lambda: bool(notices))
+    with _running(setup) as owner:
+        _until(lambda: _status(owner)["reason"] == EpisodeReason.EPISODE_NAME_WAITING)
+        polled: int = setup.network.info_calls
+        _until(lambda: setup.network.info_calls > polled + 5)
+
+    assert len(notices) == 1
+    assert notices[0].endswith(
+        _NAMES_NOTICE
+        if down
+        else ": z tytułu na AniList nie da się ułożyć nazwy pliku, odcinek czeka w folderze pobierania"
+    )
+    assert _root_files(setup) == set()
+
+
+_NAMES_NOTICE: str = "Pobrane odcinki czekają na nazwę: AniList od 30 min nie podaje tytułu, próbuję dalej"
+
+
+def test_a_silent_catalogue_is_one_outage_for_every_waiting_episode_until_it_answers(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(automation_module, "NAME_NOTICE_S", 0.0)
+    setup.catalogue.down = True
+    notices: list[str] = []
+    monkeypatch.setattr(
+        AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
+    )
+    with _running(setup) as owner:
+        _download(setup, owner)
+        _until(lambda: bool(notices))
+        item: AcquisitionConfirmation = _current(owner)
+        rows: list[EpisodeAssignment] = [
+            replace(item.assignments[0], admission_id=f"extra-{number}") for number in range(11)
+        ]
+        for row in rows:
+            waiting: AcquisitionConfirmation = replace(item, assignments=(row,))
+            assert owner._episode_core(waiting, row.admission_id) is None
+        during: int = len(notices)
+        setup.catalogue.down = False
+        _until(lambda: _settled(owner))
+        _until(lambda: automation_module._NAMES_OUTAGE not in owner.state.notified)
+        setup.catalogue.down = True
+        monkeypatch.setattr(AcquisitionService, "episode_name", _unanswered)
+        for row in rows:
+            assert owner._episode_core(replace(item, assignments=(row,)), row.admission_id) is None
+        same: int = len(notices)
+        fresh: EpisodeAssignment = replace(item.assignments[0], admission_id="fresh")
+        assert owner._episode_core(replace(item, assignments=(fresh,)), "fresh") is None
+
+    assert (during, same) == (1, 1)
+    assert notices == [_NAMES_NOTICE] * 2
+
+
+def _unanswered(*_arguments: object) -> EpisodeName:
+    raise OSError("AniList is silent")
+
+
+def test_an_episode_whose_catalogue_answers_soon_is_named_without_a_notice(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup.catalogue.down = True
+    notices: list[str] = []
+    monkeypatch.setattr(
+        AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
+    )
+    with _running(setup) as owner:
+        _download(setup, owner)
+        _until(lambda: len(setup.catalogue.franchised) > 3)
+        setup.catalogue.down = False
+        _until(lambda: _settled(owner))
+
+    assert notices == []
 
 
 def test_a_name_taken_again_after_an_ordinal_moves_the_set_to_the_next_ordinal(

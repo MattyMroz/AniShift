@@ -321,6 +321,7 @@ def _audiobook_window(tmp_path: Path, voice: str) -> tuple[AppService, str]:
         ),
         lambda value: None,
     )
+    service._settings = Settings(_env_file=None, elevenlabs_api_key="key")
     return service, service.discover().groups[0].group_id
 
 
