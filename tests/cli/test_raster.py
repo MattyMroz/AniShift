@@ -278,12 +278,12 @@ def test_a_cover_not_ready_keeps_its_slot_and_appears_in_the_first_frame_after_t
         Image.new("RGB", (460, 636), (anilist_id, 30, 30)).save(tmp_path / f"{anilist_id}.jpg", "JPEG")
     threads: set[str] = set()
     release: threading.Event = threading.Event()
-    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
+    encode: Callable[..., str | None] = covers_module.cover_payload
 
-    def held(path: Path, cell: NativeCell) -> str | None:
+    def held(path: Path, cell: NativeCell, **options: bool) -> str | None:
         threads.add(threading.current_thread().name)
         release.wait(10)
-        return encode(path, cell)
+        return encode(path, cell, **options)
 
     monkeypatch.setattr(covers_module, "cover_payload", held)
     ready: threading.Event = threading.Event()
