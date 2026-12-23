@@ -26,6 +26,7 @@ from anishift.application import (
     encode_view,
 )
 from anishift.application.acquisition import episode_read_timeout_s
+from anishift.application.mal_list import MalList
 from anishift.cli import control as cli_control
 from anishift.cli import watch as watch_module
 from anishift.cli.exit_codes import EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS
@@ -159,6 +160,7 @@ class _Service:
     subscriptions = None
     acquisition = None
     media_probe = None
+    mal_list = None
 
     def __init__(self, workspace_root):
         self.workspace_root = workspace_root
@@ -204,6 +206,7 @@ class _Service:
         self.subscriptions: None = None
         self.acquisition: None = None
         self.media_probe: None = None
+        self.mal_list: MalList | None = None
         self.admissions: list[bool] = []
 
     def discover(self, *, changed_paths: Sequence[Path] | None = None) -> InspectedWorkspace:

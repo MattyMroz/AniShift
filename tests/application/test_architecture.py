@@ -51,6 +51,7 @@ _INTERNAL_ANCHORS: Final[frozenset[str]] = frozenset(
     {
         f"{_APPLICATION_PACKAGE}.discovery",
         f"{_APPLICATION_PACKAGE}.inspection",
+        f"{_APPLICATION_PACKAGE}.mal_list.service",
         f"{_APPLICATION_PACKAGE}.scheduler",
         f"{_APPLICATION_PACKAGE}.service",
     },
@@ -85,9 +86,12 @@ def _facade_surface() -> frozenset[str]:
 
 def _internal_application_modules() -> frozenset[str]:
     every: frozenset[str] = frozenset(
-        f"{_APPLICATION_PACKAGE}.{path.stem}" for path in _APPLICATION_ROOT.glob("*.py") if path.stem != "__init__"
+        ".".join((_APPLICATION_PACKAGE, *path.relative_to(_APPLICATION_ROOT).with_suffix("").parts)).removesuffix(
+            ".__init__"
+        )
+        for path in _APPLICATION_ROOT.rglob("*.py")
     )
-    return every - _facade_surface()
+    return every - _facade_surface() - {_APPLICATION_PACKAGE}
 
 
 def _layer_offenders(source: str, internal: frozenset[str]) -> list[str]:

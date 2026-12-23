@@ -45,7 +45,7 @@ def test_config_imports_in_a_fresh_process() -> None:
 
 
 @pytest.mark.integration
-def test_acquisition_sources_are_exactly_five(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_acquisition_sources_are_exactly_five(tmp_path: Path) -> None:
     hosts: set[str] = set()
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -53,8 +53,9 @@ def test_acquisition_sources_are_exactly_five(tmp_path: Path, monkeypatch: pytes
         return httpx.Response(403)
 
     control: RequestControl = RequestControl(httpx.MockTransport(respond))
-    monkeypatch.setattr("anishift.services.http_requests.RequestControl", lambda transport: control)
-    service: AcquisitionService = _acquisition_service(AppContext(Settings(_env_file=None), UserSettings(), tmp_path))
+    http: httpx.Client = httpx.Client(transport=control, follow_redirects=True)
+    context: AppContext = AppContext(Settings(_env_file=None), UserSettings(), tmp_path)
+    service: AcquisitionService = _acquisition_service(context, http, control)
     try:
         assert service._episode_search is not None
         outcome: SearchOutcome = service._episode_search.manual_offer(
@@ -90,12 +91,12 @@ def test_the_composed_acquisition_saves_anilist_answers_beside_the_watch_state_a
         httpx.Response(403),
     ]
     control: RequestControl = RequestControl(httpx.MockTransport(lambda request: answers.pop(0)))
-    monkeypatch.setattr("anishift.services.http_requests.RequestControl", lambda transport: control)
+    http: httpx.Client = httpx.Client(transport=control, follow_redirects=True)
     monkeypatch.setenv(ENV_CONFIG_DIR, str(tmp_path / "config"))
     context: AppContext = AppContext(Settings(_env_file=None), UserSettings(), tmp_path)
     try:
-        live: Franchise = _acquisition_service(context).franchise(5)
-        saved: Franchise = _acquisition_service(context).franchise(5)
+        live: Franchise = _acquisition_service(context, http, control).franchise(5)
+        saved: Franchise = _acquisition_service(context, http, control).franchise(5)
     finally:
         control.close()
     assert [path.name for path in (tmp_path / "config/watch/catalog").iterdir()] == ["franchise-5.json"]

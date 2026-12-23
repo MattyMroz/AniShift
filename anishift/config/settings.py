@@ -119,6 +119,9 @@ class Settings(BaseSettings):
     qbittorrent_username: str = Field(default="", description="qBittorrent Web UI user name", repr=False)
     qbittorrent_password: str = Field(default="", description="qBittorrent Web UI password", repr=False)
 
+    # MyAnimeList
+    mal_client_id: str = Field(default="", description="MyAnimeList application client ID", repr=False)
+
     # Subscriptions
     subscription_shadow: bool = Field(default=False, description="Record subscription proposals without admitting")
 
