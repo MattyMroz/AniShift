@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -30,6 +32,8 @@ from anishift.application import acquisition as acquisition_module
 from anishift.application.acquisition import (
     MAX_GROUP_QUERIES,
     MAX_REQUESTS,
+    REMEMBERED_SEASONS,
+    SEASON_MEMORY_S,
     AcquisitionService,
     CatalogOrder,
     ClientStatus,
@@ -77,9 +81,12 @@ from anishift.application.library import episode_file_stem
 from anishift.application.transfers import episode_files, metadata_check
 from anishift.errors import ErrorCode, ErrorContext, FatalError
 from anishift.services.catalog import (
+    BroadcastSeason,
     EpisodeAiring,
     PrequelEntry,
     SeasonAiring,
+    SeasonName,
+    SeasonTitle,
     TitleCandidate,
     TitleCatalogError,
     TitleStatus,
@@ -99,6 +106,9 @@ from anishift.services.torrents.query import EpisodeRange
 
 class _ClientDownError(FatalError):
     pass
+
+
+_WINTER: Final[BroadcastSeason] = BroadcastSeason(2027, SeasonName.WINTER)
 
 
 class _Source:
@@ -141,6 +151,21 @@ class _TitleCatalog:
         self.downloads: list[str] = []
         self.scheduled: list[int] = []
         self.schedule_fails: bool = False
+        self.seasons_asked: list[BroadcastSeason] = []
+        self.season_fails: bool = False
+        self.season_entered: threading.Event = threading.Event()
+        self.season_released: threading.Event = threading.Event()
+        self.season_released.set()
+
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        self.seasons_asked.append(season)
+        self.season_entered.set()
+        assert self.season_released.wait(10)
+        if self.season_fails:
+            raise TitleCatalogError(
+                context=ErrorContext(code=ErrorCode.TITLE_CATALOG_FAILED, message="AniList rejected the request")
+            )
+        return (SeasonTitle(_CANDIDATE, len(self.seasons_asked), (), (), None, None),)
 
     def search(self, text: str, *, limit: int = 7) -> tuple[TitleCandidate, ...]:
         self.searched.append(text)
@@ -371,6 +396,17 @@ def _service(
         workspace_root=tmp_path,
         parse_name=_parse,
         title_catalog=title_catalog,
+    )
+
+
+def _season_service(tmp_path: Path, titles: _TitleCatalog, now: list[float]) -> AcquisitionService:
+    return AcquisitionService(
+        source=_Source(()),
+        client=_Client(),
+        workspace_root=tmp_path,
+        parse_name=_parse,
+        title_catalog=titles,
+        clock=lambda: now[0],
     )
 
 
@@ -708,6 +744,92 @@ def test_catalog_sinks_a_group_that_only_carries_another_season() -> None:
 
 def test_find_titles_returns_nothing_without_a_composed_catalog(tmp_path: Path) -> None:
     assert _service(_Client(), tmp_path).find_titles("neko") == ()
+
+
+def test_season_titles_returns_nothing_without_a_composed_catalog(tmp_path: Path) -> None:
+    assert _service(_Client(), tmp_path).season_titles(_WINTER) == ()
+
+
+def test_season_titles_are_remembered_for_an_hour_unless_refreshed(tmp_path: Path) -> None:
+    titles: _TitleCatalog = _TitleCatalog()
+    now: list[float] = [1000.0]
+    service: AcquisitionService = _season_service(tmp_path, titles, now)
+
+    first: tuple[SeasonTitle, ...] = service.season_titles(_WINTER)
+    now[0] += SEASON_MEMORY_S - 1
+    assert service.season_titles(_WINTER) == first
+    assert len(titles.seasons_asked) == 1
+
+    now[0] += 1
+    assert service.season_titles(_WINTER)[0].mal_id == 2
+    assert service.season_titles(_WINTER, refresh=True)[0].mal_id == 3
+    assert service.season_titles(_WINTER)[0].mal_id == 3
+
+
+def test_season_titles_memory_keeps_the_four_most_recently_used(tmp_path: Path) -> None:
+    titles: _TitleCatalog = _TitleCatalog()
+    service: AcquisitionService = _season_service(tmp_path, titles, [1000.0])
+    seasons: list[BroadcastSeason] = [_WINTER]
+    for _ in range(REMEMBERED_SEASONS):
+        seasons.append(seasons[-1].following())
+
+    for season in seasons[:-1]:
+        service.season_titles(season)
+    service.season_titles(seasons[0])
+    service.season_titles(seasons[-1])
+    titles.seasons_asked.clear()
+    service.season_titles(seasons[0])
+    service.season_titles(seasons[1])
+
+    assert titles.seasons_asked == [seasons[1]]
+
+
+def test_season_titles_failed_refresh_raises_and_keeps_the_remembered_season(tmp_path: Path) -> None:
+    titles: _TitleCatalog = _TitleCatalog()
+    service: AcquisitionService = _season_service(tmp_path, titles, [1000.0])
+    first: tuple[SeasonTitle, ...] = service.season_titles(_WINTER)
+    titles.season_fails = True
+
+    with pytest.raises(TitleCatalogError):
+        service.season_titles(_WINTER, refresh=True)
+
+    assert service.season_titles(_WINTER) == first
+    with pytest.raises(TitleCatalogError):
+        service.season_titles(_WINTER.following())
+    titles.season_fails = False
+    assert service.season_titles(_WINTER.following())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_season_titles_two_callers_at_once_share_one_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    waiting: threading.Event = threading.Event()
+
+    class Watched(Future[tuple[SeasonTitle, ...]]):
+        def result(self, timeout: float | None = None) -> tuple[SeasonTitle, ...]:
+            waiting.set()
+            return super().result(10)
+
+    monkeypatch.setattr(acquisition_module, "Future", Watched)
+    titles: _TitleCatalog = _TitleCatalog()
+    titles.season_fails = fails
+    titles.season_released.clear()
+    service: AcquisitionService = _season_service(tmp_path, titles, [1000.0])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        leader: Future[tuple[SeasonTitle, ...]] = pool.submit(service.season_titles, _WINTER)
+        assert titles.season_entered.wait(10)
+        follower: Future[tuple[SeasonTitle, ...]] = pool.submit(service.season_titles, _WINTER)
+        assert waiting.wait(10)
+        titles.season_released.set()
+        problems: list[BaseException | None] = [leader.exception(10), follower.exception(10)]
+
+    assert titles.seasons_asked == [_WINTER]
+    if fails:
+        assert all(isinstance(problem, TitleCatalogError) for problem in problems)
+    else:
+        assert leader.result() == follower.result()
 
 
 def test_find_titles_hands_the_phrase_to_the_catalog(tmp_path: Path) -> None:
