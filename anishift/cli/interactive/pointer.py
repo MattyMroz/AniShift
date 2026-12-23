@@ -14,6 +14,7 @@ from time import monotonic
 from typing import Final
 
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
+from rich.cells import cell_len
 from rich.color import Color
 from rich.console import Console
 from rich.style import Style
@@ -483,12 +484,15 @@ def _line_row(line: Text) -> Click | None:
 
 def character_offset(value: str, column: int) -> int:
     """Return the character index where terminal cell ``column`` starts."""
+    head: str = value[: max(column, 0) + 1]
+    if head.isascii() and head.isprintable():
+        return min(max(column, 0), len(value))
     used: int = 0
     index: int = 0
     for grapheme in split_graphemes(value):
         if used >= column:
             break
-        used += Text(grapheme).cell_len
+        used += cell_len(grapheme)
         index += len(grapheme)
     return index
 
@@ -505,7 +509,7 @@ def text_cells(lines: Sequence[str], regions: Iterable[tuple[int, int, str]]) ->
         index: int = starts[row] + character_offset(lines[row], column)
         cell_column: int = column
         for grapheme in split_graphemes(value):
-            width: int = Text(grapheme).cell_len
+            width: int = cell_len(grapheme)
             if unicodedata.category(grapheme[0]) != _PRIVATE_USE:
                 cells.append(TextCell(TextPoint(row, cell_column), width, index, index + len(grapheme), grapheme))
             cell_column += width
