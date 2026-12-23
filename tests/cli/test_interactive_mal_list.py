@@ -596,7 +596,7 @@ def test_a_list_longer_than_the_screen_keeps_its_filters_and_order_above_the_tab
         ("2025", "2025-04", "emisja 2025–04.2025"),
         ("2025-01-10", "2025-01-10", "emisja 10.01.2025 ·"),
         (None, "2025-04", "emisja do 04.2025"),
-        (None, None, "Aoi Umi · Drama, Mystery"),
+        (None, None, "Aoi Umi · 💢 Drama · School"),
     ],
 )
 def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
@@ -604,7 +604,7 @@ def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
 ) -> None:
     owner.entries = (
         _entry(
-            1, "Aoi Umi", english="The Blue Sea", start_date=start, end_date=end, genres=("Drama", "Mystery"), updated=1
+            1, "Aoi Umi", english="The Blue Sea", start_date=start, end_date=end, genres=("Drama", "School"), updated=1
         ),
         _entry(2, "Kuroi Tokei", updated=2),
     )
@@ -614,10 +614,24 @@ def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
 
     assert notice == ""
     assert first.startswith("Aoi Umi")
-    assert first.endswith("Drama, Mystery")
+    assert first.endswith("💢 Drama · School")
     assert text in first
     panel.handle_key("down")
     assert _under_the_table(_frame(panel)) == ["", "", "", ""]
+
+
+def test_the_downloaded_number_is_green_only_with_unwatched_episodes(panel: StateController, owner: _Owner) -> None:
+    owner.entries = (
+        _entry(1, "Behind", progress=2, updated=1, local=LocalFacts(downloaded=57)),
+        _entry(2, "Watched", progress=68, parts=80, updated=2, local=LocalFacts(downloaded=68)),
+    )
+    panel._mal.changed()
+    text: Text = panel.render(120, 32)
+    green: set[str] = {text.plain[span.start : span.end].strip() for span in text.spans if str(span.style) == "success"}
+
+    assert "68" in text.plain
+    assert "57" in green
+    assert "68" not in green
 
 
 def test_the_description_follows_the_cursor_that_the_wheel_left_behind(panel: StateController, owner: _Owner) -> None:

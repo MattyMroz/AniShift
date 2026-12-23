@@ -12,7 +12,7 @@ from natsort import os_sort_keygen
 
 from anishift.application import ListPage, ListRow, MalKind, MalListed, MalSeason, MalStatus, MalTitle, title_matches
 from anishift.cli.interactive.mal_list_edit import Message, Operation
-from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, column_widths, shown_name
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, column_widths, shown_name, unwatched
 
 __all__ = ["Found", "KindView"]
 
@@ -55,7 +55,7 @@ def _sorted(entries: Iterable[ListRow], order: ListOrder, places: Mapping[str, i
 def _urgency(row: ListRow) -> int:
     if row.listed is None:
         return 0
-    if row.local is not None and (row.local.downloaded or 0) > (row.listed.progress or 0):
+    if unwatched(row):
         return 1
     return 2 if row.title.airing or (row.local is not None and row.local.subscribed) else 3
 

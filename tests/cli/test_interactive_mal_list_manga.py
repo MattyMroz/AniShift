@@ -144,7 +144,7 @@ def test_g_shows_the_manga_with_their_own_columns_and_words(panel: StateControll
     assert _line(panel, "Kage").split()[-6:] == ["8.25", "–", "99/100", "9/10", "2015", "Manga"]
     assert _line(panel, "Tokei").split()[-6:] == ["8.25", "–", "7/?", "0/?", "2018", "Manhwa"]
     assert _line(panel, "Umi").split()[-3:] == ["–", "Light", "Novel"]
-    assert "publikacja od 04.10.2015 · Drama" in frame
+    assert "publikacja od 04.10.2015 · 💢 Drama" in frame
     _keys(panel, "text:g")
     assert _names(panel) == ["Alpha", "Bravo"]
 

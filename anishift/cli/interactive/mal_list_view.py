@@ -51,6 +51,7 @@ __all__ = [
     "render_list",
     "shown_name",
     "state_parts",
+    "unwatched",
     "volumes_text",
 ]
 
@@ -98,6 +99,33 @@ _TYPES: Final[Mapping[str, str]] = MappingProxyType(
     }
 )
 """MAL media types in the spelling of the MAL site."""
+
+_GENRE_ICONS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "Action": "⚔️",
+        "Adventure": "📌",
+        "Avant Garde": "🎨",
+        "Award Winning": "🏆",
+        "Boys Love": "🍆",
+        "Comedy": "😆",
+        "Drama": "💢",
+        "Ecchi": "💦",
+        "Erotica": "💦",
+        "Fantasy": "🌈",
+        "Girls Love": "🍑",
+        "Gourmet": "🍉",
+        "Hentai": "💋",
+        "Horror": "😱",
+        "Mystery": "❔",
+        "Romance": "💙",
+        "Sci-Fi": "🛰️",
+        "Slice of Life": "🍕",
+        "Sports": "⚽",
+        "Supernatural": "👻",
+        "Suspense": "⏳",
+    }
+)
+"""Genre icons of the owner's MyAnimeList skin; themes and demographics have none there."""
 
 _UNKNOWN_TYPE: Final[str] = "unknown"
 """Media type with which MAL says that it has none."""
@@ -353,6 +381,12 @@ def volumes_text(title: MalTitle, listed: MalListed | None) -> str:
     return _NONE if listed is None else f"{listed.volumes or 0}/{title.volumes or '?'}"
 
 
+def unwatched(row: ListRow) -> bool:
+    """Tell whether AniShift downloaded more episodes of the title than the owner has watched."""
+    watched: int = 0 if row.listed is None else row.listed.progress or 0
+    return row.local is not None and (row.local.downloaded or 0) > watched
+
+
 def _downloaded(local: LocalFacts | None) -> str:
     return _NONE if local is None or local.downloaded is None else str(local.downloaded)
 
@@ -375,6 +409,10 @@ def _type(title: MalTitle) -> str:
     if title.media_type is None or title.media_type == _UNKNOWN_TYPE:
         return _NONE
     return _TYPES.get(title.media_type, title.media_type.replace("_", " ").title())
+
+
+def _genres(title: MalTitle) -> str:
+    return " · ".join(f"{_GENRE_ICONS.get(genre, '')} {safe_text(genre)}".strip() for genre in title.genres)
 
 
 def _released(title: MalTitle) -> str:
@@ -430,7 +468,8 @@ def _anime_row(row: ListRow) -> AnimeRow:
         eligible=row.listed is not None,
         detail=safe_text(shown_name(title)),
         original="" if shown_name(title) == title.name else safe_text(title.name),
-        note=" · ".join(part for part in (_released(title), safe_text(", ".join(title.genres))) if part),
+        note=" · ".join(part for part in (_released(title), _genres(title)) if part),
+        unwatched=unwatched(row),
     )
 
 

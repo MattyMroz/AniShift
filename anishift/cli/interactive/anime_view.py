@@ -120,6 +120,9 @@ _MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
 )
 """Tables of MyAnimeList entries: the owner's list and the titles found in a search."""
 
+_DOWNLOADED_COLUMN: Final[int] = 4
+"""Position of the Pobrane column in the anime list, green while it holds unwatched episodes."""
+
 _BOXED_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
     {AnimeScreen.EPISODES, AnimeScreen.RELEASES, AnimeScreen.LIST, AnimeScreen.MANGA_LIST}
 )
@@ -689,7 +692,9 @@ def _item(  # noqa: PLR0913, PLR0917
     for position, start, width in columns:
         value: str = values[position].rjust(width) if position in right else values[position]
         status: bool = position == len(values) - 1
-        downloaded: bool = snapshot.screen is AnimeScreen.SUBSCRIPTIONS and position == 1 and not value.startswith("0/")
+        downloaded: bool = (
+            snapshot.screen is AnimeScreen.SUBSCRIPTIONS and position == 1 and not value.startswith("0/")
+        ) or (snapshot.screen is AnimeScreen.LIST and position == _DOWNLOADED_COLUMN and item.unwatched)
         canvas.put(
             row,
             start,

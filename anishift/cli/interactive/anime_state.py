@@ -90,6 +90,7 @@ class AnimeRow:
     mean: str = ""
     score: str = ""
     original: str = ""
+    unwatched: bool = False
 
     @property
     def copy_text(self) -> str:
