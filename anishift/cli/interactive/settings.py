@@ -374,6 +374,14 @@ _CHOICE_LABELS: Final[dict[tuple[str, str], str]] = {
     ("mp4_audio_source", "original"): "Oryginalne audio",
     ("mp4_audio_source", "narration"): "Polski lektor",
     **{("tts_voice_id", alias): voice.label for alias, voice in ELEVENREADER_VOICES.items()},
+    ("tts_voice_id", "pl-PL-MarekNeural"): "Marek",
+    ("tts_voice_id", "pl-PL-ZofiaNeural"): "Zofia",
+    ("tts_output_profile", "aac"): "AAC",
+    ("tts_output_profile", "eac3"): "EAC3",
+    ("tts_output_profile", "flac"): "FLAC",
+    ("tts_output_profile", "mp3"): "MP3",
+    ("tts_output_profile", "opus"): "Opus",
+    ("tts_output_profile", "wav"): "WAV",
 }
 """Polish labels of choice values whose catalog identifiers would read poorly."""
 
