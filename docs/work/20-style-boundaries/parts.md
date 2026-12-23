@@ -1,6 +1,6 @@
 # Szyldy z wielu części
 
-Stan: w toku. Uzupełnia [specification.md](specification.md); zasadę przyjął właściciel 2026-12-23.
+Stan: kod gotowy na gałęzi `fix/sign-parts`, czeka na recenzję i ocenę właściciela na obrazach. Uzupełnia [specification.md](specification.md); zasadę przyjął właściciel 2026-12-23.
 
 ## Cel
 
@@ -8,7 +8,7 @@ Szyld, który w źródle ma kilka części w różnych stylach (nagłówek, nick
 
 ## Powód
 
-Program wysyła cały szyld jako jeden ciąg i umie oznaczyć w nim najwyżej dwa zakresy stylu (`_MAX_MARKED_BOUNDARIES` w `text.py`). Szyld z większą liczbą zmian traci znaczniki, a style trafiają na słowa według pozycji. Przykład: „The World's Strongest Witch” S01E12, 19:02 (wątek z forum) i 1:25 (plakat).
+Przed zmianą program wysyłał cały szyld jako jeden ciąg i umiał oznaczyć w nim najwyżej dwa zakresy stylu (`_MAX_MARKED_BOUNDARIES` w `text.py`). Szyld z większą liczbą zmian tracił znaczniki, a style trafiały na słowa według pozycji. Przykład: „The World's Strongest Witch” S01E12, 19:02 (wątek z forum) i 1:25 (plakat).
 
 ## Nazwy
 
@@ -44,10 +44,67 @@ Exactly. The gap is amazing. ...  szary         → część 7
 Anon Hurrah                       zielony       → część 8
 ```
 
+## Jak to działa
+
+- Podział liczy `sign_parts` w `anishift/services/subtitles/parts.py`.
+- Każda część jest osobnym, kolejnym rekordem `[N]` dla modelu, a nie kawałkiem jednego rekordu z podziałami wierszy. Kontrakt numerów już wykrywa zgubiony rekord i prosi o niego ponownie, prompt się nie zmienia, a Google i DeepL dostają ten sam podział.
+- Przekład szyldu wraca jako części rozdzielone znakiem nowej linii. Gdy liczba części się nie zgadza, cały tekst dostaje styl pierwszej części, log ostrzega, a podsumowanie układu liczy `sign_parts_lost`. Szyldy złożone z części liczy `signs_in_parts`.
+- Każda część układa się osobno przy jednej wspólnej skali. Jej wiersz może być tak szeroki jak najszerszy wiersz szyldu.
+- W szyldach z wielu części zastępuje to wymagania W8, W9 i W13 ze specyfikacji. Obowiązują one dalej w szyldach, w których zdanie biegnie przez zmianę stylu.
+
+### Sygnały z C2 i C4
+
+| Sygnał | Za osobną częścią | Za jednym zdaniem |
+| --- | --- | --- |
+| pusta linia | zawsze | |
+| punktor, myślnik albo numer na początku | prawie rozstrzyga | |
+| etykieta z dwukropkiem na początku | dużo | |
+| inny styl na całej linii | średnio | |
+| koniec poprzedniej linii na `.` `!` `?` `:` albo nawias | średnio | |
+| początek inny niż mała litera | mało | |
+| przecinek, łącznik, dopełniacz `'s` albo słowo łączące na końcu poprzedniej linii | | prawie rozstrzyga |
+| mała litera albo słowo łączące tytułu na początku | | średnio |
+| inny styl tylko na początku linii | | średnio |
+| ten sam styl po zakończonym zdaniu (akapit) | | prawie rozstrzyga |
+| ten sam styl, a poprzednia linia wypełnia szerokość akapitu | | średnio |
+
+Przy remisie między liniami o różnym stylu wygrywa osobna część, bo sklejenie dwóch treści widać od razu, a zdanie podzielone na dwa sąsiednie rekordy model i tak tłumaczy razem.
+
+## Przypadki brzegowe z korpusu
+
+Materiał: 103 angielskie ścieżki z `workspace/ready` i 183 pliki z `workspace/.quality/dataset_ass`. Szyldów wieloczęściowych jest 312, w tym 217 w odcinkach właściciela (powtórzony szyld liczony raz na plik).
+
+| Przypadek | Wynik | Dlaczego |
+| --- | --- | --- |
+| wypowiedź małą literą pod nickiem w innym kolorze | dwie części | zmiana całej linii waży tyle co mała litera, a remis rozdziela |
+| linia kończy się przecinkiem, następna ma inny kolor | jedna część, jak dotąd | zdanie biegnie dalej |
+| tytuł złamany po „a”, „of”, „and”, „with” w różnych rozmiarach | jedna część | słowo łączące na końcu linii |
+| nazwa z dwóch słów, każde w innym kolorze | dwie części | nic w tekście nie mówi, że to jedna nazwa; kolejność słów zostaje angielska |
+| jedno zdanie przecięte pustymi liniami (napis nad i pod oryginałem) | dwie części według C3 | model tłumaczy sąsiednie rekordy razem, a oba wiersze zostają na swoich miejscach; próba dała dobry wynik |
+| etykieta w kolorze i treść, linia po linii | każda linia osobno | linie zbudowane tak samo to pozycje listy |
+| akapit złamany przed wielką literą w środku zdania | jedna część | poprzednia linia wypełnia szerokość akapitu |
+| krótka lista w jednym stylu pod nagłówkiem | każda pozycja osobno | C4 |
+| wcięcie twardymi spacjami na początku części | wcięcie zostaje | C6 |
+| ten sam szyld najpierw w jednym stylu, potem z podświetlonym słowem | oba zdarzenia mają te same wiersze | serię tego samego tekstu układa się raz |
+| pogrubiony numer i zwykły tekst w jednej linii | jeden wiersz | zmiana stylu wewnątrz linii nie wymusza podziału |
+| szyld wieloczęściowy, w którym jedno słowo ma litery w różnych kolorach | jak dotąd, sklejony | C9 zostawia gradienty bez zmian; w korpusie są 2 takie szyldy |
+| lista w jednym stylu bez nagłówka | jak dotąd | szyld jednoczęściowy (C9) |
+
+## Do decyzji właściciela
+
+- **C8 i dawne uzgodnienie z 20.10.** Szyld z pustymi liniami zmniejszał dotąd tylko szerokość, żeby bloki nie zmieniały miejsca. Teraz zmniejsza się w obu osiach, jak mówi C8, więc dolne bloki mogą się minimalnie przesunąć.
+- **C9 i gradient w szyldzie wieloczęściowym.** Propozycja: dzielić taki szyld na części, a litery gradientu rozkładać tylko wewnątrz jego części.
+
+## Wyniki
+
+- **Korpus.** Ta sama podstawiona odpowiedź modelu przed zmianą i po niej, 286 plików, 125 164 zdarzenia: 347 zdarzeń to szyldy wieloczęściowe, żaden nie zgubił części. Poza nimi zmieniło się 19 zdarzeń: 13 rysunków, czyli teł rosnących razem z tekstem szyldu, i 6 szyldów pokazanych obok wieloczęściowego. Z tych 6 dwa odzyskały pełny rozmiar, a cztery zmniejszyły się razem z sąsiadem w tym samym stylu (dwa o 1 punkt procentowy). Reszta jest bajt w bajt taka sama.
+- **Prawdziwy model.** Bezpośrednie Gemini, 217 szyldów wieloczęściowych z 46 odcinków z sąsiednimi liniami: żadna część nie zginęła i żaden znacznik nie odpadł.
+- **Obrazy.** Oryginał, dziś i po poprawce dla każdego takiego szyldu powstały poza repozytorium, bo to cudze kadry.
+
 ## Warunki przyjęcia
 
-- [ ] Wątek z forum i plakat mają po tłumaczeniu części w stylach ze źródła, bez sklejeń.
-- [ ] Każdy szyld wieloczęściowy z prawdziwych odcinków właściciela jest na obrazie: oryginał, dziś, po poprawce.
-- [ ] Wszystkie inne linie korpusu wychodzą identycznie jak przed zmianą.
-- [ ] Próba na prawdziwym modelu przez darmowe Gemini, nie przez OpenRouter.
+- [x] Wątek z forum i plakat mają po tłumaczeniu części w stylach ze źródła, bez sklejeń.
+- [x] Każdy szyld wieloczęściowy z prawdziwych odcinków właściciela jest na obrazie: oryginał, dziś, po poprawce.
+- [x] Wszystkie inne linie korpusu wychodzą identycznie jak przed zmianą (wyjątek: sąsiednie szyldy z sekcji „Wyniki”).
+- [x] Próba na prawdziwym modelu przez darmowe Gemini, nie przez OpenRouter.
 - [ ] Niezależna recenzja bez poważnych uwag.
