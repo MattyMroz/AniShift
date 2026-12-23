@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
 from anishift.errors import ErrorCode, ErrorContext
@@ -49,6 +50,14 @@ _MISNUMBERED_BEFORE_SPLIT: Final[int] = 2
 
 _MAX_MISNUMBERED: Final[int] = 50
 """Misnumbered answers to one batch and its halves before the translation fails; one stubborn line of 400 costs 18."""
+
+
+@dataclass(frozen=True, slots=True)
+class _BatchRun:
+    """Cancellation and misnumbered answers shared by one batch and its halves."""
+
+    cancel: TranslationCancellation | None
+    misnumbered: list[ViolationKind] = field(default_factory=list)
 
 
 class _StreamProgress:
@@ -188,39 +197,37 @@ class LlmTranslateService:
         limit: int = self._config.max_batch_lines or len(texts)
         done: int = 0
         for start in range(0, len(texts), limit):
-            raise_if_cancelled(cancel)
             batch = texts[start : start + limit]
             reporter = _StreamProgress(observer, self.engine_id, done=done, total=len(texts))
-            translated.extend(self._translate_batch(batch, reporter, []))
+            translated.extend(self._translate_batch(batch, reporter, _BatchRun(cancel)))
             done += len(batch)
             if observer is not None:
                 observer.progress(self.engine_id, done, len(texts))
         return translated
 
-    def _translate_batch(
-        self, texts: list[str], reporter: _StreamProgress, misnumbered: list[ViolationKind]
-    ) -> list[BatchedLine]:
-        """Translate one bounded batch, repairing the numbers that failed and splitting it when numbering breaks."""
-        before: int = len(misnumbered)
+    def _translate_batch(self, texts: list[str], reporter: _StreamProgress, run: _BatchRun) -> list[BatchedLine]:
+        """Translate one batch; only a second faulty answer to the same request repairs its numbers or splits it."""
+        before: int = len(run.misnumbered)
+        faulted: tuple[int, ...] = ()
         expected: tuple[int, ...] = tuple(range(len(texts)))
         results: dict[int, str] = {}
         pending: tuple[int, ...] = expected
         validation_error: str | None = None
         for attempt in range(self._config.max_contract_retries + 1):
+            raise_if_cancelled(run.cancel)
             request_body = serialize_request([(number, texts[number]) for number in pending])
             if attempt:
                 reporter.retry(attempt + 1, self._config.max_contract_retries + 1)
             reporter.restart(len(results), pending)
             response = self._try_complete(request_body, reporter, validation_error=validation_error)
             if response is None or self._hit_output_limit(response):
-                return self._split(texts, reporter, misnumbered)
-            parsed = parse_response(response.text, pending)
+                return self._split(texts, reporter, run)
+            parsed = parse_response(response.text, pending, partial=pending == faulted)
             results.update(parsed.entries)
-            pending = tuple(number for number in expected if number not in results)
-            if not pending:
-                return self._as_lines(expected, results)
             if parsed.violation is None:
-                continue
+                return self._as_lines(expected, results)
+            faulted = pending
+            pending = tuple(number for number in expected if number not in results)
             validation_error = parsed.violation.message
             logger.warning(
                 "LLM answer broke the line contract",
@@ -231,11 +238,11 @@ class LlmTranslateService:
             )
             if parsed.violation.kind not in NUMBERING_KINDS:
                 continue
-            misnumbered.append(parsed.violation.kind)
-            if len(misnumbered) >= _MAX_MISNUMBERED:
+            run.misnumbered.append(parsed.violation.kind)
+            if len(run.misnumbered) >= _MAX_MISNUMBERED:
                 break
-            if len(misnumbered) - before >= _MISNUMBERED_BEFORE_SPLIT and len(texts) > 1:
-                return self._split(texts, reporter, misnumbered)
+            if len(run.misnumbered) - before >= _MISNUMBERED_BEFORE_SPLIT and len(texts) > 1:
+                return self._split(texts, reporter, run)
 
         last_violation = validation_error or "No validation diagnosis was available."
         context = ErrorContext(
@@ -258,9 +265,7 @@ class LlmTranslateService:
         except TranslationContextLengthError:
             return None
 
-    def _split(
-        self, texts: list[str], reporter: _StreamProgress, misnumbered: list[ViolationKind]
-    ) -> list[BatchedLine]:
+    def _split(self, texts: list[str], reporter: _StreamProgress, run: _BatchRun) -> list[BatchedLine]:
         """Split a batch the model cannot answer into stable halves or fail one line."""
         if len(texts) == 1:
             context = ErrorContext(
@@ -271,8 +276,8 @@ class LlmTranslateService:
             raise TranslationEngineError(context=context)
         logger.warning("LLM batch is split in halves", lines=len(texts))
         mid = len(texts) // 2
-        left = self._translate_batch(texts[:mid], reporter.branch(0), misnumbered)
-        right = self._translate_batch(texts[mid:], reporter.branch(mid), misnumbered)
+        left = self._translate_batch(texts[:mid], reporter.branch(0), run)
+        right = self._translate_batch(texts[mid:], reporter.branch(mid), run)
         return left + right
 
     def _complete(

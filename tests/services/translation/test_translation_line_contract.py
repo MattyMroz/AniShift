@@ -225,7 +225,32 @@ def test_reordered_numbers_invalidate_the_whole_batch() -> None:
     assert parsed.violation.numbers == ()
 
 
-@pytest.mark.parametrize("response", ["[0] jeden\n[2] trzy", "[0] jeden\n[1] dwa", "[0] jeden\nurwane\n[1] \n[1] dwa"])
+@pytest.mark.parametrize("response", ["[0] jeden\n[1]", "[0] jeden\n[0] raz\n[1] dwa", "[0] jeden\nurwane\n[1] dwa"])
+def test_a_response_that_must_be_whole_trusts_nothing_after_any_violation(response: str) -> None:
+    parsed = parse_response(response, [0, 1], partial=False)
+    lenient = parse_response(response, [0, 1])
+    assert parsed.entries == {}
+    assert parsed.violation is not None
+    assert lenient.violation is not None
+    assert parsed.violation.kind is lenient.violation.kind
+    assert parsed.violation.numbers == ()
+
+
+def test_a_complete_response_that_must_be_whole_is_trusted() -> None:
+    parsed = parse_response("[0] jeden\n[1] dwa", [0, 1], partial=False)
+    assert parsed.violation is None
+    assert parsed.entries == {0: "jeden", 1: "dwa"}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        "[0] jeden\n[2] trzy",
+        "[0] jeden\n[1] dwa",
+        "[0] jeden\nurwane\n[1] \n[1] dwa",
+        "Oto tłumaczenia:\n[0] jeden\n[1] dwa",
+    ],
+)
 def test_a_missing_number_invalidates_the_whole_batch(response: str) -> None:
     parsed = parse_response(response, [0, 1, 2])
     assert parsed.violation is not None

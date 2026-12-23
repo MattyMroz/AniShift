@@ -86,8 +86,8 @@ def serialize_request(items: Sequence[tuple[int, str]]) -> str:
     return "\n".join(f"[{number}] {_escape(text)}" for number, text in items)
 
 
-def parse_response(text: str, expected: Sequence[int]) -> ParsedResponse:
-    """Scan a numbered-line response into trusted entries and one violation."""
+def parse_response(text: str, expected: Sequence[int], *, partial: bool = True) -> ParsedResponse:
+    """Scan a numbered-line response into entries and one violation, which leaves no entry unless ``partial``."""
     order: tuple[int, ...] = tuple(dict.fromkeys(expected))
     lines: list[str] = _significant_lines(text)
     if not lines:
@@ -95,7 +95,7 @@ def parse_response(text: str, expected: Sequence[int]) -> ParsedResponse:
     scan = _Scan(order)
     for line in lines:
         scan.consume(line)
-    return scan.verdict(order)
+    return scan.verdict(order, partial=partial)
 
 
 class _Scan:
@@ -121,10 +121,13 @@ class _Scan:
             return
         self._consume_numbered(int(match.group(1)), match.group(2))
 
-    def verdict(self, order: Sequence[int]) -> ParsedResponse:
+    def verdict(self, order: Sequence[int], *, partial: bool) -> ParsedResponse:
         """Turn the scan into trusted entries plus at most one violation."""
-        if any(number not in self._entries and number not in self._invalid for number in order):
+        seen: set[int] = self._entries.keys() | self._invalid
+        if seen and any(number not in seen for number in order):
             self._reject_batch(ViolationKind.MISSING_NUMBER)
+        if self._kinds and not partial:
+            self._reject_batch(self._kinds[0])
         if self._batch_wide is not None:
             return ParsedResponse(entries={}, violation=_whole_batch(self._batch_wide))
         if not self._kinds:
@@ -164,7 +167,8 @@ class _Scan:
         self._reject(self._last, ViolationKind.MALFORMED_LINE)
 
     def _reject_batch(self, kind: ViolationKind) -> None:
-        self._batch_wide = self._batch_wide or kind
+        if self._batch_wide not in NUMBERING_KINDS:
+            self._batch_wide = kind
 
     def _reject(self, number: int, kind: ViolationKind) -> None:
         """Drop one number from the trusted set and remember why."""

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Callable, Iterable
 from typing import cast
 
@@ -114,6 +115,23 @@ def _give_a_text_two_numbers(lines: _Lines) -> _Lines:
     return list(zip((*numbers, numbers[-1] + 1), (*texts[:2], *texts[1:]), strict=True))
 
 
+def _skip_a_text_and_leave_a_later_number_empty(lines: _Lines) -> _Lines:
+    return _with_a_gap_filled(lines, lambda number: [(number, "")])
+
+
+def _skip_a_text_and_repeat_a_later_number(lines: _Lines) -> _Lines:
+    return _with_a_gap_filled(lines, lambda number: [(number, "pl again"), (number, "pl again")])
+
+
+def _skip_a_text_and_break_a_later_line(lines: _Lines) -> _Lines:
+    return _with_a_gap_filled(lines, lambda number: [(number, "pl again\nwithout a number")])
+
+
+def _with_a_gap_filled(lines: _Lines, fill: Callable[[int], _Lines]) -> _Lines:
+    shifted: _Lines = _skip_a_text_and_a_later_number(lines)
+    return [*shifted[:3], *fill(lines[3][0]), *shifted[3:]]
+
+
 def _drop_the_last_line(lines: _Lines) -> _Lines:
     return lines[:-1]
 
@@ -192,23 +210,33 @@ def test_translate_batch_round_trips_a_line_break_inside_a_subtitle() -> None:
     assert [line.text for line in result] == ["pierwszy\ndrugi"]
 
 
-def test_translate_batch_repairs_only_the_number_without_a_translation() -> None:
-    completer = _FakeCompleter(
-        [
-            _result(_lines((0, "jeden"), (1, ""), (2, "trzy"))),
-            _result(_lines((1, "dwa"))),
-        ]
-    )
-    engine = LlmTranslateService(LlmTranslateConfig(max_contract_retries=1), completer=completer)
+@pytest.mark.parametrize("faulty", ["[1] ", "[1] dwa\n[1] dwa", "[1] dwa\nurwane"])
+def test_translate_batch_repairs_only_the_faulty_number_after_a_second_faulty_answer(faulty: str) -> None:
+    answer: str = f"[0] jeden\n{faulty}\n[2] trzy"
+    completer = _FakeCompleter([_result(answer), _result(answer), _result("[1] dwa")])
+    engine = LlmTranslateService(LlmTranslateConfig(max_contract_retries=2), completer=completer)
 
     result = engine.translate_batch(["one", "two", "three"], source_lang="auto", target_lang="pl")
 
     assert [line.text for line in result] == ["jeden", "dwa", "trzy"]
-    assert len(completer.requests) == 2
-    assert completer.requests[1].user_parts[2] == "[1] two"
+    assert [request.user_parts[2] for request in completer.requests] == [
+        "[0] one\n[1] two\n[2] three",
+        "[0] one\n[1] two\n[2] three",
+        "[1] two",
+    ]
 
 
-@pytest.mark.parametrize("damage", [_skip_a_text, _skip_a_text_and_a_later_number, _give_a_text_two_numbers])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _skip_a_text,
+        _skip_a_text_and_a_later_number,
+        _give_a_text_two_numbers,
+        _skip_a_text_and_leave_a_later_number_empty,
+        _skip_a_text_and_repeat_a_later_number,
+        _skip_a_text_and_break_a_later_line,
+    ],
+)
 def test_translate_batch_discards_a_shifted_answer_and_asks_for_every_line_again(
     damage: Callable[[_Lines], _Lines],
 ) -> None:
@@ -231,11 +259,12 @@ def test_translate_batch_splits_after_a_second_shifted_answer() -> None:
     assert completer.sizes == [8, 8, 4, 4, 2, 2, 4, 4, 2, 2]
 
 
-def test_translate_batch_keeps_trusted_lines_when_a_repair_answer_is_shifted() -> None:
+@pytest.mark.parametrize("shifted", ["[1] trzy", "[1] trzy\n[2] "])
+def test_translate_batch_keeps_trusted_lines_when_a_repair_answer_is_shifted(shifted: str) -> None:
     completer = _FakeCompleter(
         [
-            _result(_lines((0, "jeden"), (1, ""), (2, ""), (3, "cztery"))),
-            _result(_lines((1, "trzy"))),
+            *[_result(_lines((0, "jeden"), (1, ""), (2, ""), (3, "cztery")))] * 2,
+            _result(shifted),
             _result(_lines((1, "dwa"), (2, "trzy"))),
         ]
     )
@@ -244,7 +273,17 @@ def test_translate_batch_keeps_trusted_lines_when_a_repair_answer_is_shifted() -
     result = engine.translate_batch(["one", "two", "three", "four"], source_lang="auto", target_lang="pl")
 
     assert [line.text for line in result] == ["jeden", "dwa", "trzy", "cztery"]
-    assert [request.user_parts[2] for request in completer.requests[1:]] == ["[1] two\n[2] three"] * 2
+    assert [request.user_parts[2] for request in completer.requests[2:]] == ["[1] two\n[2] three"] * 2
+
+
+def test_translate_batch_splits_when_a_preamble_hides_a_missing_number() -> None:
+    shifted = _result("Oto tłumaczenie:\n[0] jeden")
+    completer = _FakeCompleter([shifted, shifted, _result("[0] jeden"), _result("[0] dwa")])
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    result = engine.translate_batch(["one", "two"], source_lang="auto", target_lang="pl")
+
+    assert [line.text for line in result] == ["jeden", "dwa"]
 
 
 def test_translate_batch_fails_after_few_requests_when_every_answer_is_incomplete() -> None:
@@ -268,16 +307,23 @@ def test_translate_batch_stops_at_the_limit_of_incomplete_answers() -> None:
     assert len(completer.sizes) < 100
 
 
-def test_a_cancel_during_the_split_stops_before_the_next_request() -> None:
-    cancelled = TranslationError(context=ErrorContext(code=ErrorCode.CANCELLED, message="cancelled"))
-    completer = _FakeCompleter([_result("[0] jeden"), _result("[0] jeden"), cancelled])
+@pytest.mark.parametrize("cancelled_after", [1, 2, 3])
+def test_a_cancel_between_requests_of_one_batch_stops_before_the_next_request(cancelled_after: int) -> None:
+    cancel = threading.Event()
+
+    def drop_and_cancel(lines: _Lines) -> _Lines:
+        if len(completer.sizes) + 1 == cancelled_after:
+            cancel.set()
+        return lines[:-1] if len(lines) == 4 else lines
+
+    completer = _MisnumberingCompleter(drop_and_cancel)
     engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
 
     with pytest.raises(TranslationError) as raised:
-        engine.translate_batch(["one", "two"], source_lang="auto", target_lang="pl")
+        engine.translate_batch(list("abcd"), source_lang="auto", target_lang="pl", cancel=cancel)
 
-    assert raised.value is cancelled
-    assert len(completer.requests) == 3
+    assert raised.value.context.code is ErrorCode.CANCELLED
+    assert completer.sizes == [4, 4, 2][:cancelled_after]
 
 
 def test_a_shifted_answer_restarts_the_reported_progress() -> None:
@@ -304,36 +350,22 @@ def test_a_shifted_answer_leaves_a_log_entry_without_subtitle_text() -> None:
     assert "secret" not in "".join(logged)
 
 
-def test_translate_batch_repairs_the_number_a_stray_line_invalidated() -> None:
-    completer = _FakeCompleter(
-        [
-            _result("[0] jeden\n[1] dwa\nGotowe, oto tłumaczenie!"),
-            _result(_lines((1, "dwa"))),
-        ]
-    )
-    engine = LlmTranslateService(LlmTranslateConfig(max_contract_retries=1), completer=completer)
-
-    result = engine.translate_batch(["one", "two"], source_lang="auto", target_lang="pl")
-
-    assert [line.text for line in result] == ["jeden", "dwa"]
-    assert completer.requests[1].user_parts[2] == "[1] two"
-
-
 def test_translate_batch_retry_part_carries_a_safe_diagnosis() -> None:
     completer = _FakeCompleter(
         [
-            _result(_lines((0, "zażółcona"), (1, ""))),
+            *[_result(_lines((0, "zażółcona"), (1, "")))] * 2,
             _result(_lines((1, "gęślą"))),
         ]
     )
-    engine = LlmTranslateService(LlmTranslateConfig(max_contract_retries=1), completer=completer)
+    engine = LlmTranslateService(LlmTranslateConfig(max_contract_retries=2), completer=completer)
 
     engine.translate_batch(["one", "two"], source_lang="auto", target_lang="pl")
 
-    retry_part = completer.requests[1].user_parts[-1]
-    assert len(completer.requests[1].user_parts) == 4
-    assert "Numery do poprawienia: 1" in retry_part
-    assert "zażółcona" not in retry_part
+    whole, repair = (request.user_parts for request in completer.requests[1:])
+    assert (len(whole), len(repair)) == (4, 4)
+    assert "Popraw całą partię" in whole[-1]
+    assert "Numery do poprawienia: 1" in repair[-1]
+    assert "zażółcona" not in whole[-1] + repair[-1]
 
 
 def test_translate_batch_does_not_split_after_contract_retry_budget() -> None:
