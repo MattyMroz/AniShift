@@ -161,12 +161,12 @@ _LISTED: Final[tuple[Action, ...]] = (("/", "szukaj"), *_COPY)
 """Actions every catalogue list lists only under ?."""
 
 _UNDO_ADDED: Final[Action] = ("Ctrl+Z", "cofnij")
-"""Action of the search results that takes back a change made with N."""
+"""Action of the search results and the episodes that takes back a change made with N."""
 
 _RESULT_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
     {_UNDO_ADDED: "Cofa ostatnią zmianę listy MyAnimeList zrobioną tutaj klawiszem N"}
 )
-"""What the keys of the search results do, where some of them mean something else than on other screens."""
+"""What the keys of the search results and the episodes do, where they mean something else than on other screens."""
 
 _MAX_BATCH: Final[int] = MAX_EPISODE_KEYS
 """Most episodes one D press sends to the owner, matching its batch limit."""
@@ -418,10 +418,14 @@ class AnimeController:
             self._spawn(self._load_draft, (anilist_id, generation))
 
     def chosen_title(self) -> tuple[int | None, str] | None:
-        """Return the MyAnimeList number and the name of the search result under the cursor, None without results."""
+        """Return the MyAnimeList number and name of the result under the cursor or of the shown episodes, else None."""
         with self._lock:
-            chosen: TitleCandidate | FranchiseEntry | None = None if self._details_open else self._chosen()
-            return None if chosen is None else (chosen.mal_id, entry_title(chosen.english, chosen.romaji))
+            chosen: TitleCandidate | FranchiseEntry | None = self._chosen()
+            if self._screen is _Screen.EPISODES and self._range_input is None:
+                chosen = self._entry
+            if chosen is None or self._details_open:
+                return None
+            return chosen.mal_id, entry_title(chosen.english, chosen.romaji)
 
     def _chosen(self) -> TitleCandidate | FranchiseEntry | None:
         if self._screen is _Screen.TITLES and self._candidates:
@@ -1308,17 +1312,22 @@ class AnimeController:
             *((("A", "wszystkie"),) if free else ()),
             *((("P", "ponownie"),) if free and not retry and self._repeatable_episode() else ()),
         ]
+        known: bool = self._entry is not None and self._known_list() is not None
+        listing: tuple[Action, ...] = (("N", "na listę"),) if known else ()
+        shared: tuple[Action, ...] = (*((_UNDO_ADDED,) if known else ()), *_LISTED)
         row: Mapping[str, object] | None = self._subscription
         if row is None:
             footer.append(("S", "subskrybuj"))
-            return ScreenActions(tuple(footer), (*more, *_LISTED))
+            return ScreenActions((*footer, *listing), (*more, *shared), _RESULT_DESCRIPTIONS)
         toggle: Action = ("W", "wznów" if row.get("paused") else "wstrzymaj")
         waiting: bool = self._waiting_number() is not None
         footer.append(("T", "pobierz teraz") if waiting else toggle)
         if self._on_episode():
             footer.append(("E", "obejrzane"))
         subscription: tuple[Action, ...] = (*((toggle,) if waiting else ()), ("R", "sprawdź teraz"), ("Del", "usuń"))
-        return ScreenActions(tuple(footer), (*subscription, *more, ("S", "subskrybuj"), *_LISTED))
+        return ScreenActions(
+            (*footer, *listing), (*subscription, *more, ("S", "subskrybuj"), *shared), _RESULT_DESCRIPTIONS
+        )
 
     def _on_episode(self) -> bool:
         return self._positions.get(_Screen.EPISODES, 0) < len(self._shown_episodes())

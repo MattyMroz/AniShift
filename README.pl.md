@@ -142,7 +142,7 @@ wejdziesz na zakładkę ponownie.
 
 Wyniki wyszukiwania w zakładce Anime pokazują twoją ocenę i obejrzane odcinki przy każdym sezonie, który jest na twojej
 liście. **N** otwiera tam ten sam formularz dla tytułu pod kursorem, także spoza listy, a wyjście z niego wraca do tych
-samych wyników. **Ctrl+Z** w wynikach cofa to, co tam zmieniono.
+samych wyników. Działa też na liście odcinków, dla ich tytułu. **Ctrl+Z** cofa tam to, co zmieniono klawiszem **N**.
 
 ### Przetwarzanie i Biblioteka
 

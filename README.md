@@ -143,7 +143,8 @@ A changed title keeps its place until you switch the filter or the order, search
 
 The search results in Anime show your score and watched episodes beside every season that is on your list. **N** there
 opens the same form for the title under the cursor, also for one that is not on your list, and leaving it comes back to
-the same results. **Ctrl+Z** in the results takes back what you changed there.
+the same results. It works in the list of episodes too, for the title they belong to. **Ctrl+Z** there takes back what
+you changed with **N**.
 
 ### Processing and the library
 

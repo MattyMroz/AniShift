@@ -343,6 +343,14 @@ def _candidates(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     return probe
 
 
+def _episodes_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _episodes(monkeypatch))
+
+
+def _u08_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _u08(monkeypatch))
+
+
 def _files(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     probe: _Probe = _episodes_file(monkeypatch)
     probe.panel.handle_key("enter")
@@ -562,6 +570,8 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
     "entries": _entries,
     "titles_listed": _titles_listed,
     "entries_listed": _entries_listed,
+    "episodes_listed": _episodes_listed,
+    "u08_listed": _u08_listed,
     "episodes": _episodes,
     "episodes_file": _episodes_file,
     "episodes_ordered": _episodes_ordered,
@@ -598,6 +608,17 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
     "titles_listed": (("Enter", "wybierz"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
     "entries_listed": (("Enter", "odcinki"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
     "episodes": (("Space", "zaznacz"), ("D", "pobierz"), ("B", "Blu-ray"), ("S", "subskrybuj"), *_FRESH_MORE, *_LISTED),
+    "episodes_listed": (
+        ("Space", "zaznacz"),
+        ("D", "pobierz"),
+        ("B", "Blu-ray"),
+        ("S", "subskrybuj"),
+        ("N", "na listę"),
+        *_FRESH_MORE,
+        ("Ctrl+Z", "cofnij"),
+        *_LISTED,
+    ),
+    "u08_listed": (*_U08_FRESH[:5], ("N", "na listę"), *_U08_FRESH[5:-2], ("Ctrl+Z", "cofnij"), *_LISTED),
     "episodes_file": (
         ("Enter", "wskaż plik"),
         ("B", "Blu-ray"),
@@ -681,6 +702,8 @@ _ALIASES: Final[dict[str, frozenset[str]]] = {
     "problem": frozenset({"enter"}),
     "episodes_file": frozenset({"text:i"}),
     "episodes": frozenset({"enter"}),
+    "episodes_listed": frozenset({"enter"}),
+    "u08_listed": frozenset({"text:f", "text:x", "enter"}),
     "episodes_failed": frozenset({"text:d", "text:i", "enter"}),
     "u08": frozenset({"text:f", "text:x", "enter"}),
     "u08_waiting": frozenset({"text:f", "text:x", "enter"}),
@@ -695,6 +718,7 @@ _APPLIES: Final[dict[tuple[str, str], str]] = {
     ("library_episodes", "text:e"): "library_numbered",
     ("episodes", "text:p"): "episodes_ordered",
     ("episodes", "text:s"): "episodes_airing",
+    ("episodes_listed", "text:s"): "episodes_airing",
     ("episodes_failed", "text:s"): "episodes_airing",
     ("episodes_file", "space"): "episodes",
     ("episodes_file", "text:d"): "episodes",
@@ -773,6 +797,7 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
         base: str = name.removesuffix("_details") if name in {"episodes_details", "u08_details"} else name
         probe: _Probe = _FIXTURES[base.removesuffix("_help")](monkeypatch)
         monkeypatch.setattr(probe.panel._mal, "watch", lambda *arguments: probe.work.append(arguments))
+        monkeypatch.setattr(probe.panel._mal, "_run", lambda _: None)
         built.append(probe.panel)
         probe.panel.render(80, 24)
         return probe

@@ -198,10 +198,14 @@ wierszu pod kursorem.
   potem `Ocena`. Nieudany odczyt listy nie zatrzymuje wyszukiwania. To wyjątek od Z2 na prośbę właściciela.
 - **W29. `N` w wynikach wyszukiwarki** w zakładce Anime (`N na listę`) otwiera formularz z W13 dla tytułu pod kursorem,
   żeby tytuł wpisywać tylko raz (właściciel, 2026-12-24).
+  - Działa też na ekranie odcinków, dla wpisu, którego odcinki widać, bo tytuł z jednym wpisem otwiera go od razu; także
+    gdy odcinki otwarto z Subskrypcji albo z Listy. Wraca ten sam ekran z tym samym kursorem i zaznaczeniami.
   - Tytuł z listy otwiera swój wpis. Tytuł spoza niej ma status Planowane jak w W17 i trafia na listę dopiero po zapisie.
+    Tytuł spoza listy, który AniShift pobrał, ma status Oglądam jak w W22.
   - Każde wyjście działa jak w W13, także pytania przy zmianie na MAL i przy końcu rezydenta, a potem wracają te same
     wyniki, z tym samym kursorem i wpisanym tekstem. Zapis od razu widać w kolumnach `Ocena` i `Odcinki`.
-  - Komunikat o zapisie stoi pod wynikami, a `Ctrl+Z` cofa tę zmianę także stamtąd.
+  - Komunikat o zapisie stoi pod wynikami, a `Ctrl+Z` cofa tę zmianę także stamtąd. Cofa tam tylko zmiany zrobione
+    klawiszem `N` i tylko wtedy, gdy taka zmiana jest ostatnia; późniejszą zmianę z Listy cofa się na Liście.
   - `S` subskrybuje jak dotąd i niczego nie zmienia na liście.
   - Bez konta MAL klawisza nie ma w stopce, a naciśnięty mówi, gdzie się zalogować. Tytuł bez numeru MAL mówi to jednym
     zdaniem. W polu wpisywania `n` jest literą.
@@ -220,7 +224,7 @@ klawisz już tak działa; na Liście kopiowanie zostaje pod zaznaczeniem myszą 
 
 ## Warunki przyjęcia
 
-- [ ] Każde wymaganie W1–W28 ma test albo opisaną próbę na działającym panelu.
+- [ ] Każde wymaganie W1–W29 ma test albo opisaną próbę na działającym panelu.
 - [ ] Zrzuty 120×32, 80×24 i 200×40 zestawione z Subskrypcjami i Biblioteką w tych samych rozmiarach: ten sam układ,
   nagłówki, odstępy i podpowiedzi.
 - [ ] Panel przeszedł w prawdziwej konsoli Windows pełną drogę: filtr, szukanie, `+`, `−`, ocena, `C`, formularz,

@@ -2422,7 +2422,9 @@ class StateController:
     def breadcrumb(self) -> tuple[str, ...]:
         """Return the breadcrumb levels above the shown content: only the log's own level over the whole-app log."""
         with self._lock:
-            return self._view_crumbs() if self._log is None else (_LOG_CRUMB,)
+            if self._log is not None:
+                return (_LOG_CRUMB,)
+            return () if self._mal.editing else self._view_crumbs()
 
     def _view_crumbs(self) -> tuple[str, ...]:
         if self._tab == _Tab.ANIME and self._anime is not None:

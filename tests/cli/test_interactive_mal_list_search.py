@@ -11,10 +11,19 @@ from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
 from test_interactive_mal_list import _NOW, _entry, _frame, _names
 from test_interactive_mal_list_edit import _click, _edits, _end_resident, _form, _hold, _Jobs, _refusal
-from test_interactive_mal_list_links import _LISTED, _on, _Owner, _said, _season
+from test_interactive_mal_list_links import _LISTED, _OUTSIDE, _on, _Owner, _said, _season
 from test_interactive_mal_list_links import _build as _built
 
-from anishift.application import ListRefusal, ListRow, MalKind, MalListed, MalStatus, TitleCandidate, TitleStatus
+from anishift.application import (
+    FranchiseEntry,
+    ListRefusal,
+    ListRow,
+    MalKind,
+    MalListed,
+    MalStatus,
+    TitleCandidate,
+    TitleStatus,
+)
 from anishift.application.mal_list.types import ListConnection
 from anishift.cli.interactive.anime import AnimeController, _Screen
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
@@ -62,7 +71,7 @@ def _search(controller: StateController) -> None:
     controller._switch_tab(_Tab.ANIME)
     drafts._anime(controller).start_search()
     drafts._keys(controller, "text:kuroi", "enter")
-    assert drafts._anime(controller)._screen is _Screen.TITLES
+    assert drafts._anime(controller)._screen in {_Screen.TITLES, _Screen.EPISODES}
 
 
 def _press(controller: StateController, *keys: str) -> None:
@@ -153,7 +162,7 @@ def test_ctrl_z_on_the_results_takes_back_only_what_was_changed_there(panel: Sta
     assert "Cofnięto: Alpha · bez oceny" in _frame(panel)
     assert owner.mal.listed("Alpha")[1] == 0
     _press(panel, "undo")
-    assert "Nie ma czego cofnąć w wynikach wyszukiwarki" in _frame(panel)
+    assert "Nie ma tu czego cofnąć" in _frame(panel)
 
     sent: int = len(owner.mal.sent())
     panel._switch_tab(_Tab.LIST)
@@ -350,15 +359,128 @@ def test_the_results_work_while_the_title_is_read_and_another_key_calls_the_form
     panel.close()
 
 
-def test_n_is_a_letter_in_the_field_and_leaves_the_episodes_alone(panel: StateController, owner: _Owner) -> None:
+@pytest.fixture
+def alone(monkeypatch: pytest.MonkeyPatch, owner: _Owner) -> None:
+    entry: Callable[[int], FranchiseEntry] = drafts._entry
+    monkeypatch.setattr(drafts, "_entry", lambda number: replace(entry(number), english="Alpha", mal_id=11))
+    owner.titles = (_candidate(1, "Alpha", 11),)
+
+
+def _episodes(controller: StateController) -> tuple[object, ...]:
+    anime: AnimeController = drafts._anime(controller)
+    _frame(controller)
+    return controller._shown_tab(), anime._screen, anime._view.cursor, frozenset(anime._episode_marks)
+
+
+def _from_search(controller: StateController) -> None:
+    _press(controller, "text:/", "enter")
+
+
+def _from_subscriptions(controller: StateController) -> None:
+    controller._subscriptions = [drafts._row("a", "Alpha")]
+    controller._switch_tab(_Tab.SUBSCRIPTIONS)
+    _press(controller, "enter")
+
+
+def _from_list(controller: StateController) -> None:
+    controller._switch_tab(_Tab.LIST)
+    _on(controller, "Alpha")
+    _press(controller, "text:d", "text:a")
+
+
+@pytest.mark.usefixtures("alone")
+@pytest.mark.parametrize(
+    ("open_episodes", "back"),
+    [(_from_search, _Tab.ANIME), (_from_subscriptions, _Tab.SUBSCRIPTIONS), (_from_list, _Tab.LIST)],
+)
+def test_n_on_the_episodes_opens_their_entry_and_comes_back_to_the_same_place(
+    panel: StateController, owner: _Owner, open_episodes: Callable[[StateController], None], back: _Tab
+) -> None:
+    open_episodes(panel)
+    drafts._anime(panel)._episode_marks.clear()
+    _press(panel, "home", "space", "down")
+    before: tuple[object, ...] = _episodes(panel)
+    assert before[1:] == (_Screen.EPISODES, 1, frozenset({1}))
+    assert "N na listę" in _frame(panel)
+    crumbs: tuple[str, ...] = panel.breadcrumb()
+    _press(panel, "text:n")
+    assert tuple(_form(panel).values()) == ("Oglądam", "brak", "0/4")
+    assert panel._shown_tab() == before[0]
+    assert (len(crumbs), panel.breadcrumb()) == (2, ())
+    _press(panel, "down", "text:9", "escape")
+
+    assert _episodes(panel) == before
+    assert panel.breadcrumb() == crumbs
+    assert "Alpha · ocena 9 · Ctrl+Z cofnij" in _frame(panel)
+    _press(panel, "undo")
+    assert owner.mal.listed("Alpha")[1] == 0
+    assert _episodes(panel) == before
+    _press(panel, "escape")
+    assert panel._tab == back
+
+
+@pytest.mark.usefixtures("alone")
+@pytest.mark.parametrize("open_episodes", [_from_search, _from_subscriptions, _from_list])
+def test_a_question_of_the_form_over_the_episodes_is_never_answered_by_a_click_on_the_shown_tab(
+    panel: StateController, owner: _Owner, open_episodes: Callable[[StateController], None]
+) -> None:
+    open_episodes(panel)
+    _press(panel, "text:n", "down", "text:9")
+    owner.mal.phone("Alpha", progress=2)
+    panel._mal.changed(owner.mal.revision)
+    frame: Text = panel.render(120, 32)
+    lines: list[str] = frame.plain.splitlines()
+    row: int = next(index for index, line in enumerate(lines) if "Biblioteka" in line)
+    name: str = ("Anime", "Lista", "Subskrypcje")[panel._shown_tab()]
+    assert click_at(frame, TextPoint(row, lines[row].index(name))).kind is not ClickKind.CRUMB
+    _press(panel, "escape")
+    assert "zapisać to, co widać?" in _frame(panel)
+    _press(panel, "enter")
+
+    assert owner.mal.listed("Alpha")[1:] == (9, 2)
+    assert drafts._anime(panel)._screen is _Screen.EPISODES
+
+
+@pytest.mark.usefixtures("alone")
+def test_ctrl_z_on_the_episodes_leaves_an_episode_marked_with_e_alone(panel: StateController, owner: _Owner) -> None:
+    _from_subscriptions(panel)
+    _press(panel, "text:n", "down", "text:9", "enter", "text:e")
+    assert "Alpha · 1/4" in _frame(panel)
+    _press(panel, "undo")
+
+    assert "Nie ma tu czego cofnąć" in _frame(panel)
+    assert owner.mal.listed("Alpha")[1:] == (9, 1)
+
+
+@pytest.mark.usefixtures("alone")
+def test_n_is_a_letter_in_the_search_and_in_the_range(panel: StateController, owner: _Owner) -> None:
     _press(panel, "text:/", "text:n")
     assert drafts._anime(panel)._query == "kuroin"
     assert not panel._mal.editing
-    _press(panel, "enter", "home", "enter", "text:n")
+    _press(panel, "enter", "text:z", "text:n")
 
-    assert drafts._anime(panel)._screen is _Screen.EPISODES
+    assert drafts._anime(panel)._range == "n"
     assert not panel._mal.editing
     assert _asked(owner) == []
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_downloaded_title_outside_the_list_starts_with_watching_as_on_the_list(
+    panel: StateController, owner: _Owner, listed: bool
+) -> None:
+    owner.titles = (_candidate(5, "Zulu", 14), _candidate(1, "Alpha", 11))
+    if not listed:
+        owner.mal.entries = _LISTED
+        owner.mal.outside = (_OUTSIDE,)
+        panel._mal._reload()
+    _press(panel, "text:/", "enter")
+    _at(panel, "Zulu")
+    _press(panel, "text:n")
+    assert tuple(_form(panel).values()) == ("Oglądam", "brak", "0/1")
+    assert "Enter dodaj na listę · Esc wróć bez dodania" in _frame(panel)
+    _press(panel, "enter")
+
+    assert owner.mal.listed("Zulu") == (MalStatus.CURRENT, 0, 0)
 
 
 def test_n_works_on_every_season_of_a_series(panel: StateController, owner: _Owner) -> None:

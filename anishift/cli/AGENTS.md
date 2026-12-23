@@ -60,8 +60,9 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
     pamięta wpis w `_from_list` i wraca przez `AnimeResult.LIST`; zapis i odmowa szkicu wracają przez `link_list`.
   - `E` w Bibliotece i w odcinkach subskrypcji idzie przez `MalListTab.watch` na własnym połączeniu. Cofnięcie trafia na
     stos Listy (`_undo`), bo `Ctrl+Z` na innych zakładkach cofa to, co dotąd. Odmowę po zmianie zakładki mówi Lista.
-  - `N` na wyniku wyszukiwarki Anime otwiera formularz Listy nad wynikami, bez zmiany zakładki, bo zmiana zakładki z Anime
-    kasuje wyniki otwarte z innej zakładki. `StateController._shows_list` mówi, że widać Listę albo ten formularz; nowe
+  - `N` na wyniku wyszukiwarki i na liście odcinków w Anime otwiera formularz Listy nad nimi, bez zmiany zakładki, bo
+    zmiana zakładki z Anime kasuje ekran otwarty z innej zakładki. Formularz nie ma okruszków, bo kliknięty okruszek
+    naciska `Esc` kilka razy i odpowiedziałby na pytanie formularza. `StateController._shows_list` mówi, że widać Listę albo ten formularz; nowe
     miejsce, które pyta o zakładkę Lista, pyta o niego. Do wyjścia z zakładki Anime `MalListTab` jest wtedy otwarta
     (`_visiting`, `enter`), więc koniec rezydenta, zmiana na MAL i zmiana konta działają jak na Liście, a odpowiedź stoi pod
     wynikami (`found_notice`). Klawisze wyników przechodzą najpierw przez `handle_found`. `Ctrl+Z` cofa stamtąd tylko

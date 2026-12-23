@@ -229,8 +229,8 @@ _SEARCHING: Final[str] = "Szukam w MyAnimeList…"
 _NOTHING_TO_UNDO: Final[str] = "Nie ma czego cofnąć na Liście"
 """Answer to Ctrl+Z before any change of this panel."""
 
-_NOTHING_TO_UNDO_HERE: Final[str] = "Nie ma czego cofnąć w wynikach wyszukiwarki"
-"""Answer to Ctrl+Z on the search results when the last change was made elsewhere."""
+_NOTHING_TO_UNDO_HERE: Final[str] = "Nie ma tu czego cofnąć"
+"""Answer to Ctrl+Z on the search results or the episodes when the last change was made elsewhere."""
 
 _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -1057,7 +1057,7 @@ class MalListTab:
             return True
 
     def handle_found(self, key: str, mal_id: int | None, title: str) -> bool:
-        """Consume a key pressed on the search result *title* of the Anime tab and report whether the list took it."""
+        """Consume a key pressed on *title* in the results or episodes of Anime and report whether the list took it."""
         with self._lock:
             repeated: bool = self._repeats(key)
             adding: bool = key.casefold() == "text:n"
@@ -1353,8 +1353,13 @@ class MalListTab:
                 self._speech.say(Message("", safe_text(title), f" · {_passing_refusal(row)}{hint}"))
             else:
                 self._speech.begin()
-                self._form = EntryForm((self._learned(row),))
+                self._form = EntryForm((self._learned(row),), status=self._first_status(row))
         self._invalidate()
+
+    def _first_status(self, row: ListRow) -> MalStatus:
+        shown: bool = row.title.mal_id in self._views[row.title.kind].rows
+        downloaded: bool = row.local is not None and row.local.downloaded is not None
+        return MalStatus.CURRENT if shown or downloaded else MalStatus.PLANNED
 
     def _learned(self, row: ListRow) -> ListRow:
         if row.listed is None:
@@ -1635,7 +1640,7 @@ class MalListTab:
             self._work_soon()
 
     def found_notice(self, width: int) -> str:
-        """Return the line under the search results about the last key handled there for the list, empty without one."""
+        """Return the line under the results or episodes about the last key handled there for the list, or nothing."""
         with self._lock:
             sentence: Message | None = self._speech.current() if self._visiting else None
             if sentence is None:
