@@ -44,7 +44,7 @@ from anishift.application.intents import (
     TranslationAction,
 )
 from anishift.application.planning import (
-    MISSING_KEY_PROBLEMS,
+    SERVICE_PROBLEMS,
     ExecutionPlan,
     GroupPlan,
     PlanProblem,
@@ -286,7 +286,7 @@ def replan(  # noqa: PLR0913 - every planning input stays an explicit call-site 
 ) -> ExecutionPlan:
     """Plan the unfinished groups of a saved run again under *settings*, over only the files it was accepted with.
 
-    A service the settings leave without a key blocks only the steps that *done* does not already cover.
+    A service the settings leave without its key or voice blocks only the steps that *done* does not already cover.
     """
     unfinished: dict[str, GroupIntent] = {group.group_id: group.intent for group in saved.groups if group.task_ids}
     accepted: frozenset[str] = frozenset(artifact.artifact_id for artifact in saved.artifacts)
@@ -406,11 +406,11 @@ def _plan(  # noqa: PLR0913 - every planning input stays an explicit call-site c
 
 
 def _with_service_problems(plan: GroupPlan, owed: frozenset[TaskKind], settings: RunSettingsSnapshot) -> GroupPlan:
-    """Block *plan* for every step it still owes whose chosen service has no key."""
+    """Block *plan* for every step it still owes whose chosen service lacks its key or voice."""
     problems: tuple[PlanProblem, ...] = tuple(
-        PlanProblem(code, "The chosen service needs a key before this work can start", plan.group_id)
-        for kind, code in MISSING_KEY_PROBLEMS.items()
-        if kind in owed & settings.missing_keys
+        PlanProblem(code, "The chosen service needs its key and voice before this work can start", plan.group_id)
+        for code, kind in SERVICE_PROBLEMS.items()
+        if code in settings.service_problems and kind in owed
     )
     return replace(plan, problems=(*plan.problems, *problems)) if problems else plan
 
@@ -874,8 +874,7 @@ class _GroupPlanner:
     def _synthesize_speech(
         self, script: Artifact, timeline: NarrationTimeline, signs: Artifact | None = None
     ) -> Artifact:
-        if self.settings.tts_voice_missing:
-            self._problem("tts_voice_missing", "Choose an ElevenLabs voice before narration can start")
+
         manifest: Artifact = self._intermediate(ArtifactKind.TTS_MANIFEST, f"tts-manifest-{timeline.value}")
         self._add_task(
             TaskKind.SYNTHESIZE_SPEECH,

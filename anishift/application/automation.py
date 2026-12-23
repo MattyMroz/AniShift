@@ -223,7 +223,7 @@ from anishift.application.owner_actions import (
     of_processing,
 )
 from anishift.application.planner import auto_group_products
-from anishift.application.planning import MISSING_KEY_PROBLEMS, ExecutionPlan, PlanTask, TaskKind, TaskState
+from anishift.application.planning import SERVICE_PROBLEMS, ExecutionPlan, PlanTask, TaskKind, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
 from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint, without_groups
@@ -713,7 +713,6 @@ _SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
         _START_FAILED: "Auto nie mogło zacząć pracy, szczegóły w logu",
         _UNREADABLE_VIDEO: "nie da się odczytać pliku wideo",
         "audio_source_missing": "brak ścieżki audio, więc nie ma czego zmiksować z lektorem",
-        "tts_voice_missing": "nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos",
     }
 )
 """Polish cause of each source Auto cannot take, keyed by its reason or its blocking plan problem."""
@@ -750,10 +749,10 @@ _TOOLLESS_KINDS: Final[frozenset[TaskKind]] = frozenset(
 )
 """Steps an outage of the media tools does not stop."""
 
-_KEY_OUTAGES: Final[Mapping[str, NotificationKey]] = MappingProxyType(
-    {problem: ("settings", problem, "") for problem in MISSING_KEY_PROBLEMS.values()}
+_SERVICE_OUTAGES: Final[Mapping[str, NotificationKey]] = MappingProxyType(
+    {problem: ("settings", problem, "") for problem in SERVICE_PROBLEMS}
 )
-"""Notification key of each missing service key, held until the settings no longer need or lack it."""
+"""Notification key of each missing service key or voice, held until the settings no longer need or lack it."""
 
 _LIBRARY_OUTAGE: Final[NotificationKey] = ("library", "unreadable", "")
 """Notification key of a library that keeps refusing its reads, held until one read succeeds."""
@@ -776,10 +775,13 @@ _OUTAGES: Final[Mapping[NotificationKey, str]] = MappingProxyType(
         _CLIENT_OUTAGE: "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min",
         _NAMES_OUTAGE: "Pobrane odcinki czekają na nazwę: AniList od 30 min nie podaje tytułu, próbuję dalej",
         _TOOLS_OUTAGE: "Praca stoi: nie da się uruchomić FFmpeg albo MKVToolNix, próbuję dalej co 5 min",
-        _KEY_OUTAGES["translation_key_missing"]: (
+        _SERVICE_OUTAGES["translation_key_missing"]: (
             "Praca stoi: brak klucza usługi tłumaczenia, dodaj go w Ustawienia → Połączenia"
         ),
-        _KEY_OUTAGES["tts_key_missing"]: "Praca stoi: brak klucza ElevenLabs, dodaj go w Ustawienia → Połączenia",
+        _SERVICE_OUTAGES["tts_key_missing"]: "Praca stoi: brak klucza ElevenLabs, dodaj go w Ustawienia → Połączenia",
+        _SERVICE_OUTAGES["tts_voice_missing"]: (
+            "Praca stoi: nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos"
+        ),
     }
 )
 """Polish message of each outage that holds every episode at once, reported once until it ends."""
@@ -1908,17 +1910,15 @@ class AutomationOwner:
             self._reconcile = True
         self._queue_inspection()
 
-    def _settle_keys(self) -> None:
-        """End the outage of every service key the current settings no longer lack."""
-        reported: tuple[str, ...] = tuple(code for code, key in _KEY_OUTAGES.items() if key in self._state.notified)
+    def _settle_services(self) -> None:
+        """End the outage of every service key and voice the current settings no longer lack."""
+        reported: tuple[str, ...] = tuple(code for code, key in _SERVICE_OUTAGES.items() if key in self._state.notified)
         if not reported:
             return
-        missing: frozenset[str] = frozenset(
-            MISSING_KEY_PROBLEMS[kind] for kind in self._service.run_settings().missing_keys
-        )
+        missing: frozenset[str] = self._service.run_settings().service_problems
         for code in reported:
             if code not in missing:
-                self._settle_outage(_KEY_OUTAGES[code])
+                self._settle_outage(_SERVICE_OUTAGES[code])
 
     def _report_outage(self, outage: NotificationKey, covered: frozenset[NotificationKey] = frozenset()) -> None:
         """Tell the owner once about one outage, recording the *covered* episodes its notice speaks for."""
@@ -2007,7 +2007,7 @@ class AutomationOwner:
         if self._shutting_down or workspace is None:
             return
         try:
-            self._settle_keys()
+            self._settle_services()
             if workspace.groups:
                 self._admit_library(workspace)
             else:
@@ -2141,14 +2141,14 @@ class AutomationOwner:
                 self._fresh_sources.difference_update(artifact.path for artifact in group.artifacts)
 
     def _report_refusal(self, group: InspectedSourceGroup, plan: ExecutionPlan) -> None:
-        """Report what stops *group* itself, or the missing service keys that stop every group alike."""
+        """Report what stops *group* itself, or the missing service keys and voice that stop every group alike."""
         codes: tuple[str, ...] = _blocking_codes(plan)
-        own: tuple[str, ...] = tuple(code for code in codes if code not in _KEY_OUTAGES)
+        own: tuple[str, ...] = tuple(code for code in codes if code not in _SERVICE_OUTAGES)
         if own:
             self._report_source(group, own[0])
             return
         for code in codes:
-            self._report_outage(_KEY_OUTAGES[code])
+            self._report_outage(_SERVICE_OUTAGES[code])
 
     def _file_origin(self, group: InspectedSourceGroup, *, downloaded: bool = False) -> RequestOrigin | None:
         paths: set[Path | None] = {artifact.path for artifact in group.artifacts}
@@ -4719,7 +4719,7 @@ class AutomationOwner:
         self._pool.submit(self._repeat_runs, due)
 
     def _stands(self, request: ProcessingRequest) -> bool:
-        """Whether a repeat of *request* would only meet the missing key or the missing tool that stopped it."""
+        """Whether a repeat of *request* would only meet the missing key, voice or tool that stopped it."""
         if request.request_id in self._held_runs:
             return True
         return _TOOLS_OUTAGE in self._state.notified and any(
@@ -9134,14 +9134,14 @@ class AutomationOwner:
             self._failed_recovery(request, "The saved run could not be admitted; explicitly resume it from Manual")
 
     def _refuse_recovery(self, request: ProcessingRequest, codes: tuple[str, ...]) -> None:
-        """Leave the saved steps of a refused run alone, waiting for a missing key or reporting any other cause."""
+        """Leave the saved steps of a refused run alone, waiting for its service or reporting any other cause."""
         logger.warning("The new plan of an unfinished run is refused", request_id=request.request_id, reasons=codes)
-        if not _KEY_OUTAGES.keys() >= set(codes):
+        if not _SERVICE_OUTAGES.keys() >= set(codes):
             self._failed_recovery(request, _RECOVERY_BLOCKED)
             return
         self._held_runs.add(request.request_id)
         for code in codes:
-            self._report_outage(_KEY_OUTAGES[code])
+            self._report_outage(_SERVICE_OUTAGES[code])
         if planned_retry(request) is not None or request.state is RequestState.PAUSED:
             return
         paused: ProcessingRequest = replace(request, state=RequestState.PAUSED)

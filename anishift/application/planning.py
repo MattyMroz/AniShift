@@ -41,13 +41,21 @@ class TaskKind(StrEnum):
     PUBLISH_ARTIFACT = "publish_artifact"
 
 
-MISSING_KEY_PROBLEMS: Final[Mapping[TaskKind, str]] = MappingProxyType(
+_KEY_PROBLEMS: Final[Mapping[TaskKind, str]] = MappingProxyType(
     {
         TaskKind.TRANSLATE_SUBTITLES: "translation_key_missing",
         TaskKind.SYNTHESIZE_SPEECH: "tts_key_missing",
     }
 )
 """Blocking plan problem of each task kind whose chosen service has no key."""
+
+_VOICE_PROBLEM: Final[str] = "tts_voice_missing"
+"""Blocking plan problem of a narration on ElevenLabs without a voice of its own."""
+
+SERVICE_PROBLEMS: Final[Mapping[str, TaskKind]] = MappingProxyType(
+    {**{problem: kind for kind, problem in _KEY_PROBLEMS.items()}, _VOICE_PROBLEM: TaskKind.SYNTHESIZE_SPEECH}
+)
+"""Task kind that each blocking problem of a chosen service stops."""
 
 
 def resource_family(kind: TaskKind) -> str:  # noqa: PLR0911 - one return per family keeps the closed mapping visible
@@ -205,6 +213,12 @@ class RunSettingsSnapshot:
     sign_narration: str = "off"
     missing_keys: frozenset[TaskKind] = frozenset()
     tts_voice_missing: bool = False
+
+    @property
+    def service_problems(self) -> frozenset[str]:
+        """Return the problems of the chosen services, whichever step they would stop."""
+        keys: frozenset[str] = frozenset(_KEY_PROBLEMS[kind] for kind in self.missing_keys)
+        return keys | {_VOICE_PROBLEM} if self.tts_voice_missing else keys
 
     def __post_init__(self) -> None:
         _validate_profile_settings(self)

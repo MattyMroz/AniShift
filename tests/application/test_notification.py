@@ -332,6 +332,7 @@ class _UnsteadyVoice:
         self.failures: list[ErrorCode] = list(failures)
         self.calls: list[TaskKind] = []
         self.held: threading.Event | None = None
+        self.unsteady: TaskKind = TaskKind.SYNTHESIZE_SPEECH
 
     def __call__(
         self, run_root: Path, plan: ExecutionPlan, source_groups: Mapping[str, InspectedSourceGroup]
@@ -354,9 +355,9 @@ class _UnsteadyStep:
         progress: TaskProgressSink,
     ) -> TaskResult:
         self.voice.calls.append(task.kind)
-        if task.kind is TaskKind.SYNTHESIZE_SPEECH and self.voice.failures:
+        if task.kind is self.voice.unsteady and self.voice.failures:
             raise ExecutionError(context=ErrorContext(code=self.voice.failures.pop(0), message="Refused"))
-        if task.kind is TaskKind.SYNTHESIZE_SPEECH and self.voice.held is not None:
+        if task.kind is self.voice.unsteady and self.voice.held is not None:
             self.voice.held.set()
             while True:
                 cancel.raise_if_cancelled()
@@ -405,28 +406,37 @@ def narration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
     return partial(_Narration, tmp_path)
 
 
-def test_auto_waits_for_an_elevenlabs_voice_says_so_once_and_starts_when_it_is_chosen(
+def test_twelve_episodes_without_a_chosen_voice_share_one_notice_and_start_when_it_is_chosen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
     monkeypatch.setattr(user_settings_module, "config_path", lambda: tmp_path / ".control" / "settings.json")
     monkeypatch.setenv("ANISHIFT_ELEVENLABS_API_KEY", "key")
     work: _Narration = _Narration(tmp_path)
-    service: AppService = _real_service(tmp_path, handler_factory=work.voice)
+    for number in range(2, 13):
+        write_text_source(work.book.with_name(f"Book {number}.txt"), "Zdanie do przeczytania.")
     save_user_settings(UserSettings(tts_engine="elevenlabs", tts_voice_id=MAREK_VOICE_ID))
-    service.reload_preferences()
-    with _notifications(service, work.store, ready=False) as (owner, frames, _opened):
-        _reconcile_automatic(owner)
-        assert _await(lambda: bool(_attention(frames)))
-        waiting: tuple[list[TaskKind], int] = (list(work.voice.calls), len(owner.state.requests))
-        save_user_settings(UserSettings(tts_engine="elevenlabs", tts_voice_id="own-voice-id"))
-        reloaded: ControlResponse = owner.handle(_request("reload_settings", command_id="reload-voice"))
-        assert reloaded.ok, reloaded.message
-        assert _await(lambda: [item.state for item in owner.state.requests] == [RequestState.SUCCEEDED])
+    heard: list[object] = []
+    for attempt in range(2):
+        service: AppService = _real_service(tmp_path, handler_factory=work.voice)
+        service.reload_preferences()
+        with _notifications(service, work.store) as (owner, frames, _opened):
+            _reconcile_automatic(owner)
+            _reconcile_automatic(owner)
+            assert (work.voice.calls, owner.state.requests) == ([], ())
+            heard.extend(_attention(frames))
+            if attempt == 0:
+                continue
+            save_user_settings(UserSettings(tts_engine="elevenlabs", tts_voice_id="own-voice-id"))
+            reloaded: ControlResponse = owner.handle(_request("reload_settings", command_id="reload-voice"))
+            assert reloaded.ok, reloaded.message
+            assert _await(lambda: [item.state for item in owner.state.requests] == [RequestState.SUCCEEDED] * 12)
 
-    assert waiting == ([], 0)
-    assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 1
-    assert _attention(frames) == ["Book.txt: nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos"]
+    assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 12
+    assert heard == [_VOICE_NOTICE]
+
+
+_VOICE_NOTICE: str = "Praca stoi: nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos"
 
 
 def _attention(frames: list[Mapping[str, object]]) -> list[object]:
@@ -1406,6 +1416,26 @@ def test_an_interrupted_run_its_new_plan_refuses_keeps_its_paid_steps_and_is_rep
     assert heard == ["Book.txt: ustawienia albo pliki nie pozwalają dokończyć pracy, popraw je i naciśnij P"]
 
 
+@pytest.mark.parametrize("repeated", [False, True])
+@pytest.mark.parametrize("secrets", [{}, {"elevenlabs_api_key": "key"}])
+def test_a_lost_voice_or_its_key_does_not_stop_the_mix_of_a_finished_recording(
+    narration: Callable[..., _Narration], secrets: Mapping[str, Any], *, repeated: bool
+) -> None:
+    work: _Narration = narration(*([ErrorCode.TIMEOUT] if repeated else []))
+    work.voice.unsteady = TaskKind.MIX_NARRATION
+    run_id: str = _cut_after_translation(work, repeated=repeated)
+    done: list[object] = _finished_steps(work, run_id)
+    service: AppService = _real_service(work.root, handler_factory=work.voice)
+    _use(service, UserSettings(tts_engine="elevenlabs", tts_voice_id=MAREK_VOICE_ID), secrets)
+    with _notifications(service, work.store, clock=lambda: work.now) as (owner, frames, _opened):
+        _reconcile_automatic(owner)
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+
+    assert TaskKind.SYNTHESIZE_SPEECH in done
+    assert work.spoken == 1
+    assert _attention(frames) == []
+
+
 def _cut_after_translation(work: _Narration, *, repeated: bool) -> str:
     if not repeated:
         return _interrupted_after_translation(work)
@@ -1449,15 +1479,18 @@ def test_a_lost_translation_key_does_not_stop_work_that_is_already_translated(
 
 
 @pytest.mark.parametrize("repeated", [False, True])
-def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_paying_again(
-    narration: Callable[..., _Narration], *, repeated: bool
+@pytest.mark.parametrize("voiceless", [False, True])
+def test_unfinished_work_waits_for_its_missing_key_or_voice_and_then_finishes_without_paying_again(
+    narration: Callable[..., _Narration], *, voiceless: bool, repeated: bool
 ) -> None:
     work: _Narration = narration(*([ErrorCode.TIMEOUT] if repeated else []))
     run_id: str = _cut_after_translation(work, repeated=repeated)
     done: list[object] = _finished_steps(work, run_id)
+    key: dict[str, str] = {"elevenlabs_api_key": "key"}
     preferences: UserSettings = UserSettings(tts_engine="elevenlabs", tts_voice_id="chosen")
+    lacking: UserSettings = replace(preferences, tts_voice_id=MAREK_VOICE_ID) if voiceless else preferences
     service: AppService = _real_service(work.root, handler_factory=work.voice)
-    _use(service, preferences, {})
+    _use(service, lacking, key if voiceless else {})
     with _notifications(service, work.store, clock=lambda: work.now) as (owner, frames, _opened):
         _reconcile_automatic(owner)
         assert _await(lambda: bool(_attention(frames)))
@@ -1465,7 +1498,7 @@ def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_pay
         waiting: ProcessingRequest = owner.state.requests[0]
         kept: list[object] = _finished_steps(work, run_id)
         spoken: int = work.spoken
-        _use(service, preferences, {"elevenlabs_api_key": "key"})
+        _use(service, preferences, key)
         assert owner.handle(_request("reload_settings", command_id="key")).ok
         assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
         assert _await(lambda: bool(owner.state.ready_groups))
@@ -1476,7 +1509,7 @@ def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_pay
     assert kept == done
     assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 1
     assert work.spoken == spoken + 1
-    assert _attention(frames) == [_VOICE_KEY_NOTICE]
+    assert _attention(frames) == [_VOICE_NOTICE if voiceless else _VOICE_KEY_NOTICE]
 
 
 @pytest.mark.parametrize("terminal", [RequestState.FAILED, RequestState.PARTIAL])

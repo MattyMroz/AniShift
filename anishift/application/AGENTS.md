@@ -54,16 +54,17 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   jednej grupy nie przerywa pętli ownera ani pozostałych grup.
 - Awaria, która wstrzymuje wszystkie odcinki naraz, daje jedno powiadomienie (`_report_outage`): biblioteka albo
   narzędzia po trzecim nieudanym odczycie z rzędu, klient po `CLIENT_OUTAGE_NOTICE_S` nieudanych odczytów przy
-  przyjętych pobraniach, brak klucza usługi od razu. Klucz z `_OUTAGES` stoi w `notified` do pierwszego udanego
-  odczytu, a przy kluczu usługi do jego dodania albo zmiany silnika, więc restart w trakcie awarii go nie powtarza.
+  przyjętych pobraniach, brak klucza usługi albo głosu od razu. Klucz z `_OUTAGES` stoi w `notified` do pierwszego
+  udanego odczytu, a przy usłudze do uzupełnienia ustawienia albo zmiany silnika, więc restart w trakcie awarii go nie
+  powtarza.
 - `ToolsUnavailableError` znaczy, że zawiodło narzędzie, nie plik: FFmpeg albo MKVToolNix nie dało się pobrać ani
   uruchomić. Krok z `BINARY_NOT_FOUND` czeka na samoczynną powtórkę, a owner od razu czyta bibliotekę ponownie, bo ten
   odczyt instaluje brakujące narzędzie; w czasie awarii narzędzi powtórka, której następny krok ich potrzebuje, stoi i
   nie zużywa prób. Awarię kończy tylko pełny odczyt, nie odczyt samego `ready/`.
-- Brak klucza usługi to blokujący `PlanProblem` (`MISSING_KEY_PROBLEMS`, z `RunSettingsSnapshot.missing_keys`), więc
-  odmowa przychodzi przed płatnym krokiem. Zlecenie niedokończone czeka wtedy jako `PAUSED` albo na swojej powtórce
+- Brak klucza usługi albo głosu ElevenLabs to blokujący `PlanProblem` (`SERVICE_PROBLEMS`, z
+  `RunSettingsSnapshot.service_problems`), więc odmowa przychodzi przed płatnym krokiem. Zlecenie niedokończone czeka wtedy jako `PAUSED` albo na swojej powtórce
   (`_held_runs`) i rusza samo po `reload_settings`.
-- Problem usługi (klucz) dopisuje `_with_service_problems` dopiero do gotowego grafu i tylko dla kroków, których dziennik
+- Problem usługi (klucz, głos) dopisuje `_with_service_problems` dopiero do gotowego grafu i tylko dla kroków, których dziennik
   nie ma w `done` (`replan(done=...)`, `planning.finished_steps`), bo odmowa za krok już opłacony zatrzymywała pracę.
 - Wznowienie, którego nowy plan jest zablokowany, nie zapisuje dziennika: `journal.persist()` z takim planem kasuje
   listę `done`, czyli opłacone kroki, i zlecenia nie da się już dokończyć.
