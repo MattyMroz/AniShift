@@ -109,7 +109,7 @@ _RE_INK: Final[re.Pattern[str]] = re.compile(
 """Overrides deciding whether a character draws any ink: alphas, border and shadow sizes and resets."""
 
 _RE_ALPHA_TAG: Final[re.Pattern[str]] = re.compile(r"\\(?:alpha|[1-4]a)(?![a-z])\s*&?H?[0-9A-Fa-f]*&?")
-"""Override setting how transparent a part of the text is; a sign that fades in is measured without it."""
+"""Override setting how transparent a part of the text is; a sign with a line that fades in is measured without it."""
 
 _TRANSPARENT: Final[int] = 0xFF
 """ASS alpha of a fully transparent part."""
@@ -344,7 +344,8 @@ def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile
     moves, forced = _structure(source, shown, event, words, profile)
     tagged: str = _moved(event.text, words, moves)
     drawn: str = shown
-    if not any(measure_text(source, shown, profile).line_widths):
+    widths: tuple[float, ...] = measure_text(source, shown, profile).line_widths
+    if any(verse and not width for verse, width in zip(visible_verses(shown), widths, strict=False)):
         drawn, tagged = _RE_ALPHA_TAG.sub("", shown), _RE_ALPHA_TAG.sub("", tagged)
     field: Field = _field(source, drawn, event, tagged, forced, profile)
     return _Prepared(shown, moves, field, tagged_measure(event, tagged, profile))
@@ -569,7 +570,7 @@ def _height_lines(event: SSAEvent, rects: tuple[Rect, ...], region: Rect, profil
         return None
     if any(rect.top < region.top - _PIXEL or rect.bottom > region.bottom + _PIXEL for rect in rects):
         return None
-    prefix: str = _prefix(event.text)
+    prefix: str = _RE_ALPHA_TAG.sub("", _prefix(event.text))
     one: float = measure_text(event, prefix + _PROBE, profile).height
     pitch: float = measure_text(event, prefix + _PROBE + _BREAK + _PROBE, profile).height - one
     return (region.bottom - region.top) / pitch if pitch > 0 else None

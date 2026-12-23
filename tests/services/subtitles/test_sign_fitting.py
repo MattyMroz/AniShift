@@ -496,11 +496,11 @@ def test_malformed_sign_or_drawing_overrides_keep_the_translation(sign_tags: str
     assert visible_text(fitted[0]) == "BRAMA SZKOŁY"
 
 
-def _fit_measured(source: str, target: str, style: SSAStyle) -> str:
+def _fit_measured(source: str, target: str, style: SSAStyle, styles: dict[str, SSAStyle] | None = None) -> str:
     paths: tuple[Path, ...] = system_font_paths()
     if not any(path.name.casefold() == "arial.ttf" for path in paths):
         pytest.skip("system Arial is not available")
-    subs, translated, _ = _files([SSAEvent(text=source, end=5000)], [target], {"Default": style}, _FULL_HD)
+    subs, translated, _ = _files([SSAEvent(text=source, end=5000)], [target], styles or {"Default": style}, _FULL_HD)
     profile: RenderProfile = RenderProfile.from_subs(subs, FontIndex.build((), paths))
     return fit_signs(subs, translated, [0], profile, LayoutReport())[0]
 
@@ -521,6 +521,34 @@ def test_a_sign_that_fades_in_is_laid_out_like_the_same_sign_shown_from_the_star
     faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog", f"{{{place}{fade}}}{target}", style)
     assert len(visible_verses(plain)) > 1
     assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+def test_a_sign_that_fades_in_keeps_the_height_of_its_clip_frame() -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
+    fade: str = r"\alpha&HFF&\t(200,500,\alpha&H00&)"
+    target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog", f"{{{place}{fade}}}{target}", style)
+    assert _scales(plain)
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("hidden", [r"{\alpha&HFF&\t(2000,2200,\alpha&H00&)}", r"{\rHidden}"])
+@pytest.mark.parametrize("lead", [r"Alpha\N\N", r"Alpha\NBravo\N\NCharlie\NDelta\N\N"])
+def test_a_list_with_one_transparent_block_keeps_its_whole_translation(lead: str, hidden: str) -> None:
+    place: str = r"{\an7\pos(100,100)}"
+    clear: Color = Color(255, 255, 255, 255)
+    styles: dict[str, SSAStyle] = {
+        "Default": SSAStyle(fontname="Arial", fontsize=60),
+        "Hidden": SSAStyle(fontname="Arial", fontsize=60, primarycolor=clear, outlinecolor=clear, backcolor=clear),
+    }
+    source: str = f"{place}{lead}{hidden}Echo\\NFoxtrot"
+    target: str = "Jabłka i gruszki, śliwki oraz bardzo dojrzałe czereśnie z sadu"
+    fitted: str = _fit_measured(source, place + target, styles["Default"], styles)
+    assert " ".join(verse for verse in visible_verses(fitted) if verse) == target
 
 
 @pytest.mark.integration
