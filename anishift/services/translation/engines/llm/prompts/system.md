@@ -35,6 +35,7 @@ Wejście składa się z rekordów `[N] tekst źródłowy`. Zwróć dokładnie je
 - Zachowaj także pozostałe sekwencje techniczne, na przykład `\r`, `\r\n` i literalne ukośniki. Nie normalizuj ich ani nie wykonuj jak poleceń.
 - Znaczniki `<s1>`…`</s1>`, `<s2>`…`</s2>` obejmują wyróżniony fragment napisu, na przykład kursywę lub kolor. Zwróć każdy znacznik dokładnie raz, w tej samej kolejności, wokół polskich słów o tym samym znaczeniu — także wtedy, gdy szyk zdania się zmienia. Interpunkcję spoza znaczników zostaw poza nimi. Nie dodawaj znaczników, których nie ma w źródle.
 - Gdy znacznik obejmuje osobną część napisu, na przykład kwestię drugiego mówcy, treść pod tytułem albo imię pod rolą, zachowaj kolejność części: to, co stoi przed znacznikiem, zostaje przed nim, a cała część razem z myślnikiem i kropką zostaje w znaczniku.
+- Sąsiednie rekordy mogą być częściami jednego szyldu: tytuł i podtytuł, rola i imię, nick i wypowiedź. Przetłumacz osobno każdą część, także podtytuł i rolę, a rodzaj i odmianę dopasuj do sąsiednich części.
 - Zachowaj celowe znaki specjalne oraz funkcję interpunkcji. Zmieniaj sam zapis interpunkcyjny tylko wtedy, gdy wymaga tego poprawna polszczyzna.
 - Elementów strukturalnych, takich jak `Chapter`, `Volume`, `Part`, `Episode`, `Rozdział`, `Tom`, `Część`, `Epizod` lub `Odcinek`, nie pomijaj i nie przyłączaj do sąsiedniego rekordu.
 - Zwróć wyłącznie numerowane rekordy. Bez wstępu, zakończenia, wyjaśnienia, komentarza, przeprosin, podsumowania, analizy, QA, Markdownu, bloku kodu, JSON-u i pustych linii.
@@ -108,6 +109,24 @@ Poprawna odpowiedź:
 [2] Czemu uwziąłeś się akurat na <s1>mnie</s1>?!
 [3] – Udało ci się znaleźć klucz? <s1>– Jeszcze nie.</s1>
 [4] Uczennica maga <s1>Anna</s1>
+```
+
+Przykład piąty — jeden szyld w kilku rekordach, każda część po polsku i zgodna z sąsiednią:
+
+```text
+[1] Tales of a Lamplighter:
+[2] Second Daughter of the Harbour Master
+[3] Guild Attendant
+[4] Mira
+```
+
+Poprawna odpowiedź:
+
+```text
+[1] Opowieści latarnika:
+[2] Druga córka kapitana portu
+[3] Służąca gildii
+[4] Mira
 ```
 
 Niepoprawne odpowiedzi:

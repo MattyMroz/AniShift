@@ -66,7 +66,7 @@ class GoogleService:
         del stream
         return "deduplicate"
 
-    def translate_batch(
+    def translate_batch(  # noqa: PLR0913 - the engine protocol
         self,
         texts: list[str],
         *,
@@ -74,8 +74,10 @@ class GoogleService:
         target_lang: str,
         observer: TranslationObserver | None = None,
         cancel: TranslationCancellation | None = None,
+        tied: frozenset[int] = frozenset(),
     ) -> list[BatchedLine]:
-        """Translate one batch, preserving order and length."""
+        """Translate one batch, preserving order and length; every line stands alone, so ``tied`` changes nothing."""
+        del tied
         if not texts:
             return []
         source = (source_lang or "auto").lower()

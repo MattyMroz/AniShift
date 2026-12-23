@@ -39,6 +39,7 @@ class _FakeEngine:
         self._spoken_policy = spoken_policy
         self._displayed_policy = displayed_policy
         self.calls: list[list[str]] = []
+        self.tied: list[frozenset[int]] = []
         self.target_langs: list[str] = []
 
     @property
@@ -49,9 +50,9 @@ class _FakeEngine:
     def is_available(self) -> bool:
         return True
 
-    def translate_batch(self, texts, *, source_lang, target_lang, observer=None, cancel=None):  # type: ignore[no-untyped-def]
-        del observer
+    def translate_batch(self, texts, *, target_lang, tied=frozenset(), **_):  # type: ignore[no-untyped-def]
         self.calls.append(list(texts))
+        self.tied.append(tied)
         self.target_langs.append(target_lang)
         if self._fail is not None:
             raise self._fail
@@ -201,11 +202,21 @@ def test_displayed_animation_duplicates_use_one_provider_item() -> None:
     assert result.total_lines == 100
 
 
+def test_translate_file_ties_only_the_later_parts_of_one_sign_to_the_text_before_them() -> None:
+    engine = _FakeEngine()
+    service = TranslationService(_config(), engine_factory=_single_engine_factory(engine))
+    spoken = [SpokenLine(start=0, end=500, text=text, style="Default", order=2) for text in ("Hello", "Again")]
+    displayed = _displayed((1, "Gate"), (2, "Ferry"), (2, "Runs daily"), (2, "Pier 4"), (3, "Exit"))
+
+    service.translate_file(spoken, displayed, target_lang="pl")
+
+    [texts], [tied] = engine.calls, engine.tied
+    assert [texts[index] for index in sorted(tied)] == ["Runs daily", "Pier 4"]
+
+
 def test_displayed_partial_failure_counts_every_redistributed_occurrence() -> None:
     class _PartialFailureEngine(_FakeEngine):
-        def translate_batch(self, texts, *, source_lang, target_lang, observer=None, cancel=None):  # type: ignore[no-untyped-def]
-            del observer
-            del source_lang, target_lang
+        def translate_batch(self, texts, **_):  # type: ignore[no-untyped-def]
             self.calls.append(list(texts))
             return [BatchedLine(text=text, ok=text != "Broken") for text in texts]
 

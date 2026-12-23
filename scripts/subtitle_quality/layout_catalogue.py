@@ -307,7 +307,7 @@ def _production_measurement(entry: dict[str, Any], quality_root: Path, font: Dia
     if entry["event"] in clones:
         target.style = clones[entry["event"]]
         target.text = with_family(target.text, font.family)
-    target.text = tagged_line(target, _positioned(entry), split.subs.styles.get(source.style))
+    target.text = tagged_line(target.text, _positioned(entry), split.subs.styles.get(source.style))
     text, field, measure = sign_input(source, target, profile)
     tokens: list[str] = text.split(" ")
     space: float = measure(" ".join(tokens[:2]), 1.0) - measure(tokens[0], 1.0) - measure(tokens[1], 1.0)

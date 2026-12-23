@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from itertools import accumulate, groupby, pairwise
 from typing import Final, Literal
 
@@ -18,6 +18,8 @@ from anishift.text.markers import SPAN_MARKER, span_marker
 __all__ = [
     "RE_TAG_BLOCK",
     "MarkerFault",
+    "StyledVerse",
+    "has_tags_inside_words",
     "is_drawing",
     "is_karaoke",
     "marked_text",
@@ -26,6 +28,7 @@ __all__ = [
     "reflow_visible_text",
     "replace_visible_text",
     "restore_markers",
+    "styled_verses",
     "visible_text",
     "visible_verses",
 ]
@@ -78,6 +81,7 @@ _RE_STYLE_COMMAND: Final[re.Pattern[str]] = re.compile(
     _RE_EMPHASIS.pattern
     + r"|\\(?P<colour>1?c|3c)(?!lip)(?:&?H?(?P<bgr>[0-9A-Fa-f]*)&?)"
     + r"|\\fs(?P<sign>[+-]?)(?P<size>[0-9.]*)(?![a-z])"
+    + r"|\\fn(?P<face>[^\\}]*)"
     + r"|\\(?P<reset>r)[^\\}]*"
 )
 """ASS command changing an attribute of ``_Look``."""
@@ -141,6 +145,21 @@ class _Look:
     fill: int
     outline: int
     size: float
+    face: str = field(compare=False)
+
+    def differs(self, other: _Look) -> bool:
+        """Tell whether two pieces of text look different, their typeface included."""
+        return self != other or self.face != other.face
+
+
+@dataclass(frozen=True, slots=True)
+class StyledVerse:
+    """One source verse with the break after it, the style in force where it starts and the looks of its text."""
+
+    raw: str
+    closing: str
+    style: SSAStyle
+    looks: tuple[_Look, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +201,36 @@ def visible_verses(text: str) -> tuple[str, ...]:
     """Return visible source verses while retaining authored line boundaries."""
     layout = _parse_layout(text)
     return tuple(_RE_SPACES.sub(" ", segment).strip() for segment in layout.segments)
+
+
+def styled_verses(text: str, style: SSAStyle | None = None) -> tuple[StyledVerse, ...]:
+    """Return the verses of an event over its ``style``, each with one look for every run of visible text."""
+    base: _Look = _style_look(style)
+    look: _Look = base
+    tokens: list[str] = _RE_LAYOUT_TOKEN.split(text)
+    verses: list[StyledVerse] = []
+    start: int = 0
+    for index in (*(at for at, token in enumerate(tokens) if token in _BREAK_TOKENS), len(tokens)):
+        before: SSAStyle = _in_look(style, look)
+        looks: list[_Look] = []
+        for position, token in enumerate(tokens[start:index], start):
+            if position % 2:
+                look = _overridden(look, token, base)
+            elif token.strip():
+                looks.append(look)
+        verses.append(
+            StyledVerse("".join(tokens[start:index]), "".join(tokens[index : index + 1]), before, tuple(looks))
+        )
+        start = index + 1
+    return tuple(verses)
+
+
+def has_tags_inside_words(text: str) -> bool:
+    """Tell whether tags cut a word, as in a gradient drawn letter by letter."""
+    return any(
+        boundary.edge == "inside" and not all(map(_is_comment, boundary.values))
+        for boundary in _boundaries(_parse_layout(text), merge_verses=False)
+    )
 
 
 def marked_text(text: str, style: SSAStyle | None = None) -> str:
@@ -439,7 +488,22 @@ def _style_look(style: SSAStyle | None) -> _Look:
         _bgr(base.primarycolor),
         _bgr(base.outlinecolor),
         float(base.fontsize),
+        base.fontname,
     )
+
+
+def _in_look(style: SSAStyle | None, look: _Look) -> SSAStyle:
+    styled: SSAStyle = SSAStyle() if style is None else style.copy()
+    styled.italic, styled.bold, styled.underline, styled.strikeout = (letter in look.emphasis for letter in "ibus")
+    styled.primarycolor = _colour(look.fill, styled.primarycolor.a)
+    styled.outlinecolor = _colour(look.outline, styled.outlinecolor.a)
+    styled.fontsize = look.size
+    styled.fontname = look.face
+    return styled
+
+
+def _colour(bgr: int, alpha: int) -> Color:
+    return Color(bgr & 0xFF, bgr >> 8 & 0xFF, bgr >> 16, alpha)
 
 
 def _bgr(colour: Color) -> int:
@@ -476,6 +540,8 @@ def _overridden(look: _Look, value: str, base: _Look) -> _Look:
             look = replace(look, outline=int(match["bgr"], 16) & _BGR_MASK if match["bgr"] else base.outline)
         elif match["colour"]:
             look = replace(look, fill=int(match["bgr"], 16) & _BGR_MASK if match["bgr"] else base.fill)
+        elif match["face"] is not None:
+            look = replace(look, face=match["face"].strip() or base.face)
         else:
             look = replace(look, size=_font_size(match["sign"], match["size"], look.size, base.size))
     return look

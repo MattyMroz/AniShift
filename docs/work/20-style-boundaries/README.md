@@ -14,3 +14,4 @@ Zgłoszenie: [#34](https://github.com/MattyMroz/AniShift/issues/34). Etap 3 mast
 
 - [specification.md](specification.md): stan przed zmianą, wymagania W1–W12, przypadki brzegowe, wybrana droga i sposób sprawdzenia.
 - [evidence.md](evidence.md): skąd są liczby i jak je powtórzyć.
+- [parts.md](parts.md): szyldy z wielu części, każda tłumaczona i układana osobno.
