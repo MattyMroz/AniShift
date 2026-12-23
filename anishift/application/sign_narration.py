@@ -42,6 +42,9 @@ SIGN_RUN_GAP_MS: Final[int] = 1000
 _SMART: Final[str] = "smart"
 """Sign narration mode that weighs every sign against the pause it would be read in."""
 
+_READ: Final[str] = "read"
+"""Decision on a sign the narrator reads."""
+
 type Interval = tuple[int, int | None]
 """Free narrator frames from a start up to an end, open when the reading may run on to the end of the file."""
 
@@ -88,6 +91,30 @@ class _Reading:
     @property
     def speed_up_percent(self) -> int:
         return self.placed.timed_clip.speed_up_percent
+
+    @property
+    def placement(self) -> SignPlacement:
+        timed: TimedClip = self.placed.timed_clip
+        return SignPlacement(self.candidate.group, timed.start_ms, timed.end_ms, timed.speed_up_percent)
+
+
+@dataclass(frozen=True, slots=True)
+class _Run:
+    """Signs read one after another at one speed in one stretch of a pause, the last of them not accepted yet."""
+
+    signs: tuple[tuple[SignCandidate, NormalizedClip], ...]
+    room: Interval
+    identity: int
+    percent: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Verdict:
+    """Decision on one sign, all readings accepted after it and its best weight margin when weighed."""
+
+    reason: str
+    readings: tuple[_Reading, ...]
+    margin: float | None = None
 
 
 def shortened(clip: NormalizedClip, percent: int) -> NormalizedClip:
@@ -178,134 +205,152 @@ def select_signs(
     mode: str,
     speed: SignSpeed = SignSpeed(),
 ) -> SignSelection:
-    """Place sign readings greedily in sign order, sped up only where they miss a pause, moving no spoken line."""
+    """Place sign readings greedily in sign order, moving no spoken line.
+
+    A sign that misses its pause is sped up only when every sign read without any speed-up is still read.
+    """
     baseline: TimelinePlan | None = plan_timeline(lines)
     if baseline is None:
         return SignSelection((), tuple((candidate.group, "no_pause") for candidate in candidates), ())
-    selector = _Selector(baseline, lines, mode, speed)
-    for candidate in candidates:
-        selector.consider(candidate, clips.get(candidate.group))
-    return SignSelection(selector.placements, tuple(selector.decisions), tuple(selector.margins))
+    return _Selector(candidates, clips, lines, baseline, mode, speed).select()
 
 
 class _Selector:
     __slots__ = (
         "_baseline_starts",
+        "_breath",
+        "_candidates",
+        "_clips",
         "_lines",
         "_mode",
         "_pauses",
-        "_readings",
+        "_rendered",
         "_sample_rate",
         "_speed",
-        "decisions",
-        "margins",
     )
 
-    def __init__(self, baseline: TimelinePlan, lines: tuple[NormalizedClip, ...], mode: str, speed: SignSpeed) -> None:
+    def __init__(  # noqa: PLR0913, PLR0917 - one selection binds every input of select_signs and their timeline
+        self,
+        candidates: Sequence[SignCandidate],
+        clips: Mapping[int, NormalizedClip],
+        lines: tuple[NormalizedClip, ...],
+        baseline: TimelinePlan,
+        mode: str,
+        speed: SignSpeed,
+    ) -> None:
+        self._candidates: Sequence[SignCandidate] = candidates
+        self._clips: Mapping[int, NormalizedClip] = clips
         self._lines: tuple[NormalizedClip, ...] = lines
         self._mode: str = mode
         self._speed: SignSpeed = speed
         self._sample_rate: int = baseline.sample_rate
+        self._breath: int = _frames(SIGN_BREATH_MS, baseline.sample_rate)
         self._baseline_starts: dict[str, int] = {item.request_id: item.start_frame for item in baseline.placements}
         self._pauses: tuple[Interval, ...] = free_intervals(baseline)
-        self._readings: tuple[_Reading, ...] = ()
-        self.decisions: list[tuple[int, str]] = []
-        self.margins: list[tuple[int, float]] = []
+        self._rendered: dict[tuple[int, int], NormalizedClip] = {}
 
-    @property
-    def placements(self) -> tuple[SignPlacement, ...]:
-        timed: list[tuple[int, TimedClip]] = [(item.candidate.group, item.placed.timed_clip) for item in self._readings]
-        return tuple(SignPlacement(group, clip.start_ms, clip.end_ms, clip.speed_up_percent) for group, clip in timed)
+    def select(self) -> SignSelection:
+        limit: int = self._speed.limit_percent
+        as_spoken: frozenset[int] = self._finish(0, ()) if limit else frozenset()
+        readings: tuple[_Reading, ...] = ()
+        decisions: list[tuple[int, str]] = []
+        margins: list[tuple[int, float]] = []
+        for index, candidate in enumerate(self._candidates):
+            verdict: _Verdict = self._consider(candidate, readings, hurry=False)
+            if verdict.reason != _READ and limit:
+                hurried: _Verdict = self._consider(candidate, readings, hurry=True)
+                if hurried.reason == _READ and as_spoken <= self._finish(index + 1, hurried.readings):
+                    verdict = hurried
+            readings = verdict.readings
+            decisions.append((candidate.group, verdict.reason))
+            if verdict.margin is not None:
+                margins.append((candidate.group, verdict.margin))
+        placements: tuple[SignPlacement, ...] = tuple(reading.placement for reading in readings)
+        return SignSelection(placements, tuple(decisions), tuple(margins))
 
-    def consider(self, candidate: SignCandidate, clip: NormalizedClip | None) -> None:
-        area: tuple[int, int] = _area(candidate, self._sample_rate)
-        free: tuple[Interval, ...] = tuple(
-            interval for interval in self._free(self._readings) if _overlap(interval, area)
+    def _finish(self, index: int, readings: tuple[_Reading, ...]) -> frozenset[int]:
+        """Return the groups read once the signs from *index* on join *readings* without any new speed-up."""
+        for candidate in self._candidates[index:]:
+            readings = self._consider(candidate, readings, hurry=False).readings
+        return frozenset(reading.candidate.group for reading in readings)
+
+    def _consider(self, candidate: SignCandidate, readings: tuple[_Reading, ...], *, hurry: bool) -> _Verdict:
+        reachable: tuple[Interval, ...] = self._reachable(candidate, readings)
+        if not reachable:
+            return _Verdict("no_pause", readings)
+        if candidate.group not in self._clips:
+            return _Verdict("missing", readings)
+        options: Iterator[tuple[_Reading, ...]] = (self._hurried if hurry else self._unhurried)(
+            candidate, reachable, readings
         )
-        if not free:
-            self.decisions.append((candidate.group, "no_pause"))
-            return
-        if clip is None:
-            self.decisions.append((candidate.group, "missing"))
-            return
-        self.decisions.append((candidate.group, self._decide(candidate, clip, free)))
-
-    def _decide(self, candidate: SignCandidate, clip: NormalizedClip, free: tuple[Interval, ...]) -> str:
-        fitted: bool = False
+        reason: str = "no_pause"
         margins: list[float] = []
-        chosen: tuple[_Reading, ...] | None = None
-        for readings in self._options(candidate, clip, free):
-            fitted = True
+        for option in options:
+            reason = "weight"
             if self._mode == _SMART:
-                margins.append(self._margin(readings[-1]))
-            if not margins or margins[-1] >= SIGN_MARGIN:
-                chosen = readings
-                break
-        if margins:
-            self.margins.append((candidate.group, max(margins)))
-        if chosen is None:
-            return "weight" if fitted else "no_pause"
-        if not self._keeps_lines(chosen):
-            return "late"
-        self._readings = chosen
-        return "read"
+                margins.append(self._margin(option[-1], readings))
+            if margins and margins[-1] < SIGN_MARGIN:
+                continue
+            kept: bool = self._keeps_lines(option)
+            return _Verdict(_READ if kept else "late", option if kept else readings, max(margins, default=None))
+        return _Verdict(reason, readings, max(margins, default=None))
 
-    def _options(
-        self, candidate: SignCandidate, clip: NormalizedClip, free: tuple[Interval, ...]
+    def _reachable(self, candidate: SignCandidate, readings: tuple[_Reading, ...]) -> tuple[Interval, ...]:
+        area: tuple[int, int] = _area(candidate, self._sample_rate)
+        return tuple(interval for interval in self._free(readings) if _overlap(interval, area))
+
+    def _unhurried(
+        self, candidate: SignCandidate, reachable: tuple[Interval, ...], readings: tuple[_Reading, ...]
     ) -> Iterator[tuple[_Reading, ...]]:
-        short: list[tuple[Interval, int]] = []
-        for interval in free:
-            run: tuple[_Reading, ...] = self._run_before(candidate, interval)
-            speed: int = run[-1].speed_up_percent if run else 0
-            readings: tuple[_Reading, ...] | None = self._read(candidate, clip, interval, range(speed, speed + 1))
-            if readings is None:
-                short.append((interval, speed))
-            else:
-                yield readings
-        last_start: int = max((reading.start_frame for reading in self._readings), default=0)
-        for interval, speed in short:
+        """Yield the readings with the sign added to each interval it fits at the speed its run already has."""
+        for interval in reachable:
+            run: _Run = self._run(candidate, interval, readings)
+            joined: tuple[_Reading, ...] | None = self._join(run, run.percent, readings)
+            if joined is not None:
+                yield joined
+
+    def _hurried(
+        self, candidate: SignCandidate, reachable: tuple[Interval, ...], readings: tuple[_Reading, ...]
+    ) -> Iterator[tuple[_Reading, ...]]:
+        """Yield the readings with the sign added to each interval only a faster run fits, never before a later sign."""
+        last_start: int = max((reading.start_frame for reading in readings), default=0)
+        for interval in reachable:
             _, end = interval
             if end is not None and end <= last_start:
                 continue
-            readings = self._read(candidate, clip, interval, range(speed + 1, self._speed.limit_percent + 1))
-            if readings is not None:
-                yield readings
+            run: _Run = self._run(candidate, interval, readings)
+            if self._join(run, run.percent, readings) is not None:
+                continue
+            joined: tuple[_Reading, ...] | None = self._join_faster(run, readings)
+            if joined is not None:
+                yield joined
 
-    def _read(
-        self, candidate: SignCandidate, clip: NormalizedClip, interval: Interval, percents: range
-    ) -> tuple[_Reading, ...] | None:
-        """Return all readings with the sign added to *interval*, its run at the first of *percents* that fits."""
-        before: tuple[_Reading, ...] = self._run_before(candidate, interval)
-        others: tuple[_Reading, ...] = tuple(reading for reading in self._readings if reading not in before)
-        room: Interval = next(item for item in self._free(others) if item[1] == interval[1])
-        signs: list[tuple[SignCandidate, NormalizedClip]] = [(item.candidate, item.recording) for item in before]
-        signs.append((candidate, clip))
-        for percent in percents:
-            if self._row(signs, room, percent, shortened) is None:
+    def _join_faster(self, run: _Run, readings: tuple[_Reading, ...]) -> tuple[_Reading, ...] | None:
+        for percent in range(run.percent + 1, self._speed.limit_percent + 1):
+            if self._row(run, percent, shortened) is None:
                 continue
-            placed: list[NormalizedClip] | None = self._row(signs, room, percent, self._speed.render)
-            if placed is None:
-                continue
-            run: int = before[0].run if before else candidate.group
-            moved: list[_Reading] = [
-                _Reading(sign, recording, item, run) for (sign, recording), item in zip(signs, placed, strict=True)
-            ]
-            by_group: dict[int, _Reading] = {reading.candidate.group: reading for reading in moved}
-            kept: list[_Reading] = [by_group.get(item.candidate.group, item) for item in self._readings]
-            return (*kept, moved[-1])
+            joined: tuple[_Reading, ...] | None = self._join(run, percent, readings)
+            if joined is not None:
+                return joined
         return None
 
-    def _row(
-        self,
-        signs: Sequence[tuple[SignCandidate, NormalizedClip]],
-        room: Interval,
-        percent: int,
-        render: SignRenderer,
-    ) -> list[NormalizedClip] | None:
-        """Place the signs one after another in *room*, or return None at the first that does not fit."""
-        start, end = room
+    def _join(self, run: _Run, percent: int, readings: tuple[_Reading, ...]) -> tuple[_Reading, ...] | None:
+        """Return *readings* with the whole run read *percent* faster and its new sign last, or None when it misses."""
+        placed: list[NormalizedClip] | None = self._row(run, percent, self._render)
+        if placed is None:
+            return None
+        moved: dict[int, _Reading] = {
+            candidate.group: _Reading(candidate, recording, clip, run.identity)
+            for (candidate, recording), clip in zip(run.signs, placed, strict=True)
+        }
+        kept: list[_Reading] = [moved.pop(reading.candidate.group, reading) for reading in readings]
+        return (*kept, *moved.values())
+
+    def _row(self, run: _Run, percent: int, render: SignRenderer) -> list[NormalizedClip] | None:
+        """Place the signs of a run one after another, or return None at the first that does not fit."""
+        start, end = run.room
         placed: list[NormalizedClip] = []
-        for candidate, recording in signs:
+        for candidate, recording in run.signs:
             area_start, area_end = _area(candidate, self._sample_rate)
             start_ms: int = math.ceil(max(area_start, start) * 1000 / self._sample_rate)
             clip: NormalizedClip = render(recording, percent) if percent else recording
@@ -316,18 +361,26 @@ class _Selector:
             start = finish + self._breath
         return placed
 
-    def _run_before(self, candidate: SignCandidate, interval: Interval) -> tuple[_Reading, ...]:
-        """Return the run the sign continues when read in *interval*, empty when it starts its own."""
-        start, _ = interval
-        previous: _Reading | None = next(
-            (item for item in self._readings if item.end_frame + self._breath == start), None
-        )
-        if previous is None:
-            return ()
+    def _render(self, recording: NormalizedClip, percent: int) -> NormalizedClip:
+        key: tuple[int, int] = (recording.timed_clip.source_order, percent)
+        if key not in self._rendered:
+            self._rendered[key] = self._speed.render(recording, percent)
+        return self._rendered[key]
+
+    def _run(self, candidate: SignCandidate, interval: Interval, readings: tuple[_Reading, ...]) -> _Run:
+        """Return the run the sign continues when read in *interval*, or a run of its own."""
+        start, end = interval
+        new: tuple[SignCandidate, NormalizedClip] = (candidate, self._clips[candidate.group])
+        previous: _Reading | None = next((item for item in readings if item.end_frame + self._breath == start), None)
         reading_start: int = max(_area(candidate, self._sample_rate)[0], start)
-        if reading_start - previous.end_frame > _frames(SIGN_RUN_GAP_MS, self._sample_rate):
-            return ()
-        return tuple(item for item in self._readings if item.run == previous.run)
+        if previous is None or reading_start - previous.end_frame > _frames(SIGN_RUN_GAP_MS, self._sample_rate):
+            return _Run((new,), interval, candidate.group, 0)
+        signs: tuple[tuple[SignCandidate, NormalizedClip], ...] = tuple(
+            (item.candidate, item.recording) for item in readings if item.run == previous.run
+        )
+        others: tuple[_Reading, ...] = tuple(item for item in readings if item.run != previous.run)
+        room: Interval = next(item for item in self._free(others) if item[1] == end)
+        return _Run((*signs, new), room, previous.run, previous.speed_up_percent)
 
     def _free(self, readings: tuple[_Reading, ...]) -> tuple[Interval, ...]:
         """Return the pauses without the frames *readings* take and the breath around them."""
@@ -347,15 +400,11 @@ class _Selector:
             free[index : index + 1] = pieces
         return tuple(free)
 
-    @property
-    def _breath(self) -> int:
-        return _frames(SIGN_BREATH_MS, self._sample_rate)
-
-    def _margin(self, reading: _Reading) -> float:
+    def _margin(self, reading: _Reading, readings: tuple[_Reading, ...]) -> float:
         """Weigh the sign by its recording as spoken, so speeding it up never makes it matter more."""
         candidate: SignCandidate = reading.candidate
         start_ms: float = reading.start_frame * 1000 / self._sample_rate
-        previous: list[int] = [item.start_frame for item in self._readings if item.candidate.key == candidate.key]
+        previous: list[int] = [item.start_frame for item in readings if item.candidate.key == candidate.key]
         return place_margin(
             candidate.weight_for,
             candidate.weight_against,

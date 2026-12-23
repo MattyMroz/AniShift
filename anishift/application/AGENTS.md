@@ -341,7 +341,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   `context.message`, więc sugestia jest też w treści), szyld bez klipu (pominięty albo nieudany) wypada z manifestu z ostrzeżeniem z liczbą i grupami w
   metadanych `signs_unrecorded`, w obu ścieżkach. `tts_handler.py`
 - Szyld, który nie mieści się w żadnej pauzie, `select_signs` przyspiesza razem z całą jego serią (odczyty jednej pauzy
-  rozdzielone ciszą do `SIGN_RUN_GAP_MS`) o najmniejszy wspólny pełny procent. O miejscu decyduje zmierzona długość
+  rozdzielone ciszą do `SIGN_RUN_GAP_MS`) o najmniejszy wspólny pełny procent, ale tylko wtedy, gdy dokończenie reszty
+  bez nowego przyspieszania nadal czyta wszystko, co czyta przebieg z 0%. O miejscu decyduje zmierzona długość
   gotowego klipu z FFmpeg, nie wyliczona, bo `atempo` i przycięcie ciszy nie skracają nagrania dokładnie o tyle;
   FFmpeg rusza dopiero dla procentu, który pasuje z wyliczenia. Wagę szyldu liczysz z długości przed przyspieszeniem,
   bo inaczej limit zmieniałby to, które szyldy są ważne. `sign_narration.py`

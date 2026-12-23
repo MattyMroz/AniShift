@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -382,8 +383,72 @@ def test_speeding_up_does_not_make_a_wall_of_text_or_a_repeat_worth_reading() ->
         (_sign(3, 1000, 4000), _sign(7, 6000, 9000)), _recordings(3, 7), _lines((7100, 800)), "smart", SignSpeed(20)
     )
 
-    assert _decision(wall, 3) == "weight"
-    assert repeat.decisions == ((3, "read"), (7, "weight"))
+    assert wall.placements == ()
+    assert [item.group for item in repeat.placements] == [3]
+
+
+def test_a_sign_is_not_sped_up_when_it_would_take_the_room_of_a_later_sign_read_without_it() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines((0, 800), (5100, 9000))
+    candidates: tuple[SignCandidate, ...] = (_sign(1, 1000, 1200, _TITLE, "a"), _sign(2, 1100, 6000, _TITLE, "b"))
+    recordings: dict[int, NormalizedClip] = {1: _clip("sign-1", 0, 3500, 1), 2: _clip("sign-2", 0, 1000, 2)}
+
+    alone: SignSelection = select_signs(candidates[:1], recordings, lines, "always", SignSpeed(15))
+    both: SignSelection = select_signs(candidates, recordings, lines, "always", SignSpeed(15))
+
+    assert _places(alone) == [(1, 1000, 4182, 10)]
+    assert _places(both) == [(2, 1100, 2100, 0)]
+    assert both.decisions == ((1, "no_pause"), (2, "read"))
+
+
+def _random_layout(
+    source: random.Random, characters_per_second: int
+) -> tuple[tuple[SignCandidate, ...], dict[int, NormalizedClip], tuple[NormalizedClip, ...]]:
+    spans: list[tuple[int, int]] = []
+    end: int = 0
+    for _ in range(source.randint(1, 6)):
+        start: int = end + source.choice((0, source.randint(1, 800), source.randint(500, 14_000)))
+        spans.append((start, source.randint(200, 3000)))
+        end = sum(spans[-1])
+    shown: list[int] = sorted(source.randint(0, end + 8000) for _ in range(source.randint(2, 10)))
+    candidates: tuple[SignCandidate, ...] = tuple(
+        _sign(
+            group,
+            start,
+            start + source.randint(0, 6000),
+            source.choice((_SMALL, _TITLE, _STRONGEST)),
+            source.choice("abcdef"),
+        )
+        for group, start in enumerate(shown, 1)
+    )
+    recordings: dict[int, NormalizedClip] = {
+        item.group: _clip(f"sign-{item.group}", 0, source.randint(4, 55) * 1000 // characters_per_second, item.group)
+        for item in candidates
+    }
+    return candidates, recordings, _lines(*spans)
+
+
+def _uneven(clip: NormalizedClip, percent: int) -> NormalizedClip:
+    planned: NormalizedClip = shortened(clip, percent)
+    wobble: int = random.Random(clip.timed_clip.source_order * 100 + percent).randint(-44, 44)  # noqa: S311
+    return replace(planned, frame_count=planned.frame_count + wobble)
+
+
+@pytest.mark.parametrize("limit", [10, 15, 20])
+@pytest.mark.parametrize("mode", ["smart", "always"])
+@pytest.mark.parametrize("characters_per_second", [15, 17])
+def test_speeding_up_keeps_every_sign_read_without_it(limit: int, mode: str, characters_per_second: int) -> None:
+    source: random.Random = random.Random(limit * characters_per_second)  # noqa: S311
+    gained: int = 0
+    for _ in range(150):
+        candidates, recordings, lines = _random_layout(source, characters_per_second)
+        plain: SignSelection = select_signs(candidates, recordings, lines, mode)
+        faster: SignSelection = select_signs(candidates, recordings, lines, mode, SignSpeed(limit, _uneven))
+        kept: set[int] = {item.group for item in plain.placements}
+        read: set[int] = {item.group for item in faster.placements}
+        assert kept <= read
+        gained += len(read - kept)
+
+    assert gained > 0
 
 
 def test_a_sign_is_not_sped_up_into_a_pause_before_an_earlier_sign() -> None:
