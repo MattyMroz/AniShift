@@ -55,7 +55,7 @@ class TranslationEngine(EngineInfo, Protocol):
         cancel: TranslationCancellation | None = None,
         tied: frozenset[int] = frozenset(),
     ) -> list[BatchedLine]:
-        """Translate one batch into as many lines, each index in ``tied`` in one request with the text before it."""
+        """Translate one batch into as many lines; an LLM keeps each index in ``tied`` with the text before it."""
         ...
 
     def input_policy(self, stream: TranslationStream) -> TranslationInputPolicy:
