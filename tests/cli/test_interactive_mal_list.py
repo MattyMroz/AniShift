@@ -405,6 +405,32 @@ def test_missing_values_leave_a_dash_in_every_column_but_the_episodes(panel: Sta
     assert row.split() == ["Charlie", "–", "–", "1/?", "–", "–"]
 
 
+@pytest.mark.parametrize("screen", [AnimeScreen.LIST, AnimeScreen.FOUND])
+@pytest.mark.parametrize(
+    ("seasons", "cells"),
+    [
+        (
+            ("Jesień 2026", "Lato 2026", "Zima 2027", "Wiosna 2026", "2025", "–"),
+            ("Jesień 2026", "Lato   2026", "Zima   2027", "Wiosna 2026", "       2025", "–"),
+        ),
+        (("Lato 2026", "Zima 2027"), ("Lato 2026", "Zima 2027")),
+    ],
+)
+def test_the_years_of_all_seasons_stand_in_one_column_no_wider_than_the_longest_season(
+    screen: AnimeScreen, seasons: tuple[str, ...], cells: tuple[str, ...]
+) -> None:
+    items: tuple[AnimeRow, ...] = tuple(
+        AnimeRow(str(number), f"Kuroi Tokei {number}", date=season, kind="Movie")
+        for number, season in enumerate(seasons)
+    )
+    lines: list[str] = render_anime(AnimeSnapshot(screen, "", items), 120, 30, 0).text.plain.splitlines()
+    header: str = next(line for line in lines if "Sezon" in line)
+    start, end = header.index("Sezon"), header.index("Typ")
+
+    assert end - start == max(map(len, seasons)) + 2
+    assert [line[start:end].rstrip() for line in lines if "Kuroi" in line] == list(cells)
+
+
 def test_every_value_stands_under_its_heading(panel: StateController, owner: _Owner) -> None:
     owner.entries = (
         _entry(

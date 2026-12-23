@@ -40,7 +40,9 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   - `Ocena`: ocena właściciela, sama liczba, do prawej;
   - `Odcinki`: `2/13`, zapis i kolor jak w Subskrypcjach: zielone, gdy obejrzano choć jeden odcinek; nieznana liczba to
     `2/?`. Tak samo wyglądają Rozdziały mang i wyniki wyszukiwarek;
-  - `Sezon`: `Lato 2023`;
+  - `Sezon`: `Lato 2023`; rok stoi w całej tabeli, także w wynikach `N`, w jednej kolumnie niezależnie od nazwy sezonu
+    (`Lato   2026` pod `Jesień 2026`), a kolumna nie jest szersza niż najdłuższy sezon listy. W opisie pod tabelą
+    zostaje jedna spacja;
   - `Typ`: `TV`, `Movie`, `OVA`, `ONA`, `Special`.
   Liczby pobranych odcinków Lista nie pokazuje, bo widać ją w Subskrypcjach. Brak wartości to `–`, nigdy zielona. Kolumny mają jedną szerokość dla całej listy danego rodzaju, więc ani przewijanie, ani zmiana
   filtra, sortowania czy szukanego tekstu nie rusza tabeli.

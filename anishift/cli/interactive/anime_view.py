@@ -163,6 +163,7 @@ class _Table:
     floor: int = _TITLE_FLOOR
     drops_empty: bool = False
     progress: int | None = None
+    season: int | None = None
 
 
 class _Canvas:
@@ -501,6 +502,7 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             right=(1, 2),
             floor=_LIST_TITLE_FLOOR,
             progress=3,
+            season=4,
         )
     if screen is AnimeScreen.MANGA_LIST:
         return _Table(
@@ -528,6 +530,7 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             right=(1, 2),
             floor=_LIST_TITLE_FLOOR,
             progress=3,
+            season=5,
         )
     return _Table(
         ("Nr", "Tytuł", "Emisja", "Stan"),
@@ -725,6 +728,8 @@ def _item(  # noqa: PLR0913, PLR0917
     spec: _Table = _spec(snapshot.screen)
     for position, start, width in columns:
         value: str = values[position].rjust(width) if position in spec.right else values[position]
+        if position == spec.season:
+            value = _season_cell(value, width)
         status: bool = position == len(values) - 1
         begun: bool = position == spec.progress and value[:1].isdigit() and not value.startswith("0/")
         canvas.put(
@@ -734,6 +739,11 @@ def _item(  # noqa: PLR0913, PLR0917
             "success" if begun else _value_style(value, active=active, item=item, searching=searching and status),
             selectable=not (searching and status),
         )
+
+
+def _season_cell(value: str, width: int) -> str:
+    name, space, year = value.rpartition(" ")
+    return f"{f'{name}{space}'.ljust(width - len(year))}{year}" if year.isdecimal() else value
 
 
 def _value_style(value: str, *, active: bool, item: AnimeRow, searching: bool) -> str:
