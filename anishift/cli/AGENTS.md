@@ -24,8 +24,20 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `_spec`,
   `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, pierwszy na
   komunikat i stan połączenia (`_notice`: komunikat w całości, stan tylko gdy zmieści się obok), trzy na opis wpisu pod
-  kursorem (`AnimeSnapshot.described`), do którego `_description` dopisuje ukryte kolumny. Testy:
-  `test_interactive_mal_list.py`.
+  kursorem (`AnimeSnapshot.described`), do którego `_description` dopisuje ukryte kolumny. Wyniki szukania w MAL (`N`)
+  to osobny ekran `AnimeScreen.FOUND` tej samej tabeli. Testy: `test_interactive_mal_list.py`.
+- `interactive/mal_list_edit.py` — zmiany z zakładki Lista: `Operation` (jedna zmiana jednego albo wielu wpisów i jej
+  cofnięcie), `Speech` (wiersz komunikatu), `EntryForm` (formularz). Testy: `test_interactive_mal_list_edit.py` i na
+  prawdziwym rezydencie `tests/application/test_mal_list_panel.py`.
+  - Zmianę wpisu robisz tylko przez `MalListTab._push`: pokazuje ją od razu, a jeden wątek `_work` wysyła zmiany po
+    kolei i czyta listę dopiero po nich, więc strona nie gubi ani nie dubluje zmiany bez odpowiedzi.
+  - Po zerwanym połączeniu nie wysyłasz zmiany drugi raz, bo krok policzyłby się dwa razy po restarcie rezydenta;
+    `_check_lost` czyta listę i mówi, czy zmiana weszła.
+  - Zmieniony wpis zostaje na swoim miejscu (`_held`) do następnego filtra, sortowania, szukania, `R` albo wejścia na
+    zakładkę, bo po ostatnim odcinku następne `+` trafiłoby w sąsiada.
+  - Zaznaczenia (`_marks`) trzymają numery MAL i obejmują tylko wpisy widoczne w bieżącym filtrze i szukaniu.
+  - Opisy klawiszy Listy leżą w `mal_list_view._DESCRIPTIONS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
+    co innego w innych zakładkach.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
   `AnimePanel` posiada zaznaczenie, kopiowanie i wiersze.

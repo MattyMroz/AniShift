@@ -112,6 +112,13 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   plików.
 - Nowe pole tytułu MAL podbija `ListCopy.schema_version`: starą kopię rezydent czyta z MAL od nowa. Wersja kolejki
   zostaje, bo zmian w niej nie da się odtworzyć, więc nowe pole musi mieć wartość domyślną.
+- Polecenia `list_change_many`, `list_add_many` i `list_remove_many` zapisują kolejkę raz: jeden zły wpis odrzuca całość
+  i jest nazwany w `details["mal_id"]`. Odpowiedź `ListChanged` niesie wpisy przed zmianą i po niej, z których panel
+  cofa zmianę.
+- Regułę statusu (`+` wznawia, ostatni odcinek kończy, `−` z Obejrzanych wraca do Oglądam) trzyma tylko
+  `mal_list/rules.py`; panel liczy z niej to, co pokazuje przed odpowiedzią.
+- Nowe polecenie, które zmienia listę, dopisujesz do `_CHANGE_KINDS`, bo tylko one zapamiętują odpowiedź i powtórzone
+  nie liczą się drugi raz.
 
 ## Biblioteka, gotowe wyniki i historia
 

@@ -103,6 +103,26 @@ uv run anishift subs check ID    # sprawdź teraz jedną subskrypcję
 uv run anishift subs remove ID   # usuń jedną subskrypcję
 ```
 
+### Lista: twoja lista MyAnimeList
+
+Zakładka pokazuje twoje anime ze średnią MyAnimeList, twoją oceną, odcinkami, sezonem i typem. Każdą zmianę widać od
+razu, a na MyAnimeList trafia sama, także po przerwie bez sieci.
+
+- **+** i **−** zmieniają liczbę obejrzanych odcinków o jeden. Ostatni odcinek ustawia Obejrzane, a **+** na tytule
+  planowanym, odłożonym albo porzuconym ustawia Oglądam.
+- **1**–**9** ustawiają ocenę, a **0** ustawia 10. **C** ustawia Obejrzane z pełną liczbą odcinków.
+- **Enter** otwiera formularz ze statusem, oceną i odcinkami; **Enter** zapisuje, a **Esc** wychodzi bez zmian.
+- **Spacja** zaznacza tytuł, a **A** wszystkie pokazane, więc jeden klawisz zmienia je razem. Zmiana więcej niż
+  20 tytułów pyta o drugie naciśnięcie.
+- **N** szuka w MyAnimeList; **Enter** na znalezionym tytule otwiera formularz, który go dodaje.
+- **Del** naciśnięte dwa razy usuwa tytuł z listy razem z jego datami i notatkami na MyAnimeList.
+- **Ctrl+Z** cofa ostatnią zmianę zrobioną tutaj, a potem wcześniejsze, do zamknięcia panelu. Tytuł zmieniony od tego
+  czasu gdzie indziej zostaje.
+- **F** przełącza status, **T** kolejność, **/** szuka na twojej liście, a **R** czyta ją z MyAnimeList od nowa.
+
+Zmieniony tytuł zostaje na swoim miejscu, dopóki nie zmienisz filtra albo kolejności, nie zaczniesz szukać albo nie
+wejdziesz na zakładkę ponownie.
+
 ### Przetwarzanie i Biblioteka
 
 **Przetwarzanie** pokazuje odcinki zlecone, pobierane, czekające, nieudane i obrabiane: **W**

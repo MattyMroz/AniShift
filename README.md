@@ -104,6 +104,25 @@ uv run anishift subs check ID    # check one subscription now
 uv run anishift subs remove ID   # remove one subscription
 ```
 
+### Lista: your MyAnimeList list
+
+The tab shows your anime with the MyAnimeList mean, your score, episodes, season and type. Every change is visible at
+once and reaches MyAnimeList by itself, also after a break without a network.
+
+- **+** and **−** change the watched episodes by one. The last episode sets Obejrzane (completed), and **+** on a planned,
+  on-hold or dropped title sets Oglądam (watching).
+- **1**–**9** set the score and **0** sets 10. **C** sets Obejrzane with the full number of episodes.
+- **Enter** opens the status, score and episodes in a form; **Enter** saves it and **Esc** leaves it unchanged.
+- **Space** marks a title and **A** all shown ones, so one key changes them together. A change of more than 20 titles
+  asks for a second press.
+- **N** searches MyAnimeList; **Enter** on a found title opens the form that adds it.
+- **Del** pressed twice removes a title from the list together with its dates and notes on MyAnimeList.
+- **Ctrl+Z** takes back the last change made here, then the earlier ones until the panel closes. It leaves a title that
+  you changed elsewhere since.
+- **F** switches the status, **T** the order, **/** searches your list and **R** reads it from MyAnimeList again.
+
+A changed title keeps its place until you switch the filter or the order, search or open the tab again.
+
 ### Processing and the library
 
 **Przetwarzanie** shows ordered, downloading, waiting, failed and processed episodes: **W** pauses

@@ -29,9 +29,9 @@ the code:
   subscriptions or this session's search results, and payloads without their cover or of an older encoding.
 - `mal/` belongs to the MyAnimeList list and is restricted to the current account. `token.bin` holds the sign-in,
   encrypted for the current Windows account. `list.json` is a copy of both lists; deleting it only makes the
-  resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and the last 20 notices;
-  deleting it loses those changes. A damaged queue is renamed to `queue-damaged-<number>.json`, never overwritten.
-  `anishift list logout` removes the sign-in, the copy and the queue.
+  resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and up to 20 notices the
+  panel has not shown yet; deleting it loses those changes. A damaged queue is renamed to
+  `queue-damaged-<number>.json`, never overwritten. `anishift list logout` removes the sign-in, the copy and the queue.
 - `mal-covers/` caches the MyAnimeList cover images of the titles shown in the Lista tab, apart from `covers/`
   because MyAnimeList and AniList numbers overlap. The panel keeps it under 64 MB, oldest first.
 
