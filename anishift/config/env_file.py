@@ -6,15 +6,17 @@ import os
 import re
 import stat
 import tempfile
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Final
 
 from anishift.paths import env_path
+from anishift.platform.process_lock import locked_file
 from anishift.utils.logger import get_logger
 from anishift.utils.safe_fs import safe_replace
 
-__all__ = ["env_path", "update_env_value"]
+__all__ = ["edit_env_value", "env_path", "update_env_value"]
 
 logger = get_logger(__name__)
 
@@ -35,10 +37,25 @@ def update_env_value(
     path: Path | None = None,
 ) -> None:
     """Atomically set, clear, or remove one exact environment key."""
+    edit_env_value(key, lambda: value, path=path)
+
+
+def edit_env_value(
+    key: str,
+    value_of: Callable[[], str | None],
+    *,
+    path: Path | None = None,
+) -> None:
+    """Write what *value_of* returns under the writer lock, so a value built from the file cannot go stale."""
     if _ENV_KEY_PATTERN.fullmatch(key) is None:
         message: str = "Environment key must use uppercase letters, digits, and underscores"
         raise ValueError(message)
     target: Path = path or env_path()
+    with locked_file(target):
+        _replace_value(target, key, value_of())
+
+
+def _replace_value(target: Path, key: str, value: str | None) -> None:
     original: bytes = target.read_bytes() if target.is_file() else b""
     has_bom: bool = original.startswith(_UTF8_BOM)
     payload: bytes = original[len(_UTF8_BOM) :] if has_bom else original

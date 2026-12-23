@@ -204,6 +204,7 @@ class RunSettingsSnapshot:
     original_gain_db: float = 0.0
     sign_narration: str = "off"
     missing_keys: frozenset[TaskKind] = frozenset()
+    tts_voice_missing: bool = False
 
     def __post_init__(self) -> None:
         _validate_profile_settings(self)

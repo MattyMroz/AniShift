@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Final, cast
 
 import pytest
+from conftest import memory_settings_store
 from fakes import (
     CollectingRunSink,
     FailingGroupHandler,
@@ -176,7 +177,7 @@ def _service(  # noqa: PLR0913 - one builder for every service variant the tests
         handler_factory=handlers,
         preset_loader=lambda: stored[0],
         preset_saver=lambda value: stored.__setitem__(0, value),
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         catalog_loader=catalog_loader or _catalog,
         prepare_workspace=prepare_workspace,
         acquisition=acquisition,
@@ -1107,7 +1108,7 @@ with _panel_owner(service, root) as (session, owner):
         encoding="utf-8",
         timeout=30,
         check=False,
-        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent)},
+        env={**os.environ, "PYTHONPATH": os.pathsep.join((str(Path(__file__).parent), str(Path(__file__).parents[1])))},
     )
     assert completed.returncode == 0, completed.stderr
     outcome: dict[str, object] = json.loads(completed.stdout)
@@ -1206,7 +1207,10 @@ with _panel_owner(service, root, ready=True) as (session, owner):
     session.execute(session.plan_auto(groups, preset), CollectingRunSink())
 raise AssertionError("The selected crash boundary was not reached")
 """
-    environment: dict[str, str] = {**os.environ, "PYTHONPATH": str(Path(__file__).parent)}
+    environment: dict[str, str] = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(Path(__file__).parent), str(Path(__file__).parents[1]))),
+    }
     crashed: subprocess.CompletedProcess[str] = subprocess.run(  # noqa: S603
         [sys.executable, "-c", script, str(tmp_path), failure_at],
         env=environment,

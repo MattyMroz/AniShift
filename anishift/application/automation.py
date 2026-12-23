@@ -713,6 +713,7 @@ _SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
         _START_FAILED: "Auto nie mogło zacząć pracy, szczegóły w logu",
         _UNREADABLE_VIDEO: "nie da się odczytać pliku wideo",
         "audio_source_missing": "brak ścieżki audio, więc nie ma czego zmiksować z lektorem",
+        "tts_voice_missing": "nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos",
     }
 )
 """Polish cause of each source Auto cannot take, keyed by its reason or its blocking plan problem."""

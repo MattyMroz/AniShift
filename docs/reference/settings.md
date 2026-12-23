@@ -58,8 +58,9 @@ informuje o częściowym resecie. Enter pozwala ponowić brakujący zapis.
 Start przebiegu (Auto, Ręczny, `anishift run --preset`) kopiuje bieżące
 preferencje do niezmiennego planu. Trwający przebieg do końca używa wartości
 z chwili startu; zmiana w panelu dotyczy dopiero następnego przebiegu. Drugie
-okno AniShift czyta `settings.json` i `.env` przy swoim starcie, więc nie
-odświeża automatycznie zmian zapisanych później w innym oknie. Preset Auto
+okno AniShift czyta `settings.json` i `.env` przy swoim starcie i nie odświeża się
+samo. Jego zapis zmienia w pliku tylko wybrane ustawienie, a zmiany zapisane w
+innym oknie zostają i od tej chwili są w nim znane. Preset Auto
 jest odczytywany osobno przy planowaniu; nie należy utożsamiać go ze snapshotem preferencji.
 
 Zmiana ustawień sama niczego nie usuwa obok źródła. O wykorzystaniu istniejących
@@ -269,7 +270,8 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   `sapi` (głosy Windows zainstalowane w systemie) · `elevenbytes`.
 - Zależność: zmiana silnika przełącza model, głos i cały profil głosu. Głos innego
   silnika nie przechodzi dalej: ElevenBytes dostaje `dallin`, Edge, SAPI i ElevenReader
-  swój głos domyślny; zapisane profile głosów zostają.
+  swój głos domyślny; zapisane profile głosów zostają. ElevenLabs nie ma głosu
+  domyślnego: dopóki nie wpiszesz identyfikatora głosu, praca z lektorem nie rusza.
 - ElevenReader czyta cały odcinek jednym dokumentem i tnie nagranie na kwestie w
   pauzach. Kwestia urwana w pół zdania, po której następna zaczyna się bez przerwy,
   łączy się z nią w jedną kwestię lektora. Trwały błąd (wylogowanie, blokada konta,

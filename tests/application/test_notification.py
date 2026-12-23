@@ -87,9 +87,10 @@ from anishift.cli.interactive.state import StateController, _Tab
 from anishift.cli.interactive.state_library import library_rows
 from anishift.cli.interactive.state_processing import download_progress, failure_reason
 from anishift.cli.resident import ResidentSession
+from anishift.config import user_settings as user_settings_module
 from anishift.config.presets import PRESET_SCHEMA_VERSION, AutoPresetFile
 from anishift.config.settings import Settings
-from anishift.config.user_settings import UserSettings
+from anishift.config.user_settings import UserSettings, save_user_settings
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
 from anishift.platform import tray as tray_module
 from anishift.platform.directory_watch import DirectoryChange
@@ -105,6 +106,7 @@ from anishift.services.media._errors import process_probe_error
 from anishift.services.media._process import ProcessExecutionError, ProcessFailureReason
 from anishift.services.media.types import MediaCatalog
 from anishift.services.translation.types import FileTranslation
+from anishift.services.tts.engines.edge.constants import MAREK_VOICE_ID
 
 
 @contextmanager
@@ -401,6 +403,30 @@ class _Narration:
 def narration(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., _Narration]:
     monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
     return partial(_Narration, tmp_path)
+
+
+def test_auto_waits_for_an_elevenlabs_voice_says_so_once_and_starts_when_it_is_chosen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    monkeypatch.setattr(user_settings_module, "config_path", lambda: tmp_path / ".control" / "settings.json")
+    monkeypatch.setenv("ANISHIFT_ELEVENLABS_API_KEY", "key")
+    work: _Narration = _Narration(tmp_path)
+    service: AppService = _real_service(tmp_path, handler_factory=work.voice)
+    save_user_settings(UserSettings(tts_engine="elevenlabs", tts_voice_id=MAREK_VOICE_ID))
+    service.reload_preferences()
+    with _notifications(service, work.store, ready=False) as (owner, frames, _opened):
+        _reconcile_automatic(owner)
+        assert _await(lambda: bool(_attention(frames)))
+        waiting: tuple[list[TaskKind], int] = (list(work.voice.calls), len(owner.state.requests))
+        save_user_settings(UserSettings(tts_engine="elevenlabs", tts_voice_id="own-voice-id"))
+        reloaded: ControlResponse = owner.handle(_request("reload_settings", command_id="reload-voice"))
+        assert reloaded.ok, reloaded.message
+        assert _await(lambda: [item.state for item in owner.state.requests] == [RequestState.SUCCEEDED])
+
+    assert waiting == ([], 0)
+    assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert _attention(frames) == ["Book.txt: nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos"]
 
 
 def _attention(frames: list[Mapping[str, object]]) -> list[object]:

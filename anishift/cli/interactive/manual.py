@@ -135,6 +135,7 @@ _PROBLEM_MESSAGES: Final[dict[str, str]] = {
     "subtitle_source_missing": "Brak zgodnego źródła napisów",
     "translation_key_missing": "Brak klucza usługi tłumaczenia · Ustawienia → Połączenia",
     "tts_key_missing": "Brak klucza ElevenLabs · Ustawienia → Połączenia",
+    "tts_voice_missing": "Nie wybrano głosu ElevenLabs · Ustawienia → Lektor → Głos",
     "video_missing": "Brak prawidłowego źródła wideo",
 }
 """Polish presentation of common planner problems."""

@@ -874,6 +874,8 @@ class _GroupPlanner:
     def _synthesize_speech(
         self, script: Artifact, timeline: NarrationTimeline, signs: Artifact | None = None
     ) -> Artifact:
+        if self.settings.tts_voice_missing:
+            self._problem("tts_voice_missing", "Choose an ElevenLabs voice before narration can start")
         manifest: Artifact = self._intermediate(ArtifactKind.TTS_MANIFEST, f"tts-manifest-{timeline.value}")
         self._add_task(
             TaskKind.SYNTHESIZE_SPEECH,
