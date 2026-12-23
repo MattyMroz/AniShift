@@ -146,7 +146,8 @@ class _Owner:
         if kind in self.failures:
             raise self.failures[kind]
         if kind == "list_show":
-            page: ListPage = ListPage(MalKind.ANIME, self.revision, self.read_at, False, self.entries)
+            asked: MalKind = MalKind(str((payload or {})["kind"]))
+            page: ListPage = ListPage(asked, self.revision, self.read_at, False, self.entries)
             return encode_view(page)
         if kind == "list_logout":
             self.connection, self.waiting = ListConnection.SIGNED_OUT, 0

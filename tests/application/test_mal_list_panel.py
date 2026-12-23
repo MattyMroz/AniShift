@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from mal_list_support import NEW, OTHER, SHOW, World
+from mal_list_support import BOOK, NEW, OTHER, SHOW, World
 from test_library_series import _downloaded, _ready
 from test_mal_list_resident import _Resident
 
@@ -127,6 +127,28 @@ def test_every_key_ends_on_mal_with_the_value_the_panel_shows(
     shown = panel.shown(key)
     assert (None if shown is None else shown[1:]) == (None if after is None else after[1:])
     assert {other: _on_mal(world, other) for other in others} == others
+    assert world.list.status().notices == ()
+
+
+def _read_on_mal(world: World) -> tuple[object, ...]:
+    entry: dict[str, Any] = world.server.listed[BOOK]
+    return entry["status"], entry["score"], entry["num_chapters_read"], entry.get("num_volumes_read", 0)
+
+
+def test_manga_keys_end_on_the_manga_list_and_leave_the_anime_with_the_same_number(panel: _Panel, world: World) -> None:
+    world.server.titles[BOOK]["num_volumes"] = 9
+    panel.keys("text:g")
+    world.wait(lambda: panel.shown(BOOK) == (MalStatus.CURRENT, 0, 30))
+    panel.settle()
+    panel.keys("text:+", "text:8", "text:c")
+    world.wait(lambda: _read_on_mal(world) == ("completed", 8, 80, 9) and world.list.waiting == 0)
+    panel.keys("undo", "undo", "undo")
+    world.wait(lambda: _read_on_mal(world) == ("reading", 0, 30, 0) and world.list.waiting == 0)
+    panel.keys("enter", "down", "down", "down", "text:4", "enter")
+    world.wait(lambda: _read_on_mal(world) == ("reading", 0, 30, 4) and world.list.waiting == 0)
+    panel.settle()
+
+    assert _on_mal(world, SHOW) == ("watching", 0, 5)
     assert world.list.status().notices == ()
 
 

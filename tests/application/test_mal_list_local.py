@@ -462,6 +462,7 @@ def test_a_pair_older_than_30_days_is_asked_for_again_and_holds_until_the_answer
     world.read()
     world.list.follow((_finished(_SPLIT), _finished(_ENTRY)))
     _known(world, SHOW[1], NEW[1])
+    _named(world, "Aoi Umi")
     world.server.pairs[_SPLIT] = OTHER[1]
     world.server.now += 29 * 86400
     assert world.list._wanted_fact() is None
