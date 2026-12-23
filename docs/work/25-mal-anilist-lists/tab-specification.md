@@ -194,6 +194,16 @@ wierszu pod kursorem.
   jedno wpisanie tytułu pokazuje jego oceny wszystkich sezonów. Tytuł spoza listy ma kreski. Zmiana na liście zmienia
   otwarte wyniki. Bez odczytanej listy, na przykład bez konta MAL, kolumn nie ma, a w wąskim oknie znikają `Odcinki`,
   potem `Ocena`. Nieudany odczyt listy nie zatrzymuje wyszukiwania. To wyjątek od Z2 na prośbę właściciela.
+- **W29. `N` w wynikach wyszukiwarki** w zakładce Anime (`N na listę`) otwiera formularz z W13 dla tytułu pod kursorem,
+  żeby tytuł wpisywać tylko raz (właściciel, 2026-12-24).
+  - Tytuł z listy otwiera swój wpis. Tytuł spoza niej ma status Planowane jak w W17 i trafia na listę dopiero po zapisie.
+  - Każde wyjście działa jak w W13, także pytania przy zmianie na MAL i przy końcu rezydenta, a potem wracają te same
+    wyniki, z tym samym kursorem i wpisanym tekstem. Zapis od razu widać w kolumnach `Ocena` i `Odcinki`.
+  - Komunikat o zapisie stoi pod wynikami, a `Ctrl+Z` cofa tę zmianę także stamtąd.
+  - `S` subskrybuje jak dotąd i niczego nie zmienia na liście.
+  - Bez konta MAL klawisza nie ma w stopce, a naciśnięty mówi, gdzie się zalogować. Tytuł bez numeru MAL mówi to jednym
+    zdaniem. W polu wpisywania `n` jest literą.
+  - `N` w zakładce Lista zostaje bez zmian, bo mang i nowelek wyszukiwarka Anime nie zna.
 
 ## Klawisze zajęte przez cały panel
 
