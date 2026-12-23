@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final
 
 from anishift.application import (
     DELETION_BATCH,
+    BroadcastSeason,
     DeletionPreview,
     DownloadReceipt,
     EpisodeBatch,
@@ -31,6 +32,7 @@ from anishift.application import (
     ReleaseCatalog,
     ReleaseChoice,
     RetryProposal,
+    SeasonTitle,
     StreamCandidate,
     TitleCandidate,
     WorkspacePage,
@@ -211,6 +213,16 @@ class ResidentSession:
             msg = "The owner returned an invalid title list"
             raise TypeError(msg)
         return tuple(decode_view(TitleCandidate, item) for item in items)
+
+    def season_titles(self, season: BroadcastSeason, *, refresh: bool = False) -> tuple[SeasonTitle, ...]:
+        """Read every anime of one season through the owner, afresh when *refresh* skips its memory."""
+        items: object = self._episode_read(
+            {"operation": "season_titles", "season": encode_view(season), "refresh": refresh}
+        ).get("items")
+        if not isinstance(items, list):
+            msg = "The owner returned an invalid season"
+            raise TypeError(msg)
+        return tuple(decode_view(SeasonTitle, item) for item in items)
 
     def search(self, query: str) -> ReleaseCatalog:
         """Read releases through the owner's shared request limits."""

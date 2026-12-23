@@ -24,9 +24,12 @@ W skrócie:
 
 - Chodzenie po liście (`↑↓`, `PageUp`/`PageDown`, `Home`/`End`, kółko) nic nie zmienia.
   Kulka `●` stoi na wartości zapisanej, nie pod kursorem.
-- Zmienia dopiero jawna akcja: `Enter` na opcji, `Space` na przełączniku, `←→` na
-  wierszu z liczbą, wpisany znak w edytorze tekstu. Każda zapisuje się sama, bez
-  komunikatu sukcesu. Seria strzałek zwija się w jeden zapis po 0,4 s bezczynności.
+- Zmienia dopiero jawna akcja: `Enter` na opcji, `Space` na liście wielokrotnego
+  wyboru, `←→` na wierszu z liczbą, wyborem albo „tak/nie”, wpisany znak w edytorze
+  tekstu. Każda zapisuje się sama, bez komunikatu sukcesu. Seria strzałek zwija się
+  w jeden zapis po 0,4 s bezczynności.
+- Po zapisie panel każe rezydentowi przeczytać ustawienia od nowa. Gdy to się nie
+  uda, wiersz statusu pokazuje `Zapisano · nie przeładowano · Enter ponawia`.
 - Każde wyjście (zejście z wiersza, `Esc`, `Cofnij`, zamknięcie panelu, `Ctrl+C`)
   utrwala oczekującą zmianę natychmiast. Dwa `Ctrl+C` po ostrzeżeniu porzucają
   zmianę, której nie dało się zapisać.
@@ -42,29 +45,45 @@ resetu osobną akcję usunięcia klucza.
 
 | Ekran | Zakres |
 | --- | --- |
-| Ogólne, Pobieranie, Napisy, Tłumaczenie, Lektor | tylko pola tego ekranu; pomija pola, które po drodze przestały być aktywne (np. opcje LLM po powrocie silnika do Google) |
+| Ogólne, Pobieranie, Napisy, Tłumaczenie, Lektor | tylko pola tego ekranu; pomija pola, które po drodze przestały być aktywne (np. opcje LLM po powrocie silnika do Google). Reset ekranu Lektor usuwa też własne głosy |
 | Własne głosy | tylko lista własnych głosów ElevenBytes |
 | Wynik | cały domyślny preset Auto (produkty i polityki razem — to jeden plik) |
 | Auto | domyślny preset Auto i wszystkie receptury bazowe trzymane przez rezydenta; ekrany podrzędne Auto przywracają tylko własną recepturę (receptura video to preset Auto) |
-| Ustawienia (root, „WSZYSTKO”) | `settings.json` w całości oprócz adresu Palantira, domyślny preset Auto i receptury rezydenta |
+| Ustawienia (root, „WSZYSTKO”) | `settings.json` w całości oprócz obu adresów Palantira, domyślny preset Auto i receptury rezydenta |
 
 Reset nigdy nie usuwa kluczy z `.env`; służy do tego `Usuń klucz` w Połączeniach.
-Adres enrollmentu Palantira zostaje po każdym resecie.
+Adresy enrollmentu Palantira (konto 1 i 2) zostają po każdym resecie.
 Reset preferencji i presetu to dwa zapisy: jeżeli drugi zawiedzie, panel
 informuje o częściowym resecie. Enter pozwala ponowić brakujący zapis.
 
 ## Kiedy zmiana zaczyna działać
 
-Start przebiegu (Auto, Ręczny, `anishift run --preset`) kopiuje bieżące
-preferencje do niezmiennego planu. Trwający przebieg do końca używa wartości
-z chwili startu; zmiana w panelu dotyczy dopiero następnego przebiegu. Drugie
-okno AniShift czyta `settings.json` i `.env` przy swoim starcie i nie odświeża się
-samo. Jego zapis zmienia w pliku tylko wybrane ustawienie, a zmiany zapisane w
-innym oknie zostają i od tej chwili są w nim znane. Preset Auto
-jest odczytywany osobno przy planowaniu; nie należy utożsamiać go ze snapshotem preferencji.
+Każdy krok zlecenia (wyciąganie, tłumaczenie, synteza, miks, składanie) bierze
+ustawienia i klucze API z chwili, w której rusza. Krok w toku kończy na swoich, a
+każdy krok, który jeszcze czeka, także w trwającym zleceniu, dostaje nowe. Wyjątki:
 
-Zmiana ustawień sama niczego nie usuwa obok źródła. O wykorzystaniu istniejących
-plików i wykonaniu etapów decyduje plan następnego przebiegu.
+- `Kodek lektora` i oba priorytety języków zmieniają sam plan. Trwające zlecenia
+  kończą kroki w toku, zatrzymują się i są planowane od nowa; gotowe kroki, których
+  zmiana nie dotyka, zostają. Przy wyłączonym automacie zlecenie automatyczne czeka
+  wstrzymane. Podgląd zrobiony przed taką zmianą jest odrzucany przy starcie.
+- `Kolejność przetwarzania` zlecenie czyta, gdy rezydent je przyjmuje, i potem jej
+  nie zmienia.
+- `Tempo końcowe` miks bierze z nagranych klipów, więc odcinek z gotowym lektorem
+  zachowuje tempo z syntezy. `Głośność lektora`, `Głośność oryginału` i `Korekta
+  głośności głosu` obowiązują z chwili startu miksu, korekta według wybranego wtedy
+  głosu.
+- Czcionkę dialogów napisy dostają, gdy powstają; zmiana nie przerabia gotowych.
+- `Wynik`, `Auto` i receptury: zlecenie pamięta swoje produkty i polityki z chwili
+  zaplanowania, także przy ponowieniu (`P`) i wznowieniu po restarcie.
+- Źródła wydań i czekanie na polskie napisy działają od następnego sprawdzenia,
+  także dla odcinków, które już czekają.
+- `Okładki` działają od razu.
+
+Sama zmiana silnika, modelu czy głosu nie robi od nowa kroków już gotowych, także
+przy ponowieniu. Drugie okno AniShift czyta `settings.json` i `.env` przy swoim
+starcie i nie odświeża się samo. Jego zapis zmienia w pliku tylko wybrane ustawienie,
+a zmiany zapisane w innym oknie zostają i od tej chwili są w nim znane. Zmiana ustawień
+sama niczego nie usuwa obok źródła.
 
 ## Ogólne
 
@@ -95,19 +114,22 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 
 ### Jakość obrazu (`composition_quality_preset`)
 
-- Co robi: jakość x264 przy wypalaniu napisów w MP4: `Wysoka` CRF 18, `Zrównoważona`
-  CRF 21, `Kompaktowa` CRF 24. Bez wypalania obraz jest kopiowany bez ponownego
-  kodowania; MKV nigdy nie koduje obrazu ponownie.
+- Co robi: jakość x264 przy wypalaniu napisów w MP4 i przy MP4 audiobooka z okładką:
+  `Wysoka` CRF 18, `Zrównoważona` CRF 21, `Kompaktowa` CRF 24. MP4 z wideo bez
+  wypalania i MKV kopiują obraz bez ponownego kodowania.
 - Wartości · domyślnie: `high`, `balanced`, `compact` · `balanced`.
-- Zależność: skutek tylko przy produkcie MP4 z `Napisy wypalone w MP4` innym niż `Brak`.
+- Zależność: dla wideo skutek tylko przy MP4 z `Napisy wypalone w MP4` innym niż
+  `Brak`; dla folderu `cover/` zawsze.
 - Przykład: MP4 na telefon z małą pamięcią — `compact`.
 
 ### Okładki (`show_covers`)
 
 - Co robi: pokazuje okładkę AniList podświetlonego tytułu po lewej stronie list panelu
-  (Anime, Subskrypcje, Biblioteka). Wyłączone okładki zostawiają tabelę na środku jak bez
-  okładek. Działa tylko w terminalu z obrazami SIXEL.
+  (Anime, Subskrypcje, Przetwarzanie, Biblioteka). Wyłączone okładki zostawiają tabelę na
+  środku jak bez okładek. Klawisz `K` w panelu przełącza to samo ustawienie. Działa tylko
+  w terminalu z obrazami SIXEL.
 - Wartości · domyślnie: włączone, wyłączone · włączone.
+- Przykład: okładka zabiera miejsce w wąskim oknie — wyłącz ją klawiszem `K`.
 
 ## Pobieranie
 
@@ -139,7 +161,9 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   `<nazwa> (dialog)`); szyldy zostają w czcionkach wydania. Plik i jego warianty z tego samego
   katalogu (ta sama rodzina, wszystkie polskie litery) trafiają do MKV jako załączniki i do
   katalogu czcionek przy wypalaniu MP4, gdy napisy używają tej rodziny. Napisy SRT się nie zmieniają.
-- Wartości · domyślnie: ścieżka do pliku czcionki · puste (wyłączone).
+- Wartości · domyślnie: ścieżka do pliku czcionki · puste (wyłączone). `anishift setup`
+  wpisuje tu czcionkę z prywatnego repozytorium fontów, gdy konto ma do niego dostęp,
+  a pole jest puste; także po resecie.
 - Zależność: zapis odrzuca plik nieczytelny, bez nazwy rodziny albo bez polskich liter. Gdy plik
   zniknie później, plan pokazuje ostrzeżenie, a dialogi zostają w czcionce wydania.
 - Przykład: `C:\Users\Ja\Videos\mpv\portable_config\fonts\ITC Officina Sans Std PL - Bold.ttf`.
@@ -150,10 +174,10 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   Kwestie zostają dokładnie w tych samych miejscach; napis nigdy nie nachodzi na kwestię ani na
   inny napis. Piosenek, karaoke, odgłosów w `*...*`, rysunków, napisów w czasie piosenek
   (czołówka, tyłówka) i tekstów z mniej niż dwiema literami lektor nie czyta w żadnym trybie.
-- Wartości  domyślnie: `off` (nie czyta), `smart` (czyta, gdy napis jest ważny i mieści się w
+- Wartości · domyślnie: `off` (nie czyta), `smart` (czyta, gdy napis jest ważny i mieści się w
   pauzie; napisu przeczytanego w ciągu 10 s ani odgłosu zapisanego powtórzonym słowem, np.
   „TUP TUP”, nie czyta), `always` (czyta każdy napis, który mieści się w pauzie w czasie jego
-  wyświetlania lub do 3 s po nim)  `smart`.
+  wyświetlania lub do 3 s po nim) · `smart`.
 - Zależność: działa tylko dla napisów ASS z czasami źródła. Syntezowane są napisy, dla których
   jest wolna pauza, więc rośnie liczba znaków wysyłanych do silnika TTS (zwykle kilkanaście
   procent); dla płatnych silników to koszt.
@@ -193,9 +217,9 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 
 ### Plików jednocześnie (Google/DeepL) (`translation_concurrency`)
 
-- Co robi: ile plików Google albo DeepL tłumaczy równolegle. Zapytania wewnątrz
-  jednego pliku idą zawsze po kolei, partia po partii; to ustawienie nie zwiększa
-  równoległości w obrębie pliku.
+- Co robi: ile plików Google albo DeepL tłumaczy równolegle, łącznie we wszystkich
+  trwających zleceniach. Zapytania wewnątrz jednego pliku idą zawsze po kolei,
+  partia po partii; to ustawienie nie zwiększa równoległości w obrębie pliku.
 - Zakres · domyślnie: 1–16 plików · 1.
 - Silnik: `google`, `deepl`. Przy `llm` wiersz pozostaje widoczny, ale nie ma skutku;
   LLM ma własny limit `Plików jednocześnie (LLM)`.
@@ -235,6 +259,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   bez wariantu `none` (także domyślnie) oraz Claude z opcją `thinking`.
 - Zakres · domyślnie: 0,0–1,0 · 1,0.
 - Silnik: tylko `llm`.
+- Przykład: model dodaje dziwne słowa — 0,9.
 
 ### Limit tokenów odpowiedzi (`llm_max_output_tokens`)
 
@@ -242,12 +267,14 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   wartość dostawcy. Za mały limit ucina partię i wymusza naprawę.
 - Zakres · domyślnie: 1–32 000 · 32 000.
 - Silnik: tylko `llm`.
+- Przykład: ograniczyć koszt jednej odpowiedzi — 8000.
 
 ### Styl (`llm_translation_style`)
 
 - Co robi: wybiera plik promptu stylu z `anishift/services/translation/engines/llm/prompts/styles/`.
-- Wartości: dostępne pliki stylów; domyślnie `neutral`.
+- Wartości · domyślnie: `neutral`, `funny`, `adult-extreme`, `shadow-slave` · `neutral`.
 - Silnik: tylko `llm`.
+- Przykład: komedia — `funny`.
 
 ### Znaków na fragment TXT (`translation_chunk_chars`)
 
@@ -277,15 +304,16 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   łączy się z nią w jedną kwestię lektora. Trwały błąd (wylogowanie, blokada konta,
   brak kredytów, zły głos) kończy syntezę komunikatem z akcją naprawczą; powrót do
   ElevenBytes to wybór tego silnika tutaj.
+- Przykład: proxy ElevenBytes nie działa, a klucza nie masz — `edge`.
 
 ### Model / endpoint (`tts_provider_model_id`)
 
 - Co robi: model albo endpoint aktywnego silnika.
-- Wartości · domyślnie: ElevenBytes `run6`, `run7` · `run6`; ElevenLabs
+- Wartości · domyślnie: ElevenBytes tylko `run5`; ElevenLabs
   `eleven_multilingual_v2`, `eleven_flash_v2_5`, `eleven_v3` · `eleven_multilingual_v2`;
   Edge tylko `edge-default`; ElevenReader tylko `eleven_v4`; SAPI tylko `sapi5`.
-- Zależność: `run7` odsłania opcje głosu (stabilność, podobieństwo, ekspresja,
-  wzmocnienie mówcy).
+- Przykład: ElevenLabs — `eleven_flash_v2_5`, gdy ważniejszy jest krótszy czas
+  odpowiedzi niż jakość.
 
 ### Głos (`tts_voice_id`)
 
@@ -306,15 +334,16 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 - Silnik: tylko `elevenbytes`.
 - Przykład: alias `narrator`, nazwa `Narrator spokojny` i ID skopiowane od dostawcy.
 
-### Syntez jednocześnie (`tts_profile.concurrency`)
+### Syntez jednocześnie / Odcinków jednocześnie (`tts_profile.concurrency`)
 
-- Co robi: ile zapytań syntezy jednego pliku leci równolegle do dostawcy.
-  Pliki są syntetyzowane po jednym naraz; miks audio poprzedniego pliku może
-  trwać równolegle z syntezą następnego.
-- Zakres · domyślnie: 1–100 · `dallin` 85, głosy Edge 16, ElevenLabs i własne
-  głosy ElevenBytes 1.
-- Silnik: `elevenbytes`, `edge`, `elevenlabs`; SAPI i ElevenReader zawsze 1 i wiersz
-  jest ukryty.
+- Co robi: dla `elevenbytes`, `edge` i `elevenlabs` (`Syntez jednocześnie`) ile zapytań
+  syntezy jednego pliku leci równolegle do dostawcy; pliki są syntetyzowane po jednym
+  naraz, a miks poprzedniego może trwać równolegle. Dla `elevenreader`
+  (`Odcinków jednocześnie`) ile odcinków nagrywa się naraz, każdy w osobnej
+  przeglądarce.
+- Zakres · domyślnie: 1–100 zapytań · `dallin` 85, głosy Edge 16, ElevenLabs i własne
+  głosy ElevenBytes 1; ElevenReader 1–4 odcinki · 4.
+- Silnik: wszystkie poza SAPI, które zawsze robi 1 i nie ma wiersza.
 - Zależność: wartość należy do profilu aktywnego głosu.
 - Przykład: proxy odrzuca zapytania — 20.
 
@@ -323,6 +352,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 - Co robi: ile razy ponowić syntezę jednego klipu po błędzie przejściowym.
 - Zakres · domyślnie: 0–10 · 3.
 - Silnik: wszystkie.
+- Przykład: słabe łącze gubi pojedyncze klipy — 6.
 
 ### VPN ElevenBytes (`elevenbytes_vpn_enabled`)
 
@@ -336,15 +366,17 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 ### Tempo końcowe (`tts_profile.postprocess_tempo`)
 
 - Co robi: mnożnik tempa nałożony przez FFmpeg na gotowe klipy, po syntezie.
-- Zakres · domyślnie: 0,5–2,0 × · 1,0; `dallin` 1,25, `fronczewski` 1,45, `adam` 1,35.
+- Zakres · domyślnie: 0,5–2,0 × · 1,0; `dallin` 1,25, `fronczewski` 1,35, `adam` 1,35.
 - Silnik: wszystkie; wartość należy do profilu głosu.
 - Przykład: lektor nie nadąża za szybkimi dialogami — 1,3.
 
 ### Korekta głośności głosu (`tts_profile.voice_mix_offset_db`)
 
 - Co robi: poprawka w LU dodawana do `Głośność lektora` dla tego głosu.
-- Domyślnie: 0 LU; `fronczewski` +0,5 LU, `adam` +2,5 LU, SAPI Agnieszka +2 LU.
+- Zakres · domyślnie: dowolna liczba LU (strzałki co 0,5) · 0 LU; `fronczewski`
+  +0,5 LU, `adam` +2,5 LU, SAPI Agnieszka +2 LU.
 - Silnik: wszystkie; wartość należy do profilu głosu.
+- Przykład: ten głos jest cichszy od innych — 1,5.
 
 ### Tempo natywne (`tts_profile.native_rate`)
 
@@ -352,6 +384,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 - Format · domyślnie: Edge `+40%` (od `-100%` do `+100%`); SAPI Agnieszka liczba
   całkowita −10…10 · 5; SAPI Zosia słowa na minutę ≥ 1 · 200.
 - Silnik: `edge`, `sapi`.
+- Przykład: Edge czyta za szybko — `+20%`.
 
 ### Głośność natywna (`tts_profile.native_volume`)
 
@@ -359,18 +392,20 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 - Format · domyślnie: Edge `+0%` (od `-100%` do `+100%`); SAPI Agnieszka 0–100 · 65;
   SAPI Zosia 0,0–1,0 · 0,7.
 - Silnik: `edge`, `sapi`.
+- Przykład: cichy głos Edge — `+10%`.
 
 ### Wysokość głosu (`tts_profile.native_pitch`)
 
 - Co robi: przesunięcie wysokości głosu Edge.
 - Format · domyślnie: od `-100Hz` do `+100Hz` · `+0Hz`.
 - Silnik: tylko `edge`.
+- Przykład: niższy Marek — `-5Hz`.
 
 ### Stabilność, Podobieństwo, Ekspresja, Wzmocnienie mówcy (`tts_profile.engine_options.stability`, `tts_profile.engine_options.similarity_boost`, `tts_profile.engine_options.style`, `tts_profile.engine_options.use_speaker_boost`)
 
 - Co robi: parametry głosu ElevenLabs przekazywane wprost do dostawcy.
 - Zakres · domyślnie: 0,0–1,0 · 0,5; 0,0–1,0 · 0,75; 0,0–1,0 · 0,0; tak / nie · tak.
-- Silnik: `elevenlabs` oraz `elevenbytes` z endpointem `run7`.
+- Silnik: tylko `elevenlabs`.
 - Przykład: głos „pływa” między klipami — stabilność 0,7, ekspresja 0,0.
 
 ### Prędkość natywna (`tts_profile.engine_options.speed`)
@@ -378,6 +413,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 - Co robi: prędkość mowy ElevenLabs po stronie dostawcy, przed `Tempo końcowe`.
 - Zakres · domyślnie: 0,7–1,2 · 1,0.
 - Silnik: tylko `elevenlabs`.
+- Przykład: wolniejsza mowa u dostawcy — 0,9.
 
 ### Format natywny (`tts_profile.engine_options.output_format`)
 
@@ -385,6 +421,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   końcowy kodek lektora i tak wynika z `Kodek lektora`.
 - Domyślnie: `mp3_44100_128`.
 - Silnik: tylko `elevenlabs`.
+- Przykład: wyższy bitrate z ElevenLabs — `mp3_44100_192`.
 
 ### Sesja ElevenReader, „Zaloguj” i „Wyloguj”
 
@@ -415,6 +452,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
 - Co robi: kodek pliku lektora zapisywanego obok źródła i ścieżki lektora w MKV.
 - Wartości · domyślnie: `aac`, `eac3`, `flac`, `mp3`, `opus`, `wav` · `eac3`.
 - Zależność: `Bitrate lektora` widać tylko dla kodeków stratnych.
+- Przykład: odtwarzacz nie zna EAC3 — `AAC`.
 
 ### Bitrate lektora (`tts_output_bitrate`)
 
@@ -423,6 +461,7 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   MP3 `320k`, Opus `192k`.
 - Format: liczba z `k` albo `M`, np. `192k`.
 - Zależność: tylko `aac`, `eac3`, `mp3`, `opus`.
+- Przykład: mniejszy plik lektora — `192k`.
 
 ### Głośność lektora (`narrator_over_source_lu`)
 
@@ -430,18 +469,23 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   zintegrowaną głośność (EBU R128) lektora i oryginału, dobiera wzmocnienie lektora i
   dodaje `Korekta głośności głosu`; na wyjściu miksu limiter trzyma szczyty poniżej
   −1 dBFS. Plik z samym lektorem nie dostaje wzmocnienia ani limitera.
-- Domyślnie: 7,5 LU.
+- Zakres · domyślnie: dowolna liczba LU (strzałki co 0,5) · 7,5 LU.
+- Przykład: lektor ginie w muzyce — 9.
 
 ### Głośność oryginału (`original_gain_db`)
 
 - Co robi: wzmocnienie oryginalnej ścieżki w dB podczas miksu z lektorem.
-- Domyślnie: 0 dB.
+- Zakres · domyślnie: dowolna liczba dB (strzałki co 0,5) · 0 dB.
 - Przykład: muzyka zagłusza lektora — −4.
 
 ## Wynik (`requested_products`)
 
-Produkty domyślnego presetu Auto, zapisane w `config/presets.json`. Co najmniej
-jeden musi być zaznaczony; wybór zapisuje się przy każdym `Enter`/`Space`.
+Produkty domyślnego presetu Auto dla wideo, zapisane w `config/presets.json`. To samo
+ustawienie widać w `Auto › Wideo` jako `Produkty wideo`. Co najmniej jeden musi być
+zaznaczony; wybór zapisuje się przy każdym `Enter`/`Space`. Foldery `translate/`,
+`audiobook/` i `cover/` mają własne produkty i tej listy nie czytają.
+
+- Przykład: potrzebne same napisy — zostaw tylko `Polskie napisy`.
 
 | Produkt | Identyfikator | Co powstaje obok źródła |
 | --- | --- | --- |
@@ -469,6 +513,8 @@ nie zapisuje.
   przed startem. `Osadzone w MKV`: tylko ścieżka osadzona. `Bez napisów`: produkty
   wymagające tekstu są odmawiane.
 - Wartości · domyślnie: `auto`, `sidecar`, `embedded`, `none` · `auto`.
+- Zależność: w folderze `subs/` Auto zawsze bierze plik obok, bez względu na to pole.
+- Przykład: plik obok wideo ma złe napisy — `Osadzone w MKV`.
 
 ### Język źródła (`source_subtitle_language`)
 
@@ -485,12 +531,14 @@ nie zapisuje.
   polskiego źródła; niepolskie źródło to odmowa przed startem, a napisy źródłowe
   można nadal wypalić bez tłumaczenia.
 - Wartości · domyślnie: `auto`, `translate`, `do_not_translate` · `auto`.
+- Przykład: polskie napisy źródła są złe — `Zawsze tłumacz`.
 
 ### Format napisów (`subtitle_output_format`)
 
 - Co robi: format polskich produktów napisów: `Jak źródło` zachowuje ASS lub SRT
   źródła, `ASS` i `SRT` wymuszają format.
 - Wartości · domyślnie: `preserve`, `ass`, `srt` · `preserve`.
+- Przykład: telewizor czyta tylko SRT — `SRT`.
 
 ### Ścieżki MKV (`mkv_tracks`)
 
@@ -501,6 +549,7 @@ nie zapisuje.
 - Wartości · domyślnie: `source_subtitles`, `full_pl_subtitles`,
   `displayed_pl_subtitles`, `narration_audio` · brak.
 - Zależność: tylko gdy w Wynik zaznaczono MKV.
+- Przykład: jeden plik z polskim dźwiękiem i napisami — `Polski lektor` i `Polskie napisy`.
 
 ### Dźwięk MP4 (`mp4_audio_source`)
 
@@ -509,6 +558,7 @@ nie zapisuje.
   lektor bez produktu audio i tak uruchamia syntezę i miks.
 - Wartości · domyślnie: `auto`, `original`, `narration` · `auto`.
 - Zależność: tylko gdy w Wynik zaznaczono MP4.
+- Przykład: MP4 z napisami i japońskim głosem — `Oryginalne audio`.
 
 ### Napisy wypalone w MP4 (`burn_subtitle_product`)
 
@@ -516,6 +566,39 @@ nie zapisuje.
   obraz ponownie zgodnie z `Jakość obrazu`.
 - Wartości · domyślnie: `none`, `source`, `full_pl`, `displayed_pl` · `none`.
 - Zależność: tylko gdy w Wynik zaznaczono MP4.
+- Przykład: telewizor bez obsługi napisów — `Polskie napisy`.
+
+## Receptury folderów (`Auto › Tłumaczenie`, `Auto › Audiobook`)
+
+Dotyczą tylko Auto w folderach zadaniowych; zapisuje je rezydent.
+
+### Wynik TXT (`translate.text_result`)
+
+- Co robi: co powstaje z pliku TXT w `translate/`: `TXT · zachowaj akapity` albo
+  `SRT · czasy robocze, bez synchronizacji`.
+- Wartości · domyślnie: `text`, `subtitles` · `text`.
+- Zależność: tylko pliki TXT; z plików napisów zawsze powstają polskie napisy.
+- Przykład: chcesz przejrzeć przekład w edytorze napisów — `SRT`.
+
+### Tłumaczenie w folderze `translate/` (`translate.translation_action`)
+
+- Co robi: jak `Tłumaczenie` w Auto, ale dla `translate/`.
+- Wartości · domyślnie: `auto`, `translate`, `do_not_translate` · `auto`.
+- Przykład: źródło oznaczone jako polskie ma obce zdania — `Zawsze tłumacz`.
+
+### Tłumaczenie audiobooka (`audiobook.translation_action`)
+
+- Co robi: czy tekst jest tłumaczony przed przeczytaniem; dotyczy `audiobook/` i `cover/`.
+- Wartości · domyślnie: `auto`, `translate`, `do_not_translate` · `auto`.
+- Przykład: tekst jest już po polsku i ma zostać słowo w słowo — `Nie tłumacz`.
+
+### Czytanie SRT (`audiobook.timeline`)
+
+- Co robi: `Ciągłe · przerwy 0,3 s` czyta tekst bez czasów źródła; `Zachowaj czasy SRT`
+  układa kwestie w czasie z pliku. Dotyczy `audiobook/` i `cover/`.
+- Wartości · domyślnie: `continuous`, `source_times` · `continuous`.
+- Zależność: `Zachowaj czasy SRT` przy zwykłym TXT kończy się odmową, bo nie ma czasów.
+- Przykład: nagranie ma pasować do istniejącego filmu — `Zachowaj czasy SRT`.
 
 ## Połączenia
 
@@ -536,6 +619,8 @@ wybór klucza i `Tak` usuwa go. Kolejność to kolejność prób.
   od klucza 1;
 - `Na zmianę` (`rotate`) — kolejne zapytania zaczynają od kolejnego klucza.
 
+Przykład: dwa darmowe klucze z małym limitem — `Na zmianę`.
+
 Każdy błąd dostawcy (limit, wyczerpana pula, odrzucony klucz, przeciążenie 503,
 przekroczony czas, sieć) od razu przenosi zapytanie na następny klucz. Gdy w jednej
 rundzie zawiodą wszystkie klucze, AniShift czeka i zaczyna kolejną rundę: najwyżej
@@ -549,6 +634,8 @@ błąd z nazwą dostawcy i liczbą kluczy, które zawiodły.
 | --- | --- | --- | --- |
 | Palantir Foundry | `palantir_token` | `ANISHIFT_PALANTIR_TOKEN` (zapasowo `FOUNDRY_API_TOKEN`) | modele Palantira z katalogu; `Testuj połączenie` sprawdza wybrany model |
 | Palantir Foundry · Adres | `palantir_enrollment_base_url` | zapisany w `settings.json`, nie w `.env` | adres `https://` enrollmentu z trasami proxy Foundry; puste pole blokuje modele Palantira |
+| Palantir Foundry · konto 2 | `palantir_secondary_token` | `ANISHIFT_PALANTIR_SECONDARY_TOKEN` | zapasowe konto: przejmuje zapytanie, gdy konto 1 odpowie błędem 429 albo 500 i wyższym |
+| Palantir Foundry · konto 2 · Adres | `palantir_fallback_enrollment_base_url` | zapisany w `settings.json`, nie w `.env` | adres `https://` enrollmentu konta 2 |
 | Gemini | `gemini_api_keys` | `ANISHIFT_GEMINI_API_KEYS` (lista po przecinku) | silnik `llm`, dostawca `gemini` |
 | OpenAI | `openai_api_keys` | `ANISHIFT_OPENAI_API_KEYS` (lista po przecinku) | silnik `llm`, dostawca `openai` |
 | Anthropic | `anthropic_api_keys` | `ANISHIFT_ANTHROPIC_API_KEYS` (lista po przecinku) | silnik `llm`, dostawca `anthropic` |
