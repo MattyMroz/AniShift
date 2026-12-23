@@ -7,11 +7,12 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from loguru import logger as loguru_logger
-from pysubs2 import SSAEvent, SSAFile, SSAStyle
+from pysubs2 import Color, SSAEvent, SSAFile, SSAStyle
 
 from anishift.paths import quality_dir
 from anishift.services.subtitles.classifier import Category, StyleVerdict
 from anishift.services.subtitles.linebreak import NO_WRAP
+from anishift.services.subtitles.restyle import DialogueFont
 from anishift.services.subtitles.service import (
     layout_translated,
     load_subtitles,
@@ -413,6 +414,118 @@ def test_layout_translated_breaks_dialogue_and_keeps_drawings_and_events_without
     assert visible_text(laid_out.subs.events[0].text) == _LONG_TRANSLATION
     assert laid_out.subs.events[1].text == source.events[1].text
     assert laid_out.subs.events[2].text == source.events[2].text
+
+
+def _one_line_split(source: str, style: SSAStyle, spoken_styles: set[str]) -> SubtitleSplit:
+    subs: SSAFile = SSAFile()
+    subs.info.update({"PlayResX": "640", "PlayResY": "360"})
+    subs.styles["Main"] = style
+    subs.events = [SSAEvent(start=0, end=4000, style="Main", text=source)]
+    return split_subtitles(subs, kind="ass", spoken_styles=spoken_styles)
+
+
+def _laid_out_line(source: str, translation: str, *, spoken: bool = True) -> tuple[SSAEvent, LayoutReport]:
+    split: SubtitleSplit = _one_line_split(
+        source, SSAStyle(fontname="Arial", fontsize=24), {"Main"} if spoken else set()
+    )
+    laid_out: TranslatedLayout = layout_translated(split, {0: translation}, fonts=None, dialogue_font=None)
+    return laid_out.subs.events[0], laid_out.report
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "expected"),
+    [
+        (
+            r"{\c&H00FFFF&}-Did you find the key?\N{\c&HFFFFFF&}-Not yet.",
+            "– Udało ci się wreszcie znaleźć ten klucz? <s1>– Nie.</s1>",
+            r"{\c&H00FFFF&}– Udało ci się wreszcie znaleźć ten klucz?\N{\c&HFFFFFF&}– Nie.",
+        ),
+        (
+            r"{\i1}-Hi.{\i0}\N-Hello.",
+            "<s1>– Cześć.</s1> – Witaj.",
+            r"{\i1}– Cześć.{\i0}\N– Witaj.",
+        ),
+        (
+            r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
+            "– Ruszaj! <s1>– Teraz?</s1> – Tak!",
+            r"{\c&H00FFFF&}– Ruszaj!\N{\c&HFFFF00&}– Teraz?{\c&HFFFFFF&}\N– Tak!",
+        ),
+        (
+            r"{\c&H00FFFF&}-Who did it?\N{\c&HFFFFFF&}-It was {\i1}you{\i0}!",
+            "– Kto to właściwie zrobił? <s1>– To byłeś</s1> <s2>ty</s2>!",
+            r"{\c&H00FFFF&}– Kto to właściwie zrobił?\N{\c&HFFFFFF&}– To byłeś {\i1}ty{\i0}!",
+        ),
+    ],
+)
+def test_layout_translated_keeps_each_speaker_style_on_the_line_of_that_speaker(
+    source: str, translation: str, expected: str
+) -> None:
+    event, _ = _laid_out_line(source, translation)
+    assert event.text == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "lines"),
+    [
+        (
+            r"{\pos(320,60)\fs34}Helpers wanted!!\N{\fs18}Do you like work?",
+            "Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>",
+            ("Pomocnicy potrzebni od zaraz!!", "Lubisz pracę?"),
+        ),
+        (
+            r"{\pos(320,60)\fs34}Magic Beast\N{\fs20}Zork",
+            "Niebezpieczna bestia <s1>Zork</s1>",
+            ("Niebezpieczna bestia", "Zork"),
+        ),
+        (
+            r"{\pos(320,60)\fs34}Wizard's Pupil\N{\fs20}Anna",
+            "<s1>Anna</s1>, uczennica maga",
+            ("Anna,", "uczennica maga"),
+        ),
+    ],
+)
+def test_layout_translated_breaks_a_sign_where_its_marked_part_starts(
+    source: str, translation: str, lines: tuple[str, str]
+) -> None:
+    event, _ = _laid_out_line(source, translation, spoken=False)
+    title, body = event.text.split(r"\N{\fs18}" if r"\fs18" in source else r"\N{\fs20}")
+    assert (visible_text(title), visible_text(body)) == lines
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("kind", ["ass", "srt"])
+def test_layout_translated_reads_markers_over_the_style_the_translator_saw(kind: SubtitleKind) -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=24, primarycolor=Color(255, 255, 0), bold=True)
+    split: SubtitleSplit = _one_line_split(r"-Did you find the key?\N{\c&HFFFFFF&}-Not yet.", style, {"Main"})
+    laid_out: TranslatedLayout = layout_translated(
+        replace(split, kind=kind),
+        {0: "– Udało ci się wreszcie znaleźć ten klucz? <s1>– Nie.</s1>"},
+        fonts=None,
+        dialogue_font=DialogueFont("Arial", (), bold=True),
+    )
+    assert laid_out.subs.events[0].style == "Main (dialog)"
+    assert laid_out.subs.styles["Main (dialog)"].primarycolor == Color(255, 255, 255)
+    assert laid_out.subs.events[0].text == r"– Udało ci się wreszcie znaleźć ten klucz?\N{\c&HFFFFFF&}– Nie."
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("translation", "counted"),
+    [
+        ("– Cześć, witaj.", LayoutReport(markers_missing=1)),
+        ("– Cześć. </s1>– Witaj.<s1>", LayoutReport(markers_misplaced=1)),
+        ("– Cześć. <s1></s1>– Witaj.", LayoutReport(markers_empty=1)),
+        ("<s1>– Cześć. – Witaj.</s1>", LayoutReport(markers_whole_line=1)),
+        ("– Cześć. <s1>– Witaj.</s1>", LayoutReport()),
+    ],
+)
+def test_layout_translated_counts_refused_markers_by_reason(translation: str, counted: LayoutReport) -> None:
+    _, report = _laid_out_line(r"-Hi.\N{\i1}-Hello.{\i0}", translation)
+    assert {name: count for name, count in asdict(report).items() if name.startswith("markers_")} == {
+        name: count for name, count in asdict(counted).items() if name.startswith("markers_")
+    }
 
 
 def test_translated_writer_logs_one_layout_summary_without_texts_or_absolute_paths(tmp_path: Path) -> None:
