@@ -52,7 +52,7 @@ from anishift.services.subtitles.types import (
     SubtitleSplit,
     TranslatedLayout,
 )
-from anishift.text.markers import strip_span_markers
+from anishift.text.markers import SPAN_MARKER, strip_span_markers
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -581,6 +581,7 @@ def layout_translated(
     texts: dict[int, str] = _event_translations(split, translations)
     out: SSAFile = _copy_metadata(source)
     signs: list[int] = []
+    marked: set[int] = set()
     dialogue_index: int = 0
     for position, (event, original) in enumerate(zip(source.events, split.subs.events, strict=True)):
         if event.type != "Dialogue":
@@ -597,7 +598,10 @@ def layout_translated(
             out.events.append(laid_out)
             continue
         style: SSAStyle | None = split.subs.styles.get(original.style)
-        _count_marker_fault(report, marker_fault(event.text, text, style))
+        fault: MarkerFault | None = marker_fault(event.text, text, style)
+        _count_marker_fault(report, fault)
+        if fault is None and SPAN_MARKER.search(text):
+            marked.add(position)
         if decision == "spoken":
             dialogue: DialogueLayout = layout_dialogue(event, text, profile if split.kind == "ass" else None, style)
             _count_dialogue(report, dialogue)
@@ -609,7 +613,7 @@ def layout_translated(
         if split.kind == "ass" and decision == "displayed":
             signs.append(position)
         out.events.append(laid_out)
-    for position, fitted in fit_signs(source, out, signs, profile, report).items():
+    for position, fitted in fit_signs(source, out, signs, profile, report, marked=frozenset(marked)).items():
         out.events[position] = out.events[position].copy()
         out.events[position].text = fitted
     return TranslatedLayout(out, report)

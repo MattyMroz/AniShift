@@ -164,16 +164,23 @@ class _Scene:
     buckets: Mapping[int, Sequence[int]]
     fitted: dict[int, str]
     boxes: dict[int, tuple[Rect, ...]]
+    marked: frozenset[int]
 
 
 # ── Public functions ──────────────────────────────────────────────────────────
 
 
-def fit_signs(
-    source: SSAFile, target: SSAFile, signs: Sequence[int], profile: RenderProfile, report: LayoutReport
+def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure them and where to count
+    source: SSAFile,
+    target: SSAFile,
+    signs: Sequence[int],
+    profile: RenderProfile,
+    report: LayoutReport,
+    *,
+    marked: frozenset[int] = frozenset(),
 ) -> dict[int, str]:
-    """Lay out the one-line translated signs at event positions ``signs`` and return their new texts."""
-    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {})
+    """Return new texts of the one-line translated ``signs``; size changes of ``marked`` ones stay where they are."""
+    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, marked)
     objects: list[_Fitted] = []
     for group in _objects(source, target, signs):
         fitted: _Fitted | None = _fit_object(group, scene, report)
@@ -332,13 +339,15 @@ def _area(rect: Rect) -> float:
 def sign_input(source: SSAEvent, event: SSAEvent, profile: RenderProfile) -> tuple[str, Field, Measure]:
     """Return the translated words of a sign, the field the layout core places them in and their line measure."""
     words: tuple[str, ...] = _words(event.text)
-    prepared: _Prepared = _prepared(source, event, words, profile)
+    prepared: _Prepared = _prepared(source, event, words, profile, marked=False)
     return " ".join(words), prepared.field, prepared.measure
 
 
-def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile) -> _Prepared:
+def _prepared(
+    source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile, *, marked: bool
+) -> _Prepared:
     shown: str = wrap_text(source, source.text, profile)
-    moves, forced = _structure(source, shown, event, words, profile)
+    moves, forced = _structure(source, shown, event, words, profile, marked=marked)
     tagged: str = _moved(event.text, words, moves)
     field: Field = _field(source, shown, event, tagged, forced, profile)
     return _Prepared(shown, moves, field, tagged_measure(event, tagged, profile))
@@ -401,7 +410,7 @@ def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> 
     words: tuple[str, ...] = _words(event.text)
     if style is None or not words or visible_text(source.text) == visible_text(event.text):
         return None
-    prepared: _Prepared = _prepared(source, event, words, scene.profile)
+    prepared: _Prepared = _prepared(source, event, words, scene.profile, marked=first in scene.marked)
     shown, moves = prepared.shown, prepared.moves
     layouts: list[Layout] = ranked(" ".join(words), prepared.field, prepared.measure)
     spacing: tuple[int, ...] = _spacing(visible_verses(shown))
@@ -515,8 +524,8 @@ def _blocks(verses: Sequence[str]) -> tuple[tuple[int, ...], tuple[int, ...]]:
     return tuple(blocks), tuple(runs)
 
 
-def _structure(
-    source: SSAEvent, shown: str, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile
+def _structure(  # noqa: PLR0913 - the source as shown, its translation and whether markers placed the tags
+    source: SSAEvent, shown: str, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile, *, marked: bool
 ) -> tuple[dict[int, int], frozenset[int]]:
     """Return where authored size changes at source line ends move in the translation, and its forced breaks."""
     heading: int | None = heading_break(words)
@@ -531,7 +540,7 @@ def _structure(
     if len(changes) != len(words) - 1 or len(at_end) != len(found):
         return {}, authored
     edges: list[int] = [gap for gap, end in zip(found, at_end, strict=True) if end]
-    if structural and len(edges) == len(structural):
+    if structural and len(edges) == len(structural) and not marked:
         return dict(zip(edges, structural, strict=True)), frozenset(structural)
     return {}, authored | frozenset(edges)
 

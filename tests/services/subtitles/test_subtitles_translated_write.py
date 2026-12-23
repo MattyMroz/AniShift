@@ -23,7 +23,7 @@ from anishift.services.subtitles.service import (
     write_spoken,
     write_translated,
 )
-from anishift.services.subtitles.text import visible_text
+from anishift.services.subtitles.text import visible_text, visible_verses
 from anishift.services.subtitles.types import LayoutReport, SubtitleKind, SubtitleSplit, TranslatedLayout
 
 if TYPE_CHECKING:
@@ -484,6 +484,16 @@ def test_layout_translated_keeps_each_speaker_style_on_the_line_of_that_speaker(
             "<s1>Anna</s1>, uczennica maga",
             ("Anna,", "uczennica maga"),
         ),
+        (
+            r"{\pos(320,60)\fs34}Guild Notice\N{\fs20}Rewards: five gold coins",
+            "Ogłoszenie gildii <s1>Nagrody: pięć złotych monet</s1>",
+            ("Ogłoszenie gildii", "Nagrody: pięć złotych monet"),
+        ),
+        (
+            r"{\pos(320,60)\fs34}Autumn Fair\N- Cakes and tea\N{\fs20}Bring your friends",
+            "Jesienny kiermasz – ciasta i herbata <s1>Zabierz przyjaciół</s1>",
+            ("Jesienny kiermasz – ciasta i herbata", "Zabierz przyjaciół"),
+        ),
     ],
 )
 def test_layout_translated_breaks_a_sign_where_its_marked_part_starts(
@@ -492,6 +502,16 @@ def test_layout_translated_breaks_a_sign_where_its_marked_part_starts(
     event, _ = _laid_out_line(source, translation, spoken=False)
     title, body = event.text.split(r"\N{\fs18}" if r"\fs18" in source else r"\N{\fs20}")
     assert (visible_text(title), visible_text(body)) == lines
+
+
+@pytest.mark.unit
+def test_layout_translated_keeps_a_dash_line_of_a_marked_sign_title() -> None:
+    event, _ = _laid_out_line(
+        r"{\pos(320,60)\fs34}Autumn Fair\N- Cakes and tea\N{\fs20}Bring your friends",
+        "Jesienny kiermasz – ciasta i herbata <s1>Zabierz przyjaciół</s1>",
+        spoken=False,
+    )
+    assert visible_verses(event.text) == ("Jesienny kiermasz", "– ciasta i herbata", "Zabierz przyjaciół")
 
 
 @pytest.mark.unit
