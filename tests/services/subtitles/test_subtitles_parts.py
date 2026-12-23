@@ -71,6 +71,20 @@ def _parts(text: str, *, style: str = "Sign") -> list[str]:
             rf"{_BIG}Orders\N{_SMALL}Open Total\NGain/Loss (crowns)\NRated Gain/Loss",
             ["Orders", "Open Total", "Gain/Loss (crowns)", "Rated Gain/Loss"],
         ),
+        (
+            rf"{_BIG}From Dad\N{_SMALL}I am sorry that\NI could not come home.\NTake care of the garden.",
+            ["From Dad", "I am sorry that I could not come home. Take care of the garden."],
+        ),
+        (
+            rf"{_BIG}Boats\N{_SMALL} Ferries carry people from town to town.\N Lifeboats ... Saving crews,"
+            r"\N\h\hmostly at night\N Barges ... Moving coal along the river.\N\h\hThey rarely hurry.",
+            [
+                "Boats",
+                "Ferries carry people from town to town.",
+                "Lifeboats ... Saving crews, mostly at night",
+                "Barges ... Moving coal along the river. They rarely hurry.",
+            ],
+        ),
         (r"{\fnGeorgia}Prom Night\N{\fnArial}Dance Party", ["Prom Night", "Dance Party"]),
     ],
 )
