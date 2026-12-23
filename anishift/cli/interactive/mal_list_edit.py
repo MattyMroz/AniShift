@@ -30,7 +30,7 @@ from anishift.application import (
     entry_edited,
     list_notice_sentence,
 )
-from anishift.cli.interactive.anime_view import fit
+from anishift.cli.interactive.anime_view import fit, notice_lines
 from anishift.cli.interactive.mal_list_view import (
     MINUS,
     NO_VALUE,
@@ -852,10 +852,23 @@ def _form_hint(form: EntryForm, *, asking: bool) -> str:
     return _ADD_HINT if form.adding and not form.touched else _SAVE_HINT
 
 
+def _fitted_block(title: Text, painted_rows: Sequence[Sequence[Text]], budget: int, pointed: int) -> list[Text]:
+    lines: list[Text] = [line for painted in painted_rows for line in painted]
+    if len(lines) + 2 <= budget:
+        return [title, Text(), *lines]
+    last: int = sum(map(len, painted_rows[: pointed + 1]))
+    first: int = max(last - max(budget, 1), 0)
+    return lines[first : first + max(budget, 1)]
+
+
 def render_form(form: EntryForm, columns: int, rows: int, message: str, *, asking: bool = False) -> Text:
-    """Paint every choice of *form* in one centered block that no value moves, with *message* above its keys."""
+    """Paint every choice of *form* in one centered block that no value moves, with *message* above its keys.
+
+    A low window shows the chosen values only, then as many rows as fit with the one under the cursor among them.
+    """
     lines: tuple[FormLine, ...] = form.lines()
     hints: tuple[str, ...] = pack_keys((_form_hint(form, asking=asking),), max(columns - 2, 1))
+    told: list[str] = notice_lines(message, max(columns - 2, 1)) or [""]
     label_cells: int = 2 + max(cell_len(line.label) for line in lines) + _LABEL_GAP
     room: int = max(columns - label_cells - 2, 1)
     values: list[list[Text]] = [
@@ -863,20 +876,22 @@ def render_form(form: EntryForm, columns: int, rows: int, message: str, *, askin
     ]
     width: int = label_cells + max(value.cell_len for painted in values for value in painted)
     left: int = max((columns - width) // 2, 1)
-    budget: int = rows - len(hints) - 2
+    budget: int = rows - len(hints) - len(told) - 1
     if 2 + sum(map(len, values)) > budget:
         values = [
             [Text(line.value, style="brand_accent")] if line.options else painted
             for line, painted in zip(lines, values, strict=True)
         ]
     title: Text = mark_inert(Text(f"  {fit(form.title, max(columns - left - 3, 1))}", style="white_bold"))
-    block: list[Text] = [title, Text()]
-    for row, (line, painted) in enumerate(zip(lines, values, strict=True)):
-        block += _form_row(line, row, painted, label_cells, pointed=row == form.row)
+    painted_rows: list[list[Text]] = [
+        _form_row(line, row, painted, label_cells, pointed=row == form.row)
+        for row, (line, painted) in enumerate(zip(lines, values, strict=True))
+    ]
+    block: list[Text] = _fitted_block(title, painted_rows, budget, form.row)
     content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
     for painted_line in block:
         painted_line.truncate(max(columns - left - 1, 1))
         painted_line.pad_left(left)
         content.append_text(painted_line)
         content.append("\n")
-    return with_footer(content, (Text(message, style="gray"), *hints), columns, rows)
+    return with_footer(content, (*(Text(line, style="gray") for line in told), *hints), columns, rows)

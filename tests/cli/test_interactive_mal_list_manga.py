@@ -27,7 +27,7 @@ from anishift.cli.interactive.actions import footer_segments
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list import CoverStore, MalListTab
 from anishift.cli.interactive.mal_list_view import WORDS, found_actions, list_actions
-from anishift.cli.interactive.pointer import Click, ClickKind, TextPoint, click_at
+from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import StateController, StateResult, _Tab
 from anishift.cli.resident import ResidentSession
 
@@ -274,6 +274,23 @@ def test_the_manga_form_has_chapters_and_volumes_and_saves_only_what_changed(  #
 
     assert _edits(owner) == [edit]
     assert panel._mal._form is None
+
+
+@pytest.mark.parametrize("columns", [80, 60, 50])
+@pytest.mark.parametrize("rows", [8, 9, 10, 11, 12, 13, 14, 16, 18])
+def test_the_chosen_row_of_the_form_stays_in_sight_in_a_low_window(
+    panel: StateController, owner: _Both, columns: int, rows: int
+) -> None:
+    owner.books.entries = tuple(_book(number, f"Kage {number:02}", updated=number) for number in range(1, 26))
+    _keys(panel, "text:g", "text:a", "enter", "right", "right", "right")
+    for label in ("Status", "Ocena", "Rozdziały", "Tomy"):
+        assert f"{POINTER} {label} " in _frame(panel, columns, rows)
+        _keys(panel, "enter")
+        frame: str = _frame(panel, columns, rows)
+        assert f"{POINTER} {label} " in frame
+        assert "Zmienić 25 wpisów?" in frame
+        assert len(frame.splitlines()) <= rows
+        _keys(panel, "down")
 
 
 def test_the_form_of_marked_manga_changes_each_of_them(panel: StateController, owner: _Both) -> None:

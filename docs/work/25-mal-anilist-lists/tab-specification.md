@@ -91,7 +91,8 @@ wierszu pod kursorem.
 
   `↑↓` wybiera wiersz, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Blok stoi na środku i
   żadna zmiana wartości go nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. W wąskim oknie możliwości
-  łamią się pod swoją kolumną, a gdy brakuje wierszy, widać samą wybraną. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
+  łamią się pod swoją kolumną, a gdy brakuje wierszy, widać samą wybraną; w najniższym oknie tylko tyle wierszy, ile się
+  mieści, zawsze z wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
   `M`, `U`) w formularzu nie działają; kliknięcie w zakładkę działa.
   - Zapis jest automatyczny: wyjście z formularza zapisuje to, co widać. Tak działa `Esc` i `Enter`, zmiana zakładki,
     wyjście z panelu i zamknięcie okna przez program. Jeden formularz to jedna zmiana na MAL i jedno `Ctrl+Z`; wartości
