@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -83,19 +83,26 @@ class Queue:
         """Return the waiting change of one entry."""
         return next((item for item in self.items if item.key == key), None)
 
-    def with_item(self, item: Pending) -> Queue:
-        """Return the queue with *item* in the place of the waiting change of the same entry."""
-        if self.find(item.key) is None:
-            return replace(self, items=(*self.items, item))
-        return replace(self, items=tuple(item if other.key == item.key else other for other in self.items))
+    def with_items(self, items: Iterable[Pending]) -> Queue:
+        """Return the queue with each of *items* in the place of the waiting change of the same entry."""
+        merged: dict[EntryKey, Pending] = {item.key: item for item in self.items}
+        merged |= {item.key: item for item in items}
+        return replace(self, items=tuple(merged.values()))
 
-    def without(self, key: EntryKey) -> Queue:
-        """Return the queue without the change of one entry."""
-        return replace(self, items=tuple(item for item in self.items if item.key != key))
+    def without(self, keys: Collection[EntryKey]) -> Queue:
+        """Return the queue without the changes of *keys*."""
+        return replace(self, items=tuple(item for item in self.items if item.key not in keys))
 
     def with_notice(self, notice: Notice) -> Queue:
         """Return the queue with one more notice, dropping the oldest above the limit."""
-        return replace(self, notices=(*self.notices, notice)[-_NOTICE_LIMIT:])
+        # The moment keeps the numbers growing after a cleared or damaged queue, which forgets the last one.
+        moment: int = int(notice.at.timestamp() * 1000)
+        number: int = max(moment, *(other.number + 1 for other in self.notices), 1)
+        return replace(self, notices=(*self.notices, replace(notice, number=number))[-_NOTICE_LIMIT:])
+
+    def seen(self, number: int) -> Queue:
+        """Return the queue without the notices up to *number*."""
+        return replace(self, notices=tuple(notice for notice in self.notices if notice.number > number))
 
 
 # ── Files ─────────────────────────────────────────────────────────────────────

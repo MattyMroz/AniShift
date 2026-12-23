@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -19,9 +19,11 @@ from anishift.application.mal_list.texts import NOTIFICATION_TITLE, login_text, 
 from anishift.application.mal_list.types import (
     Attempt,
     Edit,
+    EntryChange,
     EntryEdit,
     EntryKey,
     KindStatus,
+    ListChanged,
     ListConnection,
     ListPage,
     ListRefusal,
@@ -212,40 +214,80 @@ class MalList:
 
     def change(self, key: EntryKey, edit: EntryEdit) -> ListRow:
         """Apply *edit* to the current values of one entry, save it in the queue and return the entry."""
+        return self.change_many(key[0], (EntryChange(key[1], edit),)).entries[0]
+
+    def change_many(self, kind: MalKind, changes: Sequence[EntryChange]) -> ListChanged:
+        """Apply each edit to the current values of its entry in one saved step; one refused edit changes nothing."""
         with self._wake:
             self._check_changes()
-            row: ListRow | None = self._row(key)
-            if row is None:
-                raise self._absent()
-            change: MalChange = edited(MalEntry(row.title, row.listed), edit)
-            return row if change == MalChange() else self._enqueue(self._before(key, row), change)
+            before: list[ListRow] = []
+            items: list[Pending] = []
+            for asked in changes:
+                key: EntryKey = (kind, asked.mal_id)
+                row: ListRow = self._present(key)
+                change: MalChange = _named(asked.mal_id, edited, MalEntry(row.title, row.listed), asked.edit)
+                before.append(row)
+                if change != MalChange():
+                    items.append(self._pending(self._before(key, row), change))
+            self._enqueue(self._queue, items)
+            return self._result(kind, before, [asked.mal_id for asked in changes])
 
     def add(self, key: EntryKey, edit: EntryEdit) -> ListRow:
         """Add one title, read from MAL when it is not known yet, and return its entry."""
+        return self.add_many(key[0], (EntryChange(key[1], edit),)).entries[0]
+
+    def add_many(self, kind: MalKind, additions: Sequence[EntryChange]) -> ListChanged:
+        """Add every title in one saved step, reading from MAL only the unknown ones; one refusal adds nothing."""
         with self._wake:
             self._check_changes()
-            title: MalEntry | None = self._addable(key)
-        if title is None:
+            unknown: list[EntryKey] = [
+                (kind, asked.mal_id) for asked in additions if self._addable((kind, asked.mal_id)) is None
+            ]
+        for key in unknown:
             self._submit(partial(self._look_up, key))
         with self._wake:
             self._check_changes()
-            title = self._addable(key)
-            if title is None:
-                raise MalListError(ListRefusal.UNKNOWN_TITLE)
-            return self._enqueue(title, added(title.title, edit))
+            items: list[Pending] = []
+            for asked in additions:
+                title: MalEntry | None = self._addable((kind, asked.mal_id))
+                if title is None:
+                    raise MalListError(ListRefusal.UNKNOWN_TITLE, mal_id=asked.mal_id)
+                items.append(self._pending(title, _named(asked.mal_id, added, title.title, asked.edit)))
+            self._enqueue(self._queue, items)
+            return self._result(kind, (), [asked.mal_id for asked in additions])
 
     def remove(self, key: EntryKey) -> None:
         """Remove one entry; a title added a moment ago and never sent only leaves the queue."""
+        self.remove_many(key[0], (key[1],))
+
+    def remove_many(self, kind: MalKind, mal_ids: Sequence[int]) -> ListChanged:
+        """Remove every entry in one saved step; one title outside the list leaves all of them."""
         with self._wake:
             self._check_changes()
-            row: ListRow | None = self._row(key)
-            if row is None:
-                raise self._absent()
-            item: Pending | None = self._queue.find(key)
-            if item is not None and item.before.listed is None and item.attempt is None:
-                self._save(self._queue.without(key))
-                return
-            self._enqueue(self._before(key, row), None)
+            before: list[ListRow] = []
+            never_sent: set[EntryKey] = set()
+            items: list[Pending] = []
+            for mal_id in mal_ids:
+                key: EntryKey = (kind, mal_id)
+                row: ListRow = self._present(key)
+                before.append(row)
+                item: Pending | None = self._queue.find(key)
+                if item is not None and item.before.listed is None and item.attempt is None:
+                    never_sent.add(key)
+                else:
+                    items.append(self._pending(self._before(key, row), None))
+            self._enqueue(self._queue.without(never_sent), items)
+            # A removed title stays known, so putting it back needs no network.
+            self._seen |= {(kind, row.title.mal_id): MalEntry(row.title, None) for row in before}
+            return self._result(kind, before, ())
+
+    def notices_seen(self, number: int) -> None:
+        """Forget the notices up to *number*, which a panel has shown to the owner."""
+        with self._wake:
+            self._load()
+            queue: Queue = self._queue.seen(number)
+            if queue != self._queue:
+                self._save(queue)
 
     # ── Account ───────────────────────────────────────────────────────────────
 
@@ -307,9 +349,20 @@ class MalList:
         if self._connection is ListConnection.OTHER_ACCOUNT:
             raise MalListError(ListRefusal.OTHER_ACCOUNT, waiting=len(self._queue.items))
 
-    def _absent(self) -> MalListError:
-        signed_out: bool = self._connection is ListConnection.SIGNED_OUT
-        return MalListError(ListRefusal.SIGNED_OUT if signed_out else ListRefusal.NOT_ON_LIST)
+    def _present(self, key: EntryKey) -> ListRow:
+        row: ListRow | None = self._row(key)
+        if row is None:
+            signed_out: bool = self._connection is ListConnection.SIGNED_OUT
+            raise MalListError(ListRefusal.SIGNED_OUT if signed_out else ListRefusal.NOT_ON_LIST, mal_id=key[1])
+        return row
+
+    def _result(self, kind: MalKind, before: Sequence[ListRow], mal_ids: Sequence[int]) -> ListChanged:
+        return ListChanged(
+            tuple(before),
+            tuple(self._present((kind, mal_id)) for mal_id in mal_ids),
+            self._revision,
+            len(self._queue.items),
+        )
 
     def _rows(self, kind: MalKind) -> tuple[ListRow, ...]:
         return rows({} if self._copy is None else self._copy.entries(kind), self._queue.items, kind)
@@ -329,13 +382,13 @@ class MalList:
 
     def _addable(self, key: EntryKey) -> MalEntry | None:
         if self._row(key) is not None:
-            raise MalListError(ListRefusal.ALREADY_ON_LIST)
+            raise MalListError(ListRefusal.ALREADY_ON_LIST, mal_id=key[1])
         item: Pending | None = self._queue.find(key)
         if item is not None:
             return item.before
         known: MalEntry | None = self._seen.get(key)
         if known is not None and known.listed is not None:
-            raise MalListError(ListRefusal.ALREADY_ON_LIST)
+            raise MalListError(ListRefusal.ALREADY_ON_LIST, mal_id=key[1])
         return known
 
     def _read_at(self, kind: MalKind) -> datetime | None:
@@ -346,22 +399,25 @@ class MalList:
         read_at: datetime | None = self._read_at(kind)
         return read_at is None or not timedelta() <= self._clock() - read_at <= timedelta(seconds=STALE_S)
 
-    def _enqueue(self, before: MalEntry, change: MalChange | None) -> ListRow:
-        key: EntryKey = (before.title.kind, before.title.mal_id)
-        older: Pending | None = self._queue.find(key)
-        item: Pending = Pending(
+    def _pending(self, before: MalEntry, change: MalChange | None) -> Pending:
+        older: Pending | None = self._queue.find((before.title.kind, before.title.mal_id))
+        return Pending(
             revision=1 if older is None else older.revision + 1,
             edits=with_edit(() if older is None else older.edits, Edit(change, self._clock())),
             before=before,
             attempt=None if older is None else older.attempt,
         )
+
+    def _enqueue(self, queue: Queue, items: Iterable[Pending]) -> None:
         account: int | None = self._queue.account if self._queue.items else self._account
         if account is None and self._copy is not None:
             account = self._copy.account
-        self._save(replace(self._queue, account=account).with_item(item))
+        changed: Queue = replace(queue, account=account).with_items(items)
+        if changed.items == self._queue.items:
+            return
+        self._save(changed)
         self._send_at = 0.0
         self._wake.notify_all()
-        return self._row(key) or ListRow(before.title, None, waiting=True)
 
     def _save(self, queue: Queue) -> None:
         try:
@@ -546,11 +602,11 @@ class MalList:
             result: Comparison = compared(item, current, self._clock_error)
             notices: tuple[Notice, ...] = self._notices(result, current)
             if result.item is None:
-                self._commit(self._queue.without(key), *notices)
+                self._commit(self._queue.without({key}), *notices)
                 return None
             # The attempt is on disk before the request, so after a crash the entry found on MAL is known as our own.
             item = replace(result.item, attempt=Attempt(target(result.item), self._clock()))
-            self._commit(self._queue.with_item(item), *notices)
+            self._commit(self._queue.with_items((item,)), *notices)
             return item
 
     def _write(self, item: Pending) -> MalEntry:
@@ -569,12 +625,12 @@ class MalList:
             if item is None:
                 return
             if item.revision != sent.revision:
-                self._commit(self._queue.with_item(rebased(item, current)))
+                self._commit(self._queue.with_items((rebased(item, current),)))
                 return
             change: MalChange | None = target(sent)
             exact: bool = change is None or has_exactly(change, current)
             notices: tuple[Notice, ...] = () if exact else (self._notice(NoticeCode.ADJUSTED, current),)
-            self._commit(self._queue.without(sent.key), *notices)
+            self._commit(self._queue.without({sent.key}), *notices)
 
     def _reject(self, sent: Pending) -> None:
         self._keep(sent.before)
@@ -583,9 +639,9 @@ class MalList:
             if item is None:
                 return
             if item.revision != sent.revision:
-                self._commit(self._queue.with_item(replace(item, attempt=None)))
+                self._commit(self._queue.with_items((replace(item, attempt=None),)))
                 return
-            self._commit(self._queue.without(sent.key), self._notice(NoticeCode.REFUSED, sent.before))
+            self._commit(self._queue.without({sent.key}), self._notice(NoticeCode.REFUSED, sent.before))
 
     def _keep(self, entry: MalEntry) -> None:
         key: EntryKey = (entry.title.kind, entry.title.mal_id)
@@ -688,7 +744,10 @@ class MalList:
         self._store.save_copy(copy)
         with self._wake:
             self._copy = copy
-            self._seen = {key: known for key, known in self._seen.items() if key[0] is not kind}
+            # The complete list says that every other known title of this kind is outside it.
+            self._seen = {
+                key: known if key[0] is not kind else MalEntry(known.title, None) for key, known in self._seen.items()
+            }
             queue: Queue = self._queue
             notices: list[Notice] = []
             for item in queue.items:
@@ -696,7 +755,7 @@ class MalList:
                     continue
                 current: MalEntry = read.entries.get(item.key[1]) or replace(item.before, listed=None)
                 result: Comparison = compared(item, current, self._clock_error)
-                queue = queue.without(item.key) if result.item is None else queue.with_item(result.item)
+                queue = queue.without({item.key}) if result.item is None else queue.with_items((result.item,))
                 notices.extend(self._notices(result, current))
             self._commit(queue, *notices)
 
@@ -752,6 +811,13 @@ class MalList:
 
 
 # ── Failures ──────────────────────────────────────────────────────────────────
+
+
+def _named[T](mal_id: int, rule: Callable[..., T], *arguments: object) -> T:
+    try:
+        return rule(*arguments)
+    except MalListError as error:
+        raise MalListError(error.reason, mal_id=mal_id, **error.details) from error
 
 
 def _source(error: Exception) -> BaseException:

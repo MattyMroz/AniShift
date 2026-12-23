@@ -15,9 +15,11 @@ from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalSt
 __all__ = [
     "Attempt",
     "Edit",
+    "EntryChange",
     "EntryEdit",
     "EntryKey",
     "KindStatus",
+    "ListChanged",
     "ListConnection",
     "ListPage",
     "ListRefusal",
@@ -112,6 +114,14 @@ class EntryEdit:
     step: int = 0
 
 
+@dataclass(frozen=True, slots=True)
+class EntryChange:
+    """One entry of a change of many entries, with its own edit."""
+
+    mal_id: int
+    edit: EntryEdit
+
+
 class PendingAction(StrEnum):
     """What a waiting change does to the entry on MAL."""
 
@@ -182,6 +192,8 @@ class Notice:
     code: NoticeCode
     at: datetime
     title: MalTitle | None = None
+    number: int = 0
+    """Grows with every notice, so a panel can say up to which one the owner has seen them."""
 
 
 # ── Views ─────────────────────────────────────────────────────────────────────
@@ -226,6 +238,16 @@ class ListConnection(StrEnum):
     SIGNED_OUT = "signed_out"
     LOGIN_REQUIRED = "login_required"
     OTHER_ACCOUNT = "other_account"
+
+
+@dataclass(frozen=True, slots=True)
+class ListChanged:
+    """Entries around one accepted command; a title is missing from the side on which it was outside the list."""
+
+    before: tuple[ListRow, ...] = field(repr=False)
+    entries: tuple[ListRow, ...] = field(repr=False)
+    revision: int
+    waiting: int
 
 
 @dataclass(frozen=True, slots=True)

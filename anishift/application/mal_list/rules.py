@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import fields, replace
+from datetime import datetime
 from typing import Any, Final
 
-from anishift.application.mal_list.types import Edit, EntryEdit, ListRefusal, MalListError, Pending
+from anishift.application.mal_list.types import Edit, EntryEdit, ListRefusal, ListRow, MalListError, Pending
 from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus, MalTitle
 
-__all__ = ["added", "applied", "edited", "has_exactly", "holds", "matches", "target", "with_edit", "written"]
+__all__ = ["added", "applied", "changed", "edited", "has_exactly", "holds", "matches", "target", "with_edit", "written"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -31,8 +32,7 @@ def edited(entry: MalEntry, edit: EntryEdit) -> MalChange:
     finished: bool = progress is not None and progress == title.parts
     if change.status is MalStatus.COMPLETED or (change.status is None and finished):
         return _completed(title, change)
-    # MAL raises the progress of a completed entry to its full number, so a lower one has to leave that status.
-    if change.status is None and listed.status is MalStatus.COMPLETED and _partial(title, change):
+    if change.status is None and (_goes_on(listed, edit, change) or _goes_back(title, listed, edit, change)):
         return replace(change, status=MalStatus.CURRENT)
     return change
 
@@ -92,6 +92,17 @@ def _stepped(progress: int, step: int, parts: int | None) -> int | None:
     return None if moved == progress else moved
 
 
+def _goes_on(listed: MalListed, edit: EntryEdit, change: MalChange) -> bool:
+    resumed: bool = listed.status not in {MalStatus.CURRENT, MalStatus.COMPLETED}
+    return resumed and edit.step > 0 and change.progress is not None
+
+
+def _goes_back(title: MalTitle, listed: MalListed, edit: EntryEdit, change: MalChange) -> bool:
+    # MAL raises the progress of a completed entry to its full number, so a lower one has to leave that status.
+    lowered: bool = edit.step < 0 and change.progress is not None
+    return listed.status is MalStatus.COMPLETED and (lowered or _partial(title, change))
+
+
 def _completed(title: MalTitle, change: MalChange) -> MalChange:
     if _partial(title, change):
         raise MalListError(ListRefusal.COMPLETED_PARTIAL)
@@ -118,7 +129,16 @@ def applied(item: Pending) -> MalListed | None:
     change: MalChange | None = target(item)
     if change is None:
         return None
-    return replace(item.before.listed or MalListed(), updated_at=item.edits[-1].at, **written(change))
+    return _with_change(item.before.listed, change, item.edits[-1].at)
+
+
+def changed(row: ListRow, change: MalChange, at: datetime) -> ListRow:
+    """Return *row* as the owner sees it with *change* made at the moment *at*, before MAL accepted it."""
+    return replace(row, listed=_with_change(row.listed, change, at), waiting=True)
+
+
+def _with_change(listed: MalListed | None, change: MalChange, at: datetime) -> MalListed:
+    return replace(listed or MalListed(), updated_at=at, **written(change))
 
 
 def matches(title: MalTitle, text: str) -> bool:

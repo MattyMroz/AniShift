@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Final
 
 from anishift.application.control_views import decode_view, encode_view
 from anishift.application.mal_list.rules import matches
 from anishift.application.mal_list.service import MalList
-from anishift.application.mal_list.types import EntryEdit, ListPage, ListRow, MalListError
+from anishift.application.mal_list.types import EntryChange, EntryEdit, ListPage, ListRow, MalListError
 from anishift.errors import WorkflowError
 from anishift.platform.local_control import ControlErrorCode, ControlRequest, ControlResponse
 from anishift.services.mal import MalKind, MalStatus
@@ -24,11 +25,16 @@ logger = get_logger(__name__)
 LIST_PREFIX: Final[str] = "list_"
 """Beginning of the name of every command about the MyAnimeList list."""
 
-_CHANGE_KINDS: Final[frozenset[str]] = frozenset({"list_change", "list_add", "list_remove"})
+_CHANGE_KINDS: Final[frozenset[str]] = frozenset(
+    {"list_change", "list_add", "list_remove", "list_change_many", "list_add_many", "list_remove_many"}
+)
 """Commands whose repeated identifier returns the first answer, because a second +1 would count twice."""
 
 _ANSWER_LIMIT: Final[int] = 256
 """Remembered answers of change commands."""
+
+_REMEMBERED_ROWS: Final[int] = 10_000
+"""Entries kept in all remembered answers, because repeated changes of the whole list would fill the memory."""
 
 
 # ── Types ─────────────────────────────────────────────────────────────────────
@@ -70,6 +76,29 @@ class _Change:
 
 
 @dataclass(frozen=True, slots=True)
+class _ChangeMany:
+    kind: MalKind
+    changes: tuple[EntryChange, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _RemoveMany:
+    kind: MalKind
+    mal_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Seen:
+    number: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Remembered:
+    response: ControlResponse
+    rows: int
+
+
+@dataclass(frozen=True, slots=True)
 class _SignOut:
     discard: int = 0
 
@@ -82,13 +111,13 @@ class ListCommands:
 
     def __init__(self, mal_list: MalList) -> None:
         self._list: MalList = mal_list
-        self._answers: OrderedDict[str, ControlResponse] = OrderedDict()
+        self._answers: OrderedDict[str, _Remembered] = OrderedDict()
 
     def handle(self, request: ControlRequest) -> ControlResponse:
         """Answer one ``list_*`` request; a slow MAL holds back only the connection that asked."""
-        known: ControlResponse | None = self._answers.get(request.command_id)
+        known: _Remembered | None = self._answers.get(request.command_id)
         if known is not None:
-            return known
+            return known.response
         try:
             result: dict[str, object] | None = self._perform(request)
         except MalListError as error:
@@ -102,12 +131,18 @@ class ListCommands:
             return ControlResponse.refused(ControlErrorCode.UNKNOWN_COMMAND, "The resident does not know this command")
         response: ControlResponse = ControlResponse.succeeded(result)
         if request.kind in _CHANGE_KINDS:
-            self._answers[request.command_id] = response
-            while len(self._answers) > _ANSWER_LIMIT:
-                self._answers.popitem(last=False)
+            self._remember(request.command_id, response)
         return response
 
-    def _perform(self, request: ControlRequest) -> dict[str, object] | None:  # noqa: PLR0911
+    def _remember(self, command_id: str, response: ControlResponse) -> None:
+        rows: int = sum(len(value) for value in response.result.values() if isinstance(value, list))
+        self._answers[command_id] = _Remembered(response, rows)
+        while len(self._answers) > 1 and (
+            len(self._answers) > _ANSWER_LIMIT or sum(item.rows for item in self._answers.values()) > _REMEMBERED_ROWS
+        ):
+            self._answers.popitem(last=False)
+
+    def _perform(self, request: ControlRequest) -> dict[str, object] | None:  # noqa: PLR0911 - one answer for each kind
         match request.kind:
             case "list_status":
                 return self._status()
@@ -119,6 +154,23 @@ class ListCommands:
             case "list_refresh":
                 self._list.refresh(_asked(_Refresh, request).kinds)
                 return self._status()
+            case "list_notices_seen":
+                self._list.notices_seen(_asked(_Seen, request).number)
+                return self._status()
+            case "list_login":
+                self._list.sign_in()
+                return self._status()
+            case "list_login_cancel":
+                self._list.cancel_sign_in()
+                return self._status()
+            case "list_logout":
+                self._list.sign_out(_asked(_SignOut, request).discard)
+                return self._status()
+            case _:
+                return self._perform_change(request)
+
+    def _perform_change(self, request: ControlRequest) -> dict[str, object] | None:  # noqa: PLR0911 - one for each kind
+        match request.kind:
             case "list_change":
                 change: _Change = _asked(_Change, request)
                 return self._changed(self._list.change((change.kind, change.mal_id), change.edit))
@@ -129,15 +181,18 @@ class ListCommands:
                 removed: _Entry = _asked(_Entry, request)
                 self._list.remove((removed.kind, removed.mal_id))
                 return self._changed(None)
-            case "list_login":
-                self._list.sign_in()
-                return self._status()
-            case "list_login_cancel":
-                self._list.cancel_sign_in()
-                return self._status()
-            case "list_logout":
-                self._list.sign_out(_asked(_SignOut, request).discard)
-                return self._status()
+            case "list_change_many":
+                changes: _ChangeMany = _asked(_ChangeMany, request)
+                _check_once(change.mal_id for change in changes.changes)
+                return encode_view(self._list.change_many(changes.kind, changes.changes))
+            case "list_add_many":
+                additions: _ChangeMany = _asked(_ChangeMany, request)
+                _check_once(change.mal_id for change in additions.changes)
+                return encode_view(self._list.add_many(additions.kind, additions.changes))
+            case "list_remove_many":
+                removals: _RemoveMany = _asked(_RemoveMany, request)
+                _check_once(removals.mal_ids)
+                return encode_view(self._list.remove_many(removals.kind, removals.mal_ids))
             case _:
                 return None
 
@@ -161,6 +216,13 @@ class ListCommands:
             "waiting": self._list.waiting,
             "connection": self._list.connection.value,
         }
+
+
+def _check_once(mal_ids: Iterable[int]) -> None:
+    named: list[int] = list(mal_ids)
+    if not named or len(named) != len(set(named)):
+        message: str = "A change of many entries names each of them once"
+        raise _InvalidPayloadError(message)
 
 
 def _asked[T](model: type[T], request: ControlRequest) -> T:

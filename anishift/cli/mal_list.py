@@ -126,7 +126,7 @@ def change(  # noqa: PLR0913, PLR0917 - one parameter for each field of an entry
     volumes: Annotated[int | None, typer.Option("--volumes", min=0, help="Read volumes of a manga.")] = None,
     kind: Annotated[KindName, _KIND] = "anime",
 ) -> None:
-    """Change one entry; the full number of episodes also completes it."""
+    """Change one entry; the full number of episodes completes it, and +N on a title not watched now resumes it."""
     edit: dict[str, object] = {"status": status, "score": score, "volumes": volumes, **_progress(progress)}
     if all(value is None for value in edit.values()):
         message: str = "Name at least one of --status, --score, --progress and --volumes"

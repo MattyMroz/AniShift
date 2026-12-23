@@ -260,9 +260,59 @@ def test_repeated_command_identifier_changes_the_entry_once(world: World) -> Non
     assert world.progress(SHOW) == 6
 
 
+_STEP: Final[dict[str, object]] = {"mal_id": SHOW[1], "edit": {"step": 1}}
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "progress"),
+    [
+        ("list_change_many", {"kind": "anime", "changes": [_STEP]}, (6, None)),
+        ("list_add_many", {"kind": "anime", "changes": [{"mal_id": NEW[1], "edit": {"step": 1}}]}, (5, 1)),
+        ("list_remove_many", {"kind": "anime", "mal_ids": [SHOW[1]]}, (None, None)),
+    ],
+)
+def test_repeated_change_of_many_entries_counts_once(
+    world: World, kind: str, payload: Mapping[str, object], progress: tuple[int | None, int | None]
+) -> None:
+    world.start()
+    world.read()
+    commands: ListCommands = ListCommands(world.list)
+    first: ControlResponse = commands.handle(ControlRequest("same", kind, payload))
+    assert first.ok
+    assert commands.handle(ControlRequest("same", kind, payload)) == first
+    world.settled()
+    assert (world.progress(SHOW), world.progress(NEW)) == progress
+    assert (world.server.progress(SHOW), world.server.progress(NEW)) == progress
+
+
+def test_remembered_answers_never_hold_the_whole_list_many_times(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("anishift.application.mal_list.commands._REMEMBERED_ROWS", 5)
+    world.start()
+    world.read()
+    commands: ListCommands = ListCommands(world.list)
+    for number in range(4):
+        commands.handle(ControlRequest(str(number), "list_change_many", {"kind": "anime", "changes": [_STEP]}))
+    assert list(commands._answers) == ["2", "3"]
+
+
+def test_shown_notices_are_forgotten_through_the_resident(resident: _Resident) -> None:
+    resident.run("show")
+    resident.world.server.refuse["PATCH", SHOW[1]] = 400
+    resident.run("set", "11", "--progress", "+1")
+    resident.world.wait(lambda: bool(resident.world.list.status().notices))
+    client: ControlClient = resident.client()
+    number: int = resident.world.list.status().notices[-1].number
+    assert client.call("list_notices_seen", {"client_id": "panel", "number": number})["notices"] == []
+    client.close()
+
+
 @pytest.mark.parametrize(
     ("kind", "payload", "code"),
     [
+        ("list_change_many", {"kind": "anime", "changes": []}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_change_many", {"kind": "anime", "changes": [_STEP, _STEP]}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_remove_many", {"kind": "anime", "mal_ids": [11, 11]}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_remove_many", {"kind": "anime", "mal_ids": [404]}, ControlErrorCode.REFUSED),
         ("list_change", {"kind": "anime"}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_change", {**_SHOW, "edit": {"status": "watching"}}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_show", {"kind": "books"}, ControlErrorCode.INVALID_PAYLOAD),

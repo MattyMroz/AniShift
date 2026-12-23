@@ -75,6 +75,24 @@ def _pending(change: MalChange | None, before: MalEntry | None = None, attempt: 
             EntryEdit(step=1),
             MalChange(status=MalStatus.COMPLETED, progress=80, volumes=9),
         ),
+        *(
+            (_entry(status=status), EntryEdit(step=1), MalChange(status=MalStatus.CURRENT, progress=6))
+            for status in (MalStatus.PLANNED, MalStatus.ON_HOLD, MalStatus.DROPPED)
+        ),
+        (
+            _entry(status=MalStatus.PLANNED, progress=12),
+            EntryEdit(step=1),
+            MalChange(status=MalStatus.COMPLETED, progress=13),
+        ),
+        (_entry(status=MalStatus.ON_HOLD), EntryEdit(step=-1), MalChange(progress=4)),
+        (_entry(status=MalStatus.ON_HOLD), EntryEdit(progress=6), MalChange(progress=6)),
+        (_entry(status=MalStatus.ON_HOLD, progress=13), EntryEdit(step=1), MalChange()),
+        (
+            _entry(_AIRING, MalStatus.COMPLETED, 40),
+            EntryEdit(step=-1),
+            MalChange(status=MalStatus.CURRENT, progress=39),
+        ),
+        (_entry(_AIRING, MalStatus.COMPLETED, 40), EntryEdit(step=1), MalChange(progress=41)),
     ],
 )
 def test_edited_writes_the_fields_of_the_rule(entry: MalEntry, edit: EntryEdit, change: MalChange) -> None:
@@ -103,6 +121,12 @@ def test_added_writes_every_field_over_old_values() -> None:
     assert added(_MANGA, EntryEdit(status=MalStatus.CURRENT, score=8, progress=3)) == MalChange(
         status=MalStatus.CURRENT, score=8, progress=3, volumes=0
     )
+
+
+def test_added_by_a_step_starts_watching_and_completes_a_single_episode() -> None:
+    movie: MalTitle = MalTitle(MalKind.ANIME, 14, "Hoshi no Uta", parts=1)
+    assert added(_ANIME, EntryEdit(step=1)) == MalChange(status=MalStatus.CURRENT, score=0, progress=1)
+    assert added(movie, EntryEdit(step=1)) == MalChange(status=MalStatus.COMPLETED, score=0, progress=1)
 
 
 def test_with_edit_moves_a_field_to_its_newest_edit() -> None:
