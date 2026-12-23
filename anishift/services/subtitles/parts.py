@@ -8,7 +8,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Final
 
 from anishift.services.subtitles.classifier import sung
-from anishift.services.subtitles.fuzzy import nor
+from anishift.services.subtitles.fuzzy import fall, nor, rise
 from anishift.services.subtitles.text import (
     has_tags_inside_words,
     is_drawing,
@@ -44,27 +44,62 @@ _MUCH: Final[float] = 0.7
 _NEARLY_ALL: Final[float] = 0.85
 """Weight of evidence that yields only to several others together."""
 
+_FULL_LINE: Final[tuple[float, float]] = (0.85, 1.0)
+"""Share of the widest line that a line with the next word added takes when its break changes from chosen to forced."""
+
+_SMALL_STARTS: Final[tuple[float, float]] = (0.4, 0.9)
+"""Share of lines starting with a small letter over which such a start stops telling that a sentence runs on."""
+
 _LABEL_WORDS: Final[int] = 5
 """Most words of a label ending in a colon at the start of a list item."""
 
-_RE_OPEN_END: Final[re.Pattern[str]] = re.compile(
-    r"(?:[,;&-]|['\u2019]s|\b(?:a|an|the|of|in|on|at|by|for|from|with|to|into|as|than|that|who|which|and|or|but|nor"
-    r"|my|your|his|her|its|our|their))$",
-    re.IGNORECASE,
+_OPEN_WORDS: Final[frozenset[str]] = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "of",
+        "from",
+        "into",
+        "as",
+        "than",
+        "who",
+        "which",
+        "and",
+        "or",
+        "but",
+        "nor",
+        "my",
+        "your",
+        "its",
+        "our",
+        "their",
+    ]
 )
-"""End of a line whose sentence runs on: a comma, a hyphen, a possessive or an English linking word."""
+"""English words no sentence ends with."""
+
+_LINKING_WORDS: Final[frozenset[str]] = _OPEN_WORDS | frozenset(
+    ["in", "on", "at", "by", "for", "with", "to", "his", "her"]
+)
+"""Words a title writes in small letters; the last ones may also end a sentence."""
+
+_RE_OPEN_MARK: Final[re.Pattern[str]] = re.compile(r"(?:[,;&-]|['\u2019]s)$")
+"""Comma, hyphen or possessive that leaves a line open."""
 
 _RE_LINKING_START: Final[re.Pattern[str]] = re.compile(r"(?:And|Or|But|Nor|Shall|Who)\b")
 """Capitalized word that continues a title rather than opens one."""
+
+_RE_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+")
+"""Run of letters."""
+
+_RE_ASIDE: Final[re.Pattern[str]] = re.compile(r"\([^)]*\)")
+"""Text in brackets, written in small letters in any title."""
 
 _RE_LIST_ITEM: Final[re.Pattern[str]] = re.compile(r"[•·*▪■●◆○–—-]|\(?\d+[.)]\s")
 """Bullet, dash or number opening a list item."""
 
 _RE_INDENT: Final[re.Pattern[str]] = re.compile(r"\s*((?:\\h)*)\s*")
 """Spaces and hard spaces a line starts with."""
-
-_FINISHED_ENDS: Final[str] = SENTENCE_ENDINGS + ':)]”"'
-"""Last characters of a finished line."""
 
 
 # ── Types ─────────────────────────────────────────────────────────────────────
@@ -91,7 +126,12 @@ def sign_parts(event: SSAEvent, style: SSAStyle | None, *, restyled: str | None 
         return whole
     verses: tuple[StyledVerse, ...] = styled_verses(event.text, style)
     blocks: list[list[int]] = _blocks(verses)
-    starts: list[int] = [below[0] for above, below in pairwise(blocks) if _opens_a_part(verses, above[-1], below[0])]
+    frame: float = max((_width(verse, visible_text(verse.raw)) for verse in verses if verse.looks), default=0.0)
+    starts: list[int] = [
+        below[0]
+        for above, below in pairwise(blocks)
+        if below[0] - above[-1] > 1 or _opens_a_part(verses[above[-1]], verses[below[0]], frame)
+    ]
     if not starts:
         return whole
     starts.extend(line for block in blocks for line in _list_items(verses, block))
@@ -122,41 +162,94 @@ def _part(verses: Sequence[StyledVerse]) -> SignPart:
 # ── Evidence ──────────────────────────────────────────────────────────────────
 
 
-def _opens_a_part(verses: Sequence[StyledVerse], above: int, below: int) -> bool:
-    if below - above > 1:
-        return True
-    before, after = verses[above].looks, verses[below].looks
-    returns: bool = before != after and not after[-1].differs(before[-1])
-    ended, opened = visible_text(verses[above].raw), visible_text(verses[below].raw)
-    return nor(_stands_apart(ended, opened), _MEDIUM * (not returns)) >= nor(_runs_on(ended, opened), _MEDIUM * returns)
+def _opens_a_part(above: StyledVerse, below: StyledVerse, frame: float) -> bool:
+    ended, opened = visible_text(above.raw), visible_text(below.raw)
+    finished: bool = ended[-1] in SENTENCE_ENDINGS + ":"
+    labelled: bool = above.looks[0].differs(above.looks[-1])
+    accented: bool = not finished and not labelled and not below.looks[-1].differs(above.looks[-1])
+    apart: float = nor(
+        _item(opened),
+        _MEDIUM * (not accented),
+        _MEDIUM * finished,
+        _LITTLE * (_capitalized(opened) and _in_sentence_case(opened)),
+    )
+    runs_on: float = nor(
+        _left_open(ended),
+        _MEDIUM * accented,
+        (_MEDIUM if _in_sentence_case(ended) else _LITTLE) * _continues(opened),
+        _LITTLE * rise(_width(above, _with_next_word(ended, opened)) / frame, *_FULL_LINE),
+    )
+    return apart >= runs_on
 
 
 def _list_items(verses: Sequence[StyledVerse], block: Sequence[int]) -> list[int]:
     lines: list[str] = [visible_text(verses[index].raw) for index in block]
-    prose: bool = any(map(_continues, lines[1:])) and any(line[-1] in SENTENCE_ENDINGS for line in lines)
+    seams: list[tuple[str, str]] = list(pairwise(lines))
     widest: int = max(map(len, lines))
+    full: list[float] = [rise(len(_with_next_word(*seam)) / widest, *_FULL_LINE) for seam in seams]
+    small: int = sum(map(_continues, lines))
+    text: bool = any(map(_in_sentence_case, lines))
+    prose: bool = any(line[-1] in SENTENCE_ENDINGS for line in lines) and (
+        0 < small < len(lines) or " ".join(lines).isupper()
+    )
     items: list[int] = []
-    for index, (ended, opened) in zip(block[1:], pairwise(lines), strict=True):
-        wrapped: bool = prose and len(f"{ended} {opened.split()[0]}") > widest
-        paragraph: float = nor(_NEARLY_ALL * (ended[-1] in SENTENCE_ENDINGS), _MEDIUM * wrapped)
-        if _stands_apart(ended, opened) > nor(_runs_on(ended, opened), paragraph):
+    for index, (ended, opened), filled in zip(block[1:], seams, full, strict=True):
+        wrapped: float = filled * sum(full) / len(full)
+        name: bool = _in_sentence_case(ended) and _capitalized(opened) and not _in_sentence_case(opened)
+        finished: bool = ended[-1] in SENTENCE_ENDINGS
+        apart: float = nor(
+            _LITTLE,
+            _item(opened),
+            _MEDIUM * (1.0 - wrapped),
+            _MEDIUM * (ended[-1] == ":" or (finished and not text)),
+            _LITTLE * (_capitalized(opened) and _in_sentence_case(opened)),
+        )
+        runs_on: float = nor(
+            _left_open(ended),
+            _NEARLY_ALL * (finished and text),
+            _MUCH * _continues(opened) * fall(small / len(lines), *_SMALL_STARTS),
+            _LITTLE * wrapped * (not finished),
+            _MEDIUM * wrapped * (prose and not finished),
+            _LITTLE * wrapped * name,
+        )
+        if apart >= runs_on:
             items.append(index)
     return items
 
 
-def _stands_apart(ended: str, opened: str) -> float:
+def _item(opened: str) -> float:
     label: bool = any(word.endswith(":") for word in opened.split()[:_LABEL_WORDS])
-    return nor(
-        _MUCH * label,
-        _NEARLY_ALL * bool(_RE_LIST_ITEM.match(opened)),
-        _MEDIUM * (ended[-1] in _FINISHED_ENDS),
-        _LITTLE * (not _continues(opened)),
-    )
+    return nor(_MUCH * label, _NEARLY_ALL * bool(_RE_LIST_ITEM.match(opened)))
 
 
-def _runs_on(ended: str, opened: str) -> float:
-    return nor(_NEARLY_ALL * bool(_RE_OPEN_END.search(ended)), _MEDIUM * _continues(opened))
+def _left_open(ended: str) -> float:
+    last: str = ended.rsplit(maxsplit=1)[-1]
+    if (last if len(last) == 1 else last.casefold()) in _OPEN_WORDS or _RE_OPEN_MARK.search(ended):
+        return _NEARLY_ALL
+    return _MEDIUM * (last in _LINKING_WORDS)
 
 
 def _continues(opened: str) -> bool:
-    return opened[0].islower() or bool(_RE_LINKING_START.match(opened))
+    letters: re.Match[str] | None = _RE_WORD.search(opened.split(maxsplit=1)[0])
+    return bool(_RE_LINKING_START.match(opened)) or (letters is not None and letters[0][0].islower())
+
+
+def _capitalized(opened: str) -> bool:
+    return opened[0].isupper()
+
+
+def _in_sentence_case(line: str) -> bool:
+    words: list[str] = _RE_WORD.findall(_RE_ASIDE.sub("", line))
+    small: bool = any(len(word) > 1 and word[0].islower() and word not in _LINKING_WORDS for word in words)
+    return small and len(line.split()) > 1
+
+
+# ── Widths ────────────────────────────────────────────────────────────────────
+
+
+def _width(verse: StyledVerse, text: str) -> float:
+    return len(text) * verse.looks[-1].size
+
+
+def _with_next_word(ended: str, opened: str) -> str:
+    return f"{ended} {opened.split(maxsplit=1)[0]}"

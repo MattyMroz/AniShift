@@ -46,6 +46,31 @@ def _parts(text: str, *, style: str = "Sign") -> list[str]:
         ),
         (rf"{_BIG}The Guide to\N{_SMALL}Small Ports\N{_BIG}New Edition", ["The Guide to Small Ports", "New Edition"]),
         (rf"{_BIG}Tales of a\NLamplighter:\N{_SMALL}Second Winter", ["Tales of a Lamplighter:", "Second Winter"]),
+        (rf"{_BIG}Chat\N{_SMALL}are you coming\Nrunning late\Nok", ["Chat", "are you coming", "running late", "ok"]),
+        (rf"{_GREEN}Night Owl\N{_GREY}too loud\Nso long everyone", ["Night Owl", "too loud", "so long everyone"]),
+        (rf"{_BIG}Log In\N{_SMALL}Password", ["Log In", "Password"]),
+        (rf"{_GREEN}I know that\N{_GREY}Mira", ["I know that", "Mira"]),
+        (
+            rf"{_BIG}Daily Tides!!\NTea by the Sea\N{_SMALL}a guide to small ports",
+            ["Daily Tides!!", "Tea by the Sea", "a guide to small ports"],
+        ),
+        (
+            rf"{_BIG}Morning News\N{_SMALL}We visit the tiny\NTeam Lantern",
+            ["Morning News", "We visit the tiny Team Lantern"],
+        ),
+        (
+            rf"{_BIG}NOTICE\N{_SMALL}THE LIBRARY WILL BE\NCLOSED UNTIL FURTHER\NNOTICE.",
+            ["NOTICE", "THE LIBRARY WILL BE CLOSED UNTIL FURTHER NOTICE."],
+        ),
+        (rf"{_BIG}WARNING\N{_SMALL}DO NOT ENTER\NTHE OLD HARBOUR", ["WARNING", "DO NOT ENTER", "THE OLD HARBOUR"]),
+        (
+            rf"{_BIG}Song\N{_SMALL}Boats and lanterns drift side-by-side\NLet us sing\Nabout the rain!!",
+            ["Song", "Boats and lanterns drift side-by-side", "Let us sing about the rain!!"],
+        ),
+        (
+            rf"{_BIG}Orders\N{_SMALL}Open Total\NGain/Loss (crowns)\NRated Gain/Loss",
+            ["Orders", "Open Total", "Gain/Loss (crowns)", "Rated Gain/Loss"],
+        ),
         (r"{\fnGeorgia}Prom Night\N{\fnArial}Dance Party", ["Prom Night", "Dance Party"]),
     ],
 )
@@ -62,6 +87,8 @@ def test_sign_parts_cuts_a_sign_where_its_source_draws_something_apart(source: s
         rf"{_BIG}A Garden for People Who\N{_SMALL}Love Rain",
         r"This scene is inspired by\N{\i1}Two Boats{\i0} (1964).",
         rf"He called the\N{_GREEN}old{{\c}} keeper",
+        rf"Miss Finch\Nis {_GREEN}(at sea){{\c}}\Nfor a while.",
+        rf"I tie these words {_GREEN}and send\N{_GREY}them back to\Nthe harbour.",
         r"Onion Soup\NRye Bread\NPlum Cake",
         rf"{_BIG}R{_GREEN}a{_GREY}in\N{_SMALL}Festival",
         r"{\k20}Rain\N{\fs12\k20}Falls",
