@@ -127,4 +127,5 @@ Materiał: 103 angielskie ścieżki z `workspace/ready` i 183 pliki z `workspace
 - [x] Każdy szyld wieloczęściowy z prawdziwych odcinków właściciela jest na obrazie: oryginał, dziś, po poprawce.
 - [x] Wszystkie inne linie korpusu wychodzą identycznie jak przed zmianą (wyjątek: sąsiednie szyldy z sekcji „Wyniki”).
 - [x] Próba na prawdziwym modelu przez darmowe Gemini, nie przez OpenRouter.
+- [ ] Nowa instrukcja dla modelu nie pogarsza zwykłych dialogów: dwa całe odcinki starą i nową instrukcją, każda dwa razy, tym samym modelem. Niesprawdzone, bo limit bezpośredniego Gemini skończył się po pierwszej z ośmiu prób.
 - [ ] Niezależna recenzja bez poważnych uwag.
