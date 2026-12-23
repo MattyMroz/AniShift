@@ -173,6 +173,9 @@ class ListCommands:
             case "list_find":
                 find: _Find = _asked(_Find, request)
                 return {"entries": [encode_view(row) for row in self._list.find(find.kind, find.text)]}
+            case "list_title":
+                named: _Entry = _asked(_Entry, request)
+                return encode_view(self._list.title(named.kind, named.mal_id))
             case "list_pair":
                 return {"anilist_id": self._list.anilist_id(_asked(_Pair, request).mal_id)}
             case "list_refresh":

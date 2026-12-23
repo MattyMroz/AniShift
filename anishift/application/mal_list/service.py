@@ -241,6 +241,20 @@ class MalList:
         """Search MAL for titles, each with its list state."""
         return self._submit(partial(self._search, kind, text))
 
+    def title(self, kind: MalKind, mal_id: int) -> ListRow:
+        """Return one title with its list state, read from MAL when it is not known yet."""
+        key: EntryKey = (kind, mal_id)
+        with self._wake:
+            self._load()
+            unknown: bool = self._known(key) is None
+        if unknown:
+            self._submit(partial(self._look_up, key))
+        with self._wake:
+            entry: MalEntry | None = self._known(key)
+            if entry is None:
+                raise MalListError(ListRefusal.UNKNOWN_TITLE, mal_id=mal_id)
+            return self._row(key) or self._with_local(entry)
+
     # ── AniShift ──────────────────────────────────────────────────────────────
 
     def follow(self, entries: tuple[LocalEntry, ...]) -> None:

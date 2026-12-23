@@ -275,6 +275,8 @@ def test_downloads_of_the_owner_reach_the_list_also_when_their_files_are_gone(
         assert (shown[SHOW[1]]["local"]["downloaded"], shown[SHOW[1]]["local"]["subscribed"]) == (7, True)
         assert running.run("status")["unpaired"] == ["Lost"]
         client: ControlClient = running.client()
+        unlisted: Mapping[str, Any] = client.call("list_title", {"client_id": "panel", "kind": "anime", "mal_id": 13})
+        assert (unlisted["title"]["parts"], unlisted["listed"]) == (12, None)
         assert client.call("list_pair", {"client_id": "panel", "mal_id": SHOW[1]}) == {"anilist_id": 502}
         answer: Mapping[str, Any] = client.call("list_watched", {"client_id": "panel", "anilist_id": 501, "episode": 2})
         assert _progress(answer["entries"][0]) == 2
@@ -357,6 +359,8 @@ def test_shown_notices_are_forgotten_through_the_resident(resident: _Resident) -
         ("list_change", {**_SHOW, "edit": {"status": "watching"}}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_show", {"kind": "books"}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_pair", {}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_title", {"mal_id": 11}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_title", {"kind": "anime", "mal_id": 404}, ControlErrorCode.REFUSED),
         ("list_watched", {"anilist_id": 501, "episode": "3"}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_watched", {"anilist_id": 501, "episode": 3}, ControlErrorCode.REFUSED),
         ("list_nothing", {}, ControlErrorCode.UNKNOWN_COMMAND),

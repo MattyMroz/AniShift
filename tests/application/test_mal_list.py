@@ -669,6 +669,31 @@ def test_add_reads_an_unknown_title_and_refuses_a_listed_or_missing_one(world: W
     assert _refusal(lambda: world.list.change((MalKind.ANIME, 404), _NEXT)) is ListRefusal.NOT_ON_LIST
 
 
+def test_title_reads_from_mal_only_what_the_list_does_not_know(world: World) -> None:
+    world.read()
+    calls: int = len(world.server.calls)
+    known: ListRow = world.list.title(*SHOW)
+    assert (known.title.name, known.listed is not None) == ("Kuroi Tokei", True)
+    assert len(world.server.calls) == calls
+
+    unlisted: ListRow = world.list.title(*NEW)
+    assert (unlisted.title.name, unlisted.title.parts, unlisted.listed) == ("Aoi Umi", 12, None)
+    world.server.down = True
+    assert world.list.title(*NEW) == unlisted
+    assert world.list.waiting == 0
+    world.server.down = False
+    assert _refusal(lambda: world.list.title(MalKind.ANIME, 404)) is ListRefusal.UNKNOWN_TITLE
+
+
+def test_title_without_an_account_or_a_network_is_refused(world: World) -> None:
+    world.read()
+    world.server.down = True
+    assert _refusal(lambda: world.list.title(*NEW)) is ListRefusal.UNAVAILABLE
+    world.server.down = False
+    world.list.sign_out(0)
+    assert _refusal(lambda: world.list.title(*NEW)) is ListRefusal.SIGNED_OUT
+
+
 def test_permanent_refusal_brings_the_old_value_back(world: World) -> None:
     world.read()
     world.server.refuse["PATCH", SHOW[1]] = 400
