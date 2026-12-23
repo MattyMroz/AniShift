@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -18,6 +19,7 @@ from anishift.application.scheduler_contracts import TaskProgressSink
 from anishift.application.task_paths import task_staging_path
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError
 from anishift.services.subtitles import (
+    PART_SEPARATOR,
     DisplayedLine,
     FontSources,
     SpokenLine,
@@ -27,6 +29,7 @@ from anishift.services.subtitles import (
     load_subtitles,
     marked_text,
     read_txt,
+    sign_parts,
     split_subtitles,
     spoken_to_srt,
     subtitle_kind,
@@ -39,7 +42,7 @@ from anishift.services.translation.types import FileTranslation, TranslatedLine
 from anishift.text.markers import SPAN_MARKER, strip_span_markers
 
 if TYPE_CHECKING:
-    from pysubs2 import SSAEvent
+    from pysubs2 import SSAEvent, SSAStyle
 
     from anishift.services.subtitles.restyle import DialogueFont
 
@@ -419,18 +422,25 @@ def spoken_lines(split: SubtitleSplit) -> tuple[SpokenLine, ...]:
 
 
 def displayed_lines(split: SubtitleSplit) -> tuple[DisplayedLine, ...]:
-    """Return translatable displayed events in source-file order, with style range markers."""
+    """Return every part of the translatable displayed events in source-file order, with style range markers."""
     dialogue: list[SSAEvent] = [event for event in split.subs.events if event.type == "Dialogue"]
     return tuple(
-        DisplayedLine(
-            start=event.start,
-            end=event.end,
-            text=_marked(event, split),
-            order=order,
-        )
+        line
         for order, (event, decision) in enumerate(zip(dialogue, split.decisions, strict=True))
         if decision == "displayed" and not is_drawing(event.text)
+        for line in _part_lines(event, order, split.subs.styles.get(event.style))
     )
+
+
+def _part_lines(event: SSAEvent, order: int, style: SSAStyle | None) -> list[DisplayedLine]:
+    texts: list[str] = [marked_text(part.text, part.style) for part in sign_parts(event, style)]
+    whole: str = PART_SEPARATOR.join(texts)
+    return [
+        DisplayedLine(
+            event.start, event.end, text, order, text if len(texts) == 1 else f"{number}{PART_SEPARATOR}{whole}"
+        )
+        for number, text in enumerate(texts)
+    ]
 
 
 def _marked(event: SSAEvent, split: SubtitleSplit) -> str:
@@ -438,16 +448,19 @@ def _marked(event: SSAEvent, split: SubtitleSplit) -> str:
 
 
 def translated_texts(split: SubtitleSplit, result: FileTranslation) -> dict[int, str]:
-    """Return the unbroken translation of every spoken line and displayed event by its Dialogue index."""
+    """Return the translation of every spoken line and displayed event by its Dialogue index, sign parts separated."""
     spoken: dict[int, str] = {
         line.order: _with_source_markers(translated.source_text, translated.text)
         for line, translated in zip(split.spoken, result.spoken, strict=True)
     }
-    displayed: dict[int, str] = {
-        line.order: _with_source_markers(line.text, text)
-        for line, text in zip(displayed_lines(split), result.displayed, strict=True)
-    }
-    return spoken | displayed
+    displayed: defaultdict[int, list[str]] = defaultdict(list)
+    for line, text in zip(displayed_lines(split), result.displayed, strict=True):
+        displayed[line.order].append(_with_source_markers(line.text, text))
+    return spoken | {order: _joined_parts(texts) for order, texts in displayed.items()}
+
+
+def _joined_parts(texts: Sequence[str]) -> str:
+    return texts[0] if len(texts) == 1 else PART_SEPARATOR.join(" ".join(text.split()) for text in texts)
 
 
 def _with_source_markers(source: str, translated: str) -> str:

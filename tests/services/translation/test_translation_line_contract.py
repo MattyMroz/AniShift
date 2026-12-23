@@ -217,6 +217,14 @@ def test_an_empty_translation_invalidates_its_own_number(body: str) -> None:
     assert parsed.entries == {0: "jeden", 2: "trzy"}
 
 
+def test_a_translation_of_markers_alone_invalidates_its_own_number() -> None:
+    parsed = parse_response("[0] <s1>jeden</s1>\n[1] <s1></s1> <s2> </s2>", [0, 1])
+    assert parsed.entries == {0: "<s1>jeden</s1>"}
+    assert parsed.violation is not None
+    assert parsed.violation.kind is ViolationKind.EMPTY_TRANSLATION
+    assert parsed.violation.numbers == (1,)
+
+
 def test_reordered_numbers_invalidate_the_whole_batch() -> None:
     parsed = parse_response("[0] jeden\n[2] trzy\n[1] dwa", [0, 1, 2])
     assert parsed.entries == {}

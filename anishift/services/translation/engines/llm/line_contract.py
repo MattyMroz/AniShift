@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Final
 
+from anishift.text.markers import strip_span_markers
+
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
@@ -153,7 +155,7 @@ class _Scan:
             return
         self._position = position
         translation: str = _unescape(body.strip())
-        if not translation.strip():
+        if not strip_span_markers(translation).strip():
             self._reject(number, ViolationKind.EMPTY_TRANSLATION)
             return
         self._entries[number] = translation

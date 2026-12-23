@@ -45,7 +45,7 @@ class LlmCompletionResult:
 class TranslationEngine(EngineInfo, Protocol):
     """Sync contract for a translation engine."""
 
-    def translate_batch(
+    def translate_batch(  # noqa: PLR0913 - one request with its languages, feedback and tied texts
         self,
         texts: list[str],
         *,
@@ -53,8 +53,9 @@ class TranslationEngine(EngineInfo, Protocol):
         target_lang: str,
         observer: TranslationObserver | None = None,
         cancel: TranslationCancellation | None = None,
+        tied: frozenset[int] = frozenset(),
     ) -> list[BatchedLine]:
-        """Translate one batch, stopping between provider requests once cancelled; output length equals input."""
+        """Translate one batch into as many lines; an LLM keeps each index in ``tied`` with the text before it."""
         ...
 
     def input_policy(self, stream: TranslationStream) -> TranslationInputPolicy:

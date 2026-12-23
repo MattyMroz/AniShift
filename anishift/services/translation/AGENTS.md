@@ -34,6 +34,7 @@ Serwis tłumaczenia: synchroniczna fasada `TranslationService` nad jednym silnik
 - Heurystyka „fałszywego końca zdania" jest współdzielona z TTS; adapter translation przekazuje jej całe fragmenty przed i po potencjalnej granicy. `chunking.py`
 - `_retry` świadomie bez tenacity — nie jest zależnością projektu. `_retry.py`
 - `api_calls` w `FileTranslation` liczy logiczne wywołania `translate_batch` (zwykle 1 na wspólny strumień pliku), nie surowe HTTP. `types.py`
+- Części jednego szyldu idą w jednym zapytaniu: `translate_batch(tied=...)` niesie indeksy tekstów związanych z poprzednim, a LLM tnie paczki (`max_batch_lines`) i połówki `_split` tylko przed tekstem niezwiązanym. Wyjątki: szyld dłuższy od limitu modelu dzieli się na pół, a naprawa po drugiej usterce wysyła same wadliwe rekordy. Google i DeepL nie używają sąsiednich linii jako kontekstu, więc `tied` pomijają. `service.py`, `engines/llm/service.py`
 - Anulowanie dochodzi do silnika: `translate_batch(cancel=...)` sprawdza je przed każdym zapytaniem LLM i każdą próbą `call_with_retry`
   (`_retry.raise_if_cancelled`), więc trwające żądanie HTTP może dobiec, ale następne już nie rusza. Ukończonych partii
   nikt nie zapisuje; przerwane tłumaczenie po wznowieniu idzie od początku pliku.
@@ -43,4 +44,4 @@ Serwis tłumaczenia: synchroniczna fasada `TranslationService` nad jednym silnik
 - `translation` NIGDY nie importuje `anishift.services.llm` — silnik LLM dostaje protokół `LlmCompleter` przez DI. `protocols.py`
 - Per-request limit znaków NIE jest w `TranslationConfig` — to twardy limit silnika (Google 15000, DeepL 128 KiB), by fasada nie mogła go zaniżyć. `config.py`
 - `TARGET_LANG = "pl"` zawsze — config nie niesie języka docelowego. `constants.py`
-- `_run` scala `spoken` i tekstowe `displayed` chronologicznie do jednego wywołania. LLM zachowuje każde `spoken` i deduplikuje `displayed`; Google/DeepL deduplikują oba. `service.py`
+- `_run` scala `spoken` i tekstowe `displayed` chronologicznie do jednego wywołania. LLM zachowuje każde `spoken` i deduplikuje `displayed`; Google/DeepL deduplikują oba. Powtórkę `displayed` rozpoznaje `DisplayedLine.identity` (puste: sam tekst), więc część szyldu wieloczęściowego powtarza się tylko z całym szyldem. `service.py`
