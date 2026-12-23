@@ -115,12 +115,13 @@ panel.
   on-hold or dropped title sets Oglądam (watching).
 - **1**–**9** set the score and **0** sets 10. **C** sets Obejrzane with the full number of episodes.
 - **Enter** opens the status, score and episodes in a form; **Enter** saves it and **Esc** leaves it unchanged.
-- **Space** marks a title and **A** all shown ones, so one key changes them together. A change of more than 20 titles
-  asks for a second press. A key held down counts as one press, so it never answers such a question by itself.
+- **Space** marks a title and **A** all shown ones, so one key changes them together. A change of more than 20 titles,
+  also taking it back, asks for a second press. A key held down never answers such a question by itself.
 - **N** searches MyAnimeList; **Enter** on a found title opens the form that adds it.
 - **Del** pressed twice removes a title from the list together with its dates and notes on MyAnimeList.
-- **Ctrl+Z** takes back the last change made here, then the earlier ones until the panel closes. It leaves a title that
-  you changed elsewhere since.
+- **Ctrl+Z** takes back the last change made here, then the earlier ones until the panel closes. Held down it takes back
+  only one. It leaves a title that you changed elsewhere since, and a completed title always returns with its full
+  number, because MyAnimeList stores no other one there.
 - A title you changed on your phone in the meantime keeps the state from the phone: **+** never lowers its number, and
   **−**, **Ctrl+Z** and a newly added title give way to it. The panel says so. A score, **C** and the numbers from the
   form replace an older change.

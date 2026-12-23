@@ -611,7 +611,7 @@ def test_ctrl_z_takes_the_changes_back_one_by_one_from_the_newest(panel: StateCo
     _keys(panel, "text:9", "text:+", "text:c", "up", "text:+")
     said: list[str] = []
     for _ in range(4):
-        panel.handle_key("undo")
+        _keys(panel, "undo")
         said.append(_said(panel).partition(" · 1 zmiana")[0].partition(" · 2")[0])
 
     assert owner.listed("Charlie") == (MalStatus.CURRENT, 6, 11)
@@ -704,7 +704,7 @@ def test_ctrl_z_leaves_an_entry_that_the_phone_changed_since(panel: StateControl
 
     panel.handle_key("undo")
     assert (owner.listed("Alpha")[1], owner.listed("Bravo")[1]) == (8, 0)
-    panel.handle_key("undo")
+    _keys(panel, "undo")
     assert "zmienione później, zostają: 1" in _said(panel)
     assert (owner.listed("Alpha")[2], owner.listed("Bravo")[2]) == (9, 1)
 
@@ -725,7 +725,7 @@ def test_a_refused_ctrl_z_can_be_pressed_again(panel: StateController, owner: _E
     assert "3/13" in _line(panel, "Alpha")
     assert _said(panel).startswith("Zmiana nie weszła · Alpha")
     owner.failures.clear()
-    panel.handle_key("undo")
+    _keys(panel, "undo")
 
     assert owner.listed("Alpha")[2] == 2
 
@@ -1197,23 +1197,26 @@ def test_n_searches_mal_and_adds_a_title_only_after_the_form_is_saved(panel: Sta
     assert _names(panel)[panel._mal._view.cursor] == "Charlie"
 
 
-@pytest.mark.parametrize(
-    ("downs", "status", "progress"), [(0, MalStatus.CURRENT, 1), (1, MalStatus.COMPLETED, 1), (2, MalStatus.CURRENT, 1)]
-)
-def test_plus_on_a_found_title_adds_it_as_watched_and_other_keys_ask_to_add_it_first(
-    panel: StateController, owner: _Editing, downs: int, status: MalStatus, progress: int
-) -> None:
-    _keys(panel, "text:n", "text:kuroi", "enter", *["down"] * downs)
-    for key in ("text:9", "text:c", "text:-"):
+def test_a_held_ctrl_z_takes_back_only_the_newest_change(panel: StateController, owner: _Editing) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "text:1", "text:2", "text:3", "undo")
+    for _ in range(10):
+        panel.handle_key("undo")
+    assert owner.listed("Alpha")[1] == 2
+    assert _said(panel).startswith("Przytrzymane Ctrl+Z cofa jedną zmianę")
+    _keys(panel, "undo")
+
+    assert owner.listed("Alpha")[1] == 1
+
+
+def test_a_found_title_enters_the_list_only_through_its_form(panel: StateController, owner: _Editing) -> None:
+    _keys(panel, "text:n", "text:kuroi", "enter")
+    for key in ("text:9", "text:c", "text:-", "text:+"):
         panel.handle_key(key)
-        assert "najpierw dodaj na listę: + albo Enter" in _said(panel)
+        assert "Kuroi Tokei · najpierw dodaj na listę: Enter" in _said(panel)
     _keys(panel, "delete", "delete", "space", "text:a")
+
     assert owner.sent() == []
-
-    panel.handle_key("text:+")
-
-    name: str = ("Kuroi Tokei", "Kuroi Kage", "Kuroi Umi")[downs]
-    assert owner.listed(name) == (status, 0, progress)
 
 
 def test_a_found_title_already_on_the_list_opens_its_own_entry(panel: StateController, owner: _Editing) -> None:
@@ -1480,6 +1483,10 @@ def test_100_marked_entries_change_with_one_command(monkeypatch: pytest.MonkeyPa
     assert len(owner.sent()) == 1
     assert {row.listed.score for row in owner.entries if row.listed is not None} == {1}
     panel.handle_key("undo")
+    assert _said(panel).startswith("Cofnąć zmianę w 90 wpisach? Ctrl+Z jeszcze raz")
+    panel.handle_key("undo")
+    assert len(owner.sent()) == 1
+    _keys(panel, "undo")
     assert [row.listed.score for row in owner.entries if row.listed is not None] == [n % 11 for n in range(1, 101)]
     assert _said(panel).startswith("Cofnięto: ")
     panel.close()

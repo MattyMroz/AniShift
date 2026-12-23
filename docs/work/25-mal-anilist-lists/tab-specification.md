@@ -94,8 +94,9 @@ wierszu pod kursorem.
   czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”.
 - **W15. `Ctrl+Z`** cofa ostatnią zmianę zrobioną na Liście albo klawiszem `E` w całości, także zbiorową i usunięcie:
   status, ocena i postęp wracają, również bez sieci. Kolejne cofają wcześniejsze, do zamknięcia panelu, wylogowania albo
-  zmiany konta MAL. Cofa ostatnią zmianę także wtedy, gdy dotyczy rodzaju, który nie jest pokazany (W23). Na innych
-  zakładkach `Ctrl+Z` cofa to, co dziś.
+  zmiany konta MAL. Cofa ostatnią zmianę także wtedy, gdy dotyczy rodzaju, który nie jest pokazany (W23). Przytrzymane
+  cofa jedną zmianę, a cofnięcie więcej niż 20 wpisów pyta jak w W14. Wpis, który był w Obejrzane z niepełną liczbą,
+  wraca z pełną, bo MAL innej tam nie zapisuje, a panel to mówi. Na innych zakładkach `Ctrl+Z` cofa to, co dziś.
 - **W16. `Del`** usuwa wpis z listy MAL po drugim naciśnięciu. Pytanie mówi, że daty i notatki z MAL przepadną, bo ich
   `Ctrl+Z` nie przywróci.
 - **W17. `N`** dodaje tytuł: szukanie w MAL, wyniki w tej samej tabeli ze stanem na liście. `Enter` otwiera formularz ze

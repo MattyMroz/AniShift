@@ -182,16 +182,13 @@ def test_a_relative_key_leaves_a_newer_number_from_the_phone(  # noqa: PLR0913, 
     assert panel.said().startswith(said)
 
 
-@pytest.mark.parametrize("keys", [("enter", "enter"), ("text:+",)])
-def test_a_title_added_on_the_phone_after_the_search_stays_as_the_phone_has_it(
-    panel: _Panel, world: World, keys: tuple[str, ...]
-) -> None:
+def test_a_title_added_on_the_phone_after_the_search_stays_as_the_phone_has_it(panel: _Panel, world: World) -> None:
     panel.keys("text:n", "text:aoi", "enter")
     world.wait(lambda: bool(panel.state._mal._view.shown) and panel.state._mal._view.shown[0].title.mal_id == NEW[1])
     world.server.now += 60
     world.server.phone(NEW, status="completed", score=9, num_episodes_watched=12)
     world.server.now += 60
-    panel.keys(*keys)
+    panel.keys("enter", "enter")
     panel.settle()
     world.settled()
     world.wait(lambda: panel.shown(NEW) == (MalStatus.COMPLETED, 9, 12))

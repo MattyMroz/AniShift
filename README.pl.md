@@ -114,12 +114,12 @@ klawisze liczą rozdziały, a formularz ma też tomy; następny panel znów otwi
 - **1**–**9** ustawiają ocenę, a **0** ustawia 10. **C** ustawia Obejrzane z pełną liczbą odcinków.
 - **Enter** otwiera formularz ze statusem, oceną i odcinkami; **Enter** zapisuje, a **Esc** wychodzi bez zmian.
 - **Spacja** zaznacza tytuł, a **A** wszystkie pokazane, więc jeden klawisz zmienia je razem. Zmiana więcej niż
-  20 tytułów pyta o drugie naciśnięcie. Przytrzymany klawisz liczy się jak jedno naciśnięcie, więc sam nie odpowiada na
-  takie pytanie.
+  20 tytułów, także jej cofnięcie, pyta o drugie naciśnięcie. Przytrzymany klawisz sam nie odpowiada na takie pytanie.
 - **N** szuka w MyAnimeList; **Enter** na znalezionym tytule otwiera formularz, który go dodaje.
 - **Del** naciśnięte dwa razy usuwa tytuł z listy razem z jego datami i notatkami na MyAnimeList.
-- **Ctrl+Z** cofa ostatnią zmianę zrobioną tutaj, a potem wcześniejsze, do zamknięcia panelu. Tytuł zmieniony od tego
-  czasu gdzie indziej zostaje.
+- **Ctrl+Z** cofa ostatnią zmianę zrobioną tutaj, a potem wcześniejsze, do zamknięcia panelu. Przytrzymane cofa tylko
+  jedną. Tytuł zmieniony od tego czasu gdzie indziej zostaje, a tytuł z Obejrzane wraca zawsze z pełną liczbą, bo
+  innej MyAnimeList tam nie zapisuje.
 - Tytuł zmieniony w międzyczasie na telefonie zachowuje stan z telefonu: **+** nigdy nie obniża liczby, a **−**,
   **Ctrl+Z** i dodanie nowego tytułu ustępują. Panel o tym mówi. Ocena, **C** i liczby z formularza zastępują starszą
   zmianę.

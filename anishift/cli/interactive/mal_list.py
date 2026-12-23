@@ -46,6 +46,7 @@ from anishift.cli.interactive.mal_list_edit import (
     change,
     entries_text,
     outcome,
+    raised_to_full,
     removal,
     render_form,
     same_values,
@@ -162,6 +163,9 @@ _BACK_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt", "backspace
 
 _KEY_NAMES: Final[Mapping[str, str]] = MappingProxyType({"enter": "Enter", "text:-": MINUS})
 """Names of the keys a question asks to press again, where the key itself does not show it."""
+
+_ONE_UNDO: Final[str] = "Przytrzymane Ctrl+Z cofa jedną zmianę · puść i naciśnij jeszcze raz"
+"""Answer to an undo that came too fast after the one before it."""
 
 _LOST_ROW: Final[str] = "Zniknął wpis: "
 """Beginning of the sentence about the entry under the cursor that went away without a key."""
@@ -819,7 +823,8 @@ class MalListTab:
         if operation.changes_anything:
             self._speech.correct(operation, outcome(operation))
             return
-        self._speech.correct(operation, Message("Nic się nie zmieniło"))
+        told: Message = outcome(operation) if raised_to_full(operation) else Message("Nic się nie zmieniło")
+        self._speech.correct(operation, told)
         self._undo = [item for item in self._undo if item is not operation]
 
     def _refuse(self, operation: Operation, problem: ControlError) -> None:
@@ -919,9 +924,12 @@ class MalListTab:
         return key == last and now - at < HELD_KEY_S
 
     def _holds(self, key: str, *, repeated: bool) -> bool:
-        """Answer whether a held key does nothing, because a removal, a save and a big change need their own press."""
+        """Answer whether a held key does nothing, because a removal, an undo, a save and a big change need a press."""
         if not repeated:
             return False
+        if key == "undo" and self._speech.question is None:
+            self._speech.say(Message(_ONE_UNDO))
+            return True
         if self._speech.question is not None or key == "delete" or (key == "enter" and self._form is not None):
             return True
         many: bool = len(self._view.marks) > CONFIRM_ABOVE and self._form is None and self._view.found is None
@@ -999,7 +1007,7 @@ class MalListTab:
         elif key == "delete":
             self._delete(question)
         elif key == "undo":
-            self._take_back()
+            self._take_back(question)
         elif letter == "text:n":
             self._asking = True
             self.input = TextInput("" if self._view.found is None else self._view.found.text)
@@ -1019,7 +1027,7 @@ class MalListTab:
 
     def _step(self, key: str, step: int, question: Question | None) -> None:
         targets: list[ListRow] = self._view.targets()
-        if len(targets) == 1 and targets[0].listed is None and step > 0:
+        if len(targets) == 1 and targets[0].listed is None and step > 0 and self._view.found is None:
             self._push(addition(targets[0], EntryEdit(step=step), self._clock()))
             return
         words: KindWords = WORDS[self._view.kind]
@@ -1037,8 +1045,9 @@ class MalListTab:
 
     def _change(self, key: str, targets: list[ListRow], edit: EntryEdit, question: Question | None, idle: str) -> None:
         if len(targets) == 1 and targets[0].listed is None:
+            keys: str = "+ albo Enter" if self._view.found is None else "Enter"
             self._speech.say(
-                Message("", safe_text(shown_name(targets[0].title)), " · najpierw dodaj na listę: + albo Enter")
+                Message("", safe_text(shown_name(targets[0].title)), f" · najpierw dodaj na listę: {keys}")
             )
             return
         self._apply(key, targets, {row.title.mal_id: edit for row in targets}, question, idle)
@@ -1099,14 +1108,18 @@ class MalListTab:
         if self._confirmed("delete", operation, question, asked):
             self._push(operation)
 
-    def _take_back(self) -> None:
+    def _take_back(self, question: Question | None) -> None:
         """Take the newest change back, also one of the kind that is not shown, such as an episode marked by E."""
         view: KindView | None = self._views[self._undo[-1].kind] if self._undo else None
         if view is None or view.page is None:
             self._speech.say(Message(_NOTHING_TO_UNDO if view is None else _CONNECTING))
             return
-        done: Operation = self._undo.pop()
+        done: Operation = self._undo[-1]
         operation: Operation = undo(done, view.rows, self._clock())
+        asked: Message = Message(f"Cofnąć zmianę w {len(operation.edits)} wpisach? Ctrl+Z jeszcze raz")
+        if len(operation.edits) > CONFIRM_ABOVE and not self._confirmed("undo", operation, question, asked):
+            return
+        self._undo.pop()
         if not operation.edits:
             single: ListRow | None = next(iter({**done.before, **done.after}.values())) if operation.left == 1 else None
             name: str = "" if single is None else safe_text(shown_name(single.title))

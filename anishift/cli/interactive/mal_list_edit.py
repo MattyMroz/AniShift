@@ -67,6 +67,9 @@ CONFIRM_ABOVE: Final[int] = 20
 UNDO_HINT: Final[str] = "Ctrl+Z cofnij"
 """End of every message about a change that can be taken back."""
 
+_FULL_ON_MAL: Final[str] = " · MAL daje tu zawsze pełną liczbę"
+"""Why an undo brought a completed entry back with a higher number than it had."""
+
 RATE_HINT: Final[str] = "oceń cyfrą 1\u20130"
 """Next step for a completed entry without a score."""
 
@@ -466,10 +469,25 @@ def outcome(operation: Operation) -> Message:
     return Message(lead, safe_text(shown_name(row.title)), tail)
 
 
+def raised_to_full(operation: Operation) -> bool:
+    """Return whether an undo left a completed entry with a higher number than it had, as MyAnimeList always does."""
+    if operation.undoes is None:
+        return False
+    return any(
+        (before := operation.undoes.before.get(mal_id)) is not None
+        and before.listed is not None
+        and before.listed.status is MalStatus.COMPLETED
+        and _watched(before) != _watched(row)
+        for mal_id, row in operation.after.items()
+    )
+
+
 def _outcome_parts(  # noqa: PLR0911 - one sentence for each outcome
     operation: Operation, single: int | None
 ) -> tuple[str, str]:
     details: str = "".join(f" · {part}" for part in _differences(operation, single))
+    if raised_to_full(operation):
+        details += _FULL_ON_MAL
     left: str = f" · zmienione później, zostają: {operation.left}" if operation.left else ""
     match operation.action, operation.undoes:
         case Action.CHANGE, None:

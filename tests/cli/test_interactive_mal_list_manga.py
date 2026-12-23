@@ -301,6 +301,7 @@ def test_ctrl_z_brings_a_completed_manga_with_missing_volumes_back(panel: StateC
     _keys(panel, "undo")
 
     assert owner.read("Neko") == (MalStatus.COMPLETED, 100, 10)
+    assert "MAL daje tu zawsze pełną liczbę" in _frame(panel)
 
 
 def test_d_s_and_e_do_nothing_on_a_manga_and_stand_in_no_hint(
