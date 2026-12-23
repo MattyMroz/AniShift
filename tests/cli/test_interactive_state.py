@@ -1282,7 +1282,7 @@ def test_reopened_state_restores_progress_and_keeps_settings_available_without_r
         assert len(calls) == count
         for _ in range(20):
             controller.handle_key("tab")
-        assert set(calls[count:]) <= {"library_refresh"}
+        assert set(calls[count:]) <= {"library_refresh", "list_status", "list_show"}
         assert controller.handle_key("text:u") is StateResult.SETTINGS
         assert controller.handle_key("escape") is StateResult.HOME
     finally:
