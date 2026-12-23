@@ -47,10 +47,12 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Terminal nie zgłasza puszczenia klawisza, więc ten sam klawisz w odstępie do `actions.HELD_KEY_S` jest przytrzymany:
     `_holds` nie pozwala mu potwierdzić pytania, usunąć, zapisać formularza ani zmienić ponad 20 wpisów. Test, który
     naciska klawisz drugi raz osobno, używa `_keys`.
-  - Formularz zapisuje się przy każdym wyjściu (`_save_form`: `Esc`, `Enter`, a z `leave` zmiana zakładki, wyjście z panelu
-    i jego zamknięcie), nigdy w trakcie zmian, bo samo przejście przez Obejrzane ustawiłoby na MAL pełną liczbę i datę
-    końca. `close` czeka, aż rezydent odbierze ostatnie zmiany, bo ich wątek ginie razem z panelem. Gdy panel zamyka koniec
-    rezydenta, niczego nie wysyła: ten rezydent już odmawia, a nowe połączenie uruchomiłoby następnego.
+  - Formularz zapisuje się przy każdym wyjściu (`_save_form`), nigdy w trakcie zmian, bo samo przejście przez Obejrzane
+    ustawiłoby na MAL pełną liczbę i datę końca. Każda nowa droga z Listy pyta najpierw `StateController._kept_by_form`:
+    `leave_form` zapisuje albo zostaje z pytaniem, bo formularz za inną zakładką przepadłby po cichu. `close` czeka, aż
+    rezydent odbierze ostatnie zmiany, bo ich wątek ginie razem z panelem.
+  - Po końcu rezydenta (`end`) `_Line` nie otwiera połączeń, bo nowe uruchomiłoby następnego; pozwala na to dopiero `Enter`
+    w formularzu. `holding` trzyma okno, dopóki na Liście stoi zmiana, która nie poszła.
   - Odpowiedź, której numer wersji nie jest następny po znanym, każe przeczytać listę od nowa, bo między nimi zaszła
     zmiana skądinąd (`_accept`). Zmiana numeru konta w `list_status` kasuje cofanie (`_follow_account`).
   - `D` i `S` oddają wpis przez `open_anime` (`Opening`) do `StateController._open_from_list`; bez znanego numeru AniList

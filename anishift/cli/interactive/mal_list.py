@@ -76,7 +76,7 @@ from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
 from anishift.paths import COVER_PAYLOADS, cover_name
-from anishift.platform.local_control import TOO_MANY_CONNECTIONS, ControlError
+from anishift.platform.local_control import TOO_MANY_CONNECTIONS, ControlError, ControlErrorCode
 from anishift.text.plural import plural
 from anishift.utils.logger import get_logger
 
@@ -168,8 +168,14 @@ _BACK_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt", "backspace
 _LEAVE_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt"})
 """Keys leaving a form or a field."""
 
-_FORM_WAITS: Final[str] = "Nic nie zapisano · formularz czeka na Enter"
-"""Sentence of a form that stayed open behind another tab, because nobody answered its question."""
+_CONFLICT: Final[str] = " · zmieniono na MAL, nic nie zapisano · zapisać to, co widać?"
+"""Question of a form whose entry changed on MyAnimeList while choices of the owner still stand in it."""
+
+_OVERRULED: Final[str] = " · zmieniono na MAL · twoja zmiana nie weszła, widać wartości z MAL"
+"""Sentence of a form in which the change from MyAnimeList replaced every choice of the owner."""
+
+_ENDED: Final[str] = "Proces w tle się zakończył · zmiana nie poszła · zapis uruchomi go ponownie"
+"""Question of a form that was open when the resident ended."""
 
 _OTHER_ACCOUNT: Final[str] = "Zmieniono konto MyAnimeList · formularz zamknięty, nic nie zapisano"
 """News of a form closed because its entries belong to the account signed in before."""
@@ -294,13 +300,17 @@ class _FoundRows:
 
 
 class _Line:
-    """One connection to the resident, opened when the first command needs it."""
+    """One connection to the resident, opened when the first command needs it, but never to start one that ended."""
 
-    def __init__(self, parent: ResidentSession) -> None:
+    def __init__(self, parent: ResidentSession, ended: Callable[[], bool]) -> None:
         self._parent: ResidentSession = parent
+        self._ended: Callable[[], bool] = ended
         self._session: ResidentSession | None = None
 
     def open(self) -> ResidentSession:
+        if self._session is None and self._ended():
+            message: str = "The resident ended"
+            raise ControlError(message, code=ControlErrorCode.REFUSED)
         if self._session is None:
             self._session = self._parent.new_session()
         return self._session
@@ -542,6 +552,8 @@ class MalListTab:
         self._form: EntryForm | None = None
         self._asking: bool = False
         self._speech: Speech = Speech()
+        self._ended: bool = False
+        self._failed: bool = False
         self._seen: int | None = None
         self._pressed: tuple[str, float] = ("", 0.0)
         self._cover_id: int | None = None
@@ -574,26 +586,42 @@ class MalListTab:
         self._run_ticker(opened)
 
     def leave(self) -> None:
-        """Save an open form and stop watching; the last read list stays for the next visit."""
+        """Stop watching; the last read list stays for the next visit."""
         with self._lock:
             if self._open is not None:
                 self._open.set()
-                self._leave_form()
             self._open = None
             self.input, self._asking = None, False
-            self._speech.question = None
+            if self._form is None:
+                self._speech.question = None
 
-    def close(self, *, resident_ended: bool = False) -> None:
+    def leave_form(self) -> bool:
+        """Save an open form and answer whether the owner may leave the tab, or has to read what stopped the change."""
+        with self._lock:
+            return self._form is None or self._save_form(self._form, None, leaving=True)
+
+    def end(self) -> None:
+        """Take note that the resident ended, and ask what to do with the changes of an open form."""
+        with self._lock:
+            self._ended = True
+            if self._form is not None and self._form.touched:
+                self._ask_form(self._form, Message(_ENDED))
+
+    @property
+    def holding(self) -> bool:
+        """Whether the shown tab has a change that did not reach the resident, which the owner has to see first."""
+        with self._lock:
+            touched: bool = self._form is not None and self._form.touched
+            return self._open is not None and (touched or bool(self._sending) or self._failed)
+
+    def close(self) -> None:
         """Leave the tab as the panel closes and wait a bounded time until the resident has its last changes."""
         with self._sent:
-            form: EntryForm | None = self._form
-            if resident_ended:
-                self._form = None
-            self.leave()
-            if not resident_ended:
+            if not self._ended:
+                self.leave_form()
                 self._sent.wait_for(lambda: not self._sending, _CLOSE_TIMEOUT_S)
-                form = self._form
-            unsaved: bool = form is not None and form.touched
+            self.leave()
+            unsaved: bool = self._form is not None and self._form.touched
             if self._sending or unsaved:
                 logger.warning(
                     "The panel closed with changes of the MAL list left out",
@@ -669,7 +697,7 @@ class MalListTab:
         self._run(self._work)
 
     def _work(self) -> None:
-        line: _Line = _Line(self._parent)
+        line: _Line = _Line(self._parent, lambda: self._ended)
         try:
             while (job := self._next_job()) is not None:
                 if isinstance(job, Operation):
@@ -824,7 +852,7 @@ class MalListTab:
         """Ask the resident to read MyAnimeList now, unless it cannot or a reading already runs."""
         with self._lock:
             status: ListStatus | None = self._status
-            if self._refreshing or not self._readable() or (status is not None and status.reading):
+            if self._ended or self._refreshing or not self._readable() or (status is not None and status.reading):
                 return
             self._refreshing = True
             view: KindView = self._view
@@ -973,7 +1001,7 @@ class MalListTab:
     def _fail(self, operation: Operation) -> None:
         self._sending = [item for item in self._sending if item is not operation and item.undoes is not operation]
         self._undo = [item for item in self._undo if item is not operation]
-        operation.failed = True
+        operation.failed = self._failed = True
         if operation.undoes is not None and not operation.undoes.failed:
             self._undo = sorted((*self._undo, operation.undoes), key=lambda item: item.at)
         self._overlay(operation.kind)
@@ -991,6 +1019,7 @@ class MalListTab:
         """Consume a key of this tab and report whether it was one."""
         with self._lock:
             self._opening = None
+            self._failed = False
             if key.casefold() not in _CHANGE_KEYS:
                 self._view.forget_cursor()
             repeated: bool = self._repeats(key)
@@ -1110,7 +1139,10 @@ class MalListTab:
         leaving: bool = key in _LEAVE_KEYS
         if leaving and question is not None:
             self._form = None
-            self._speech.say(Message(f"Nic nie zapisano · {entries_text(len(question.mal_ids))} bez zmian"))
+            kept: Message = Message("", form.title, " · nic nie zapisano")
+            if form.marked:
+                kept = Message(f"Nic nie zapisano · {entries_text(len(question.mal_ids))} bez zmian")
+            self._speech.say(kept)
         elif leaving or key == "enter":
             self._save_form(form, question, leaving=leaving)
         else:
@@ -1161,7 +1193,11 @@ class MalListTab:
         try:
             operation: Operation | None = change(targets, edits, self._clock())
         except MalListError as refusal:
-            self._speech.say(Message("", name, f" · {_REFUSALS.get(refusal.reason, 'tej zmiany nie da się zapisać')}"))
+            told: Message = Message("", name, f" · {_REFUSALS.get(refusal.reason, 'tej zmiany nie da się zapisać')}")
+            if self._form is None:
+                self._speech.say(told)
+            else:
+                self._ask_form(self._form, told)
             return False
         left_out: str = skipped_text(skipped)
         if operation is None:
@@ -1175,7 +1211,9 @@ class MalListTab:
         pressed: str = MINUS if key == "text:-" else key.removeprefix("text:").upper()
         again: str = "" if self._form is not None else f" {pressed} jeszcze raz"
         asked: Message = Message(f"Zmienić {entries_text(len(operation.edits))}?{again}{left_out}")
-        if len(operation.edits) > CONFIRM_ABOVE and not self._confirmed(key, operation, question, asked):
+        agreed: bool = self._form is not None and question is not None
+        many: bool = len(operation.edits) > CONFIRM_ABOVE
+        if many and not agreed and not self._confirmed(key, operation, question, asked):
             return False
         self._push(operation)
         return True
@@ -1233,17 +1271,24 @@ class MalListTab:
         if targets:
             self._form = EntryForm(targets, marked=bool(self._view.marks) and self._view.found is None, status=status)
 
-    def _leave_form(self) -> None:
-        if self._form is None:
-            return
-        self._save_form(self._form, None, leaving=True)
-        if self._form is not None and self._speech.question is not None:
-            self._speech.say(Message(_FORM_WAITS))
+    def _ask_form(self, form: EntryForm, message: Message) -> None:
+        self._speech.question = Question("enter", frozenset(row.title.mal_id for row in form.rows), message)
 
-    def _save_form(self, form: EntryForm, question: Question | None, *, leaving: bool) -> None:
+    def _show_newer(self, form: EntryForm, newer: list[ListRow]) -> None:
+        self._form = form
+        name: str = safe_text(shown_name(newer[0].title)) if len(newer) == 1 else entries_text(len(newer))
+        if form.touched:
+            self._ask_form(form, Message("", name, _CONFLICT))
+        else:
+            self._speech.say(Message("", name, _OVERRULED))
+
+    def _save_form(self, form: EntryForm, question: Question | None, *, leaving: bool) -> bool:
+        if self._ended and form.touched and question is None:
+            self._ask_form(form, Message(_ENDED))
+            return False
+        self._ended = self._ended and not form.touched
         if form.adding:
-            self._save_addition(form, wanted=form.touched or not leaving)
-            return
+            return self._save_addition(form, wanted=form.touched or not leaving)
         rows: Mapping[int, ListRow] = self._view.rows
         opened: dict[int, ListRow] = {row.title.mal_id: row for row in form.rows if row.title.mal_id in rows}
         targets: list[ListRow] = [rows[mal_id] for mal_id in opened]
@@ -1254,27 +1299,28 @@ class MalListTab:
         if not targets:
             self._form = None
             self._speech.say(Message(_ALL_LEFT if form.marked else _REFUSALS[ListRefusal.NOT_ON_LIST]))
-        elif newer:
-            self._form = form.renewed(targets)
-            unsaved: str = " · zmieniono na MAL, nic nie zapisano · wyjście zapisuje to, co widać"
-            name: str = safe_text(shown_name(newer[0].title)) if len(newer) == 1 else entries_text(len(newer))
-            self._speech.say(Message("", name, unsaved))
-        elif self._apply("enter", targets, form.edits(targets), question, "bez zmian", skipped=skipped) or (
-            leaving and self._speech.question is None
-        ):
+            return not form.touched
+        if newer:
+            self._show_newer(form.renewed(targets), newer)
+            return False
+        saved: bool = self._apply("enter", targets, form.edits(targets), question, "bez zmian", skipped=skipped)
+        if saved:
             self._form = None
+        return saved
 
-    def _save_addition(self, form: EntryForm, *, wanted: bool) -> None:
+    def _save_addition(self, form: EntryForm, *, wanted: bool) -> bool:
         row: ListRow = form.rows[0]
         current: ListRow | None = self._view.rows.get(row.title.mal_id)
+        present: bool = current is not None and current.listed is not None
+        if current is not None and present and form.touched:
+            self._show_newer(form.renewed([current]), [current])
+            return False
         self._form = None
-        if not wanted:
-            self._speech.say(Message("", form.title, " · nie dodano na listę"))
-            return
-        if current is not None and current.listed is not None:
-            self._speech.say(Message("", form.title, " · jest już na liście"))
-            return
+        if present or not wanted:
+            self._speech.say(Message("", form.title, " · jest już na liście" if present else " · nie dodano na listę"))
+            return True
         self._push(addition(row, form.edits((row,))[row.title.mal_id], self._clock()))
+        return True
 
     # ── Other tabs ────────────────────────────────────────────────────────────
 
@@ -1293,7 +1339,7 @@ class MalListTab:
         self._run(lambda: self._ask_entry(opening, row.title.mal_id, Opening(0, title, seen, subscribes)))
 
     def _ask_entry(self, opening: object, mal_id: int, wanted: Opening) -> None:
-        line: _Line = _Line(self._parent)
+        line: _Line = _Line(self._parent, lambda: self._ended)
         found: object = None
         problem_text: str = ""
         try:
@@ -1319,7 +1365,7 @@ class MalListTab:
         self._run(lambda: self._send_watched(anilist_id, episode, at, tell))
 
     def _send_watched(self, anilist_id: int, episode: int, at: datetime, tell: Callable[[WatchedAnswer], None]) -> None:
-        line: _Line = _Line(self._parent)
+        line: _Line = _Line(self._parent, lambda: self._ended)
         payload: dict[str, object] = {"anilist_id": anilist_id, "episode": episode}
         try:
             if self._account is None:
@@ -1361,7 +1407,7 @@ class MalListTab:
         self._run(lambda: self._ask_mal(view, found))
 
     def _ask_mal(self, view: KindView, found: Found) -> None:
-        line: _Line = _Line(self._parent)
+        line: _Line = _Line(self._parent, lambda: self._ended)
         rows: tuple[ListRow, ...] = ()
         try:
             answer: Mapping[str, object] = line.open().command(

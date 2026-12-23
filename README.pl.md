@@ -114,7 +114,8 @@ klawisze liczą rozdziały, a formularz ma też tomy; następny panel znów otwi
 - **1**–**9** ustawiają ocenę, a **0** ustawia 10. **C** ustawia Obejrzane z pełną liczbą odcinków.
 - **Enter** otwiera formularz ze statusem, oceną i odcinkami, w którym widać wszystkie możliwości; zmieniają je strzałki,
   cyfry i mysz. Wyjście z formularza zapisuje to, co widać, klawiszem **Esc** tak samo jak **Enter**, jako jedną zmianę,
-  którą cofa **Ctrl+Z**. **Backspace** kasuje ocenę.
+  którą cofa **Ctrl+Z**. Gdy tytuł zmieniono w międzyczasie na MyAnimeList, formularz pokazuje nowe wartości i najpierw
+  pyta. **Backspace** kasuje ocenę.
 - **Spacja** zaznacza tytuł, a **A** wszystkie pokazane, więc jeden klawisz zmienia je razem. Zmiana więcej niż
   20 tytułów, także jej cofnięcie, pyta o drugie naciśnięcie. Przytrzymany klawisz sam nie odpowiada na takie pytanie.
 - **N** szuka w MyAnimeList; **Enter** na znalezionym tytule otwiera formularz, który go dodaje. **Esc** w formularzu bez

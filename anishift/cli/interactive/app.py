@@ -1012,8 +1012,8 @@ class _InteractiveApplication:
 
     def _show_home(self) -> None:
         self._close_settings()
-        if self._state is not None:
-            self._state.suspend()
+        if self._state is not None and not self._state.suspend():
+            return
         self._mascot.reset()
         with self._lock:
             self._mode = _ViewMode.HOME

@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, Final, cast
 
 import pytest
@@ -976,7 +977,7 @@ def test_a_form_of_an_entry_changed_meanwhile_saves_nothing_and_shows_the_new_va
 
     assert owner.sent() == []
     assert tuple(_form(panel).values()) == ("Obejrzane", "8", "13/13")
-    assert "Alpha · zmieniono na MAL, nic nie zapisano · wyjście zapisuje to, co widać" in _frame(panel)
+    assert "Alpha · zmieniono na MAL · twoja zmiana nie weszła, widać wartości z MAL" in _frame(panel)
     _keys(panel, "enter")
     assert owner.sent() == []
     assert panel._mal._form is None
@@ -1044,8 +1045,10 @@ def test_a_held_escape_never_saves_values_nobody_has_read(
     _hold(panel, moments, "escape")
     assert owner.sent() == []
     assert tuple(_form(panel).values()) == ("Oglądam", "9", "9/13")
+    assert "Alpha · zmieniono na MAL, nic nie zapisano · zapisać to, co widać?" in _frame(panel)
+    assert "Enter zapisz · Esc wyjdź bez zapisu" in _frame(panel)
 
-    panel.handle_key("escape")
+    panel.handle_key("enter")
 
     assert owner.listed("Alpha") == (MalStatus.CURRENT, 9, 9)
 
@@ -1288,16 +1291,151 @@ def test_a_closing_panel_waits_until_the_resident_has_the_last_change(monkeypatc
     assert owner.listed("Alpha") == (MalStatus.CURRENT, 9, 2)
 
 
-def test_a_panel_closed_by_the_end_of_the_resident_never_calls_a_new_one(
+_WAYS_OUT: Final[tuple[Callable[[StateController], object], ...]] = (
+    lambda controller: controller.handle_key(tab_key(2)),
+    _open_library,
+    StateController.show_processing,
+    lambda controller: controller._show_subscription_list(None, ""),
+    StateController.suspend,
+)
+
+
+@pytest.mark.parametrize("leave", _WAYS_OUT)
+@pytest.mark.parametrize(("answer", "score"), [("enter", 9), ("escape", 8)])
+def test_a_form_that_met_a_change_from_mal_keeps_the_owner_on_the_list_until_answered(
+    panel: StateController, owner: _Editing, leave: Callable[[StateController], object], answer: str, score: int
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:9")
+    owner.phone("Alpha", progress=9)
+    panel._mal.changed()
+    leave(panel)
+
+    assert panel._tab == 1
+    assert owner.sent() == []
+    assert "Alpha · zmieniono na MAL, nic nie zapisano · zapisać to, co widać?" in _frame(panel)
+    _keys(panel, answer)
+    assert panel._mal._form is None
+    assert owner.listed("Alpha") == (MalStatus.CURRENT, score, 9)
+    assert ("nic nie zapisano" in _said(panel)) is (answer == "escape")
+    leave(panel)
+    assert panel._mal._open is None
+
+
+@pytest.mark.parametrize("leave", _WAYS_OUT)
+def test_a_form_of_more_than_20_entries_keeps_the_owner_on_the_list_until_answered(
+    monkeypatch: pytest.MonkeyPatch, leave: Callable[[StateController], object]
+) -> None:
+    owner: _Editing = _Editing(tuple(_entry(n, f"Title {n:03}", updated=n) for n in range(1, 26)))
+    panel: StateController = _panel(monkeypatch, owner)
+    _keys(panel, "text:a", "enter", "down", "text:7")
+    leave(panel)
+
+    assert panel._tab == 1
+    assert owner.sent() == []
+    assert "Zmienić 25 wpisów?" in _frame(panel)
+    _keys(panel, "enter")
+    assert {owner.listed(row.title.name)[1] for row in owner.entries} == {7}
+    panel.close()
+
+
+def test_a_form_whose_change_mal_replaced_says_so_before_it_lets_the_owner_leave(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "down", "right")
+    owner.phone("Alpha", progress=9)
+    panel._mal.changed()
+    panel.handle_key(tab_key(2))
+    assert panel._tab == 1
+    assert "Alpha · zmieniono na MAL · twoja zmiana nie weszła, widać wartości z MAL" in _frame(panel)
+    panel.handle_key(tab_key(2))
+
+    assert panel._tab == 2
+    assert owner.sent() == []
+
+
+def test_a_form_of_an_entry_that_left_the_list_says_so_before_it_lets_the_owner_leave(
     panel: StateController, owner: _Editing
 ) -> None:
     _on(panel, "Alpha")
     _keys(panel, "enter", "down", "text:9")
-    panel._finished = True
+    owner._store((), (1,))
+    panel._mal.changed()
+    panel.handle_key(tab_key(2))
+
+    assert (panel._tab, panel._mal._form) == (1, None)
+    assert _said(panel) == "Tytułu nie ma już na liście"
+
+
+def test_a_found_title_added_on_the_phone_meanwhile_asks_before_it_takes_the_score(
+    panel: StateController, owner: _Editing
+) -> None:
+    _keys(panel, "text:n", "text:kuroi", "enter", "enter", "down", "text:8")
+    row: ListRow = owner.outside[0]
+    owner._store([replace(row, listed=MalListed(MalStatus.CURRENT, 0, 4, updated_at=_NOW))])
+    panel._mal.changed()
+    _keys(panel, "escape")
+    assert owner.sent() == []
+    assert tuple(_form(panel).values()) == ("Oglądam", "8", "4/12")
+    assert "zapisać to, co widać?" in _frame(panel)
+    _keys(panel, "enter")
+
+    assert owner.listed("Kuroi Tokei") == (MalStatus.CURRENT, 8, 4)
+
+
+def _end_resident(controller: StateController) -> None:
+    session: Any = SimpleNamespace(command=lambda _kind: {"subscriptions": []}, library=lambda: (), close=lambda: None)
+    controller._receive(session, {"event": "state_changed", "payload": {"shutting_down": True}})
+
+
+@pytest.mark.parametrize("keys", [(), ("enter",), ("enter", "down", "text:9", "enter")])
+def test_a_panel_without_an_unsaved_form_closes_with_the_resident(
+    panel: StateController, owner: _Editing, keys: tuple[str, ...]
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, *keys)
+    _end_resident(panel)
     calls: int = len(owner.calls)
+
+    assert panel.finished()
     panel.close()
+    assert len(owner.calls) == calls
+
+
+@pytest.mark.parametrize(("answer", "score"), [("enter", 9), ("escape", 8)])
+def test_a_panel_with_an_unsaved_form_outlives_the_resident_until_answered(
+    panel: StateController, owner: _Editing, answer: str, score: int
+) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:8", "text:9")
+    calls: int = len(owner.calls)
+    _end_resident(panel)
+    assert not panel.finished()
+    assert "Proces w tle się zakończył · zmiana nie poszła · zapis uruchomi go ponownie" in _frame(panel)
+    assert "Enter zapisz · Esc wyjdź bez zapisu" in _frame(panel)
+    _keys(panel, "up", "down", "escape")
+    assert not panel.finished()
+    assert len(owner.calls) == calls
+    _keys(panel, answer)
+
+    assert panel.finished()
+    assert owner.listed("Alpha") == (MalStatus.CURRENT, score, 2)
+
+
+def test_a_change_that_missed_the_ended_resident_stays_on_the_screen_until_a_key(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Alpha")
+    _end_resident(panel)
+    calls: int = len(owner.calls)
+    _keys(panel, "text:+")
 
     assert len(owner.calls) == calls
+    assert not panel.finished()
+    assert _said(panel).startswith("Brak połączenia z procesem w tle · zmiana nie weszła")
+    _keys(panel, "down")
+    assert panel.finished()
 
 
 @pytest.mark.parametrize("opened", [("enter",), ("text:/",), ("text:n",)])
@@ -1435,21 +1573,6 @@ def test_escape_at_the_question_leaves_the_form_without_saving_and_says_so(monke
     assert owner.sent() == []
     assert panel._mal._form is None
     assert _said(panel) == "Nic nie zapisano · 25 wpisów bez zmian"
-    panel.close()
-
-
-def test_a_form_of_more_than_20_entries_waits_behind_another_tab(monkeypatch: pytest.MonkeyPatch) -> None:
-    owner: _Editing = _Editing(tuple(_entry(n, f"Title {n:03}", updated=n) for n in range(1, 26)))
-    panel: StateController = _panel(monkeypatch, owner)
-    _keys(panel, "text:a", "enter", "down", "text:7")
-    _click_tab(panel)
-    panel.handle_key("left")
-    assert owner.sent() == []
-    assert _form(panel)["Ocena"] == "7"
-    assert "Nic nie zapisano · formularz czeka na Enter" in _frame(panel)
-    _keys(panel, "enter", "enter")
-
-    assert {owner.listed(row.title.name)[1] for row in owner.entries} == {7}
     panel.close()
 
 

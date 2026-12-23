@@ -257,6 +257,28 @@ def test_notification_opens_library_and_icon_activation_returns_home(
         application._mascot.close()
 
 
+@pytest.mark.parametrize("navigation", [{}, {"tab": "library"}])
+def test_the_tray_leaves_a_form_with_an_unsaved_change_on_the_screen(
+    monkeypatch: pytest.MonkeyPatch, navigation: dict[str, object]
+) -> None:
+    application, _renderer = _application(monkeypatch, _service())
+    monkeypatch.setattr(tray_module, "raise_panel", lambda _window: None)
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
+    controller: StateController = StateController(cast("ResidentSession", SimpleNamespace()), lambda: None)
+    monkeypatch.setattr(controller._mal, "leave_form", lambda: False)
+    controller._tab = _Tab.LIST
+    controller._open_requested = navigation
+    application._state = controller
+    application._mode = interactive_app._ViewMode.STATE
+    try:
+        application._handle_idle()
+    finally:
+        application._mascot.close()
+
+    assert _mode(application) is interactive_app._ViewMode.STATE
+    assert controller._tab == _Tab.LIST
+
+
 def test_the_tray_state_window_opens_the_panel_on_subscriptions(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_renderer(monkeypatch)
     monkeypatch.setattr(StateController, "_watch", lambda self: None)

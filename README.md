@@ -116,7 +116,8 @@ panel.
 - **1**–**9** set the score and **0** sets 10. **C** sets Obejrzane with the full number of episodes.
 - **Enter** opens the status, score and episodes in a form with every choice in sight; the arrows, the digits and the
   mouse change it. Leaving the form saves what it shows, with **Esc** as well as **Enter**, as one change that **Ctrl+Z**
-  takes back. **Backspace** clears the score.
+  takes back. When MyAnimeList changed the title in the meantime, the form shows the new values and asks first.
+  **Backspace** clears the score.
 - **Space** marks a title and **A** all shown ones, so one key changes them together. A change of more than 20 titles,
   also taking it back, asks for a second press. A key held down never answers such a question by itself.
 - **N** searches MyAnimeList; **Enter** on a found title opens the form that adds it. **Esc** in a form you did not

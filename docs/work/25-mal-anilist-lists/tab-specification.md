@@ -97,8 +97,12 @@ wierszu pod kursorem.
   - Zapis jest automatyczny: wyjście z formularza zapisuje to, co widać. Tak działa `Esc` i `Enter`, zmiana zakładki,
     wyjście z panelu i zamknięcie okna przez program. Jeden formularz to jedna zmiana na MAL i jedno `Ctrl+Z`; wartości
     miniętych po drodze MAL nie dostaje, bo samo przejście przez Obejrzane ustawiłoby pełną liczbę i datę końca.
-    Komunikat po wyjściu mówi, co zapisano, i podpowiada `Ctrl+Z`. Wyjątkiem jest koniec procesu w tle, który od tej
-    chwili nie przyjmuje zmian listy.
+    Komunikat po wyjściu mówi, co zapisano, i podpowiada `Ctrl+Z`.
+  - Zapis, który nie może pójść sam, nigdy nie przepada po cichu. Gdy wpis zmieniono na MAL w trakcie edycji albo zmiana
+    obejmuje ponad 20 wpisów (W14), każde wyjście, także kliknięcie zakładki i otwarcie panelu z zasobnika, zostawia
+    właściciela na Liście z formularzem i pytaniem: `Enter` zapisuje to, co widać, `Esc` wychodzi bez zapisu i mówi to.
+    Tak samo, gdy kończy się proces w tle, bo od tej chwili nie przyjmuje zmian: okno z niezapisaną zmianą zamyka się
+    dopiero po odpowiedzi, a `Enter` uruchamia proces ponownie. Okno bez niezapisanej zmiany zamyka się od razu.
   - Zmiana konta MAL albo wylogowanie zamyka otwarty formularz bez zapisu, a panel to mówi, bo wpisy należą do
     poprzedniego konta.
   - Wyjście bez żadnej zmiany niczego nie wysyła. Tytuł spoza listy wchodzi na nią po `Enter` albo gdy właściciel coś
@@ -113,8 +117,9 @@ wierszu pod kursorem.
   - Zapis wysyła tylko to, co właściciel zmienił, żeby sama ocena nie cofnęła odcinków zaznaczonych na telefonie, a same
     odcinki statusu. Razem z odcinkami status idzie tylko wtedy, gdy od nich zależy: przy zejściu z Obejrzane i przy
     pełnej liczbie, bo inaczej pełna liczba ze statusem Oglądam zmieniłaby się w Obejrzane, a ma zostać dokładnie taka.
-  - Gdy wpis zmieniono na MAL w trakcie edycji, zapis nie wychodzi, a formularz pokazuje nowe wartości i mówi o tym. Ocena
-    wpisana w formularzu zostaje, gdy na MAL zmieniły się tylko odcinki, i odwrotnie.
+  - Gdy wpis zmieniono na MAL w trakcie edycji, zapis nie wychodzi, a formularz pokazuje nowe wartości i pyta. Ocena
+    wpisana w formularzu zostaje, gdy na MAL zmieniły się tylko odcinki, i odwrotnie. Gdy zmiana z MAL zastąpiła
+    wszystko, co właściciel wybrał, formularz mówi to raz i następne wyjście go zamyka.
 - **W14. `Space` i `A`** zaznaczają wiersze jak w Anime i Bibliotece (`[x]`). Zmiana więcej niż 20 wpisów naraz pyta o
   drugie naciśnięcie i podaje liczbę. Przytrzymany klawisz liczy się jak jedno naciśnięcie: potwierdza dopiero osobne,
   co najmniej 0,7 s po poprzednim. Tak samo działa `Del` i zapis formularza. Zmiana wielu wpisów wchodzi w całości albo
@@ -123,8 +128,8 @@ wierszu pod kursorem.
   wpisów pominięto. `Esc` najpierw odznacza, potem
   czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”,
   a `Backspace` w ocenie do tego wraca. Wyjście z formularza z więcej niż 20 zmienionymi wpisami zadaje to samo pytanie:
-  `Enter` zapisuje, a `Esc` wychodzi bez zapisu i mówi to. Zmiana zakładki nie odpowiada na pytanie za właściciela:
-  formularz czeka otwarty.
+  `Enter` zapisuje, a `Esc` wychodzi bez zapisu i mówi to. Zmiana zakładki nie odpowiada na pytanie za właściciela, tylko
+  czeka na odpowiedź.
 - **W15. `Ctrl+Z`** cofa ostatnią zmianę zrobioną na Liście albo klawiszem `E` w całości, także zbiorową i usunięcie:
   status, ocena i postęp wracają, również bez sieci. Kolejne cofają wcześniejsze, do zamknięcia panelu, wylogowania albo
   zmiany konta MAL. Cofa ostatnią zmianę także wtedy, gdy dotyczy rodzaju, który nie jest pokazany (W23). Przytrzymane

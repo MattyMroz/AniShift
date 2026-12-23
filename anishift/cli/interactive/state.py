@@ -389,7 +389,7 @@ class StateController:
     def close(self) -> None:
         """Detach this panel without stopping resident work."""
         self._stop.set()
-        self._mal.close(resident_ended=self._finished)
+        self._mal.close()
         if self._anime is not None:
             self._anime.cancel()
         with self._lock:
@@ -400,8 +400,8 @@ class StateController:
             session.close()
 
     def finished(self) -> bool:
-        """Answer whether the resident announced its end, so this view has to close with it."""
-        return self._finished
+        """Answer whether the resident announced its end and nothing on Lista still waits for the owner's eyes."""
+        return self._finished and not self._mal.holding
 
     def take_open_request(self) -> Mapping[str, object] | None:
         """Consume a tray request on the panel's event loop."""
@@ -420,6 +420,8 @@ class StateController:
     def show_library(self, navigation: Mapping[str, object]) -> None:
         """Open Library and select an owner-validated set once its snapshot arrives."""
         with self._lock:
+            if self._kept_by_form():
+                return
             self._details = None
             self._history_open = False
             self._history_input = None
@@ -451,6 +453,8 @@ class StateController:
     def show_processing(self) -> None:
         """Select current processing after the user starts a run."""
         with self._lock:
+            if self._kept_by_form():
+                return
             self._view_generation += 1
             self._details = None
             self._history_open = False
@@ -553,8 +557,7 @@ class StateController:
                 return self._anime_key(key)
             if self._help:
                 return self._help_key(key)
-            leaves_form: bool = self._mal.editing and key.startswith(_CLICKED_TAB)
-            if self._tab == _Tab.LIST and not leaves_form and self._mal.handle(key):
+            if self._tab == _Tab.LIST and self._taken_by_list(key):
                 self._invalidate()
                 return StateResult.CONTINUE
             if key == "undo" and self._acts_on_rows():
@@ -769,7 +772,7 @@ class StateController:
 
     def _show_subscription_list(self, subscription_id: str | None, notice: str) -> None:
         with self._lock:
-            if self._stop.is_set():
+            if self._stop.is_set() or self._kept_by_form():
                 return
             self._switch_tab(_Tab.SUBSCRIPTIONS)
             self._subscription_target = subscription_id
@@ -859,14 +862,28 @@ class StateController:
 
             controller.refresh_subscriptions(self._subscriptions, paused=self._automation_paused())
 
-    def suspend(self) -> None:
-        """Invalidate child completion navigation when the enclosing panel is hidden."""
+    def _taken_by_list(self, key: str) -> bool:
+        if self._mal.editing and key.startswith(_CLICKED_TAB):
+            return self._kept_by_form()
+        return self._mal.handle(key)
+
+    def _kept_by_form(self) -> bool:
+        kept: bool = self._tab == _Tab.LIST and not self._mal.leave_form()
+        if kept:
+            self._invalidate()
+        return kept
+
+    def suspend(self) -> bool:
+        """Hide the panel without its pending navigation and answer whether no unsaved change on Lista keeps it."""
         with self._lock:
+            if self._kept_by_form():
+                return False
             self._library_target = None
             self._close_log()
             self._mal.leave()
             if self._anime is not None:
                 self._anime.cancel()
+            return True
 
     def _switch_tab(self, tab: int) -> None:
         self._library_target = None
@@ -1785,6 +1802,7 @@ class StateController:
                 if payload.get("shutting_down"):
                     self._finished = True
                     self._stop.set()
+                    self._mal.end()
         elif event == "run_event":
             self._receive_progress(session, decode_view(RunEvent, payload))
         self._invalidate()
