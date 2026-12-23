@@ -110,6 +110,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - `mal_list/` należy do rezydenta: `MalList` jest jedynym autorem kopii i kolejki, a `ListCommands` tłumaczy
   polecenia `list_*`. Panel (`cli/interactive/mal_list.py`) i `anishift list` pytają przez IPC i nie czytają jej
   plików.
+- Nowe pole tytułu MAL podbija `ListCopy.schema_version`: starą kopię rezydent czyta z MAL od nowa. Wersja kolejki
+  zostaje, bo zmian w niej nie da się odtworzyć, więc nowe pole musi mieć wartość domyślną.
 
 ## Biblioteka, gotowe wyniki i historia
 

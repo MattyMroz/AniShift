@@ -17,8 +17,15 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   `state_texts.py`; importy tylko `state` → `state_*` → `state_texts`. `PANEL_ACTIONS` leży w `actions.py`.
 - `interactive/mal_list.py` — zakładka Lista (`MalListTab`) i logowanie w Ustawieniach (`MalAccount`); render w
   `mal_list_view.py`. Lista idzie poleceniami `list_*` z własnych sesji poza wątkiem interfejsu, nigdy w `status`
-  ani w zdarzeniu (`list_changed` niesie tylko rewizję). Tabela dostaje tylko wiersze widocznego okna, a szerokości
-  kolumn liczy się raz z całej listy, więc ruch kursora nie przelicza listy.
+  ani w zdarzeniu (`list_changed` niesie tylko rewizję). Tabela dostaje tylko wiersze widocznego okna; szerokości
+  kolumn liczy się raz na filtr, a kolejność alfabetyczną (`_places`) raz na zestaw nazw, więc ruch kursora nie
+  przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
+  numer MAL (`_chosen_id`, ustawia go tylko `_point`) i czeka na swój tytuł, gdy lista jest chwilowo pusta. `/`
+  filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `_spec`,
+  `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, pierwszy na
+  komunikat i stan połączenia (`_notice`: komunikat w całości, stan tylko gdy zmieści się obok), trzy na opis wpisu pod
+  kursorem (`AnimeSnapshot.described`), do którego `_description` dopisuje ukryte kolumny. Testy:
+  `test_interactive_mal_list.py`.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
   `AnimePanel` posiada zaznaczenie, kopiowanie i wiersze.

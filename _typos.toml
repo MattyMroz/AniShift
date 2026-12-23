@@ -3,6 +3,7 @@
 [default.extend-words]
 # Polish words in messages, names and test subtitles.
 adres = "adres"
+daty = "daty"
 dokument = "dokument"
 milion = "milion"
 nam = "nam"

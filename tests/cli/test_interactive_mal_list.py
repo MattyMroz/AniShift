@@ -14,13 +14,20 @@ from rich.text import Text
 
 from anishift.application import AppService, encode_view
 from anishift.application.mal_list import ListCommands, MalList
-from anishift.application.mal_list.types import KindStatus, ListConnection, ListPage, ListRow, ListStatus
+from anishift.application.mal_list.types import (
+    KindStatus,
+    ListConnection,
+    ListPage,
+    ListRow,
+    ListStatus,
+    LocalFacts,
+)
 from anishift.cli.interactive import mal_list as module
 from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list import MalAccount, MalListTab, download_cover
 from anishift.cli.interactive.mal_list_view import ListFilter, ListModel, ListOrder, ListPainted, render_list
-from anishift.cli.interactive.native_image import NativeImage
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.settings import SettingsController
 from anishift.cli.interactive.state import StateController, StateResult
@@ -34,6 +41,8 @@ from anishift.services.mal import MalKind, MalListed, MalSeason, MalStatus, MalT
 pytestmark = pytest.mark.unit
 
 _NOW: Final[datetime] = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+_COLUMNS: Final[tuple[str, ...]] = ("Tytuł", "MAL", "Ocena", "Odcinki", "Pobrane", "Sezon", "Typ")
+_QUESTION: Final[str] = "Usunąć z listy MAL? Daty i notatki przepadną · Del jeszcze raz usuwa"
 
 
 def _entry(  # noqa: PLR0913
@@ -46,30 +55,37 @@ def _entry(  # noqa: PLR0913
     parts: int | None = 12,
     season: MalSeason | None = None,
     start_date: str | None = None,
+    end_date: str | None = None,
+    airing: bool = False,
     mean: float | None = None,
     updated: int = 0,
     media_type: str | None = "tv",
+    english: str | None = None,
     other_names: tuple[str, ...] = (),
     genres: tuple[str, ...] = (),
     picture_url: str | None = None,
+    local: LocalFacts | None = None,
 ) -> ListRow:
     title: MalTitle = MalTitle(
         MalKind.ANIME,
         mal_id,
         name,
-        other_names=other_names,
+        other_names=(*((english,) if english else ()), *other_names),
+        english=english,
         media_type=media_type,
         parts=parts,
         mean=mean,
         genres=genres,
         season=season,
         start_date=start_date,
+        end_date=end_date,
+        airing=airing,
         picture_url=picture_url,
     )
     listed: MalListed = MalListed(
         status, score, progress, updated_at=None if not updated else _NOW - timedelta(days=updated)
     )
-    return ListRow(title, listed)
+    return ListRow(title, listed, local=local)
 
 
 _ENTRIES: Final[tuple[ListRow, ...]] = (
@@ -189,6 +205,57 @@ def _frame(controller: StateController, columns: int = 120, rows: int = 32) -> s
     return controller.render(columns, rows).plain
 
 
+def _header(frame: str) -> str:
+    return next(line for line in frame.splitlines() if "Tytuł" in line and "·" not in line)
+
+
+def _title_cells(frame: str) -> int:
+    header: str = _header(frame)
+    after: str = "MAL" if "MAL" in header else "Ocena" if "Ocena" in header else "Odcinki"
+    return Text(header[header.index("Tytuł") : header.index(after)]).cell_len - 2
+
+
+def _under_the_table(frame: str) -> list[str]:
+    lines: list[str] = frame.splitlines()
+    keys: int = next(index for index, line in enumerate(lines) if "F filtr" in line)
+    return [line.strip() for line in lines[keys - 4 : keys]]
+
+
+def _with_covers(controller: StateController, owner: _Owner, directory: Path) -> None:
+    controller._mal = MalListTab(
+        cast("ResidentSession", owner),
+        lambda: None,
+        clock=lambda: _NOW,
+        covers=cast("CoverImages", _Covers()),
+        covers_directory=lambda: directory,
+        download=lambda address: None if address.endswith("missing.jpg") else _png(),
+        run=_now,
+    )
+
+
+def _shows(count: int) -> tuple[ListRow, ...]:
+    return tuple(
+        _entry(
+            number,
+            f"Kuroi Tokei no Monogatari {number:03}" + " to Shiroi Kage" * (number % 4),
+            english=None if number % 3 else f"The Black Clock {number:03}" + " and the White Shadow" * (number % 5),
+            score=number % 11,
+            progress=number % 13,
+            parts=13,
+            mean=6 + number % 3,
+            season=MalSeason(2020 + number % 6, "fall"),
+            start_date="2025-10-04",
+            end_date="2025-12-20" if number % 2 else None,
+            media_type="tv_special" if number % 5 == 0 else "tv",
+            genres=("Adventure", "Award Winning", "Drama", "Fantasy")[: number % 5],
+            updated=number,
+            picture_url=f"https://cdn.myanimelist.net/{'missing' if number % 2 else number}.jpg",
+            local=LocalFacts(downloaded=number % 13) if number % 7 == 0 else None,
+        )
+        for number in range(1, count + 1)
+    )
+
+
 def _names(controller: StateController) -> list[str]:
     return [row.title.name for row in controller._mal._shown]
 
@@ -203,10 +270,8 @@ def test_the_tab_stands_between_anime_and_subscriptions_and_opens_on_watching(pa
 
     assert "Anime · Lista · Subskrypcje · Przetwarzanie · Biblioteka" in frame
     assert "Wszystko 7 · Oglądam 3 · Obejrzane 1 · Odłożone 1 · Porzucone 1 · Planowane 1" in frame
-    assert "Sortowanie: ostatnio zmienione" in frame
+    assert "Sortowanie: domyślne" in frame
     assert _names(panel) == ["Alpha", "Charlie", "Delta"]
-    assert "Ocena" in frame
-    assert "Odcinki" in frame
 
 
 @pytest.mark.parametrize(
@@ -245,12 +310,14 @@ def test_f_steps_through_all_filters_and_returns(panel: StateController) -> None
 @pytest.mark.parametrize(
     ("order", "label", "names"),
     [
-        (ListOrder.UPDATED, "ostatnio zmienione", ["Alpha", "Charlie", "Delta"]),
+        (ListOrder.DEFAULT, "domyślne", ["Alpha", "Charlie", "Delta"]),
         (ListOrder.TITLE, "tytuł", ["Alpha", "Charlie", "Delta"]),
         (ListOrder.SCORE, "ocena", ["Alpha", "Delta", "Charlie"]),
+        (ListOrder.MEAN, "średnia MAL", ["Delta", "Alpha", "Charlie"]),
         (ListOrder.AIRED, "data emisji", ["Alpha", "Delta", "Charlie"]),
         (ListOrder.SEASON, "sezon", ["Alpha", "Delta", "Charlie"]),
         (ListOrder.REMAINING, "ile odcinków zostało", ["Delta", "Alpha", "Charlie"]),
+        (ListOrder.UPDATED, "ostatnio zmienione", ["Alpha", "Charlie", "Delta"]),
     ],
 )
 def test_t_orders_the_entries_and_names_the_order(
@@ -263,13 +330,97 @@ def test_t_orders_the_entries_and_names_the_order(
     assert f"Sortowanie: {label}" in _frame(panel)
 
 
-def test_missing_values_leave_a_placeholder_in_an_aligned_row(panel: StateController) -> None:
-    lines: list[str] = _frame(panel).splitlines()
-    row: str = next(line for line in lines if "Charlie" in line)
+def test_the_default_order_puts_unwatched_downloads_first_then_what_comes_out_then_the_last_changes(
+    panel: StateController, owner: _Owner
+) -> None:
+    owner.entries = (
+        _entry(1, "Changed today", updated=1),
+        _entry(2, "Changed long ago", updated=90),
+        _entry(3, "Never changed"),
+        _entry(4, "Subscribed", updated=50, local=LocalFacts(subscribed=True)),
+        _entry(5, "Airing", updated=40, airing=True),
+        _entry(6, "Downloaded and watched", progress=4, updated=30, local=LocalFacts(downloaded=4)),
+        _entry(7, "Two episodes behind", progress=2, updated=80, local=LocalFacts(downloaded=4)),
+        _entry(8, "Never started", updated=70, local=LocalFacts(downloaded=1)),
+    )
+    panel._mal.changed()
 
-    assert "1 / ?" in row
-    assert row.count("–") == 1
-    assert Text(row).cell_len <= 120
+    assert _names(panel) == [
+        "Never started",
+        "Two episodes behind",
+        "Airing",
+        "Subscribed",
+        "Changed today",
+        "Downloaded and watched",
+        "Changed long ago",
+        "Never changed",
+    ]
+
+
+def test_titles_are_named_and_ordered_in_english_and_ties_follow_that_name(
+    panel: StateController, owner: _Owner
+) -> None:
+    owner.entries = (
+        _entry(1, "Aoi Umi", english="The Blue Sea", score=8, updated=1),
+        _entry(2, "Zenbu no Kage", english="All the Shadows", score=8, updated=2),
+        _entry(3, "Kuroi Tokei", score=8, updated=3),
+    )
+    panel._mal.changed()
+
+    for order in (ListOrder.TITLE, ListOrder.SCORE):
+        panel.handle_key("text:t")
+        assert panel._mal._order is order
+        assert _names(panel) == ["Zenbu no Kage", "Kuroi Tokei", "Aoi Umi"]
+    frame: str = _frame(panel)
+    assert [line.split("  ")[0].strip(f" {POINTER}") for line in _rows(frame)] == [
+        "All the Shadows",
+        "Kuroi Tokei",
+        "The Blue Sea",
+    ]
+
+
+def _rows(frame: str) -> list[str]:
+    lines: list[str] = frame.splitlines()
+    first: int = lines.index(_header(frame)) + 1
+    rows: list[str] = lines[first : next(index for index in range(first, len(lines)) if not lines[index].strip())]
+    left: int = _header(frame).index("Tytuł")
+    return [row[left:] for row in rows]
+
+
+def test_missing_values_leave_a_dash_in_every_column_but_the_episodes(panel: StateController) -> None:
+    row: str = next(row for row in _rows(_frame(panel)) if "Charlie" in row)
+
+    assert row.split() == ["Charlie", "–", "–", "1/?", "–", "–", "–"]
+
+
+def test_every_value_stands_under_its_heading(panel: StateController, owner: _Owner) -> None:
+    owner.entries = (
+        _entry(
+            1,
+            "Kuroi Tokei",
+            score=9,
+            progress=2,
+            parts=13,
+            mean=8.4,
+            season=MalSeason(2023, "summer"),
+            media_type="movie",
+            local=LocalFacts(downloaded=5),
+            updated=1,
+        ),
+    )
+    panel._mal.changed()
+    frame: str = _frame(panel)
+    header: str = _header(frame)
+    row: str = next(line for line in frame.splitlines() if "Kuroi Tokei" in line)
+
+    assert row.split() == [POINTER, "Kuroi", "Tokei", "8.40", "9", "2/13", "5", "Lato", "2023", "Movie"]
+    assert [row.index(value) for value in ("Kuroi", "2/13", "5  ", "Lato", "Movie")] == [
+        header.index(label) for label in ("Tytuł", "Odcinki", "Pobrane", "Sezon", "Typ")
+    ]
+    assert [row.index(value) + len(value) for value in ("8.40", "9")] == [
+        header.index(label) + len(label) for label in ("MAL", "Ocena")
+    ]
+    assert "★" not in frame
 
 
 @pytest.mark.parametrize("columns", [80, 120, 240])
@@ -287,26 +438,132 @@ def test_no_line_passes_the_terminal_width_with_long_and_japanese_titles(
     assert all(Text(line).cell_len <= columns for line in lines)
     assert any("…" in line for line in lines)
     assert any("進撃の巨人" in line for line in lines)
-    assert any("5 / 12" in line for line in lines)
+    assert any("5/12" in line for line in lines)
 
 
-@pytest.mark.parametrize("columns", [50, 80, 120, 240])
-def test_the_table_has_only_the_title_the_rating_and_the_episodes(panel: StateController, columns: int) -> None:
-    lines: list[str] = _frame(panel, columns).splitlines()
-    header: str = next(line for line in lines if "Odcinki" in line and "·" not in line)
-    row: str = next(line for line in lines if "Delta" in line)
+def test_120_columns_beside_a_cover_show_every_column_and_28_cells_of_the_title(
+    panel: StateController, owner: _Owner, tmp_path: Path
+) -> None:
+    owner.entries = _shows(60)
+    _with_covers(panel, owner, tmp_path)
+    frame: str = _frame(panel)
 
-    assert header.split() == ["Ocena", "Odcinki"]
-    assert row.split() == ["Delta", "7", "5", "/", "12"]
+    assert NATIVE_IMAGE_ANCHOR in frame
+    assert _header(frame).replace(NATIVE_IMAGE_ANCHOR, "").split() == list(_COLUMNS)
+    assert _title_cells(frame) >= 28
 
 
-def test_an_80_column_terminal_keeps_every_filter_on_one_line(panel: StateController) -> None:
-    frame: str = _frame(panel, 80, 24)
+@pytest.mark.parametrize(
+    ("columns", "rows", "covered", "hidden"),
+    [
+        (120, 40, True, ()),
+        (100, 40, True, ("Typ",)),
+        (90, 40, True, ("Sezon", "Typ")),
+        (80, 40, True, ("MAL", "Sezon", "Typ")),
+        (72, 40, True, ("MAL", "Pobrane", "Sezon", "Typ")),
+        (64, 40, True, ("MAL", "Ocena", "Pobrane", "Sezon", "Typ")),
+        (62, 40, False, ("MAL", "Sezon", "Typ")),
+        (80, 24, False, ("Typ",)),
+        (50, 24, False, ("MAL", "Pobrane", "Sezon", "Typ")),
+    ],
+)
+def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_the_description(  # noqa: PLR0913, PLR0917
+    panel: StateController,
+    owner: _Owner,
+    tmp_path: Path,
+    columns: int,
+    rows: int,
+    covered: bool,
+    hidden: tuple[str, ...],
+) -> None:
+    owner.entries = tuple(
+        _entry(
+            number,
+            f"Shiroi Kage no Monogatari Part {number}",
+            score=9,
+            progress=11,
+            parts=13,
+            mean=8.45,
+            season=MalSeason(2023, "summer"),
+            updated=number,
+            local=LocalFacts(downloaded=12),
+            picture_url=f"https://cdn.myanimelist.net/{number}.jpg",
+        )
+        for number in range(1, 61)
+    )
+    _with_covers(panel, owner, tmp_path)
+    frame: str = _frame(panel, columns, rows)
+    described: str = " ".join(_under_the_table(frame)[1:])
+    facts: dict[str, str] = {
+        "MAL": "MAL 8.45",
+        "Ocena": "ocena 9",
+        "Pobrane": "pobrane 12",
+        "Sezon": "sezon Lato 2023",
+        "Typ": "typ TV",
+    }
 
-    assert "Oglądam 3" in frame
-    assert "Planowane" in frame
-    assert len(frame.splitlines()) <= 24
-    assert all(Text(line).cell_len <= 80 for line in frame.splitlines())
+    assert (NATIVE_IMAGE_ANCHOR in frame) is covered
+    assert _header(frame).replace(NATIVE_IMAGE_ANCHOR, "").split() == [item for item in _COLUMNS if item not in hidden]
+    assert _title_cells(frame) >= 28
+    assert {label for label, fact in facts.items() if fact in described} == set(hidden)
+
+
+@pytest.mark.parametrize(("columns", "rows"), [(120, 32), (80, 40), (80, 24), (62, 40)])
+def test_the_table_and_the_cover_stand_still_while_the_cursor_and_the_window_move(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int, rows: int
+) -> None:
+    owner.entries = _shows(80)
+    _with_covers(panel, owner, tmp_path)
+
+    def place() -> tuple[int, str, int]:
+        lines: list[str] = _frame(panel, columns, rows).splitlines()
+        header: str = _header("\n".join(lines))
+        keys: int = next(index for index, line in enumerate(lines) if "F filtr" in line)
+        return lines.index(header), header.replace(NATIVE_IMAGE_ANCHOR, " "), keys
+
+    first: tuple[int, str, int] = place()
+    seen: set[tuple[int, str, int]] = set()
+    lengths: set[int] = set()
+    for _ in range(80):
+        panel.handle_key("down")
+        seen.add(place())
+        lengths.add(sum(map(bool, _under_the_table(_frame(panel, columns, rows))[1:])))
+    for _ in range(20):
+        panel.scroll(1)
+        seen.add(place())
+
+    assert seen == {first}
+    assert len(lengths) > 1
+
+
+@pytest.mark.parametrize("columns", [80, 50])
+def test_a_narrow_terminal_breaks_the_filters_into_two_lines_and_keeps_every_count(
+    panel: StateController, owner: _Owner, columns: int
+) -> None:
+    owner.entries = tuple(
+        _entry(number, f"Title {number:04}", status=list(MalStatus)[number % 5], updated=number)
+        for number in range(1, 2501)
+    )
+    panel._mal.changed()
+    lines: list[str] = [line.strip() for line in _frame(panel, columns, 24).splitlines()]
+    first: int = lines.index("Wszystko 2500 · Oglądam 500 · Obejrzane 500")
+
+    assert lines[first + 1 : first + 3] == [
+        "Odłożone 500 · Porzucone 500 · Planowane 500",
+        "Sortowanie: domyślne",
+    ]
+    assert _click(panel, "Planowane", columns).key == "mal_filter:planned"
+    assert len(lines) <= 24
+
+
+@pytest.mark.parametrize("entries", [_ENTRIES, ()])
+def test_the_smallest_panel_still_shows_the_list(
+    panel: StateController, owner: _Owner, entries: tuple[ListRow, ...]
+) -> None:
+    owner.entries = entries
+    panel._mal.changed()
+
+    assert ("Alpha" if entries else "Lista jest pusta") in _frame(panel, 50, 12)
 
 
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (120, 32)])
@@ -319,17 +576,125 @@ def test_a_list_longer_than_the_screen_keeps_its_filters_and_order_above_the_tab
     frame: str = _frame(panel, columns, rows)
 
     assert "Oglądam 100" in frame
-    assert "Sortowanie: ostatnio zmienione" in frame
+    assert "Sortowanie: domyślne" in frame
     assert "Odcinki" in frame
 
 
-def test_the_other_facts_of_the_cursor_row_stand_in_one_line_under_the_table(panel: StateController) -> None:
-    assert "Lato 2025 · TV" in _frame(panel)
+@pytest.mark.parametrize(
+    ("start", "end", "text"),
+    [
+        ("2025-01-10", "2025-03-28", "emisja 10.01.2025–28.03.2025"),
+        ("2025-01-10", None, "emisja od 10.01.2025"),
+        ("2025", "2025-04", "emisja 2025–04.2025"),
+        ("2025-01-10", "2025-01-10", "emisja 10.01.2025 ·"),
+        (None, "2025-04", "emisja do 04.2025"),
+        (None, None, "Aoi Umi · Drama, Mystery"),
+    ],
+)
+def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
+    panel: StateController, owner: _Owner, start: str | None, end: str | None, text: str
+) -> None:
+    owner.entries = (
+        _entry(
+            1, "Aoi Umi", english="The Blue Sea", start_date=start, end_date=end, genres=("Drama", "Mystery"), updated=1
+        ),
+        _entry(2, "Kuroi Tokei", updated=2),
+    )
+    panel._mal.changed()
+    panel.handle_key("home")
+    notice, first, *_rest = _under_the_table(_frame(panel))
 
-    _keys(panel, "down", "down")
+    assert notice == ""
+    assert first.startswith("Aoi Umi")
+    assert first.endswith("Drama, Mystery")
+    assert text in first
+    panel.handle_key("down")
+    assert _under_the_table(_frame(panel)) == ["", "", "", ""]
 
-    assert "MAL 6.54 · Zima 2025 · TV · Mystery, Romance" in _frame(panel)
-    assert "Lato 2025" not in _frame(panel)
+
+def test_the_description_follows_the_cursor_that_the_wheel_left_behind(panel: StateController, owner: _Owner) -> None:
+    owner.entries = _shows(100)
+    panel._mal.changed()
+    before: list[str] = _under_the_table(_frame(panel))
+
+    for _ in range(20):
+        panel.scroll(1)
+
+    assert _under_the_table(_frame(panel)) == before
+    assert before[1]
+
+
+def test_a_description_too_long_for_its_lines_loses_the_genres_first(panel: StateController, owner: _Owner) -> None:
+    owner.entries = (
+        _entry(
+            1,
+            "Kuroi Tokei " * 6,
+            english="The Black Clock " * 5,
+            mean=8.45,
+            season=MalSeason(2023, "fall"),
+            media_type="special",
+            start_date="2023-10-01",
+            genres=("Adventure", "Award Winning", "Drama", "Fantasy", "Slice of Life", "Shounen", "Mystery"),
+            updated=1,
+        ),
+    )
+    panel._mal.changed()
+    lines: list[str] = _under_the_table(_frame(panel, 80, 24))
+    described: str = " ".join(lines[1:])
+
+    assert lines[0] == ""
+    assert ("The Black Clock " * 5).strip() in described
+    assert "Kuroi Tokei Kuroi" in described
+    assert "typ Special · emisja od 01.10.2023" in described
+    assert "Mystery" not in described
+    assert lines[3].endswith("…")
+
+
+_STATES: Final[tuple[Mapping[str, object], ...]] = (
+    {},
+    {"connection": ListConnection.SIGNED_OUT},
+    {"connection": ListConnection.LOGIN_REQUIRED},
+    {"connection": ListConnection.OFFLINE},
+    {"connection": ListConnection.OTHER_ACCOUNT},
+    {"connection": ListConnection.PAUSED, "paused_until": _NOW + timedelta(minutes=12)},
+)
+_SENTENCES: Final[tuple[str, ...]] = (
+    "12 zmian czeka",
+    "Niezalogowany do MyAnimeList · zaloguj: U → Połączenia → MyAnimeList",
+    "Zaloguj ponownie: U → Połączenia → MyAnimeList · 12 zmian czeka",
+    "Bez sieci · 12 zmian czeka · kopia z",
+    "Czekają zmiany z innego konta MyAnimeList · nic nie jest wysyłane",
+    "MyAnimeList wstrzymał zapytania · wznowienie za 12:00 · 12 zmian czeka",
+)
+
+
+@pytest.mark.parametrize(("change", "sentence"), tuple(zip(_STATES, _SENTENCES, strict=True)))
+def test_80_columns_show_the_whole_question_and_the_whole_state_apart_from_the_description(
+    panel: StateController, owner: _Owner, change: Mapping[str, object], sentence: str
+) -> None:
+    owner.entries = _shows(60)
+    owner.waiting = 12
+    owner.reading = True
+    for name, value in change.items():
+        setattr(owner, name, value)
+    panel._mal.changed()
+    state, *described = _under_the_table(_frame(panel, 80, 24))
+    panel._notice = _QUESTION
+
+    assert state.startswith(sentence)
+    assert "…" not in state.replace("Odświeżam…", "")
+    assert described[0]
+    assert _under_the_table(_frame(panel, 80, 24)) == [_QUESTION, *described]
+    beside: str = f"{_QUESTION} · {sentence.partition(' · ')[0]}"
+    assert _under_the_table(_frame(panel, 200, 24))[0].startswith(beside)
+
+
+def test_80_columns_name_a_missing_client_id_whole(owner: _Owner) -> None:
+    owner.connection = ListConnection.SIGNED_OUT
+    tab: MalListTab = _tab(owner, client_id=False)
+    tab.enter()
+
+    assert "Brak identyfikatora MyAnimeList · dodaj ANISHIFT_MAL_CLIENT_ID do .env" in tab.body(80, 24, None).plain
 
 
 @pytest.mark.parametrize("columns", [80, 200])
@@ -519,26 +884,87 @@ def test_search_knows_every_name_of_a_title(panel: StateController) -> None:
     assert "Szukasz: blue" in _frame(panel)
 
 
+def test_the_search_filters_while_it_is_typed_like_the_library_and_escape_clears_it(panel: StateController) -> None:
+    panel.handle_key("mal_filter:all")
+    _keys(panel, "down", "text:/", "text:l")
+    assert _names(panel) == ["Alpha", "Charlie", "Delta", "Golf"]
+    assert panel._mal._cursor == 0
+
+    _keys(panel, "text:t")
+    assert _names(panel) == ["Delta"]
+    _keys(panel, "backspace", "enter")
+    assert "Szukasz: l" in _frame(panel)
+    _keys(panel, "text:/", "escape")
+
+    assert len(_names(panel)) == 7
+    assert "Szukasz" not in _frame(panel)
+
+
 def test_search_finds_a_japanese_name(panel: StateController) -> None:
     _keys(panel, "text:/", "text:青い", "enter")
 
     assert _names(panel) == ["Delta"]
 
 
-def test_escape_in_the_search_field_keeps_the_previous_query_and_then_clears_it(panel: StateController) -> None:
-    _keys(panel, "text:/", "text:delta", "enter", "text:/", "text:x", "escape")
+def test_escape_clears_the_search_on_the_found_title_and_then_leaves(panel: StateController) -> None:
+    _keys(panel, "text:/", "text:delta", "enter")
     assert _names(panel) == ["Delta"]
 
     assert panel.handle_key("escape") is StateResult.CONTINUE
     assert _names(panel) == ["Alpha", "Charlie", "Delta"]
+    assert panel._mal._cursor == 2
     assert panel.handle_key("escape") is StateResult.HOME
+
+
+@pytest.mark.parametrize("trouble", ["no resident", "empty list", "damaged answer"])
+def test_trouble_with_the_list_keeps_the_cursor_and_the_typed_text(
+    panel: StateController, owner: _Owner, monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    entries: tuple[ListRow, ...] = _shows(100)
+    owner.entries = entries
+    panel._mal.changed()
+    _frame(panel)
+    _keys(panel, *(["down"] * 50), "text:/")
+    before: str = _frame(panel)
+    chosen: str = _names(panel)[panel._mal._cursor]
+    answer: Callable[..., Mapping[str, object]] = owner.command
+
+    if trouble == "no resident":
+        owner.failures["list_status"] = ControlError("gone", code=ControlErrorCode.REFUSED)
+    elif trouble == "empty list":
+        owner.entries, owner.read_at = (), None
+    else:
+        monkeypatch.setattr(owner, "command", lambda *args, **options: {"entries": 7})
+    panel._mal.changed()
+    assert "Szukaj: " in _frame(panel)
+    panel.scroll(-1 if trouble == "empty list" else 0)
+    owner.failures.clear()
+    owner.entries, owner.read_at = entries, _NOW
+    monkeypatch.setattr(owner, "command", answer)
+    panel._mal.changed()
+
+    assert _frame(panel) == before
+    assert panel._mal.input is not None
+    _keys(panel, "enter")
+    assert _names(panel)[panel._mal._cursor] == chosen
+
+
+def test_a_failed_reading_is_forgotten_after_the_next_good_one(panel: StateController, owner: _Owner) -> None:
+    owner.failures["list_show"] = ControlError("no", code=ControlErrorCode.REFUSED, reason="storage", answered=True)
+    panel._mal.changed()
+    assert "Nie można odczytać albo zapisać plików listy" in _frame(panel)
+
+    owner.failures.clear()
+    panel._mal.changed()
+
+    assert "Nie można odczytać" not in _frame(panel)
 
 
 def test_letters_typed_into_the_search_field_never_act_as_keys(panel: StateController, owner: _Owner) -> None:
     _keys(panel, "text:/", "text:f", "text:t", "text:r", "text:o")
 
     assert panel._mal._filter is ListFilter.CURRENT
-    assert panel._mal._order is ListOrder.UPDATED
+    assert panel._mal._order is ListOrder.DEFAULT
     assert owner.kinds().count("list_refresh") == 0
     assert panel._mal.input is not None
     assert panel._mal.input.text == "ftro"
@@ -595,7 +1021,7 @@ def test_only_the_rows_of_the_window_are_built_for_a_long_list(
 
     def measure(entries: Sequence[ListRow]) -> tuple[int, ...]:
         measured.append(len(entries))
-        return (0,) * 6
+        return (0,) * len(_COLUMNS)
 
     def spy(model: ListModel, columns: int, rows: int, now: float) -> ListPainted:
         painted: ListPainted = render_list(model, columns, rows, now)

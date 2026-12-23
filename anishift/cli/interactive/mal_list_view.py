@@ -6,17 +6,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
+from functools import lru_cache
 from types import MappingProxyType
 from typing import Final
 
+from rich.cells import cell_len
 from rich.text import Text
 
-from anishift.application.mal_list.types import ListConnection, ListRow, ListStatus
+from anishift.application.episode_selection import entry_title
+from anishift.application.mal_list.types import ListConnection, ListRow, ListStatus, LocalFacts
 from anishift.cli.interactive.actions import PANEL_ACTIONS, ScreenActions, footer_segments
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import AnimeFrame, fit, highlighted_row, render_anime, shown_rows
+from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
-from anishift.cli.interactive.pointer import Click, ClickKind, mark_target
+from anishift.cli.interactive.pointer import Click, ClickKind, mark_inert, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
 from anishift.services.mal import MalListed, MalStatus, MalTitle
 
@@ -31,7 +35,8 @@ __all__ = [
     "column_widths",
     "list_actions",
     "render_list",
-    "state_line",
+    "shown_name",
+    "state_parts",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -45,6 +50,9 @@ _SORT_KEY: Final[str] = "text:t"
 _TITLE_CAP: Final[int] = 48
 """Widest title cell of the table, so one very long title does not stretch every row."""
 
+_NAMES_KEPT: Final[int] = 8192
+"""Title cells kept in memory, because every filter, order and change measures the whole list again."""
+
 _NONE: Final[str] = "–"
 """Shown for a value MyAnimeList does not have."""
 
@@ -54,7 +62,17 @@ _SEASONS: Final[Mapping[str, str]] = MappingProxyType(
 """Polish names of the MAL seasons."""
 
 _TYPES: Final[Mapping[str, str]] = MappingProxyType(
-    {"tv": "TV", "ova": "OVA", "ona": "ONA", "movie": "Movie", "special": "Special", "music": "Music"}
+    {
+        "tv": "TV",
+        "ova": "OVA",
+        "ona": "ONA",
+        "movie": "Movie",
+        "special": "Special",
+        "tv_special": "TV Special",
+        "music": "Music",
+        "cm": "CM",
+        "pv": "PV",
+    }
 )
 """MAL media types in the spelling of the MAL site."""
 
@@ -79,12 +97,14 @@ class ListFilter(StrEnum):
 class ListOrder(StrEnum):
     """Order of the table."""
 
-    UPDATED = "updated"
+    DEFAULT = "default"
     TITLE = "title"
     SCORE = "score"
+    MEAN = "mean"
     AIRED = "aired"
     SEASON = "season"
     REMAINING = "remaining"
+    UPDATED = "updated"
 
 
 FILTER_LABELS: Final[Mapping[ListFilter, str]] = MappingProxyType(
@@ -101,12 +121,14 @@ FILTER_LABELS: Final[Mapping[ListFilter, str]] = MappingProxyType(
 
 _ORDER_LABELS: Final[Mapping[ListOrder, str]] = MappingProxyType(
     {
-        ListOrder.UPDATED: "ostatnio zmienione",
+        ListOrder.DEFAULT: "domyślne",
         ListOrder.TITLE: "tytuł",
         ListOrder.SCORE: "ocena",
+        ListOrder.MEAN: "średnia MAL",
         ListOrder.AIRED: "data emisji",
         ListOrder.SEASON: "sezon",
         ListOrder.REMAINING: "ile odcinków zostało",
+        ListOrder.UPDATED: "ostatnio zmienione",
     }
 )
 """Polish name of every order."""
@@ -131,7 +153,8 @@ class ListModel:
     query: str = ""
     field: Text | None = None
     empty: str = ""
-    state: str = ""
+    message: str = ""
+    state: tuple[str, ...] = ()
     cover: tuple[int, int] | None = None
     stored: frozenset[int] = frozenset()
 
@@ -149,9 +172,26 @@ class ListPainted:
 # ── Values ────────────────────────────────────────────────────────────────────
 
 
+def shown_name(title: MalTitle) -> str:
+    """Return the name the table shows, English when MAL knows it, as every panel view names an anime."""
+    return entry_title(title.english, title.name)
+
+
+@lru_cache(maxsize=_NAMES_KEPT)
+def _name_cell(name: str) -> str:
+    return fit(safe_text(name), _TITLE_CAP)
+
+
+def _mean(title: MalTitle) -> str:
+    return _NONE if title.mean is None else f"{title.mean:.2f}"
+
+
 def _progress(title: MalTitle, listed: MalListed | None) -> str:
-    seen: int = 0 if listed is None else listed.progress or 0
-    return f"{seen} / {title.parts or '?'}"
+    return _NONE if listed is None else f"{listed.progress or 0}/{title.parts or '?'}"
+
+
+def _downloaded(local: LocalFacts | None) -> str:
+    return _NONE if local is None or local.downloaded is None else str(local.downloaded)
 
 
 def _score(listed: MalListed | None) -> str:
@@ -160,65 +200,82 @@ def _score(listed: MalListed | None) -> str:
 
 def _season(title: MalTitle) -> str:
     if title.season is None:
-        return ""
+        return _NONE
     return f"{_SEASONS.get(title.season.name, title.season.name.title())} {title.season.year}"
 
 
 def _type(title: MalTitle) -> str:
     if title.media_type is None or title.media_type == _UNKNOWN_TYPE:
-        return ""
+        return _NONE
     return _TYPES.get(title.media_type, title.media_type.replace("_", " ").title())
 
 
-def _details(title: MalTitle) -> str:
-    mean: str = "" if title.mean is None else f"MAL {title.mean:.2f}"
-    parts: tuple[str, ...] = (mean, _season(title), _type(title), ", ".join(title.genres))
-    return safe_text(" · ".join(part for part in parts if part))
+def _aired(title: MalTitle) -> str:
+    first, last = (".".join(reversed((date or "").split("-"))) for date in (title.start_date, title.end_date))
+    if first and last:
+        return f"emisja {first}" if first == last else f"emisja {first}–{last}"
+    if first:
+        return f"emisja od {first}"
+    return f"emisja do {last}" if last else ""
 
 
 def _cells(row: ListRow) -> tuple[str, ...]:
     title: MalTitle = row.title
-    return fit(safe_text(title.name), _TITLE_CAP), _score(row.listed), _progress(title, row.listed)
+    return (
+        _name_cell(shown_name(title)),
+        _mean(title),
+        _score(row.listed),
+        _progress(title, row.listed),
+        _downloaded(row.local),
+        _season(title),
+        _type(title),
+    )
 
 
 def column_widths(entries: Sequence[ListRow]) -> tuple[int, ...]:
     """Return the cells each column needs over all *entries*, so scrolling never moves a column."""
-    widths: list[int] = [0] * 3
-    for row in entries:
-        for position, value in enumerate(_cells(row)):
-            widths[position] = max(widths[position], Text(value).cell_len)
-    return tuple(widths)
+    return tuple(max(map(cell_len, column)) for column in zip(*map(_cells, entries), strict=True))
 
 
 def _anime_row(row: ListRow) -> AnimeRow:
-    name, score, progress = _cells(row)
-    return AnimeRow(str(row.title.mal_id), name, score=score, progress=progress, detail=safe_text(row.title.name))
+    title: MalTitle = row.title
+    name, mean, score, progress, downloaded, season, kind = _cells(row)
+    return AnimeRow(
+        str(title.mal_id),
+        name,
+        mean=mean,
+        score=score,
+        progress=progress,
+        ready=downloaded,
+        date=season,
+        kind=kind,
+        detail=safe_text(shown_name(title)),
+        original="" if shown_name(title) == title.name else safe_text(title.name),
+        note=" · ".join(part for part in (_aired(title), safe_text(", ".join(title.genres))) if part),
+    )
 
 
 # ── Lines ─────────────────────────────────────────────────────────────────────
 
 
 def _filters(chosen: ListFilter, counts: Mapping[ListFilter, int], width: int) -> Text:
-    for counted in (tuple(ListFilter), (chosen,)):
-        line: Text = Text()
-        for value in ListFilter:
-            label: str = FILTER_LABELS[value]
-            if value in counted:
-                label = f"{label} {counts.get(value, 0)}"
-            if line:
-                line.append(" · ", style="gray")
-            line.append(label, style="brand_accent" if value is chosen else "gray")
-            mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=f"{FILTER_KEY}{value}"))
-        if line.cell_len <= width:
-            return line
-    shown: str = f"{FILTER_LABELS[chosen]} {counts.get(chosen, 0)}"
     order: tuple[ListFilter, ...] = tuple(ListFilter)
-    place: int = order.index(chosen)
-    compact: Text = Text(f"← {shown} ({place + 1}/{len(order)}) →", style="brand_accent")
-    mark_target(compact, 0, 1, Click(ClickKind.KEY, key=f"{FILTER_KEY}{order[place - 1]}"))
-    after: ListFilter = order[(place + 1) % len(order)]
-    mark_target(compact, len(compact) - 1, len(compact), Click(ClickKind.KEY, key=f"{FILTER_KEY}{after}"))
-    return compact
+    line: Text = _filter_line(order, chosen, counts)
+    if line.cell_len <= width:
+        return line
+    half: int = len(order) // 2
+    return Text("\n").join(_filter_line(part, chosen, counts) for part in (order[:half], order[half:]))
+
+
+def _filter_line(shown: Sequence[ListFilter], chosen: ListFilter, counts: Mapping[ListFilter, int]) -> Text:
+    line: Text = Text()
+    for value in shown:
+        label: str = f"{FILTER_LABELS[value]} {counts.get(value, 0)}"
+        if line:
+            line.append(" · ", style="gray")
+        line.append(label, style="brand_accent" if value is chosen else "gray")
+        mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=f"{FILTER_KEY}{value}"))
+    return line
 
 
 def _order_line(order: ListOrder, query: str) -> Text:
@@ -238,51 +295,53 @@ def _plural(count: int) -> str:
     return f"{count} zmian czeka"
 
 
-def _copy(read_at: datetime | None) -> str:
-    return "" if read_at is None else f"kopia z {date_time(read_at)}"
-
-
-def _signed_out_line(*, has_client_id: bool) -> str:
-    if not has_client_id:
-        return "Brak identyfikatora aplikacji MyAnimeList · dodaj ANISHIFT_MAL_CLIENT_ID do .env"
-    return f"Niezalogowany do MyAnimeList · zaloguj: {LOGIN_PATH}"
-
-
-def _connection_line(status: ListStatus, read_at: datetime | None, *, has_client_id: bool, now: datetime) -> str:
+def _connection_parts(  # noqa: PLR0911 - one sentence for each connection
+    status: ListStatus, *, has_client_id: bool, now: datetime
+) -> tuple[str, ...]:
     match status.connection:
+        case ListConnection.SIGNED_OUT if not has_client_id:
+            return "Brak identyfikatora MyAnimeList", "dodaj ANISHIFT_MAL_CLIENT_ID do .env"
         case ListConnection.SIGNED_OUT:
-            return _signed_out_line(has_client_id=has_client_id)
+            return "Niezalogowany do MyAnimeList", f"zaloguj: {LOGIN_PATH}"
         case ListConnection.LOGIN_REQUIRED:
-            return " · ".join(part for part in (f"Zaloguj ponownie: {LOGIN_PATH}", _copy(read_at)) if part)
+            return (f"Zaloguj ponownie: {LOGIN_PATH}",)
         case ListConnection.OTHER_ACCOUNT:
-            return "Czekają zmiany z innego konta MyAnimeList · nic nie jest wysyłane"
+            return "Czekają zmiany z innego konta MyAnimeList", "nic nie jest wysyłane"
         case ListConnection.OFFLINE:
-            return " · ".join(part for part in ("Bez sieci", _copy(read_at)) if part)
+            return ("Bez sieci",)
         case ListConnection.PAUSED if status.paused_until is not None:
             left: int = max(int((status.paused_until - now).total_seconds() + 0.999), 0)
-            return f"MyAnimeList wstrzymał zapytania · wznowienie za {left // 60}:{left % 60:02d}"
+            return "MyAnimeList wstrzymał zapytania", f"wznowienie za {left // 60}:{left % 60:02d}"
         case _:
-            return ""
+            return ()
 
 
-def state_line(
+def state_parts(
     status: ListStatus | None,
     read_at: datetime | None,
     *,
     has_client_id: bool,
     now: datetime,
     problem: str = "",
-) -> str:
-    """Return the sentence about the connection, the reading and the waiting changes, empty when all is well."""
+) -> tuple[str, ...]:
+    """Return what is worth knowing about the connection, the changes and the copy, the most important first."""
     if status is None:
-        return problem
-    parts: list[str] = [_connection_line(status, read_at, has_client_id=has_client_id, now=now)]
-    if status.reading and read_at is not None:
-        parts.append("Odświeżam…")
-    if status.waiting:
-        parts.append(_plural(status.waiting))
-    parts.append(problem)
-    return " · ".join(part for part in parts if part)
+        return ()
+    cut_off: bool = status.connection in {ListConnection.OFFLINE, ListConnection.LOGIN_REQUIRED}
+    parts: tuple[str, ...] = (
+        *_connection_parts(status, has_client_id=has_client_id, now=now),
+        problem,
+        _plural(status.waiting) if status.waiting else "",
+        f"kopia z {date_time(read_at)}" if cut_off and read_at is not None else "",
+        "Odświeżam…" if status.reading and read_at is not None else "",
+    )
+    return tuple(part for part in parts if part)
+
+
+def _notice(message: str, state: Sequence[str], width: int) -> str:
+    """Return the one line under the table: the whole *message*, then as much of *state* as fits beside it."""
+    lines: tuple[str, ...] = pack_keys((message, *state), width, optional=tuple(reversed(state)), limit=1)
+    return lines[0] if lines else ""
 
 
 def list_actions() -> ScreenActions:
@@ -295,26 +354,29 @@ def list_actions() -> ScreenActions:
 
 def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPainted:
     """Paint the tab in *columns* x *rows*, building only the rows of the shown window."""
-    heading: Text = _filters(model.chosen, model.counts, max(columns - 4, 1))
+    width: int = max(columns - 4, 1)
     controls: tuple[str, ...] = footer_segments(list_actions())
     total: int = len(model.entries)
     probe: AnimeSnapshot = AnimeSnapshot(
         AnimeScreen.LIST if total else AnimeScreen.DETAILS,
         "",
         controls=controls,
-        heading=heading,
+        heading=_filters(model.chosen, model.counts, width),
         subheading=_order_line(model.order, "" if model.field is not None else model.query),
-        notice=model.state,
+        notice=_notice(model.message, model.state, width),
         editing_range=model.field is not None,
         field_label="Szukaj",
         rendered_field=model.field,
         widths=model.widths,
     )
+    fill: bool = max(total, 1) > shown_rows(probe, columns, rows)
     if not total:
         empty: AnimeRow = AnimeRow("empty", model.empty, navigable=False)
-        blank: AnimeFrame = render_anime(replace(probe, items=(empty,)), columns, rows, now)
-        return ListPainted(blank.text, 0, 0, None)
-    fill: bool = total > shown_rows(probe, columns, rows)
+        blank: AnimeFrame = render_anime(replace(probe, items=(empty,), fill=fill), columns, rows, now)
+        lines: list[Text] = list(blank.text.split("\n"))
+        if blank.visible:
+            lines[blank.first_row] = mark_inert(Text(lines[blank.first_row].plain, style="gray"))
+        return ListPainted(Text("\n").join(lines), model.offset, 0, None)
     visible: int = max(shown_rows(replace(probe, fill=fill), columns, rows), 1)
     offset: int = min(model.offset, max(total - visible, 0))
     cursor: int = min(model.cursor, total - 1)
@@ -325,14 +387,12 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
         row.title.mal_id if row.title.mal_id in model.stored else None for row in window
     )
     highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), covers)
-    details: str = _details(model.entries[cursor].title)
-    notice: str = "\n".join(part for part in (details, model.state) if part)
     frame: AnimeFrame = render_anime(
         replace(
             probe,
             items=tuple(map(_anime_row, window)),
             cursor=cursor - offset,
-            notice=notice,
+            described=_anime_row(model.entries[cursor]),
             fill=fill,
             cover=model.cover,
             highlight=highlight,

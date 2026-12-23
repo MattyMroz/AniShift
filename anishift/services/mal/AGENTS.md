@@ -21,6 +21,8 @@ Rozmowa z API MyAnimeList v2: logowanie właściciela, odczyt jego list anime i 
 - MAL po cichu przycina za duży postęp, a `completed` ustawia pełną liczbę odcinków, dlatego `save` po zapisie czyta wpis i zwraca jego prawdziwy stan. Gdy zapis przeszedł, a odczyt po nim nie, `save` daje `MalUnconfirmedError`: zmiany nie cofa się, a powtórzenie tych samych wartości jest bezpieczne.
 - Pełna liczba odcinków nie zmienia statusu na `completed`; status wysyła wywołujący.
 - Usunięcie wpisu, którego nie ma, zwraca 200, a dokumentacja mówi o 404; obie odpowiedzi znaczą „usunięte”.
+- Angielska nazwa (`english`) stoi też w `other_names`, bo po nich szuka się tytułu. `airing` pochodzi z pola `status`
+  tytułu, nie wpisu: `currently_airing` albo `currently_publishing`.
 - Nazwa postępu w odczycie anime to `num_episodes_watched`, a w zapisie `num_watched_episodes`.
 
 ## Logowanie

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 
 import httpx
 from natsort import os_sort_keygen
@@ -28,7 +28,8 @@ from anishift.cli.interactive.mal_list_view import (
     column_widths,
     list_actions,
     render_list,
-    state_line,
+    shown_name,
+    state_parts,
 )
 from anishift.cli.interactive.native_image import NativeImage
 from anishift.cli.interactive.text_input import TextInput
@@ -37,7 +38,7 @@ from anishift.errors import AniShiftError
 from anishift.paths import COVER_PAYLOADS, cover_name
 from anishift.platform.local_control import ControlError
 from anishift.services.catalog.covers import prune_covers, store_cover, stored_covers
-from anishift.services.mal import MalKind, MalStatus, MalTitle
+from anishift.services.mal import MalKind, MalListed, MalSeason, MalStatus, MalTitle
 from anishift.utils.logger import get_logger
 
 __all__ = ["COVER_HOSTS", "REREAD_AFTER", "AccountRow", "MalAccount", "MalListTab", "download_cover"]
@@ -175,35 +176,40 @@ def _status(answer: Mapping[str, object]) -> ListStatus:
 # ── Order ─────────────────────────────────────────────────────────────────────
 
 
-def _sorted(entries: Iterable[ListRow], order: ListOrder) -> list[ListRow]:
-    by_name: list[ListRow] = sorted(entries, key=lambda row: _NAME_KEY(row.title.name))
+def _sorted(entries: Iterable[ListRow], order: ListOrder, places: Mapping[str, int]) -> list[ListRow]:
+    by_name: list[ListRow] = sorted(entries, key=lambda row: places[shown_name(row.title)])
     if order is ListOrder.TITLE:
         return by_name
     known: list[ListRow] = [row for row in by_name if _value(row, order) is not None]
     unknown: list[ListRow] = [row for row in by_name if _value(row, order) is None]
-    known.sort(key=lambda row: _value(row, order) or (), reverse=order is not ListOrder.REMAINING)
-    return [*known, *unknown]
+    known.sort(key=lambda row: _value(row, order), reverse=order is not ListOrder.REMAINING)
+    ordered: list[ListRow] = [*known, *unknown]
+    return sorted(ordered, key=_urgency) if order is ListOrder.DEFAULT else ordered
 
 
-def _value(row: ListRow, order: ListOrder) -> tuple[object, ...] | None:
+def _urgency(row: ListRow) -> int:
+    seen: int = 0 if row.listed is None else row.listed.progress or 0
+    if row.local is not None and (row.local.downloaded or 0) > seen:
+        return 0
+    return 1 if row.title.airing or (row.local is not None and row.local.subscribed) else 2
+
+
+def _value(row: ListRow, order: ListOrder) -> Any:
+    listed: MalListed = row.listed or MalListed()
     match order:
-        case ListOrder.UPDATED:
-            moment: datetime | None = None if row.listed is None else row.listed.updated_at
-            return None if moment is None else (moment,)
         case ListOrder.SCORE:
-            score: int | None = None if row.listed is None else row.listed.score
-            return (score,) if score else None
+            return listed.score or None
+        case ListOrder.MEAN:
+            return row.title.mean
         case ListOrder.AIRED:
-            return None if row.title.start_date is None else (row.title.start_date,)
+            return row.title.start_date
         case ListOrder.SEASON:
-            season = row.title.season
+            season: MalSeason | None = row.title.season
             return None if season is None else (season.year, _SEASON_ORDER.get(season.name, -1))
         case ListOrder.REMAINING:
-            parts: int | None = row.title.parts
-            seen: int = 0 if row.listed is None else row.listed.progress or 0
-            return None if parts is None else (max(parts - seen, 0),)
+            return None if row.title.parts is None else max(row.title.parts - (listed.progress or 0), 0)
         case _:
-            return None
+            return listed.updated_at
 
 
 def _in_filter(row: ListRow, chosen: ListFilter) -> bool:
@@ -381,15 +387,18 @@ class MalListTab:
         self._lock: threading.RLock = threading.RLock()
         self._status: ListStatus | None = None
         self._page: ListPage | None = None
-        self._problem: str = ""
+        self._unread: str = ""
+        self._unrefreshed: str = ""
         self._filter: ListFilter = ListFilter.CURRENT
-        self._order: ListOrder = ListOrder.UPDATED
+        self._order: ListOrder = ListOrder.DEFAULT
         self._query: str = ""
         self.input: TextInput | None = None
+        self._places: dict[str, int] = {}
         self._matched: list[ListRow] = []
         self._counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
         self._shown: list[ListRow] = []
         self._widths: tuple[int, ...] = ()
+        self._chosen_id: int | None = None
         self._cursor: int = 0
         self._offset: int = 0
         self._follow: bool = True
@@ -481,12 +490,11 @@ class MalListTab:
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("The MAL list was not read", error_class=type(problem).__name__)
             with self._lock:
-                self._problem = _refusal(problem)
+                self._unread = _refusal(problem)
         else:
             with self._lock:
                 self._status = status
-                if self._problem == _NO_RESIDENT:
-                    self._problem = ""
+                self._unread = ""
                 self._adopt(page)
         finally:
             if session is not None:
@@ -521,7 +529,7 @@ class MalListTab:
                 return
             self._refreshing = True
             self._attempted = self._clock()
-            self._problem = ""
+            self._unrefreshed = ""
         self._run(self._refresh)
 
     def _refresh(self) -> None:
@@ -540,34 +548,42 @@ class MalListTab:
             with self._lock:
                 self._refreshing = False
         with self._lock:
-            self._problem = problem_text
+            self._unrefreshed = problem_text
         self._reload()
 
     def _adopt(self, page: ListPage) -> None:
         unchanged: bool = self._page is not None and self._page.entries == page.entries
         self._page = page
-        if not unchanged:
-            self._arrange()
+        if unchanged:
+            return
+        names: set[str] = {shown_name(row.title) for row in page.entries}
+        if names != self._places.keys():
+            self._places = {name: place for place, name in enumerate(sorted(names, key=_NAME_KEY))}
+        self._arrange()
 
     def _arrange(self) -> None:
-        """Filter and sort the list, keeping the cursor on its title and at its place on screen."""
-        selected: int | None = self._selected_id()
+        """Filter and sort the list; the cursor stays on its title and screen line, and waits while no row is shown."""
         before: int = self._cursor
         entries: Sequence[ListRow] = () if self._page is None else self._page.entries
         query: str = self._query.strip()
         self._matched = [row for row in entries if matches(row.title, query)] if query else list(entries)
         self._counts = _counted(self._matched)
-        self._shown = _sorted((row for row in self._matched if _in_filter(row, self._filter)), self._order)
+        chosen_rows: Iterable[ListRow] = (row for row in self._matched if _in_filter(row, self._filter))
+        self._shown = _sorted(chosen_rows, self._order, self._places)
         self._widths = column_widths(self._shown)
-        found: int | None = next((index for index, row in enumerate(self._shown) if row.title.mal_id == selected), None)
-        if found is None:
-            self._cursor = min(self._cursor, max(len(self._shown) - 1, 0))
+        if not self._shown:
             return
-        self._cursor = found
+        chosen: int | None = self._chosen_id
+        found: int | None = next((index for index, row in enumerate(self._shown) if row.title.mal_id == chosen), None)
+        if found is None:
+            self._point(min(before, len(self._shown) - 1))
+            return
+        self._point(found)
         self._offset = max(self._offset + found - before, 0)
 
-    def _selected_id(self) -> int | None:
-        return self._shown[self._cursor].title.mal_id if self._cursor < len(self._shown) else None
+    def _point(self, index: int) -> None:
+        self._cursor = index
+        self._chosen_id = self._shown[index].title.mal_id
 
     # ── Keys ──────────────────────────────────────────────────────────────────
 
@@ -599,26 +615,33 @@ class MalListTab:
 
     def _input_key(self, key: str) -> None:
         field: TextInput | None = self.input
-        if field is None or field.handle(key):
+        if field is None:
             return
-        if key == "enter":
+        if field.handle(key):
+            if field.text.strip() != self._query:
+                self._to_top()
+                self._search(field.text)
+        elif key == "enter":
             self.input = None
-            self._search(field.text)
         elif key in {"escape", "interrupt"}:
             self.input = None
+            self._search("")
 
     def _search(self, query: str) -> None:
         self._query = query.strip()
         self._follow = True
         self._arrange()
 
+    def _to_top(self) -> None:
+        self._cursor = self._offset = 0
+        self._chosen_id = None
+
     def _choose(self, chosen: ListFilter) -> None:
         if chosen is self._filter:
             return
         self._filter = chosen
-        self._cursor = self._offset = 0
+        self._to_top()
         self._follow = True
-        self._shown = []
         self._arrange()
 
     def _next_order(self) -> None:
@@ -633,12 +656,12 @@ class MalListTab:
         if not count:
             return
         if key in {"home", "end"}:
-            self._cursor = 0 if key == "home" else count - 1
+            self._point(0 if key == "home" else count - 1)
         elif key in {"up", "down"}:
-            self._cursor = (self._cursor + (-1 if key == "up" else 1)) % count
+            self._point((self._cursor + (-1 if key == "up" else 1)) % count)
         else:
             step: int = -self._visible if key == "pageup" else self._visible
-            self._cursor = min(max(self._cursor + step, 0), count - 1)
+            self._point(min(max(self._cursor + step, 0), count - 1))
 
     def select(self, index: int) -> bool:
         """Put the cursor on the clicked row *index* of the shown window."""
@@ -646,13 +669,15 @@ class MalListTab:
             position: int = self._offset + index
             if not 0 <= position < len(self._shown):
                 return False
-            self._cursor = position
+            self._point(position)
             self._follow = False
         return True
 
     def scroll(self, direction: int) -> None:
         """Move the window by three rows without moving the cursor."""
         with self._lock:
+            if not self._shown:
+                return
             last: int = max(len(self._shown) - self._visible, 0)
             self._offset = min(max(self._offset + direction * 3, 0), last)
             self._follow = False
@@ -678,9 +703,7 @@ class MalListTab:
         """Paint the tab above the global status line, with the panel's *notice*, and fetch the covers it needs."""
         with self._lock:
             now: datetime = self._clock()
-            model: ListModel = self._model(columns, hovered, now)
-            if notice:
-                model = replace(model, state=" · ".join(part for part in (model.state, notice) if part))
+            model: ListModel = self._model(columns, hovered, now, notice)
             painted: ListPainted = render_list(model, columns, rows, now.timestamp())
             self._offset = painted.offset
             self._visible = max(painted.visible, 1)
@@ -688,7 +711,7 @@ class MalListTab:
             self._want_covers()
         return painted.text
 
-    def _model(self, columns: int, hovered: int | None, now: datetime) -> ListModel:
+    def _model(self, columns: int, hovered: int | None, now: datetime, notice: str) -> ListModel:
         field: TextInput | None = self.input
         stored: frozenset[int] = frozenset() if self._fetcher is None else self._fetcher.stored()
         return ListModel(
@@ -704,7 +727,8 @@ class MalListTab:
             query=self._query,
             field=None if field is None else field.render(max(min(columns, 80) - 12, 1)),
             empty=self._empty_text(),
-            state=self._state_text(now),
+            message=notice,
+            state=self._state(now),
             cover=self._cover_box(stored),
             stored=stored,
         )
@@ -739,7 +763,7 @@ class MalListTab:
 
     def _empty_text(self) -> str:
         if self._status is None:
-            return self._problem or _CONNECTING
+            return self._unread or _CONNECTING
         if self._page is None or self._page.read_at is None:
             if self._status.reading or self._refreshing:
                 return _FIRST_READING
@@ -753,13 +777,13 @@ class MalListTab:
             return _EMPTY_FILTER
         return _FOUND_ELSEWHERE.format(count=len(self._matched)) if self._matched else _NOTHING_FOUND
 
-    def _state_text(self, now: datetime) -> str:
-        return state_line(
+    def _state(self, now: datetime) -> tuple[str, ...]:
+        return state_parts(
             self._status,
             self._read_at(),
             has_client_id=self._has_client_id(),
             now=now,
-            problem=self._problem if self._status is not None else "",
+            problem=self._unread or self._unrefreshed,
         )
 
 

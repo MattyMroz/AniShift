@@ -84,7 +84,9 @@ class AnimeRow:
     confidence: str = ""
     note: str = ""
     audio: str = ""
+    mean: str = ""
     score: str = ""
+    original: str = ""
 
     @property
     def copy_text(self) -> str:
@@ -96,7 +98,6 @@ class AnimeRow:
                 self.title,
                 self.date,
                 self.kind,
-                f"Ocena: {self.score}" if self.score else "",
                 self.status,
                 self.image,
                 f"Audio: {self.audio}" if self.audio else "",
@@ -156,6 +157,7 @@ class AnimeSnapshot:
     heading: Text | None = None
     subheading: Text | None = None
     widths: tuple[int, ...] = ()
+    described: AnimeRow | None = None
 
 
 @dataclass(slots=True)
