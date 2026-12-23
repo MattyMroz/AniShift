@@ -30,6 +30,7 @@ from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_inert, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
+from anishift.text.plural import plural
 
 __all__ = [
     "FILTER_KEY",
@@ -122,8 +123,10 @@ _DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
         ("/", "szukaj"): "Pokazuje tylko wpisy z wpisanym tekstem w nazwie",
         ("N", "dodaj"): "Szuka tytułu w MyAnimeList, żeby dodać go do listy",
         ("N", "szukaj"): "Szuka innego tytułu w MyAnimeList",
-        ("Del", "usuń z listy"): "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu",
-        ("Ctrl+Z", "cofnij"): "Cofa ostatnią zmianę zrobioną na Liście, także usunięcie",
+        ("D", "pobierz"): "Otwiera odcinki tytułu z zaznaczonymi trzema następnymi do obejrzenia",
+        ("S", "subskrybuj"): "Otwiera wybór odcinków i dodaje subskrypcję tytułu",
+        ("Del", "usuń z listy"): "Usuwa wpis z listy MyAnimeList po drugim naciśnięciu; tytuł spoza listy tylko ukrywa",
+        ("Ctrl+Z", "cofnij"): "Cofa ostatnią zmianę zrobioną na Liście albo klawiszem E, także usunięcie",
     }
 )
 """What the keys do on this tab, where some of them mean something else than on the others."""
@@ -367,6 +370,10 @@ def _plural(count: int) -> str:
     return f"{count} zmian czeka"
 
 
+def _unpaired_text(count: int) -> str:
+    return f"{count} {plural(count, 'pobrany tytuł', 'pobrane tytuły', 'pobranych tytułów')} bez pary z MAL"
+
+
 def _connection_parts(  # noqa: PLR0911 - one sentence for each connection
     status: ListStatus, *, has_client_id: bool, now: datetime
 ) -> tuple[str, ...]:
@@ -388,13 +395,14 @@ def _connection_parts(  # noqa: PLR0911 - one sentence for each connection
             return ()
 
 
-def state_parts(
+def state_parts(  # noqa: PLR0913 - one parameter for each fact
     status: ListStatus | None,
     read_at: datetime | None,
     *,
     has_client_id: bool,
     now: datetime,
     problem: str = "",
+    unpaired: int = 0,
 ) -> tuple[str, ...]:
     """Return what is worth knowing about the connection, the changes and the copy, the most important first."""
     if status is None:
@@ -406,6 +414,7 @@ def state_parts(
         _plural(status.waiting) if status.waiting else "",
         f"kopia z {date_time(read_at)}" if cut_off and read_at is not None else "",
         "Odświeżam…" if status.reading and read_at is not None else "",
+        _unpaired_text(unpaired) if unpaired else "",
     )
     return tuple(part for part in parts if part)
 
@@ -425,7 +434,7 @@ def list_actions(*, listed: bool) -> ScreenActions:
     """Return the actions of the owner's list, those on entries only while some are *listed*."""
     more: tuple[Action, ...] = (
         ("N", "dodaj"),
-        *((("A", "wszystkie"), ("Del", "usuń z listy")) if listed else ()),
+        *((("D", "pobierz"), ("S", "subskrybuj"), ("A", "wszystkie"), ("Del", "usuń z listy")) if listed else ()),
         ("Ctrl+Z", "cofnij"),
         ("R", "odśwież"),
         *PANEL_ACTIONS,

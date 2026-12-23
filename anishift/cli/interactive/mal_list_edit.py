@@ -15,6 +15,7 @@ from rich.text import Text
 
 from anishift.application import (
     EntryEdit,
+    ListChanged,
     ListNotice,
     ListRow,
     MalChange,
@@ -54,6 +55,7 @@ __all__ = [
     "same_values",
     "score_text",
     "undo",
+    "watched",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -157,7 +159,9 @@ class Operation:
     after: dict[int, ListRow] = field(default_factory=dict, repr=False)
     """Entries after the change; a removed one is missing."""
     outside: Mapping[int, ListRow] = field(default_factory=dict, repr=False)
-    """Titles to be added, without a list state."""
+    """Rows without a list state: titles to be added, or the ones a removal leaves visible outside the list."""
+    hides: bool = False
+    """Whether a removal also keeps the titles out of the tab."""
     undoes: Operation | None = field(default=None, repr=False)
     left: int = 0
     """Entries of the undone change that something newer has changed since, so they stay."""
@@ -167,7 +171,9 @@ class Operation:
     def put_on(self, rows: MutableMapping[int, ListRow]) -> None:
         """Show this operation on *rows* before the resident answered."""
         for mal_id, edit in self.edits.items():
-            if self.action is Action.REMOVE:
+            if self.action is Action.REMOVE and mal_id in self.outside:
+                rows[mal_id] = self.outside[mal_id]
+            elif self.action is Action.REMOVE:
                 rows.pop(mal_id, None)
             elif (row := _applied(self, rows, mal_id, edit)) is not None:
                 rows[mal_id] = row
@@ -189,6 +195,8 @@ class Operation:
         seen: dict[int, dict[str, object]] = self._seen()
         if self.action is Action.REMOVE:
             removal: dict[str, object] = {"kind": kind.value, "mal_ids": list(self.edits)}
+            if not self.hides:
+                removal["hide"] = False
             if self.undoes is not None:
                 removal["seen"] = [{"mal_id": mal_id, "listed": listed} for mal_id, listed in seen.items()]
             return removal
@@ -214,8 +222,9 @@ class Operation:
 
 
 def _applied(operation: Operation, rows: Mapping[int, ListRow], mal_id: int, edit: EntryEdit) -> ListRow | None:
-    row: ListRow | None = operation.outside.get(mal_id) if operation.action is Action.ADD else rows.get(mal_id)
-    if row is None or (operation.action is Action.ADD and mal_id in rows):
+    adding: bool = operation.action is Action.ADD
+    row: ListRow | None = operation.outside.get(mal_id) if adding else rows.get(mal_id)
+    if row is None or (adding and mal_id in rows and rows[mal_id].listed is not None):
         return None
     try:
         written: MalChange = (
@@ -252,8 +261,8 @@ def addition(row: ListRow, edit: EntryEdit, at: datetime) -> Operation:
 
 
 def removal(rows: Sequence[ListRow], at: datetime) -> Operation:
-    """Return the operation that removes *rows* from the list."""
-    return Operation(Action.REMOVE, at, {row.title.mal_id: EntryEdit() for row in rows})
+    """Return the operation that removes *rows* from the list and hides downloaded titles outside it."""
+    return Operation(Action.REMOVE, at, {row.title.mal_id: EntryEdit() for row in rows}, hides=True)
 
 
 def undo(done: Operation, rows: Mapping[int, ListRow], at: datetime) -> Operation:
@@ -263,14 +272,45 @@ def undo(done: Operation, rows: Mapping[int, ListRow], at: datetime) -> Operatio
     ]
     kept: list[int] = [mal_id for mal_id in differing if _untouched(done, mal_id, rows.get(mal_id))]
     action: Action = {Action.CHANGE: Action.CHANGE, Action.ADD: Action.REMOVE, Action.REMOVE: Action.ADD}[done.action]
+    if _hid_outside(done):
+        action = Action.REMOVE
     return Operation(
         action,
         at,
         {mal_id: _restoring(done, mal_id) for mal_id in kept},
-        outside={mal_id: replace(done.before[mal_id], listed=None) for mal_id in kept if done.action is Action.REMOVE},
+        outside={
+            mal_id: replace(done.before[mal_id], listed=None)
+            for mal_id in kept
+            if mal_id in done.before and (action is Action.ADD or done.before[mal_id].listed is None)
+        },
         undoes=done,
         left=len(differing) - len(kept),
     )
+
+
+def _hid_outside(operation: Operation) -> bool:
+    """Return whether *operation* only hid titles that were outside the list anyway."""
+    return operation.hides and bool(operation.before) and all(row.listed is None for row in operation.before.values())
+
+
+def watched(answer: ListChanged, at: datetime) -> tuple[Operation | None, Message]:
+    """Return the change made by marking one episode as watched, none when the list had it already, and its message."""
+    row: ListRow = answer.entries[0]
+    mal_id: int = row.title.mal_id
+    before: dict[int, ListRow] = {item.title.mal_id: item for item in answer.before}
+    older: ListRow | None = before.get(mal_id)
+    operation: Operation = Operation(
+        Action.ADD if older is None or older.listed is None else Action.CHANGE,
+        at,
+        {mal_id: EntryEdit()},
+        before=before,
+        after={mal_id: row},
+    )
+    name: str = safe_text(shown_name(row.title))
+    if operation.changes_anything:
+        return operation, Message("", name, "".join(f" · {part}" for part in _row_differences(older, row)))
+    progress: int = 0 if row.listed is None else row.listed.progress or 0
+    return None, Message("", name, f" · MAL ma już {progress} · nic nie zmieniono")
 
 
 def same_values(first: ListRow | None, second: ListRow | None) -> bool:
@@ -400,7 +440,9 @@ def outcome(operation: Operation) -> Message:
     return Message(lead, safe_text(shown_name(row.title)), tail)
 
 
-def _outcome_parts(operation: Operation, single: int | None) -> tuple[str, str]:
+def _outcome_parts(  # noqa: PLR0911 - one sentence for each outcome
+    operation: Operation, single: int | None
+) -> tuple[str, str]:
     details: str = "".join(f" · {part}" for part in _differences(operation, single))
     left: str = f" · zmienione później, zostają: {operation.left}" if operation.left else ""
     match operation.action, operation.undoes:
@@ -408,8 +450,12 @@ def _outcome_parts(operation: Operation, single: int | None) -> tuple[str, str]:
             return "" if single is not None else "Zmieniono ", f"{details}{_rating_hint(operation)} · {UNDO_HINT}"
         case Action.ADD, None:
             return "Dodano ", f"{details} · {UNDO_HINT}"
+        case Action.REMOVE, None if _hid_outside(operation):
+            return "Ukryto na Liście: ", f" · {UNDO_HINT}"
         case Action.REMOVE, None:
             return "Usunięto ", f" · {UNDO_HINT}"
+        case Action.REMOVE, Operation(hides=True):
+            return "Przywrócono ", left
         case Action.ADD, _:
             return "Przywrócono ", details + left
         case Action.REMOVE, _:
@@ -477,13 +523,13 @@ class _FormRow(StrEnum):
 class EntryForm:
     """Status, score and episodes of one entry, or of all marked ones, where every row starts unchanged."""
 
-    def __init__(self, rows: Sequence[ListRow], *, marked: bool = False) -> None:
+    def __init__(self, rows: Sequence[ListRow], *, marked: bool = False, status: MalStatus = MalStatus.PLANNED) -> None:
         self.rows: tuple[ListRow, ...] = tuple(rows)
         """Entries as they were when the form opened."""
         self.marked: bool = marked
         self.adding: bool = not marked and rows[0].listed is None
         self.row: int = 0
-        listed: MalListed = rows[0].listed or MalListed(status=MalStatus.PLANNED)
+        listed: MalListed = rows[0].listed or MalListed(status=status)
         self._parts: int | None = None if marked else rows[0].title.parts
         self._chosen: MalStatus | None = None if marked else listed.status
         self._score: int | None = None if marked else listed.score or 0

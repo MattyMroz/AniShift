@@ -6,9 +6,12 @@ from typing import Any, Final
 
 import pytest
 from mal_list_support import NEW, OTHER, SHOW, World
+from test_library_series import _downloaded, _ready
 from test_mal_list_resident import _Resident
 
+from anishift.application import WATCH_STATE_FILE_NAME, WatchState, WatchStateStore
 from anishift.application.mal_list.types import EntryKey, ListConnection
+from anishift.cli.interactive.mal_list import WatchedAnswer
 from anishift.cli.interactive.state import StateController
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import ControlClient, ControlError, ControlErrorCode, connect
@@ -73,7 +76,9 @@ def world(tmp_path: Path) -> Iterator[World]:
 
 
 @pytest.fixture
-def resident(world: World, tmp_path: Path) -> Iterator[_Resident]:
+def resident(world: World, tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[_Resident]:
+    if "downloads" in request.fixturenames:
+        request.getfixturevalue("downloads")
     running: _Resident = _Resident(world, tmp_path)
     yield running
     if running._thread.is_alive():
@@ -169,6 +174,74 @@ def test_a_title_added_on_the_phone_after_the_search_stays_as_the_phone_has_it(
     world.wait(lambda: panel.shown(NEW) == (MalStatus.COMPLETED, 9, 12))
 
     assert _on_mal(world, NEW) == ("completed", 9, 12)
+
+
+@pytest.fixture
+def downloads(world: World, tmp_path: Path) -> None:
+    world.server.pairs = {501: NEW[1], 502: SHOW[1]}
+    (tmp_path / "watch").mkdir()
+    WatchStateStore(tmp_path / "watch" / WATCH_STATE_FILE_NAME).save(
+        WatchState(
+            acquisitions=(_downloaded("a", 501, 3), _downloaded("b", 502, 7)),
+            ready_groups=(_ready("a", "Aoi - S01E03"), _ready("b", "Kuroi - S01E07")),
+        )
+    )
+
+
+def _outside(panel: _Panel, key: EntryKey) -> bool:
+    row = panel.state._mal._rows.get(key[1])
+    return row is not None and row.listed is None
+
+
+@pytest.mark.usefixtures("downloads")
+def test_a_downloaded_title_outside_the_list_is_added_hidden_and_taken_back_through_the_real_resident(
+    panel: _Panel, world: World
+) -> None:
+    world.wait(lambda: _outside(panel, NEW) and panel.state._mal._rows[NEW[1]].title.parts == 12)
+    assert panel.state._mal._shown[0].title.mal_id == NEW[1]
+    assert _on_mal(world, NEW) is None
+    panel.on(NEW)
+    panel.keys("text:+")
+    world.wait(lambda: _on_mal(world, NEW) == ("watching", 0, 1) and world.list.waiting == 0)
+    panel.settle()
+    panel.keys("undo")
+    world.wait(lambda: _on_mal(world, NEW) is None and world.list.waiting == 0)
+    world.wait(lambda: _outside(panel, NEW))
+    panel.settle()
+    panel.keys("delete")
+    panel.settle()
+    assert panel.shown(NEW) is None
+    assert not _outside(panel, NEW)
+    assert world.row(NEW) is None
+    panel.keys("undo")
+    panel.settle()
+    assert _outside(panel, NEW)
+    row = world.row(NEW)
+    assert row is not None
+    assert row.listed is None
+
+
+@pytest.mark.usefixtures("downloads")
+def test_an_episode_marked_in_the_library_reaches_mal_and_is_taken_back_on_the_list(
+    panel: _Panel, world: World
+) -> None:
+    told: list[WatchedAnswer] = []
+    panel.state._mal.watch(502, 8, told.append)
+    world.wait(lambda: _on_mal(world, SHOW) == ("watching", 0, 8) and world.list.waiting == 0)
+    world.wait(lambda: bool(told))
+    assert told == [WatchedAnswer("Kuroi Tokei · 8/13")]
+    panel.settle()
+    panel.keys("undo")
+    world.wait(lambda: _on_mal(world, SHOW) == ("watching", 0, 5) and world.list.waiting == 0)
+    world.server.now += 60
+    world.server.phone(SHOW, status="on_hold", num_episodes_watched=9)
+    world.server.now += 60
+    panel.state._mal.watch(502, 8, told.append)
+    world.wait(lambda: panel.shown(SHOW) == (MalStatus.ON_HOLD, 0, 9))
+    panel.keys("up")
+
+    assert _on_mal(world, SHOW) == ("on_hold", 0, 9)
+    assert panel.said().startswith("Kuroi Tokei · MAL ma już 9 · nic nie zmieniono")
 
 
 def test_twenty_quick_presses_end_in_one_value_everywhere(panel: _Panel, world: World) -> None:

@@ -1023,7 +1023,7 @@ def test_enter_opens_the_subscription_details_with_header_targets_and_specials(
     specials: list[str] = [line for line in frame.splitlines() if "Dodatki tego sezonu" in line or "OVA" in line]
     assert len(specials) == 2
     assert all("[ ]" not in line for line in specials)
-    assert "Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · ? klawisze · Esc wróć" in frame
+    assert "Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · E obejrzane · ? klawisze · Esc wróć" in frame
     assert owner.numbers[-1] == (1, 2, 3, 4, 5, 6)
 
 

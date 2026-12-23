@@ -54,6 +54,7 @@ from anishift.cli.interactive.mal_list_edit import (
     render_form,
     same_values,
     undo,
+    watched,
 )
 from anishift.cli.interactive.mal_list_view import (
     FILTER_KEY,
@@ -78,7 +79,16 @@ from anishift.paths import COVER_PAYLOADS, cover_name
 from anishift.platform.local_control import ControlError
 from anishift.utils.logger import get_logger
 
-__all__ = ["COVER_HOSTS", "REREAD_AFTER", "AccountRow", "MalAccount", "MalListTab", "download_cover"]
+__all__ = [
+    "COVER_HOSTS",
+    "REREAD_AFTER",
+    "AccountRow",
+    "MalAccount",
+    "MalListTab",
+    "Opening",
+    "WatchedAnswer",
+    "download_cover",
+]
 
 logger = get_logger(__name__)
 
@@ -98,6 +108,21 @@ _LOGIN_TIMEOUT_S: Final[float] = 330.0
 
 _SEARCH_TIMEOUT_S: Final[float] = 120.0
 """Longest wait for the titles found in MyAnimeList, which may stand behind one reading of the list."""
+
+_KEY_TIMEOUT_S: Final[float] = 10.0
+"""Longest wait for an answer to D, S or E, above the 8 s in which the resident ends its two questions."""
+
+_NOTICE_CELLS: Final[int] = 76
+"""Room of a message shown on another tab, which fits the narrowest panel with a table."""
+
+_ASKING_ENTRY: Final[str] = "Szukam tytułu w AniList…"
+"""Answer to D or S while the resident asks for the AniList entry."""
+
+_AGAIN: Final[str] = "spróbuj ponownie"
+"""End of a refusal that a later press may avoid."""
+
+_PASSING: Final[frozenset[str]] = frozenset({ListRefusal.UNAVAILABLE, ListRefusal.PAUSED, ListRefusal.PAIR_UNAVAILABLE})
+"""Refusals that end by themselves."""
 
 _SEARCH_LETTERS: Final[int] = 3
 """Fewest letters MyAnimeList searches for."""
@@ -192,6 +217,8 @@ _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
         ListRefusal.UNKNOWN_TITLE: "MyAnimeList nie zna tego tytułu",
         ListRefusal.PROGRESS_ABOVE: "Tytuł nie ma tylu odcinków",
         ListRefusal.COMPLETED_PARTIAL: "Obejrzane ma zawsze pełną liczbę odcinków",
+        ListRefusal.NO_PAIR: "Ten tytuł nie ma wspólnego numeru w MyAnimeList i AniList",
+        ListRefusal.PAIR_UNAVAILABLE: "Nie można teraz sprawdzić numeru tytułu w MyAnimeList i AniList",
     }
 )
 """Polish words of the refusals a reading, a change or a sign-in can end with."""
@@ -216,6 +243,24 @@ type Job = Callable[[], None]
 
 type Runner = Callable[[Job], None]
 """Start one job."""
+
+
+@dataclass(frozen=True, slots=True)
+class Opening:
+    """AniList entry that D or S opens in the Anime tab."""
+
+    anilist_id: int
+    title: str
+    watched: int
+    subscribes: bool
+
+
+@dataclass(frozen=True, slots=True)
+class WatchedAnswer:
+    """What became of one episode marked as watched on another tab."""
+
+    sentence: str
+    failed: bool = False
 
 
 @dataclass(slots=True)
@@ -274,6 +319,11 @@ def _refusal(problem: BaseException) -> str:
     return _REFUSALS.get(reason, "Polecenie listy nie powiodło się")
 
 
+def _passing_refusal(problem: BaseException) -> str:
+    reason: str = problem.reason if isinstance(problem, ControlError) else ""
+    return f"{_refusal(problem)} · {_AGAIN}" if reason in _PASSING else _refusal(problem)
+
+
 def _status(answer: Mapping[str, object]) -> ListStatus:
     return decode_view(ListStatus, dict(answer))
 
@@ -293,10 +343,11 @@ def _sorted(entries: Iterable[ListRow], order: ListOrder, places: Mapping[str, i
 
 
 def _urgency(row: ListRow) -> int:
-    seen: int = 0 if row.listed is None else row.listed.progress or 0
-    if row.local is not None and (row.local.downloaded or 0) > seen:
+    if row.listed is None:
         return 0
-    return 1 if row.title.airing or (row.local is not None and row.local.subscribed) else 2
+    if row.local is not None and (row.local.downloaded or 0) > (row.listed.progress or 0):
+        return 1
+    return 2 if row.title.airing or (row.local is not None and row.local.subscribed) else 3
 
 
 def _value(row: ListRow, order: ListOrder) -> Any:
@@ -320,14 +371,18 @@ def _value(row: ListRow, order: ListOrder) -> Any:
 def _in_filter(row: ListRow, chosen: ListFilter) -> bool:
     if chosen is ListFilter.ALL:
         return True
-    return row.listed is not None and row.listed.status is MalStatus(chosen.value)
+    if row.listed is None:
+        return chosen is ListFilter.CURRENT
+    return row.listed.status is MalStatus(chosen.value)
 
 
 def _counted(entries: Sequence[ListRow]) -> dict[ListFilter, int]:
     counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
     counts[ListFilter.ALL] = len(entries)
     for row in entries:
-        if row.listed is not None and row.listed.status is not None:
+        if row.listed is None:
+            counts[ListFilter.CURRENT] += 1
+        elif row.listed.status is not None:
             counts[ListFilter(row.listed.status.value)] += 1
     return counts
 
@@ -479,8 +534,11 @@ class MalListTab:
         has_client_id: Callable[[], bool] = lambda: True,
         download: Callable[[str], bytes | None] = download_cover,
         run: Runner = _background,
+        open_anime: Callable[[Opening], None] = lambda _: None,
     ) -> None:
         self._parent: ResidentSession = session
+        self._open_anime: Callable[[Opening], None] = open_anime
+        self._opening: object = None
         self._invalidate: Callable[[], None] = invalidate
         self._clock: Callable[[], datetime] = clock
         self._covers: CoverImages | None = covers
@@ -915,6 +973,7 @@ class MalListTab:
             if key == "delete" and self._holds_delete():
                 return True
             question: Question | None = self._speech.begin()
+            self._opening = None
             if self.input is not None:
                 self._input_key(key)
             elif self._form is not None:
@@ -938,6 +997,8 @@ class MalListTab:
             self._next_order()
         elif letter in {"space", "text:a"}:
             self._mark(every=letter == "text:a")
+        elif letter in {"text:d", "text:s"}:
+            self._open_entry(subscribes=letter == "text:s")
         elif letter == "text:/":
             self.input = TextInput(self._query)
         elif letter == "text:r":
@@ -1077,10 +1138,16 @@ class MalListTab:
         return held
 
     def _delete(self, question: Question | None) -> None:
-        targets: list[ListRow] = [row for row in self._targets() if row.listed is not None]
-        if not targets:
+        targets: list[ListRow] = self._targets()
+        outside: bool = any(row.listed is None for row in targets)
+        if not targets or (outside and self._found is not None):
             return
         operation: Operation = removal(targets, self._clock())
+        if outside:
+            # Nothing on MyAnimeList is lost, so one press is enough.
+            self._deleted_at = time.monotonic()
+            self._push(operation)
+            return
         warning: str = "? Daty i notatki z MAL przepadną · Del jeszcze raz"
         name: str = safe_text(shown_name(targets[0].title))
         asked: Message = Message("Usunąć ", name, warning)
@@ -1092,8 +1159,8 @@ class MalListTab:
         self._push(operation)
 
     def _take_back(self) -> None:
-        if not self._undo:
-            self._speech.say(Message(_NOTHING_TO_UNDO))
+        if not self._undo or self._page is None:
+            self._speech.say(Message(_NOTHING_TO_UNDO if not self._undo else _CONNECTING))
             return
         done: Operation = self._undo.pop()
         operation: Operation = undo(done, self._rows, self._clock())
@@ -1112,8 +1179,9 @@ class MalListTab:
 
     def _open_form(self) -> None:
         targets: list[ListRow] = self._targets()
+        status: MalStatus = MalStatus.CURRENT if self._found is None else MalStatus.PLANNED
         if targets:
-            self._form = EntryForm(targets, marked=bool(self._marks) and self._found is None)
+            self._form = EntryForm(targets, marked=bool(self._marks) and self._found is None, status=status)
 
     def _save_form(self, form: EntryForm, question: Question | None) -> None:
         if form.adding:
@@ -1134,6 +1202,80 @@ class MalListTab:
             self._speech.say(Message("", form.title, " · jest już na liście"))
             return
         self._push(addition(row, form.edits((row,))[row.title.mal_id], self._clock()))
+
+    # ── Other tabs ────────────────────────────────────────────────────────────
+
+    def _open_entry(self, *, subscribes: bool) -> None:
+        """Open the entry under the cursor in the Anime tab, asking the resident first when its number is unknown."""
+        if not self._shown:
+            return
+        row: ListRow = self._shown[self._cursor]
+        seen: int = 0 if row.listed is None else row.listed.progress or 0
+        title: str = shown_name(row.title)
+        if row.local is not None and row.local.anilist_id is not None:
+            self._open_anime(Opening(row.local.anilist_id, title, seen, subscribes))
+            return
+        self._speech.say(Message("", safe_text(title), f" · {_ASKING_ENTRY}"))
+        opening: object = object()
+        self._opening = opening
+        self._run(lambda: self._ask_entry(opening, row.title.mal_id, Opening(0, title, seen, subscribes)))
+
+    def _ask_entry(self, opening: object, mal_id: int, wanted: Opening) -> None:
+        line: _Line = _Line(self._parent)
+        found: object = None
+        problem_text: str = ""
+        try:
+            found = line.open().command("list_pair", {"mal_id": mal_id}, timeout_s=_KEY_TIMEOUT_S).get("anilist_id")
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.info("The AniList entry of a MAL title was not read", error_class=type(problem).__name__)
+            problem_text = _passing_refusal(problem)
+        finally:
+            line.close()
+        with self._lock:
+            # Another key was pressed meanwhile, so the owner does not wait for this entry any more.
+            if self._opening is not opening:
+                return
+            self._opening = None
+            if not isinstance(found, int):
+                self._speech.say(Message("", safe_text(wanted.title), f" · {problem_text or _refusal(ValueError())}"))
+        if isinstance(found, int):
+            self._open_anime(replace(wanted, anilist_id=found))
+        self._invalidate()
+
+    def watch(self, anilist_id: int, episode: int, tell: Callable[[WatchedAnswer], None]) -> None:
+        """Mark one *episode* as watched on the list and *tell* what became of it."""
+        at: datetime = self._clock()
+        self._run(lambda: self._send_watched(anilist_id, episode, at, tell))
+
+    def _send_watched(self, anilist_id: int, episode: int, at: datetime, tell: Callable[[WatchedAnswer], None]) -> None:
+        line: _Line = _Line(self._parent)
+        payload: dict[str, object] = {"anilist_id": anilist_id, "episode": episode}
+        try:
+            answer: ListChanged = decode_view(
+                ListChanged, dict(line.open().command("list_watched", payload, timeout_s=_KEY_TIMEOUT_S))
+            )
+            told: WatchedAnswer = WatchedAnswer(self._adopt_watched(answer, at))
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.warning("A watched episode was not marked", error_class=type(problem).__name__)
+            told = WatchedAnswer(f"E{episode} nie zaznaczono · {_passing_refusal(problem)}", failed=True)
+        finally:
+            line.close()
+        tell(told)
+
+    def _adopt_watched(self, answer: ListChanged, at: datetime) -> str:
+        operation, message = watched(answer, at)
+        with self._lock:
+            if operation is not None:
+                self._undo = sorted((*self._undo, operation), key=lambda item: item.at)
+            if self._page is not None:
+                self._base |= {row.title.mal_id: row for row in answer.entries}
+                self._overlay()
+        return message.fitted(_NOTICE_CELLS)
+
+    def tell(self, sentence: str) -> None:
+        """Show a *sentence* from another tab under the table, now or at the next visit."""
+        with self._lock:
+            self._speech.warn(Message(sentence))
 
     # ── Search in MyAnimeList ─────────────────────────────────────────────────
 
@@ -1376,6 +1518,7 @@ class MalListTab:
             has_client_id=self._has_client_id(),
             now=now,
             problem=self._unread or self._unrefreshed,
+            unpaired=0 if self._page is None else self._page.unpaired,
         )
 
 

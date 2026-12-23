@@ -58,7 +58,7 @@ from anishift.cli.interactive.anime_view import (
     shown_rows,
 )
 from anishift.cli.interactive.covers import CoverImages
-from anishift.cli.interactive.mal_list import MalListTab
+from anishift.cli.interactive.mal_list import MalListTab, Opening, WatchedAnswer
 from anishift.cli.interactive.menu import (
     append_wrapped_row,
     pack_keys,
@@ -97,6 +97,7 @@ from anishift.cli.interactive.state_library import (
     title_row,
     titles_actions,
     unsettled_deletions,
+    watched_episode,
 )
 from anishift.cli.interactive.state_log import LOG_EMPTY, LogTail
 from anishift.cli.interactive.state_processing import (
@@ -135,6 +136,7 @@ from anishift.cli.interactive.state_subscriptions import (
 )
 from anishift.cli.interactive.state_texts import (
     ALREADY_READY,
+    MARKING_WATCHED,
     REMOVAL_BROKEN,
     UNDO_WAITS,
     DeleteRun,
@@ -239,6 +241,13 @@ _MARK_COLUMNS: Final[int] = 4
 _DELETE_BURST_S: Final[float] = 0.7
 """Longest gap between presses of one held or hammered Del, longer than the slowest keyboard repeat delay."""
 
+_ALREADY_SUBSCRIBED: Final[str] = "subskrypcja już jest"
+"""Answer to S on a title of the Lista tab that is followed already."""
+
+_NO_ENTRY_EPISODE: Final[str] = "Nie znam numeru odcinka tego pliku · zaznacz go na Liście"
+"""Answer to E on a set added by hand, whose name does not prove its number inside the entry."""
+
+
 _UNDO_RUNS: Final[str] = "Cofanie jeszcze trwa"
 """Notice of a Ctrl+Z pressed before the owner answered the previous one."""
 
@@ -300,6 +309,7 @@ class StateController:
             covers=list_covers,
             covers_directory=mal_covers_dir,
             has_client_id=has_client_id,
+            open_anime=self._open_from_list,
         )
         self._cover_id: int | None = None
         self._hovered: int | None = None
@@ -451,6 +461,53 @@ class StateController:
         """Show preparation or submission feedback without changing the selected view."""
         with self._lock:
             self._notify(message)
+        self._invalidate()
+
+    def _open_from_list(self, opening: Opening) -> None:
+        """Open an entry of the Lista tab in the Anime tab, unless the owner has left the list since."""
+        with self._lock:
+            anime: AnimeController | None = self._anime
+            if self._stop.is_set() or self._tab != _Tab.LIST or anime is None:
+                return
+            subscribed: bool = any(item.get("anilist_id") == opening.anilist_id for item in self._subscriptions)
+            if opening.subscribes and subscribed:
+                self._mal.tell(f"{safe_text(opening.title)} · {_ALREADY_SUBSCRIBED}")
+                return
+            self._switch_tab(_Tab.ANIME)
+            if opening.subscribes:
+                anime.open_draft(opening.anilist_id, opening.title)
+            else:
+                anime.open_entry(opening.anilist_id, opening.watched)
+        self._invalidate()
+
+    def _return_to_list(self, notice: str) -> None:
+        with self._lock:
+            if self._stop.is_set() or self._tab != _Tab.ANIME:
+                return
+            self._switch_tab(_Tab.LIST)
+            self._notify("")
+            self._mal.tell(notice)
+        self._invalidate()
+
+    def _list_notice(self, notice: str) -> None:
+        if notice:
+            self._mal.tell(notice)
+            self._invalidate()
+
+    def _watch_episode(self, anilist_id: int, episode: int) -> None:
+        self._mal.watch(anilist_id, episode, partial(self._tell_watched, self._tab))
+
+    def _tell_watched(self, tab: int, answer: WatchedAnswer) -> None:
+        """Show what became of E on the tab it was pressed on, or a failure on the Lista tab after a change of tabs."""
+        with self._lock:
+            shown: bool = self._tab == tab and not self._stop.is_set()
+            if shown and tab == _Tab.FILES:
+                self._notify(answer.sentence)
+                self._notice_persistent = True
+            elif shown and self._anime is not None:
+                self._anime.note(answer.sentence)
+            elif answer.failed:
+                self._mal.tell(answer.sentence)
         self._invalidate()
 
     def _notify(self, message: str) -> None:
@@ -799,6 +856,7 @@ class StateController:
             self._anime = controller
             controller.refresh_provider_locks(rows(self._snapshot.get("provider_locks")))
             controller.link_subscriptions(self._show_subscription_list, self._subscription_notice)
+            controller.link_list(self._return_to_list, self._list_notice)
             controller.refresh_subscriptions(self._subscriptions, paused=self._automation_paused())
 
     def suspend(self) -> None:
@@ -819,7 +877,7 @@ class StateController:
         self._close_log()
         self._view_generation += 1
         if self._tab == _Tab.ANIME and self._anime is not None:
-            if self._anime.in_subscriptions:
+            if self._anime.nested:
                 self._anime.leave_subscriptions()
             self._anime.cancel()
         if self._tab == _Tab.LIST:
@@ -947,6 +1005,7 @@ class StateController:
         result: AnimeResult = anime.handle_key(key)
         command: tuple[str, Mapping[str, object], int | None] | None = anime.take_subscription_command()
         playback: str | None = anime.take_playback()
+        watched: tuple[int, int] | None = anime.take_watched()
         retry: str | None = anime.take_retry()
         if retry is not None:
             self.show_processing()
@@ -960,6 +1019,11 @@ class StateController:
         if result is AnimeResult.SUBSCRIPTIONS:
             self._switch_tab(_Tab.SUBSCRIPTIONS)
             self._notify("")
+        if result is AnimeResult.LIST:
+            self._switch_tab(_Tab.LIST)
+            self._notify("")
+        if watched is not None:
+            self._watch_episode(*watched)
         if command is not None:
             self._subscription_command(*command)
         if playback is not None:
@@ -1172,7 +1236,10 @@ class StateController:
 
     def _file_action(self, key: str) -> None:
         episodes: list[Mapping[str, object]] = self._episodes()
-        if key not in {"open", "f", "d", "delete", "space", "a"} or self._selected >= len(episodes):
+        if key not in {"open", "e", "f", "d", "delete", "space", "a"} or self._selected >= len(episodes):
+            return
+        if key == "e":
+            self._mark_watched(episodes)
             return
         set_id: str = library_row_id(episodes[self._selected])
         listed: list[str] = [library_row_id(item) for item in episodes]
@@ -1188,6 +1255,14 @@ class StateController:
                 self._work(lambda session: self._show_details(session, set_id, generation))
             return
         self._work(lambda session: _open_episode(session, set_id, show_folder=key == "f"))
+
+    def _mark_watched(self, episodes: list[Mapping[str, object]]) -> None:
+        marked: list[Mapping[str, object]] = [item for item in episodes if library_row_id(item) in self._marks]
+        watched: tuple[int, int] | None = watched_episode(marked or [episodes[self._selected]])
+        self._notify(_NO_ENTRY_EPISODE if watched is None else MARKING_WATCHED)
+        self._notice_persistent = True
+        if watched is not None:
+            self._watch_episode(*watched)
 
     def _library(self, snapshot: Mapping[str, object] | None = None) -> list[Mapping[str, object]]:
         current: Mapping[str, object] = self._snapshot if snapshot is None else snapshot

@@ -49,6 +49,7 @@ __all__ = [
     "title_row",
     "titles_actions",
     "unsettled_deletions",
+    "watched_episode",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -227,11 +228,32 @@ def titles_actions(*, listed: bool) -> ScreenActions:
 def episodes_actions(*, listed: bool) -> ScreenActions:
     """Return the actions of the episodes of one Library title, file actions only on a listed episode."""
     return ScreenActions(
-        (("Enter", "obejrzyj"), ("Space", "zaznacz"), ("D", "szczegóły"), ("F", "folder"), ("Del", "usuń"))
+        (
+            ("Enter", "obejrzyj"),
+            ("Space", "zaznacz"),
+            ("D", "szczegóły"),
+            ("F", "folder"),
+            ("Del", "usuń"),
+            ("E", "obejrzane"),
+        )
         if listed
         else (),
         ((("A", "wszystkie"),) if listed else ()) + (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS),
     )
+
+
+def watched_episode(sets: Sequence[Mapping[str, object]]) -> tuple[int, int] | None:
+    """Return the AniList entry and the highest episode number inside it of *sets* of one title, or None without one."""
+    numbered: list[tuple[int, int]] = [
+        (number, anilist_id)
+        for item in sets
+        if (number := _number(item.get("entry_episode"))) is not None
+        and (anilist_id := _number(item.get("anilist_id"))) is not None
+    ]
+    if not numbered:
+        return None
+    number, anilist_id = max(numbered)
+    return anilist_id, number
 
 
 def detail_entries(details: LibrarySet) -> list[str]:

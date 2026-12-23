@@ -23,6 +23,7 @@ __all__ = [
     "LIBRARY_READY",
     "LIBRARY_TO_CHECK",
     "LIBRARY_UNRECOGNIZED",
+    "MARKING_WATCHED",
     "REMOVAL_BROKEN",
     "STATES",
     "UNDO_WAITS",
@@ -101,6 +102,9 @@ _STYLES: Final[Mapping[str, str]] = MappingProxyType(
     {word: style for word, style in STATES.values() if style is not None}
 )
 """Style of each state word that has its own colour."""
+
+MARKING_WATCHED: Final[str] = "Zaznaczam obejrzane…"
+"""Notice of E until the resident answers."""
 
 ANILIST_DOWN: Final[str] = "AniList nie odpowiada"
 """Beginning of every sentence about an AniList outage."""

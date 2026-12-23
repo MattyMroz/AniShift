@@ -55,6 +55,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("Enter", "pobierz mimo to"): "Pobiera wydanie mimo niepewności, że to właściwy odcinek",
     ("Enter", "sprawdź wynik"): "Sprawdza wynik ostatniej partii pobrań",
     ("Space", "zaznacz"): "Zaznacza wiersz, żeby D, Del albo P objęło kilka naraz",
+    ("E", "obejrzane"): "Zaznacza na liście MyAnimeList odcinek jako obejrzany; liczby nigdy nie obniża",
     ("D", "pobierz"): "Pobiera zaznaczone odcinki albo wybrane wydanie",
     ("D", "szczegóły"): "Pokazuje pliki wybranego odcinka",
     ("B", "Blu-ray"): "Włącza albo wyłącza pierwszeństwo Blu-ray i remux",

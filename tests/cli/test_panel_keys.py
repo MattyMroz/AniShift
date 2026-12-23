@@ -112,6 +112,7 @@ _U08: Final[tuple[Action, ...]] = (
     ("D", "pobierz"),
     ("B", "Blu-ray"),
     ("W", "wstrzymaj"),
+    ("E", "obejrzane"),
     ("R", "sprawdź teraz"),
     ("Del", "usuń"),
     *_EPISODE_MORE,
@@ -517,6 +518,13 @@ def _library_episodes(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     return probe
 
 
+def _library_numbered(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    numbered: dict[str, object] = {"set_id": "set", "name": "Slime", "anilist_id": 5, "entry_episode": 1}
+    probe: _Probe = _list_probe(monkeypatch, _Tab.FILES, {"library": [numbered]})
+    probe.panel._library_title = "entry:5"
+    return probe
+
+
 def _library_details(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     probe: _Probe = _library_episodes(monkeypatch)
     probe.panel._details = _details_view()
@@ -558,6 +566,7 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
     "library": _library,
     "library_relocation": _library_relocation,
     "library_episodes": _library_episodes,
+    "library_numbered": _library_numbered,
     "library_details": _library_details,
     "library_empty": _library_empty,
 }
@@ -589,7 +598,13 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
     "busy": (("C", "kopiuj"),),
     "problem": (("C", "kopiuj"),),
     "u08": _U08_FRESH,
-    "u08_waiting": (*_U08_FRESH[:3], ("T", "pobierz teraz"), *_U08_FRESH[3:]),
+    "u08_waiting": (
+        *_U08_FRESH[:3],
+        ("T", "pobierz teraz"),
+        ("E", "obejrzane"),
+        ("W", "wstrzymaj"),
+        *_U08_FRESH[5:],
+    ),
     "u08_ready": (("Enter", "obejrzyj"), *_U08),
     "u08_extra": (
         ("Enter", "otwórz"),
@@ -625,6 +640,7 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
         ("D", "szczegóły"),
         ("F", "folder"),
         ("Del", "usuń"),
+        ("E", "obejrzane"),
         ("A", "wszystkie"),
         ("Ctrl+Z", "cofnij"),
         *_PANEL,
@@ -651,6 +667,7 @@ _ALIASES: Final[dict[str, frozenset[str]]] = {
 }
 
 _APPLIES: Final[dict[tuple[str, str], str]] = {
+    ("library_episodes", "text:e"): "library_numbered",
     ("episodes", "text:p"): "episodes_ordered",
     ("episodes", "text:s"): "episodes_airing",
     ("episodes_failed", "text:s"): "episodes_airing",
@@ -674,8 +691,11 @@ _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
     "candidates": ("Space zaznacz · D pobierz · B Blu-ray · ? klawisze · Esc wróć", ()),
     "files": ("Enter wybierz · ? klawisze · Esc wróć", ()),
     "draft": ("Space zaznacz · ? klawisze · Esc wróć", ()),
-    "u08": ("Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · ? klawisze · Esc wróć", ()),
-    "u08_waiting": ("Space zaznacz · D pobierz · B Blu-ray · T pobierz teraz · ? klawisze · Esc wróć", ()),
+    "u08": ("Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · E obejrzane · ? klawisze · Esc wróć", ()),
+    "u08_waiting": (
+        "Space zaznacz · D pobierz · B Blu-ray · T pobierz teraz · E obejrzane · ? klawisze · Esc wróć",
+        (),
+    ),
     "subscriptions": ("Enter szczegóły · D dodaj · W wstrzymaj · ? klawisze · Esc wróć", ()),
     "subscriptions_empty": ("D dodaj pierwszą · ? klawisze · Esc wróć", ()),
     "processing_download": ("Del usuń · W wstrzymaj · Space zaznacz · H historia · ? klawisze · Esc wróć", ()),
@@ -684,7 +704,7 @@ _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
     "history": ("Enter otwórz · P ponów · / szukaj · ? klawisze · Esc wróć", ()),
     "library": ("Enter odcinki · Del usuń · / szukaj · ? klawisze · Esc wróć", ()),
     "library_episodes": (
-        "Enter obejrzyj · Space zaznacz · D szczegóły · F folder · Del usuń · ? klawisze · Esc wróć",
+        "Enter obejrzyj · Space zaznacz · D szczegóły · F folder · Del usuń · E obejrzane · ? klawisze · Esc wróć",
         (),
     ),
     "library_details": ("Enter otwórz plik · F folder · Del usuń · Esc wróć", ()),
@@ -725,6 +745,7 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
     def make(name: str) -> _Probe:
         base: str = name.removesuffix("_details") if name in {"episodes_details", "u08_details"} else name
         probe: _Probe = _FIXTURES[base.removesuffix("_help")](monkeypatch)
+        monkeypatch.setattr(probe.panel._mal, "watch", lambda *arguments: probe.work.append(arguments))
         built.append(probe.panel)
         probe.panel.render(80, 24)
         return probe
@@ -829,6 +850,7 @@ def test_footers_match_the_golden_strings_at_80_columns(build: Callable[[str], _
 @pytest.mark.parametrize("name", sorted(_FOOTERS))
 def test_footers_wrap_only_between_hints_at_50_columns(build: Callable[[str], _Probe], name: str) -> None:
     golden, keys = _FOOTERS[name]
+    golden = golden.replace(" · E obejrzane", "")
     probe: _Probe = build(name)
     for key in keys:
         probe.panel.handle_key(key)
@@ -2910,7 +2932,7 @@ def test_a_ready_episode_offers_enter_to_watch_in_the_footer_and_help(build: Cal
     probe.panel.handle_key("text:?")
     help_frame: str = probe.panel.render(100, 30).plain
 
-    assert "Enter obejrzyj · Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · ? klawisze · Esc wróć" in footer
+    assert "Enter obejrzyj · Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · E obejrzane · ? klawisze" in footer
     assert "Enter obejrzyj" in " ".join(help_frame.split())
 
 
