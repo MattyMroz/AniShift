@@ -1516,6 +1516,7 @@ def test_pausing_a_subscription_names_it_and_its_new_state(
 
 
 def test_p_on_an_episode_the_owner_cancelled_opens_its_releases(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(StateController, "_watch", lambda self: None)
     owner: episodes._ChoiceOwner = episodes._ChoiceOwner()
     owner.statuses[3] = EpisodeStatus(EpisodeKey(1, 3), "not_ordered", "subscription_cancelled")
     probe: _Probe = _episodes_at(monkeypatch, 2, owner)
