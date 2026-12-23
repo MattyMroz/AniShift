@@ -853,9 +853,6 @@ class AppService:
                 suggestion="Configure the provider and select a listed model or enter its model ID",
             )
             raise ConfigError(context=context)
-        shown: UserSettings = self.settings_snapshot()
-        if (shown.llm_provider, shown.llm_provider_model_id) == (provider_id, model_id):
-            return shown
 
         def choose(stored: UserSettings) -> None:
             stored.llm_provider = provider_id

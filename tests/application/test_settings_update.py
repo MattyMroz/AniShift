@@ -27,6 +27,7 @@ from anishift.config.user_settings import (
     load_user_settings,
     save_user_settings,
     tts_profile_key,
+    update_user_settings,
 )
 from anishift.errors import ConfigError, ErrorCode
 from anishift.services.media import DefaultMediaProbe
@@ -391,6 +392,17 @@ def test_a_second_window_changes_only_the_setting_its_owner_changed(tmp_path: Pa
     assert (load_user_settings().translation_concurrency, load_user_settings().tts_max_retries) == (3, 7)
     assert updated.translation_concurrency == 3
     assert second.settings_snapshot().translation_concurrency == 3
+
+
+def test_choosing_the_shown_model_again_replaces_the_model_another_window_saved(tmp_path: Path, stored: Path) -> None:
+    window: AppService = _window(tmp_path)
+    window.add_api_key("openai_api_keys", "synthetic-token")
+    window.select_translation_model("openai", "model-one")
+    update_user_settings(UserSettings(), lambda other: setattr(other, "llm_provider_model_id", "model-two"))
+
+    window.select_translation_model("openai", "model-one")
+
+    assert load_user_settings().llm_provider_model_id == "model-one"
 
 
 def test_two_windows_saving_at_once_lose_neither_change(tmp_path: Path, stored: Path) -> None:
