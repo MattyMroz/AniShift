@@ -262,8 +262,8 @@ def _filled(snapshot: AnimeSnapshot, columns: int, rows: int) -> tuple[int, int]
     keys: tuple[str, ...] = _key_lines(snapshot, columns - _MARGIN)
     heading: int = _CONTEXT_ROWS if snapshot.screen in _LIST_SCREENS else HEADER_ROWS
     spare: int = rows - heading - _footer_rows(snapshot) - len(keys)
-    status: bool = bool(snapshot.global_status)
-    empty: int = 0 if _context(snapshot) else 1 if status else _CONTEXT_ROWS
+    status: bool = bool(snapshot.subheading or snapshot.global_status)
+    empty: int = 0 if snapshot.heading or _context(snapshot) else 1 if status else _CONTEXT_ROWS
     start: int = -min(max(empty, 1 - spare), _CONTEXT_ROWS)
     return start, spare - start
 

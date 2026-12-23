@@ -317,6 +317,20 @@ def test_an_80_column_terminal_keeps_every_filter_on_one_line(panel: StateContro
     assert all(Text(line).cell_len <= 80 for line in frame.splitlines())
 
 
+@pytest.mark.parametrize(("columns", "rows"), [(80, 24), (120, 32)])
+def test_a_list_longer_than_the_screen_keeps_its_filters_and_order_above_the_table(
+    panel: StateController, owner: _Owner, columns: int, rows: int
+) -> None:
+    owner.entries = tuple(_entry(number, f"Title {number:03}", updated=number) for number in range(1, 101))
+    panel._mal.changed()
+
+    frame: str = _frame(panel, columns, rows)
+
+    assert "Oglądam 100" in frame
+    assert "Sortowanie: ostatnio zmienione" in frame
+    assert "Odcinki" in frame
+
+
 def test_genres_of_the_cursor_row_stand_under_the_table(panel: StateController) -> None:
     _keys(panel, "down", "down")
 
