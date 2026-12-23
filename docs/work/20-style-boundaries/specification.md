@@ -189,7 +189,7 @@ Tekst jest wyświetlany w każdym z tych wypadków.
 
 ## 6. Rozstrzygnięcia na tę wersję
 
-1. **Plakietki i tytuły zachowują kolejność części ze źródła**, bo rola ma zostać duża, a imię małe. Mówi o tym jedno zdanie promptu.
+1. **Plakietki i tytuły zachowują kolejność części ze źródła**, bo rola i imię mają zachować swoje rozmiary. Mówi o tym jedno zdanie promptu.
 2. **Ta sama reguła obejmuje szyldy, także zmianę samego rozmiaru**, bo szyldów z tym błędem jest więcej niż kwestii, a bez rozmiaru większość tytułów zostałaby bez poprawy.
 3. **Wyróżnione słowo bez polskiego odpowiednika: jak dotąd**, czyli styl trafia na zgadnięte słowo. Sprawa wraca, gdy log pokaże, ile takich linii jest naprawdę.
 4. **Google i DeepL bez zmian.** DeepL sam umie przenosić znaczniki, więc przekazanie mu ich to osobne zadanie, gdy właściciel zacznie go używać do napisów.
@@ -211,4 +211,9 @@ Niesprawdzone:
 
 - Zachowanie modelu na nowych znacznikach i nowym zdaniu promptu: wymaga płatnych zapytań.
 - Częstość przypadków w źródłach SRT.
-- Plakat z #129 w całości: źródłowego MKV nie ma na dysku. Jego zmiana na styku to kolor i rozmiar, więc obejmuje ją W2.
+- Plakat z #129 na jego prawdziwym źródle: MKV nie ma na dysku. Obraz w galerii powstał z angielskiego tekstu przepisanego ze zrzutu ekranu.
+
+Zostaje słabe:
+
+- Zachowanie awaryjne W8 (model zamienił części mimo polecenia) przy długiej drugiej części potrafi dać trzy wiersze i rozepchnąć tabliczkę pod szyldem.
+- Zmiana samego koloru nie wymusza podziału wiersza w szyldzie, więc krótki przekład dwóch wierszy może stanąć w jednym, jak przed zmianą.
