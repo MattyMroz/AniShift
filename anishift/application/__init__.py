@@ -69,7 +69,14 @@ if TYPE_CHECKING:
         is_target,
     )
     from anishift.application.watch_state import WATCH_STATE_FILE_NAME, WatchStateStore
-    from anishift.services.catalog import TitleCandidate, TitleCatalogError, TitleStatus
+    from anishift.services.catalog import (
+        BroadcastSeason,
+        SeasonName,
+        SeasonTitle,
+        TitleCandidate,
+        TitleCatalogError,
+        TitleStatus,
+    )
     from anishift.services.torrents.names import parse_release_name
     from anishift.services.torrents.query import EpisodeRange, SearchQuery, parse_query
     from anishift.services.tts.engines.elevenreader import VOICES as ELEVENREADER_VOICES
@@ -223,6 +230,7 @@ __all__ = [
     "AutoPresetDraft",
     "AutomationOwner",
     "AutomationPolicy",
+    "BroadcastSeason",
     "BurnSubtitleProduct",
     "CancellationToken",
     "CandidateNumbering",
@@ -319,6 +327,8 @@ __all__ = [
     "RunSettingsSnapshot",
     "SearchQuery",
     "SeasonContext",
+    "SeasonName",
+    "SeasonTitle",
     "SeriesGroup",
     "SessionRecord",
     "SettingsDraft",
@@ -425,6 +435,9 @@ _LAZY_EXPORTS: Final[dict[str, tuple[str, str]]] = {
     "TitleCandidate": ("anishift.services.catalog", "TitleCandidate"),
     "TitleCatalogError": ("anishift.services.catalog", "TitleCatalogError"),
     "TitleStatus": ("anishift.services.catalog", "TitleStatus"),
+    "BroadcastSeason": ("anishift.services.catalog", "BroadcastSeason"),
+    "SeasonName": ("anishift.services.catalog", "SeasonName"),
+    "SeasonTitle": ("anishift.services.catalog", "SeasonTitle"),
     "ELEVENREADER_VOICES": ("anishift.services.tts.engines.elevenreader", "VOICES"),
     "SessionRecord": ("anishift.services.tts.engines.elevenreader", "SessionRecord"),
     "SignInOutcome": ("anishift.services.tts.engines.elevenreader", "SignInOutcome"),

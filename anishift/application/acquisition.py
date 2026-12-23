@@ -6,6 +6,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, OrderedDict
+from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, replace
@@ -88,7 +89,14 @@ if TYPE_CHECKING:
         StreamCandidate,
     )
     from anishift.application.subscription_targets import ReleaseFailure
-    from anishift.services.catalog import ArmIds, PrequelEntry, SeasonAiring, TitleCandidate
+    from anishift.services.catalog import (
+        ArmIds,
+        BroadcastSeason,
+        PrequelEntry,
+        SeasonAiring,
+        SeasonTitle,
+        TitleCandidate,
+    )
     from anishift.services.http_requests import RequestControl
     from anishift.services.torrents import Release, ReleaseName, TorrentFile, TorrentInfo
     from anishift.services.torrents.query import EpisodeRange
@@ -150,6 +158,12 @@ CONFIRM_DELAY_S: Final[float] = 1.0
 
 MAX_GROUP_QUERIES: Final[int] = 5
 """Release groups asked for their own complete listing after a title search."""
+
+SEASON_MEMORY_S: Final[float] = 3600.0
+"""Time one read season is answered from memory before AniList is asked again."""
+
+REMEMBERED_SEASONS: Final[int] = 4
+"""Most recently used seasons kept in memory."""
 
 MAX_REQUESTS: Final[int] = 16
 """HTTP GET requests one title search may spend; a query covering both categories costs two."""
@@ -226,6 +240,10 @@ class TitleCatalog(Protocol):
         self, texts: Collection[str], *, limit: int = TITLE_SEARCH_LIMIT
     ) -> dict[str, tuple[TitleCandidate, ...]]:
         """Return the candidates of each text, read in shared requests."""
+        ...
+
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        """Return every anime of one season, or raise when any part of it cannot be read."""
         ...
 
     def prequel_episodes(self, candidate: TitleCandidate) -> tuple[PrequelEntry, ...]:
@@ -692,6 +710,9 @@ class AcquisitionService:
         self._clock: Callable[[], float] = clock
         self._memory: OrderedDict[int, _Remembered] = OrderedDict()
         self._memory_lock: threading.Lock = threading.Lock()
+        self._seasons: OrderedDict[BroadcastSeason, tuple[float, tuple[SeasonTitle, ...]]] = OrderedDict()
+        self._season_reads: dict[BroadcastSeason, Future[tuple[SeasonTitle, ...]]] = {}
+        self._seasons_lock: threading.Lock = threading.Lock()
         self._decision_sink: ContextVar[Callable[[dict[str, object]], None] | None] = ContextVar(
             "decision_sink", default=None
         )
@@ -751,6 +772,40 @@ class AcquisitionService:
         if self._title_catalog is None:
             return {}
         return self._title_catalog.search_many(texts)
+
+    def season_titles(self, season: BroadcastSeason, *, refresh: bool = False) -> tuple[SeasonTitle, ...]:
+        """Return the titles of *season*, or none without a catalog, sharing one read among concurrent callers.
+
+        A season read less than ``SEASON_MEMORY_S`` ago is answered from memory unless *refresh* asks again.
+        A failed read raises for every caller waiting on it and remembers nothing.
+        """
+        if self._title_catalog is None:
+            return ()
+        with self._seasons_lock:
+            held: tuple[float, tuple[SeasonTitle, ...]] | None = self._seasons.get(season)
+            if not refresh and held is not None and self._clock() - held[0] < SEASON_MEMORY_S:
+                self._seasons.move_to_end(season)
+                return held[1]
+            running: Future[tuple[SeasonTitle, ...]] | None = self._season_reads.get(season)
+            read: Future[tuple[SeasonTitle, ...]] = Future() if running is None else running
+            self._season_reads[season] = read
+        if running is not None:
+            return running.result()
+        try:
+            titles: tuple[SeasonTitle, ...] = self._title_catalog.season_titles(season)
+        except BaseException as error:
+            with self._seasons_lock:
+                del self._season_reads[season]
+            read.set_exception(error)
+            raise
+        with self._seasons_lock:
+            del self._season_reads[season]
+            self._seasons[season] = (self._clock(), titles)
+            self._seasons.move_to_end(season)
+            while len(self._seasons) > REMEMBERED_SEASONS:
+                self._seasons.popitem(last=False)
+        read.set_result(titles)
+        return titles
 
     def season_context(self, candidate: TitleCandidate) -> SeasonContext:
         """Return which season *candidate* is and how many episodes aired before it."""
