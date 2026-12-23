@@ -560,11 +560,11 @@ def test_layout_translated_drops_a_break_marker_that_crowds_the_sign(source: str
 @pytest.mark.unit
 def test_layout_translated_keeps_a_dash_line_of_a_marked_sign_title() -> None:
     event, _ = _laid_out_line(
-        r"{\pos(320,60)\fs34}Autumn Fair with\N- Cakes and\N{\fs20}Tea",
-        "Jesienny kiermasz – ciasta i <s1>herbata</s1>",
+        r"{\pos(320,60)\fs34}Autumn Fair with\N- Cakes,\N{\fs20}Tea",
+        "Jesienny kiermasz – ciasta, <s1>herbata</s1>",
         spoken=False,
     )
-    assert visible_verses(event.text) == ("Jesienny kiermasz", "– ciasta i", "herbata")
+    assert visible_verses(event.text) == ("Jesienny kiermasz", "– ciasta,", "herbata")
 
 
 _THREAD: str = (
