@@ -256,6 +256,7 @@ class _InteractiveApplication:
                 mal_covers_dir,
                 shown=self._covers_shown,
                 changed=self._renderer.invalidate,
+                cropped=True,
             ),
             has_client_id=lambda: bool(self._service.current_settings().mal_client_id),
         )

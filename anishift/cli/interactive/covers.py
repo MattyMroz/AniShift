@@ -55,11 +55,11 @@ def cover_box(cell: tuple[int, int]) -> tuple[int, int]:
     return math.ceil(COVER_ROWS * cell[1] * COVER_ASPECT / cell[0]), COVER_ROWS
 
 
-def cover_payload(path: Path, cell: NativeCell) -> str | None:
+def cover_payload(path: Path, cell: NativeCell, *, cropped: bool = False) -> str | None:
     """Fill the slot with one cover and encode it as SIXEL, or return None for a bad file."""
     try:
         with Image.open(path) as source:
-            return encode_sixel(filled_cover(source.convert("RGB"), _pixels(cell)).convert("RGBA"))
+            return encode_sixel(filled_cover(source.convert("RGB"), _pixels(cell), cropped=cropped).convert("RGBA"))
     except OSError, ValueError, Image.DecompressionBombError:
         return None
 
@@ -70,12 +70,12 @@ def _pixels(cell: NativeCell) -> tuple[int, int]:
     return math.floor(columns * cell.pixels[0]), math.floor(rows * cell.pixels[1])
 
 
-def filled_cover(picture: Image.Image, size: tuple[int, int]) -> Image.Image:
-    """Crop a cover close to the slot's shape to fill it, else show it whole on its own blurred, dimmed fill."""
+def filled_cover(picture: Image.Image, size: tuple[int, int], *, cropped: bool = False) -> Image.Image:
+    """Crop a cover close to the slot's shape, or any with *cropped*; else show it whole on its blurred, dimmed fill."""
     fill: Image.Image = ImageOps.fit(picture, size, Image.Resampling.LANCZOS, centering=_CROP_CENTERING)
     shape: float = picture.width / picture.height
     slot: float = size[0] / size[1]
-    if max(shape, slot) / min(shape, slot) - 1 <= CROP_TOLERANCE:
+    if cropped or max(shape, slot) / min(shape, slot) - 1 <= CROP_TOLERANCE:
         return fill
     backdrop: Image.Image = ImageEnhance.Brightness(
         fill.filter(ImageFilter.GaussianBlur(size[0] * _BACKDROP_BLUR))
@@ -95,7 +95,9 @@ class CoverImages:
         *,
         shown: Callable[[], bool] = lambda: True,
         changed: Callable[[], None] = lambda: None,
+        cropped: bool = False,
     ) -> None:
+        self._cropped: bool = cropped
         self._cell: Callable[[], NativeCell | None] = cell
         self._shown: Callable[[], bool] = shown
         self._directory: Callable[[], Path] = directory
@@ -212,7 +214,7 @@ class CoverImages:
         return payload if payload.startswith(_SIXEL_START) and payload.endswith(_SIXEL_END) else None
 
     def _encode(self, anilist_id: int, cell: NativeCell) -> str | None:
-        payload: str | None = cover_payload(self._directory() / cover_name(anilist_id), cell)
+        payload: str | None = cover_payload(self._directory() / cover_name(anilist_id), cell, cropped=self._cropped)
         if payload is None:
             return None
         stored: Path = self._stored(anilist_id, cell)

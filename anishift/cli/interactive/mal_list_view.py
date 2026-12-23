@@ -155,40 +155,35 @@ def _progress(title: MalTitle, listed: MalListed | None) -> str:
 
 
 def _score(listed: MalListed | None) -> str:
-    return f"★{listed.score}" if listed is not None and listed.score else _NONE
+    return str(listed.score) if listed is not None and listed.score else _NONE
 
 
 def _season(title: MalTitle) -> str:
     if title.season is None:
-        return _NONE
+        return ""
     return f"{_SEASONS.get(title.season.name, title.season.name.title())} {title.season.year}"
 
 
 def _type(title: MalTitle) -> str:
     if title.media_type is None or title.media_type == _UNKNOWN_TYPE:
-        return _NONE
+        return ""
     return _TYPES.get(title.media_type, title.media_type.replace("_", " ").title())
 
 
-def _mean(title: MalTitle) -> str:
-    return _NONE if title.mean is None else f"{title.mean:.2f}"
+def _details(title: MalTitle) -> str:
+    mean: str = "" if title.mean is None else f"MAL {title.mean:.2f}"
+    parts: tuple[str, ...] = (mean, _season(title), _type(title), ", ".join(title.genres))
+    return safe_text(" · ".join(part for part in parts if part))
 
 
 def _cells(row: ListRow) -> tuple[str, ...]:
     title: MalTitle = row.title
-    return (
-        fit(safe_text(title.name), _TITLE_CAP),
-        _mean(title),
-        _score(row.listed),
-        _progress(title, row.listed),
-        _season(title),
-        _type(title),
-    )
+    return fit(safe_text(title.name), _TITLE_CAP), _score(row.listed), _progress(title, row.listed)
 
 
 def column_widths(entries: Sequence[ListRow]) -> tuple[int, ...]:
     """Return the cells each column needs over all *entries*, so scrolling never moves a column."""
-    widths: list[int] = [0] * 6
+    widths: list[int] = [0] * 3
     for row in entries:
         for position, value in enumerate(_cells(row)):
             widths[position] = max(widths[position], Text(value).cell_len)
@@ -196,17 +191,8 @@ def column_widths(entries: Sequence[ListRow]) -> tuple[int, ...]:
 
 
 def _anime_row(row: ListRow) -> AnimeRow:
-    name, mean, score, progress, season, kind = _cells(row)
-    return AnimeRow(
-        str(row.title.mal_id),
-        name,
-        mean=mean,
-        score=score,
-        progress=progress,
-        date=season,
-        kind=kind,
-        detail=safe_text(row.title.name),
-    )
+    name, score, progress = _cells(row)
+    return AnimeRow(str(row.title.mal_id), name, score=score, progress=progress, detail=safe_text(row.title.name))
 
 
 # ── Lines ─────────────────────────────────────────────────────────────────────
@@ -339,8 +325,8 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
         row.title.mal_id if row.title.mal_id in model.stored else None for row in window
     )
     highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), covers)
-    genres: str = safe_text(", ".join(model.entries[cursor].title.genres))
-    notice: str = "\n".join(part for part in (genres, model.state) if part)
+    details: str = _details(model.entries[cursor].title)
+    notice: str = "\n".join(part for part in (details, model.state) if part)
     frame: AnimeFrame = render_anime(
         replace(
             probe,

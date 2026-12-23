@@ -43,8 +43,9 @@ co pobrał. Wynik jest dla jednej osoby, na jej komputerze.
 
 - Tabela z jedną dużą okładką obok, która zmienia się z kursorem i myszą, jak w Bibliotece, bo terminal pokazuje jeden
   obraz naraz.
-- Kolumny: tytuł, średnia MAL, ocena właściciela, postęp „2 / 13”, sezon, typ; gatunki pod tabelą dla wybranego wiersza.
-  W wąskim terminalu kolumny znikają od najmniej ważnej.
+- Kolumny: tytuł, ocena właściciela, postęp „2 / 13”. Średnia MAL, sezon, typ i gatunki stoją w jednej linii pod tabelą
+  dla wybranego wiersza, bo jako kolumny zaśmiecały tabelę. Ocena jest samą liczbą, bo gwiazdka nachodziła na cyfrę.
+- Okładka z MAL wypełnia ramkę przez przycięcie, bez dorobionych pasków po bokach.
 - Filtry statusów z liczbą wpisów i filtr Wszystko. Wyszukiwarka `/` zna wszystkie formy tytułu, bo właściciel nie
   pamięta, czy widział tytuł po angielsku, czy po japońsku.
 - Tytuł, którego AniShift pobrał więcej odcinków, niż jest zaznaczonych, stoi na samej górze i pokazuje obie liczby, bo

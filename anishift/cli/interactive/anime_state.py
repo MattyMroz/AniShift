@@ -84,7 +84,6 @@ class AnimeRow:
     confidence: str = ""
     note: str = ""
     audio: str = ""
-    mean: str = ""
     score: str = ""
 
     @property
@@ -97,8 +96,7 @@ class AnimeRow:
                 self.title,
                 self.date,
                 self.kind,
-                f"MAL: {self.mean}" if self.mean else "",
-                self.score,
+                f"Ocena: {self.score}" if self.score else "",
                 self.status,
                 self.image,
                 f"Audio: {self.audio}" if self.audio else "",

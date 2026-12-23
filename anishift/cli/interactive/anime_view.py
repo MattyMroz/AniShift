@@ -437,12 +437,12 @@ def _spec(screen: AnimeScreen) -> _Table:
         )
     if screen is AnimeScreen.LIST:
         return _Table(
-            ("", "MAL", "Ty", "Odcinki", "Sezon", "Typ"),
-            lambda item: (item.title, item.mean, item.score, item.progress, item.date, item.kind),
+            ("", "Ocena", "Odcinki"),
+            lambda item: (item.title, item.score, item.progress),
             2,
             0,
-            (0,) * 6,
-            optional=(5, 4, 1, 2),
+            (0, 0, 0),
+            optional=(1,),
             right=(1,),
             floor=_LIST_TITLE_FLOOR,
         )

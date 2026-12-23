@@ -769,11 +769,11 @@ def _cover_file(directory: Path, anilist_id: int) -> None:
 
 def _encoded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     encoded: list[tuple[str, int]] = []
-    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
+    encode: Callable[..., str | None] = covers_module.cover_payload
 
-    def recorded(path: Path, cell: NativeCell) -> str | None:
+    def recorded(path: Path, cell: NativeCell, **options: bool) -> str | None:
         encoded.append((threading.current_thread().name, int(path.stem)))
-        return encode(path, cell)
+        return encode(path, cell, **options)
 
     monkeypatch.setattr(covers_module, "cover_payload", recorded)
     return encoded
@@ -820,13 +820,13 @@ def test_a_cover_the_frame_asks_for_comes_before_the_queue_and_redraws_once(
     started: threading.Event = threading.Event()
     release: threading.Event = threading.Event()
     order: list[int] = []
-    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
+    encode: Callable[..., str | None] = covers_module.cover_payload
 
-    def held(path: Path, cell: NativeCell) -> str | None:
+    def held(path: Path, cell: NativeCell, **options: bool) -> str | None:
         order.append(int(path.stem))
         started.set()
         release.wait(10)
-        return encode(path, cell)
+        return encode(path, cell, **options)
 
     monkeypatch.setattr(covers_module, "cover_payload", held)
     for anilist_id in range(1, 6):
@@ -920,6 +920,16 @@ def test_k_saves_the_flipped_covers_setting_and_redraws_the_panel() -> None:
 
     assert saved == [("show_covers", False), ("show_covers", True)]
     assert (hidden, application._covers_shown(), len(redraws)) == (False, True, 2)
+
+
+def test_a_cropped_cover_of_another_shape_reaches_both_edges_without_a_backdrop() -> None:
+    picture: Image.Image = Image.new("RGB", (300, 600), (200, 40, 40))
+
+    cropped: Image.Image = covers_module.filled_cover(picture, (175, 228), cropped=True)
+    whole: Image.Image = covers_module.filled_cover(picture, (175, 228))
+
+    assert cropped.getcolors() == [(175 * 228, (200, 40, 40))]
+    assert whole.getpixel((0, 114)) != (200, 40, 40)
 
 
 def test_cover_is_scaled_into_the_fixed_slot_and_a_bad_file_gives_none(tmp_path: Path) -> None:

@@ -205,7 +205,7 @@ def test_the_tab_stands_between_anime_and_subscriptions_and_opens_on_watching(pa
     assert "Wszystko 7 · Oglądam 3 · Obejrzane 1 · Odłożone 1 · Porzucone 1 · Planowane 1" in frame
     assert "Sortowanie: ostatnio zmienione" in frame
     assert _names(panel) == ["Alpha", "Charlie", "Delta"]
-    assert "MAL" in frame
+    assert "Ocena" in frame
     assert "Odcinki" in frame
 
 
@@ -268,7 +268,7 @@ def test_missing_values_leave_a_placeholder_in_an_aligned_row(panel: StateContro
     row: str = next(line for line in lines if "Charlie" in line)
 
     assert "1 / ?" in row
-    assert row.count("–") == 4
+    assert row.count("–") == 1
     assert Text(row).cell_len <= 120
 
 
@@ -290,22 +290,14 @@ def test_no_line_passes_the_terminal_width_with_long_and_japanese_titles(
     assert any("5 / 12" in line for line in lines)
 
 
-@pytest.mark.parametrize(
-    ("columns", "shown", "hidden"),
-    [
-        (120, ("MAL", "Ty", "Odcinki", "Sezon", "Typ"), ()),
-        (50, ("MAL", "Ty", "Odcinki"), ("Sezon", "Typ")),
-    ],
-)
-def test_narrow_terminals_drop_the_least_important_columns_first(
-    panel: StateController, owner: _Owner, columns: int, shown: tuple[str, ...], hidden: tuple[str, ...]
-) -> None:
-    owner.entries = (_entry(1, "Shiroi Kage no Monogatari", season=MalSeason(2025, "summer"), updated=1),)
-    panel._mal.changed()
-    header: str = next(line for line in _frame(panel, columns).splitlines() if "Odcinki" in line and "·" not in line)
+@pytest.mark.parametrize("columns", [50, 80, 120, 240])
+def test_the_table_has_only_the_title_the_rating_and_the_episodes(panel: StateController, columns: int) -> None:
+    lines: list[str] = _frame(panel, columns).splitlines()
+    header: str = next(line for line in lines if "Odcinki" in line and "·" not in line)
+    row: str = next(line for line in lines if "Delta" in line)
 
-    assert all(label in header for label in shown)
-    assert all(label not in header for label in hidden)
+    assert header.split() == ["Ocena", "Odcinki"]
+    assert row.split() == ["Delta", "7", "5", "/", "12"]
 
 
 def test_an_80_column_terminal_keeps_every_filter_on_one_line(panel: StateController) -> None:
@@ -331,10 +323,13 @@ def test_a_list_longer_than_the_screen_keeps_its_filters_and_order_above_the_tab
     assert "Odcinki" in frame
 
 
-def test_genres_of_the_cursor_row_stand_under_the_table(panel: StateController) -> None:
+def test_the_other_facts_of_the_cursor_row_stand_in_one_line_under_the_table(panel: StateController) -> None:
+    assert "Lato 2025 · TV" in _frame(panel)
+
     _keys(panel, "down", "down")
 
-    assert "Mystery, Romance" in _frame(panel)
+    assert "MAL 6.54 · Zima 2025 · TV · Mystery, Romance" in _frame(panel)
+    assert "Lato 2025" not in _frame(panel)
 
 
 @pytest.mark.parametrize("columns", [80, 200])
