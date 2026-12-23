@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import wave
+from array import array
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +16,7 @@ from conftest import requires_binaries
 from loguru import logger as loguru_logger
 
 from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState
+from anishift.application.audio_handler import AudioTaskHandler
 from anishift.application.cancellation import EventCancellationToken, NeverCancelledToken
 from anishift.application.events import WorkerNotification
 from anishift.application.intents import NarrationTimeline
@@ -36,9 +39,18 @@ from anishift.config.settings import Settings
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError
 from anishift.paths import quality_dir
 from anishift.platform.binaries import Binary
+from anishift.services.audio import AudioConfig, AudioService
 from anishift.services.audio.commands import CommandResult
 from anishift.services.audio.errors import AudioProcessError
-from anishift.services.audio.types import NormalizedClip, TimedClip
+from anishift.services.audio.transcode import AudioTranscodeService
+from anishift.services.audio.types import (
+    AudioCodecProfile,
+    AudioRenderRequest,
+    AudioRenderResult,
+    NormalizedClip,
+    PlacementReason,
+    TimedClip,
+)
 from anishift.services.subtitles import SignCandidate, SpokenLine
 from anishift.services.tts import (
     AudioFormat,
@@ -432,6 +444,147 @@ def test_tts_handler_document_engine_reads_signs_in_script_batch_with_line_by_li
     }
 
 
+_PLATES: tuple[tuple[int, int, str], ...] = (
+    (221_740, 223_950, "Destra, Dar: Bliźniaczy Szermierz (S)"),
+    (223_990, 226_450, "Sinistra, Dar: Bliźniaczy Szermierz (S)"),
+    (226_490, 228_830, "Rory, Dar: Zwiadowca Superwysokiego Poziomu (A)"),
+    (228_870, 231_460, "Celica, Dar: Uzdrowicielka Wysokiego Poziomu (B)"),
+    (231_500, 233_960, "Shannon, Dar: Mag Superwysokiego Poziomu (A)"),
+)
+
+
+class _ToneTts(_Tts):
+    def synthesize(self, batch: SpeechBatch, *, callbacks: TtsProgressObserver) -> SpeechBatchResult:
+        result: SpeechBatchResult = super().synthesize(batch, callbacks=callbacks)
+        return replace(result, requests=tuple(self._recorded(item) for item in result.requests))
+
+    def _recorded(self, item: SynthesizedRequest) -> SynthesizedRequest:
+        assert item.speech_clip is not None
+        duration_ms: int = round(len(item.request.text) * 1000 * 1.35 / 17.4)
+        path: Path = self.root / f"{item.request.request_id}.wav"
+        samples: array[int] = array(
+            "h", (round(8000 * math.sin(2 * math.pi * 220 * index / 48_000)) for index in range(duration_ms * 48))
+        )
+        with wave.open(str(path), "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(48_000)
+            stream.writeframes(samples.tobytes())
+        clip: SpeechClip = replace(
+            item.speech_clip, path=path, format=AudioFormat.WAV, sample_rate=48_000, duration_ms=duration_ms
+        )
+        return replace(item, speech_clip=clip)
+
+
+class _WatchedMixer:
+    def __init__(self, service: AudioService) -> None:
+        self.service: AudioService = service
+        self.results: list[AudioRenderResult] = []
+
+    def render(
+        self,
+        request: AudioRenderRequest,
+        *,
+        callbacks: object = None,
+        on_percent: Callable[[int], None] | None = None,
+        cancel: threading.Event | None = None,
+    ) -> AudioRenderResult:
+        del callbacks
+        self.results.append(self.service.render(request, on_percent=on_percent, cancel=cancel))
+        return self.results[-1]
+
+
+def _plate_synthesis(tmp_path: Path) -> tuple[PlanTask, ArtifactSnapshot]:
+    task, snapshot = _signed_synthesis(tmp_path)
+    script: Artifact = snapshot.require_ready("spoken")
+    signs: Artifact = snapshot.require_ready("signs")
+    assert script.path is not None
+    assert signs.path is not None
+    script.path.write_text(
+        "1\n00:03:37,560 --> 00:03:41,440\nKwestia przed tabliczkami.\n\n"
+        "2\n00:03:54,170 --> 00:03:56,950\nKwestia po tabliczkach.\n",
+        encoding="utf-8",
+    )
+    write_sign_candidates(
+        tuple(
+            SignCandidate(47 + 2 * index, start, end, text, text, 0.57, 0.11)
+            for index, (start, end, text) in enumerate(_PLATES)
+        ),
+        signs.path,
+    )
+    return task, snapshot
+
+
+@pytest.mark.integration
+@requires_binaries(Binary.FFMPEG, Binary.FFPROBE)
+def test_regenerating_an_episode_mixes_plates_at_the_speed_its_own_recording_chose(tmp_path: Path) -> None:
+    task, snapshot = _plate_synthesis(tmp_path)
+    service = _ToneTts(tmp_path)
+    config = AudioConfig(codec_profile=AudioCodecProfile.EAC3)
+    audio = AudioService(config)
+    mixer = _WatchedMixer(audio)
+    mix = PlanTask(
+        "mix",
+        "group-1",
+        TaskKind.MIX_NARRATION,
+        ("manifest",),
+        ("narration",),
+        (),
+        (("mix_source", "standalone"), ("output_profile", "eac3")),
+    )
+    narration = Artifact(
+        "narration",
+        "group-1",
+        ArtifactKind.NARRATION_AUDIO,
+        None,
+        ArtifactState.MISSING,
+        ArtifactLifetime.INTERMEDIATE,
+        audio_codec="eac3",
+    )
+    speeds: list[list[int]] = []
+    recorded: list[int] = []
+    for limit in (15, 0, 15):
+        synthesized: TaskResult = TtsTaskHandler(
+            service,
+            run_root=tmp_path / "run",
+            group_ranks={"group-1": 0},
+            audio=audio,
+            tempo=1.35,
+            sign_narration="smart",
+            sign_speed_up_percent=limit,
+        ).execute(task, snapshot, NeverCancelledToken(), _Progress())
+        path: Path = synthesized.outputs[0].path
+        manifest: NarrationManifest = load_narration_manifest(path)
+        AudioTaskHandler(mixer, AudioTranscodeService(config), run_root=tmp_path / "run").execute(
+            mix,
+            ArtifactSnapshot(
+                {"manifest": replace(_manifest_slot(), path=path, state=ArtifactState.READY)}, {"narration": narration}
+            ),
+            NeverCancelledToken(),
+            _Progress(),
+        )
+        placements = {item.request_id: item for item in mixer.results[-1].placements}
+        assert set(placements) == {clip.request_id for clip in manifest.clips}
+        for clip in manifest.clips:
+            assert placements[clip.request_id].reason is PlacementReason.ON_TIME
+            assert placements[clip.request_id].actual_start_ms == clip.start_ms
+        assert all(
+            abs(placements[clip.request_id].clip_duration_ms - (clip.end_ms - clip.start_ms)) <= 1
+            for clip in manifest.clips
+            if "sign" in clip.request_id
+        )
+        speeds.append([clip.speed_up_percent for clip in manifest.clips])
+        recorded.append(sum(len(batch.requests) for batch in service.batches))
+
+    assert speeds[1] == [0] * 6
+    assert speeds[0] == speeds[2]
+    assert speeds[0][:2] == [0, 0]
+    assert len(speeds[0]) == 7
+    assert speeds[0][2:] == [speeds[0][2]] * 5
+    assert 13 <= speeds[0][2] <= 14
+    assert recorded == [7, 14, 21]
+
+
 class _FailingTts(_Tts):
     def __init__(
         self,
@@ -663,6 +816,7 @@ def test_a_stored_manifest_window_without_duration_is_repaired_on_load(tmp_path:
                         "sample_rate": 24000,
                         "channels": 1,
                         "duration_ms": 900,
+                        "speed_up_percent": 0,
                     }
                 ],
             }

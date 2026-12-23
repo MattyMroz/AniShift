@@ -321,8 +321,9 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - `RunServices` (`runtime.py`) buduje usługi runu leniwie, przy starcie taska, i dzieli je między taski o równej
   konfiguracji (z sekretami czytanymi przy starcie): `TtsConfig → TtsService`, tak samo tłumaczenie, audio i
   kompozycja; zamyka je koniec runu. Dzięki temu limit kart ElevenReadera i `tts_request_concurrency` się nie mnożą.
-- Ślad ustawień w produkcie pośrednim pochodzi z kroku, który go zrobił: manifest TTS zapisuje tempo i MIX czyta je
-  z manifestu; ASS niesie `font_files` czcionki dialogów, którą go ułożono (split i publikacja przekazują je dalej),
+- Ślad ustawień w produkcie pośrednim pochodzi z kroku, który go zrobił: manifest TTS zapisuje tempo i przyspieszenie
+  każdego szyldu (`speed_up_percent`), a MIX czyta je z manifestu; ASS niesie `font_files` czcionki dialogów,
+  którą go ułożono (split i publikacja przekazują je dalej),
   a kompozycja dołącza je obok czcionki z ustawień (serwis zostawia tylko użyte). Split ASS przy lektorze zawsze
   pisze kandydatów szyldów; TTS czyta `sign_narration` przy starcie, więc tryb szyldów nie zmienia grafu.
 - TTS w `runtime.py`: jeden `FfmpegClipService` jest walidatorem, assemblerem i splitterem `TtsService`. Wiedza
@@ -338,6 +339,11 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   `ExecutionError` z kodem, treścią i sugestią `SpeechBatchResult.failure` (panel pokazuje tylko
   `context.message`, więc sugestia jest też w treści), szyld bez klipu (pominięty albo nieudany) wypada z manifestu z ostrzeżeniem z liczbą i grupami w
   metadanych `signs_unrecorded`, w obu ścieżkach. `tts_handler.py`
+- Szyld, który nie mieści się w żadnej pauzie, `select_signs` przyspiesza razem z całą jego serią (odczyty jednej pauzy
+  rozdzielone ciszą do `SIGN_RUN_GAP_MS`) o najmniejszy wspólny pełny procent. O miejscu decyduje zmierzona długość
+  gotowego klipu z FFmpeg, nie wyliczona, bo `atempo` i przycięcie ciszy nie skracają nagrania dokładnie o tyle;
+  FFmpeg rusza dopiero dla procentu, który pasuje z wyliczenia. Wagę szyldu liczysz z długości przed przyspieszeniem,
+  bo inaczej limit zmieniałby to, które szyldy są ważne. `sign_narration.py`
 - Sesję ElevenReadera panel czyta, odświeża i czyści przez fasadę (`elevenreader_session`, `elevenreader_sign_in`,
   `elevenreader_sign_out`);
   logowanie tylko otwiera zwykłe okno Chrome i od razu wraca, a wylogowanie blokuje wątek wołający na start

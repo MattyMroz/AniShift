@@ -20,6 +20,7 @@ from anishift.application.results import ArtifactSnapshot, ProducedArtifact, Tas
 from anishift.application.scheduler_contracts import TaskProgressSink
 from anishift.application.sign_narration import (
     SignSelection,
+    SignSpeed,
     free_intervals,
     load_sign_candidates,
     reachable_signs,
@@ -143,6 +144,7 @@ class NarrationManifestClip:
     sample_rate: int
     channels: int
     duration_ms: int
+    speed_up_percent: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,6 +218,7 @@ class TtsTaskHandler:
         "_run_root",
         "_service",
         "_sign_narration",
+        "_sign_speed_up_percent",
         "_tempo",
         "_voice_id",
     )
@@ -232,12 +235,14 @@ class TtsTaskHandler:
         reads_document: bool = False,
         tempo: float = 1.0,
         sign_narration: str = "off",
+        sign_speed_up_percent: int = 0,
     ) -> None:
         self._service: TtsExecutor = service
         self._reads_document: bool = reads_document
         self._audio: ClipPreparer | None = audio
         self._tempo: float = tempo
         self._sign_narration: str = sign_narration
+        self._sign_speed_up_percent: int = sign_speed_up_percent
         self._run_root: Path = run_root
         self._voice_id: str = voice_id
         self._allowed_voice_ids: frozenset[str] = allowed_voice_ids
@@ -335,11 +340,25 @@ class TtsTaskHandler:
         prepared: tuple[NormalizedClip, ...] = _prepare(
             signs.audio, tuple(recorded.values()), tmp_root, self._tempo, cancel
         )
+
+        def render(clip: NormalizedClip, percent: int) -> NormalizedClip:
+            faster: NarrationManifestClip = replace(recorded[clip.timed_clip.source_order], speed_up_percent=percent)
+            return _prepare(signs.audio, (faster,), tmp_root, self._tempo, cancel)[0]
+
         selection: SignSelection = select_signs(
-            signs.candidates, {clip.timed_clip.source_order: clip for clip in prepared}, lines, signs.mode
+            signs.candidates,
+            {clip.timed_clip.source_order: clip for clip in prepared},
+            lines,
+            signs.mode,
+            SignSpeed(self._sign_speed_up_percent, render),
         )
         readings: tuple[NarrationManifestClip, ...] = tuple(
-            replace(recorded[placement.group], start_ms=placement.start_ms, end_ms=placement.end_ms)
+            replace(
+                recorded[placement.group],
+                start_ms=placement.start_ms,
+                end_ms=placement.end_ms,
+                speed_up_percent=placement.speed_up_percent,
+            )
             for placement in selection.placements
         )
         logger.info(
@@ -349,6 +368,8 @@ class TtsTaskHandler:
             candidates=len(signs.candidates),
             synthesized=len(recorded),
             read=len(readings),
+            sped_up=sum(clip.speed_up_percent > 0 for clip in readings),
+            fastest_percent=max((clip.speed_up_percent for clip in readings), default=0),
         )
         metadata: dict[str, str | int | bool] = {
             "sign_decisions": ",".join(f"{group}:{reason}" for group, reason in selection.decisions),
@@ -557,6 +578,7 @@ def timed_clip(clip: NarrationManifestClip) -> TimedClip:
         clip.sample_rate,
         clip.channels,
         clip.duration_ms,
+        clip.speed_up_percent,
     )
 
 
@@ -576,6 +598,7 @@ def _manifest_json(manifest: NarrationManifest) -> dict[str, object]:
                 "sample_rate": clip.sample_rate,
                 "channels": clip.channels,
                 "duration_ms": clip.duration_ms,
+                "speed_up_percent": clip.speed_up_percent,
             }
             for clip in manifest.clips
         ],
@@ -688,6 +711,7 @@ def _manifest_clip(value: object) -> NarrationManifestClip:
         sample_rate=int(value["sample_rate"]),
         channels=int(value["channels"]),
         duration_ms=int(value["duration_ms"]),
+        speed_up_percent=int(value["speed_up_percent"]),
     )
 
 

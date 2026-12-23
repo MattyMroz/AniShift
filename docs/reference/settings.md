@@ -158,6 +158,16 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   procent); dla płatnych silników to koszt.
 - Przykład: `off`, gdy lektor ma czytać wyłącznie dialogi.
 
+### Najwyższe przyspieszenie napisów (`sign_speed_up_percent`)
+
+- Co robi: gdy napis ekranowy nie mieści się w pauzie, lektor czyta go trochę szybciej zamiast go
+  pominąć. Bierze najmniejsze przyspieszenie, które wystarcza, a napisy czytane jeden po drugim
+  mają wspólne tempo. Dialog zawsze zostaje w swoim tempie i miejscu, a wysokość głosu się nie zmienia.
+- Zakres · domyślnie: 0–20% · 15%; `0%` wyłącza przyspieszanie, więc taki napis wypada.
+- Zależność: wiersz widać, gdy `Lektor a napisy ekranowe` nie ma wartości `Nie czyta`. Przyspieszenie
+  dochodzi do `Tempo końcowe` głosu i korzysta z gotowego nagrania, więc nic nie kosztuje.
+- Przykład: ostatnia z pięciu tabliczek z imionami wypada tuż przed kwestią — `20%`.
+
 ## Tłumaczenie
 
 ### Silnik tłumaczenia (`translation_engine`)

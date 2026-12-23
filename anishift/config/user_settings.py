@@ -9,7 +9,7 @@ import warnings
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Final, Literal
 
-from anishift.application.planning import SIGN_NARRATION_MODES
+from anishift.application.planning import SIGN_NARRATION_MODES, SIGN_SPEED_UP_RANGE
 from anishift.paths import config_path
 from anishift.services.audio.types import AudioCodecProfile
 from anishift.services.llm.config import API_KEY_MODES, ApiKeyMode
@@ -276,6 +276,7 @@ class UserSettings:
     translation_engine: str = "google"
     dialogue_font_file: str = ""
     sign_narration: str = "smart"
+    sign_speed_up_percent: int = 15
     translation_chunk_chars: int = DEFAULT_CHAR_LIMIT
     translation_batch_size: int = 0
     translation_concurrency: int = 1
@@ -875,6 +876,7 @@ def load_user_settings() -> UserSettings:  # noqa: PLR0915 - explicit tolerant f
     _clean_string(filtered, "translation_engine", engine_ids)
     _clean_free_string(filtered, "dialogue_font_file")
     _clean_string(filtered, "sign_narration", _SIGN_NARRATION_MODES)
+    _clean_integer(filtered, "sign_speed_up_percent", *SIGN_SPEED_UP_RANGE)
     _clean_integer(filtered, "translation_chunk_chars", *CHUNK_CHARS_RANGE)
     _clean_integer(filtered, "translation_batch_size", *BATCH_SIZE_RANGE)
     _clean_integer(filtered, "translation_concurrency", *CONCURRENCY_RANGE)

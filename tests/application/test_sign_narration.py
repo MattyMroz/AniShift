@@ -8,8 +8,10 @@ import pytest
 
 from anishift.application.sign_narration import (
     SignSelection,
+    SignSpeed,
     load_sign_candidates,
     select_signs,
+    shortened,
     write_sign_candidates,
 )
 from anishift.services.audio.timeline import plan_timeline
@@ -30,6 +32,11 @@ _PLATES: tuple[SignCandidate, ...] = (
     SignCandidate(53, 228_870, 231_460, "Celica, Dar: Uzdrowicielka Wysokiego Poziomu (B)", "celica", 0.57, 0.11),
     SignCandidate(55, 231_500, 233_960, "Shannon, Dar: Mag Superwysokiego Poziomu (A)", "shannon", 0.57, 0.11),
 )
+
+
+_PLATE_GROUPS: tuple[int, ...] = tuple(plate.group for plate in _PLATES)
+
+_PLATE_LINES: tuple[tuple[int, int], ...] = ((217_560, 3880), (234_170, 2780))
 
 
 def _clip(request_id: str, start_ms: int, frames: int, order: int, sample_rate: int = 1000) -> NormalizedClip:
@@ -54,6 +61,25 @@ def _sign(group: int, start: int, end: int, weights: tuple[float, float] = _SMAL
 
 def _recordings(*groups: int, frames: int = 1000, sample_rate: int = 1000) -> dict[int, NormalizedClip]:
     return {group: _clip(f"sign-{group}", 0, frames, group, sample_rate) for group in groups}
+
+
+def _plate_recordings(characters_per_second: float) -> dict[int, NormalizedClip]:
+    return {
+        plate.group: _clip(f"sign-{plate.group}", 0, round(len(plate.text) * 1000 / characters_per_second), plate.group)
+        for plate in _PLATES
+    }
+
+
+def _lines(*spans: tuple[int, int]) -> tuple[NormalizedClip, ...]:
+    return tuple(_clip(f"line-{index}", start, frames, index) for index, (start, frames) in enumerate(spans))
+
+
+def _places(selection: SignSelection) -> list[tuple[int, int, int, int]]:
+    return [(item.group, item.start_ms, item.end_ms, item.speed_up_percent) for item in selection.placements]
+
+
+def _speeds(selection: SignSelection) -> dict[int, int]:
+    return {item.group: item.speed_up_percent for item in selection.placements}
 
 
 def _decision(selection: SignSelection, group: int) -> str:
@@ -225,6 +251,167 @@ def test_a_run_of_plates_is_read_in_order_until_the_next_line_leaves_no_room(mod
     selection: SignSelection = select_signs(_PLATES, _recordings(47, 49, 51, 53, 55, frames=2600), lines, mode)
 
     assert selection.decisions == ((47, "read"), (49, "read"), (51, "read"), (53, "read"), (55, "no_pause"))
+
+
+@pytest.mark.parametrize("mode", ["smart", "always"])
+def test_a_run_of_plates_missing_a_little_room_is_read_in_full_at_one_smallest_speed(mode: str) -> None:
+    lines: tuple[NormalizedClip, ...] = _lines(*_PLATE_LINES)
+    recordings: dict[int, NormalizedClip] = _plate_recordings(17.4)
+
+    plain: SignSelection = select_signs(_PLATES, recordings, lines, mode)
+    selection: SignSelection = select_signs(_PLATES, recordings, lines, mode, SignSpeed(15))
+    tighter: SignSelection = select_signs(_PLATES, recordings, lines, mode, SignSpeed(12))
+
+    assert [decision for _, decision in plain.decisions] == ["read", "read", "read", "read", "no_pause"]
+    assert _speeds(selection) == dict.fromkeys(_PLATE_GROUPS, 13)
+    assert selection.placements[0].start_ms == 221_740
+    assert all(after.start_ms - before.end_ms >= 200 for before, after in pairwise(selection.placements))
+    assert selection.placements[-1].end_ms <= 234_170 - 200
+    assert tighter == plain
+
+
+@pytest.mark.parametrize(
+    ("characters_per_second", "limit", "read"),
+    [(19.7, 0, 5), (19.5, 0, 4), (17.2, 15, 5), (17.0, 15, 4), (17.0, 20, 5), (16.5, 20, 5), (16.3, 20, 4)],
+)
+def test_the_reported_run_of_plates_is_read_in_full_from_a_voice_pace_set_by_the_limit(
+    characters_per_second: float, limit: int, read: int
+) -> None:
+    recordings: dict[int, NormalizedClip] = _plate_recordings(characters_per_second)
+
+    selection: SignSelection = select_signs(_PLATES, recordings, _lines(*_PLATE_LINES), "smart", SignSpeed(limit))
+
+    assert [item.group for item in selection.placements] == list(_PLATE_GROUPS[:read])
+
+
+def test_signs_that_fit_their_pause_keep_their_places_and_speed() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines((217_560, 3880), (240_000, 2000))
+    recordings: dict[int, NormalizedClip] = _recordings(*_PLATE_GROUPS, frames=2600)
+
+    selection: SignSelection = select_signs(_PLATES, recordings, lines, "smart", SignSpeed(20))
+
+    assert selection == select_signs(_PLATES, recordings, lines, "smart")
+    assert set(_speeds(selection).values()) == {0}
+
+
+def test_a_run_missing_more_room_than_the_limit_gives_drops_its_last_sign_and_keeps_the_others_as_spoken() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines(*_PLATE_LINES)
+    recordings: dict[int, NormalizedClip] = _recordings(*_PLATE_GROUPS, frames=2800)
+
+    selection: SignSelection = select_signs(_PLATES, recordings, lines, "smart", SignSpeed(20))
+
+    assert _decision(selection, 55) == "no_pause"
+    assert _speeds(selection) == {47: 0, 49: 0, 51: 0, 53: 0}
+    assert selection == select_signs(_PLATES, recordings, lines, "smart")
+
+
+def test_only_the_run_that_misses_room_is_sped_up_in_a_pause_with_two_runs() -> None:
+    candidates: tuple[SignCandidate, ...] = (
+        _sign(1, 0, 1000, _TITLE, "a"),
+        _sign(2, 1000, 2000, _TITLE, "b"),
+        _sign(3, 6000, 7000, _TITLE, "c"),
+        _sign(4, 7000, 8000, _TITLE, "d"),
+    )
+
+    selection: SignSelection = select_signs(
+        candidates, _recordings(1, 2, 3, 4), _lines((8250, 5000)), "smart", SignSpeed(15)
+    )
+
+    assert _places(selection) == [(1, 200, 1200, 0), (2, 1400, 2400, 0), (3, 6000, 6918, 9), (4, 7118, 8036, 9)]
+
+
+def test_plates_that_follow_a_moment_after_each_other_share_one_speed() -> None:
+    selection: SignSelection = select_signs(
+        _PLATES, _plate_recordings(18), _lines(*_PLATE_LINES), "smart", SignSpeed(15)
+    )
+
+    assert _speeds(selection) == dict.fromkeys(_PLATE_GROUPS, 10)
+
+
+def test_a_sign_before_a_short_line_keeps_its_speed_when_the_sign_after_the_line_is_sped_up() -> None:
+    candidates: tuple[SignCandidate, ...] = (_sign(1, 0, 1000, _TITLE, "a"), _sign(2, 1400, 2500, _TITLE, "b"))
+
+    selection: SignSelection = select_signs(
+        candidates, _recordings(1, 2), _lines((1400, 200), (2930, 9000)), "smart", SignSpeed(15)
+    )
+
+    assert _places(selection) == [(1, 200, 1200, 0), (2, 1800, 2726, 8)]
+
+
+def test_a_sign_waiting_for_a_sped_up_run_keeps_the_speed_of_the_run() -> None:
+    candidates: tuple[SignCandidate, ...] = (
+        _sign(1, 1000, 2000, _TITLE, "a"),
+        _sign(2, 1000, 0, _TITLE, "b"),
+        _sign(3, 1100, 4000, _TITLE, "c"),
+    )
+
+    selection: SignSelection = select_signs(
+        candidates, _recordings(1, 2, 3), _lines((60_000, 1000)), "always", SignSpeed(15)
+    )
+
+    assert _speeds(selection) == {1: 12, 2: 12, 3: 12}
+
+
+def test_a_line_that_starts_before_the_plates_and_ends_over_them_is_not_overlapped() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines((220_000, 3000), (234_170, 2780))
+
+    selection: SignSelection = select_signs(
+        _PLATES, _recordings(*_PLATE_GROUPS, frames=2200), lines, "smart", SignSpeed(15)
+    )
+
+    assert _speeds(selection) == dict.fromkeys(_PLATE_GROUPS, 11)
+    assert selection.placements[0].start_ms == 223_200
+    assert selection.placements[-1].end_ms <= 233_970
+
+
+def test_a_zero_limit_leaves_out_a_sign_that_misses_its_pause() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines((0, 800), (2100, 10_000))
+
+    skipped: SignSelection = select_signs((_sign(3, 1000, 4000),), _recordings(3), lines, "smart", SignSpeed(0))
+    read: SignSelection = select_signs((_sign(3, 1000, 4000),), _recordings(3), lines, "smart", SignSpeed(15))
+
+    assert _decision(skipped, 3) == "no_pause"
+    assert _places(read) == [(3, 1000, 1893, 12)]
+
+
+def test_speeding_up_does_not_make_a_wall_of_text_or_a_repeat_worth_reading() -> None:
+    wall: SignSelection = select_signs(
+        (_sign(3, 1000, 7000, _STRONGEST),), _recordings(3, frames=8000), _lines((8600, 800)), "smart", SignSpeed(20)
+    )
+    repeat: SignSelection = select_signs(
+        (_sign(3, 1000, 4000), _sign(7, 6000, 9000)), _recordings(3, 7), _lines((7100, 800)), "smart", SignSpeed(20)
+    )
+
+    assert _decision(wall, 3) == "weight"
+    assert repeat.decisions == ((3, "read"), (7, "weight"))
+
+
+def test_a_sign_is_not_sped_up_into_a_pause_before_an_earlier_sign() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines((2000, 1000), (3010, 10))
+    candidates: tuple[SignCandidate, ...] = (_sign(1, 900, 3000, _TITLE, "a"), _sign(2, 900, 1000, _TITLE, "b"))
+    recordings: dict[int, NormalizedClip] = {1: _clip("sign-1", 0, 1500, 1), 2: _clip("sign-2", 0, 1000, 2)}
+
+    selection: SignSelection = select_signs(candidates, recordings, lines, "always", SignSpeed(20))
+
+    assert selection.decisions == ((1, "read"), (2, "no_pause"))
+    assert selection.placements[0].start_ms == 3220
+
+
+def test_a_recording_that_comes_out_longer_than_planned_is_sped_up_one_percent_more() -> None:
+    lines: tuple[NormalizedClip, ...] = _lines((0, 800), (2100, 10_000))
+    rendered: list[int] = []
+
+    def render(clip: NormalizedClip, percent: int) -> NormalizedClip:
+        rendered.append(percent)
+        planned: NormalizedClip = shortened(clip, percent)
+        return replace(planned, frame_count=planned.frame_count + 8)
+
+    selection: SignSelection = select_signs(
+        (_sign(3, 1000, 4000),), _recordings(3), lines, "smart", SignSpeed(15, render)
+    )
+
+    assert rendered == [12, 13]
+    assert _places(selection) == [(3, 1000, 1893, 13)]
 
 
 def test_a_plate_on_screen_during_a_line_is_not_read() -> None:

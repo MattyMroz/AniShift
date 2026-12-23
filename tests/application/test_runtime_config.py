@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from conftest import requires_binaries
 
 from anishift.application.planning import ProcessingOrderPolicy, RunSettingsSnapshot
 from anishift.application.runtime import (
@@ -21,6 +22,7 @@ from anishift.application.tts_handler import TtsTaskHandler
 from anishift.config.settings import Settings
 from anishift.config.user_settings import CustomVoiceSetting, UserSettings
 from anishift.errors import ErrorCode, ErrorContext
+from anishift.platform.binaries import Binary
 from anishift.services.audio.types import AudioCodecProfile, TimelinePolicy
 from anishift.services.llm import (
     LlmAuthError,
@@ -219,6 +221,20 @@ def test_run_snapshot_document_engine_takes_episode_limit_from_voice_profile(eng
 
     assert snapshot.tts_group_jobs == group_jobs
     assert ResourceLimits.from_settings(snapshot, extraction=1).worker_limit(f"tts:{engine}") == group_jobs
+
+
+@pytest.mark.integration
+@requires_binaries(Binary.FFMPEG, Binary.FFPROBE)
+def test_the_narrator_of_a_run_takes_the_sign_speed_up_of_the_preferences(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ANISHIFT_CONFIG_DIR", str(tmp_path / "config"))
+    snapshot: RunSettingsSnapshot = _run_settings_snapshot(UserSettings(sign_speed_up_percent=7))
+
+    handler: TtsTaskHandler = RunServices(lambda: Settings(_env_file=None), tmp_path / "run", {}).tts(snapshot)
+
+    assert snapshot.sign_speed_up_percent == 7
+    assert handler._sign_speed_up_percent == 7
 
 
 @pytest.mark.unit

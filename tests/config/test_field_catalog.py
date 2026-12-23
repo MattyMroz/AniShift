@@ -119,6 +119,7 @@ def test_catalog_contract_is_complete_and_self_consistent() -> None:
         "translation_action",
         "dialogue_font_file",
         "sign_narration",
+        "sign_speed_up_percent",
         "translation_batch_size",
         "translation_chunk_chars",
         "translation_concurrency",
