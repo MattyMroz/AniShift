@@ -599,7 +599,7 @@ def test_a_list_longer_than_the_screen_keeps_its_filters_and_order_above_the_tab
         ("2025", "2025-04", "emisja 2025–04.2025"),
         ("2025-01-10", "2025-01-10", "emisja 10.01.2025 ·"),
         (None, "2025-04", "emisja do 04.2025"),
-        (None, None, "Aoi Umi · 💢 Drama · 🏷️ School"),
+        (None, None, "Aoi Umi · 💢 Drama · 🏷️ Unheard Of"),
     ],
 )
 def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
@@ -607,7 +607,13 @@ def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
 ) -> None:
     owner.entries = (
         _entry(
-            1, "Aoi Umi", english="The Blue Sea", start_date=start, end_date=end, genres=("Drama", "School"), updated=1
+            1,
+            "Aoi Umi",
+            english="The Blue Sea",
+            start_date=start,
+            end_date=end,
+            genres=("Drama", "Unheard Of"),
+            updated=1,
         ),
         _entry(2, "Kuroi Tokei", updated=2),
     )
@@ -617,7 +623,7 @@ def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
 
     assert notice == ""
     assert first.startswith("Aoi Umi")
-    assert first.endswith("💢 Drama · 🏷️ School")
+    assert first.endswith("💢 Drama · 🏷️ Unheard Of")
     assert text in first
     panel.handle_key("down")
     assert _under_the_table(_frame(panel)) == ["", "", "", ""]
