@@ -195,6 +195,7 @@ def test_compared_knows_its_own_attempt_by_values_time_and_untouched_fields(
 
 
 _RAISE: Final[Edit] = Edit(MalChange(progress=6), _NOON, at_least=6)
+_BEGUN: Final[Edit] = Edit(MalChange(MalStatus.CURRENT), _NOON, at_least=1)
 _LOWER: Final[Edit] = Edit(MalChange(progress=4), _NOON, guarded=True)
 _ADDITION: Final[Edit] = Edit(MalChange(MalStatus.PLANNED, 0, 0), _NOON, guarded=True)
 _WATCHED: Final[Edit] = Edit(MalChange(MalStatus.CURRENT, 0, 6), _NOON, at_least=6)
@@ -218,6 +219,8 @@ _OUTSIDE: Final[MalEntry] = MalEntry(_ANIME, None)
         ((_ADDITION,), _OUTSIDE, _entry(progress=0, score=9), None, NoticeCode.CHANGED_ON_MAL),
         ((_WATCHED,), _OUTSIDE, _entry(progress=2, score=9), MalChange(progress=6), None),
         ((Edit(MalChange(score=7), _NOON), _RAISE), _entry(), _entry(progress=9), MalChange(score=7), NoticeCode.AHEAD),
+        ((_BEGUN, _RAISE), _entry(progress=0), _entry(progress=2), MalChange(progress=6), None),
+        ((_BEGUN, _RAISE), _entry(progress=0), _entry(progress=9), None, NoticeCode.AHEAD),
     ],
 )
 def test_compared_checks_the_condition_of_an_edit_on_the_current_entry(

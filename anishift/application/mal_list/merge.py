@@ -54,7 +54,8 @@ def _allowed(item: Pending, current: MalEntry) -> tuple[tuple[Edit, ...], Notice
     notice: NoticeCode | None = None
     for edit in item.edits:
         if edit.at_least is not None and progress >= edit.at_least:
-            notice = NoticeCode.AHEAD if progress > edit.at_least else notice
+            counts: bool = edit.change is not None and edit.change.progress is not None
+            notice = NoticeCode.AHEAD if counts and progress > edit.at_least else notice
         elif edit.guarded and not same_fields(edit.change, item.before.listed, current.listed):
             notice = notice or NoticeCode.CHANGED_ON_MAL
         else:
