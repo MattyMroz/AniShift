@@ -20,6 +20,7 @@ from anishift.application import (
     InspectedWorkspace,
     MalKind,
     PlanPreview,
+    PlanProblem,
     RetryProposal,
     RunResult,
     ready_group_ids,
@@ -864,7 +865,8 @@ class _InteractiveApplication:
             preview: PlanPreview = session.plan_auto(group_ids, self._service.get_preset(preset_id))
             cancel.raise_if_cancelled()
             if not preview.can_execute:
-                return AutoRunRefusal(problem_text(next(item for item in preview.problems if item.is_blocking)))
+                blocking: PlanProblem = next(item for item in preview.problems if item.is_blocking)
+                return AutoRunRefusal(problem_text(blocking, "Nie można przygotować wybranych odcinków"))
             if not preview.tasks:
                 return AutoRunRefusal("Wszystkie odcinki są już gotowe")
             prepared = ManualRun(workspace, preview, session)
