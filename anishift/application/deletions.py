@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from contextlib import AbstractContextManager
 from enum import StrEnum
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
+from anishift.application.acquisition_staging import drop_empty_staging, staged_names
 from anishift.application.control import DeletionStatus, PendingDeletion
+from anishift.application.library import file_identity
+from anishift.platform.directory_watch import source_is_available
+from anishift.platform.recycle_worker import RECYCLE_HELD
+
+if TYPE_CHECKING:
+    from anishift.application.control_views import LibraryFileIdentity
+    from anishift.platform.recycle import RecycleStep
+    from anishift.platform.recycle_worker import RecycleResult
 
 __all__ = [
     "DELETION_WORKERS",
@@ -16,6 +26,7 @@ __all__ = [
     "DeletionStop",
     "changed_files",
     "deletion_problem",
+    "recycle_staging",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -71,3 +82,39 @@ def deletion_problem(operation: PendingDeletion, stops: Mapping[str, DeletionSto
         ),
         DeletionStop.INTERRUPTED,
     )
+
+
+# ── Staging ───────────────────────────────────────────────────────────────────
+
+
+def recycle_staging(
+    root: Path,
+    operation_id: str,
+    recycler: Callable[[], AbstractContextManager[RecycleStep]],
+    stopped: Callable[[float], bool],
+) -> int:
+    """Recycle every file one cancelled download left in its own staging and return how many stay there."""
+    names: tuple[str, ...] = staged_names(root, operation_id)
+    left: int = 0
+    if names:
+        with recycler() as recycle:
+            left = sum(not _recycled(root, name, recycle, stopped) for name in names)
+    drop_empty_staging(root, operation_id)
+    return left
+
+
+def _recycled(root: Path, name: str, recycle: RecycleStep, stopped: Callable[[float], bool]) -> bool:
+    for delay in (0.0, *HELD_RETRY_DELAYS_S):
+        if stopped(delay):
+            return False
+        identity: LibraryFileIdentity | None = file_identity(root, name)
+        if identity is None:
+            return False
+        if not source_is_available(root / name):
+            continue
+        result: RecycleResult = recycle(
+            root / name, (identity.size, identity.modified_ns, identity.device, identity.inode)
+        )
+        if result.outcome != "refused" or result.reason != RECYCLE_HELD:
+            return result.outcome == "recycled"
+    return False

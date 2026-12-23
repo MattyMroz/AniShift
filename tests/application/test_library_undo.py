@@ -1135,11 +1135,13 @@ def test_a_failed_workspace_episode_is_recycled_and_restored_like_a_library_set(
         assert _await(lambda: not source.exists() and not owner._deleting)
         assert recycled == ["02.txt"]
         assert _await(lambda: _failed_row(owner, group_id, "status-2") is None)
-        assert owner.handle(_request("deletion_undo", command_id="undo-1")).ok
+        assert owner.handle(_request("deletion_undo", command_id="undo-library")).reason == "restore_nothing"
+        assert owner.handle(_request("deletion_undo", {"processing": True}, command_id="undo-1")).ok
         assert _await(lambda: source.is_file() and not owner._deleting)
         assert source.read_text(encoding="utf-8") == "source"
         assert _await(lambda: _failed_row(owner, group_id, "status-3") is not None)
-        assert owner.handle(_request("deletion_undo", command_id="undo-2")).reason == "restore_nothing"
+        again: ControlResponse = owner.handle(_request("deletion_undo", {"processing": True}, command_id="undo-2"))
+        assert again.reason == "undo_nothing"
     finally:
         owner.request_shutdown()
         thread.join(5)

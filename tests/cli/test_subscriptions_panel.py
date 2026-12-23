@@ -106,10 +106,11 @@ def _warning(lines: list[str]) -> str:
 
 @pytest.mark.parametrize("key", ["space", "text:w"])
 @pytest.mark.parametrize(
-    ("selected", "kind", "identifier"), [(0, "subscription_pause", "a"), (1, "subscription_resume", "b")]
+    ("selected", "kind", "identifier", "notice"),
+    [(0, "subscription_pause", "a", "Wstrzymano · Alpha"), (1, "subscription_resume", "b", "Wznowiono · Beta")],
 )
-def test_space_and_w_toggle_the_selected_subscription(  # noqa: PLR0913, PLR0917
-    panel: StateController, remote: _Remote, key: str, selected: int, kind: str, identifier: str
+def test_space_and_w_toggle_the_selected_subscription_and_say_so(  # noqa: PLR0913, PLR0917
+    panel: StateController, remote: _Remote, key: str, selected: int, kind: str, identifier: str, notice: str
 ) -> None:
     panel._selected = selected
 
@@ -117,7 +118,7 @@ def test_space_and_w_toggle_the_selected_subscription(  # noqa: PLR0913, PLR0917
     _settle(panel)
 
     assert remote.calls == [(kind, {"subscription_id": identifier})]
-    assert panel._notice == ""
+    assert panel._notice == notice
 
 
 @pytest.mark.parametrize("key", ["delete", "text:x"])

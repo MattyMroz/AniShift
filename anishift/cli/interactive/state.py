@@ -5,10 +5,12 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Final
 from uuid import uuid4
@@ -78,7 +80,6 @@ from anishift.cli.interactive.state_library import (
     EMPTY_LIBRARY,
     NO_MATCHING_TITLES,
     LibraryTitle,
-    deleted_notice,
     detail_actions,
     detail_entries,
     detail_file,
@@ -106,8 +107,10 @@ from anishift.cli.interactive.state_processing import (
     cancel_command,
     cancel_target,
     deletable_set,
+    delete_refusal,
     download_progress,
     failed_group,
+    failed_order,
     failure_reason,
     held,
     history_actions,
@@ -118,6 +121,7 @@ from anishift.cli.interactive.state_processing import (
     processing_rows,
     retry_entry,
     row_ids,
+    shared_removal,
 )
 from anishift.cli.interactive.state_subscriptions import (
     NO_SUBSCRIPTIONS,
@@ -128,7 +132,9 @@ from anishift.cli.interactive.state_subscriptions import (
     subscription_warning,
 )
 from anishift.cli.interactive.state_texts import (
+    UNDO_WAITS,
     PendingRestore,
+    Removal,
     StoppedDeletion,
     batch_deletions,
     refusal_text,
@@ -142,11 +148,12 @@ from anishift.cli.interactive.state_texts import (
     undo_targets,
 )
 from anishift.cli.interactive.text_input import TextInput
-from anishift.cli.resident import ResidentSession
+from anishift.cli.resident import ResidentSession, UndoneRemoval
 from anishift.errors import AniShiftError
 from anishift.paths import log_path
 from anishift.platform.local_control import ControlError
 from anishift.platform.tray import open_path as _open_path
+from anishift.text.plural import plural
 
 __all__ = ["StateController", "StateResult", "refusal_text"]
 
@@ -181,6 +188,9 @@ _CONNECTING: Final[str] = "Łączenie…"
 
 _AUTOMATION_KEY: Final[str] = "automation"
 """Key a click on the status line O hint presses: it toggles automation wherever the keyboard focus stands."""
+
+_PAUSED_NOTICES: Final[dict[str, str]] = {"subscription_pause": "Wstrzymano", "subscription_resume": "Wznowiono"}
+"""What Space or W did to the subscription the notice then names."""
 
 _NO_CONNECTION: Final[str] = "Automat: brak połączenia"
 """Status line without a live owner snapshot."""
@@ -219,8 +229,14 @@ _TAB_KEYS: Final[frozenset[str]] = frozenset(
 _MOVE_KEYS: Final[frozenset[str]] = frozenset({"up", "down", "pageup", "pagedown", "home", "end"})
 """Keys moving a list cursor or scrolling a help block."""
 
+_MARK_COLUMNS: Final[int] = 4
+"""Cells the mark takes before a processing row while any row is marked."""
+
 _DELETE_BURST_S: Final[float] = 0.7
 """Longest gap between presses of one held or hammered Del, longer than the slowest keyboard repeat delay."""
+
+_UNDO_RUNS: Final[str] = "Cofanie jeszcze trwa"
+"""Notice of a Ctrl+Z pressed before the owner answered the previous one."""
 
 _LIST_REPLACED: Final[str] = "Lista się zmieniła · puść Del i naciśnij ponownie, aby usuwać dalej"
 """Notice of a Del still pressed after its last row closed the list, so it never reaches the list under it."""
@@ -284,7 +300,10 @@ class StateController:
         self._library_title: str | None = None
         self._library_query: str = ""
         self._library_input: TextInput | None = None
-        self._library_marks: set[str] = set()
+        self._marks: set[str] = set()
+        self._removals: dict[str, Removal] = {}
+        self._cancelling: int = 0
+        self._undoing: bool = False
         self._deletion_notice: bool = False
         self._episode_info: dict[int, dict[int, tuple[str | None, datetime | None]]] = {}
         self._episodes_asked: set[int] = set()
@@ -642,7 +661,20 @@ class StateController:
             return
         if kind == "subscription_check":
             self._subscription_checks[identifier] = shown_check(None, self._clock())
-        self._work(lambda session: session.command(kind, payload), success="")
+        done: str = _PAUSED_NOTICES.get(kind, "")
+        success: str = f"{done} · {safe_text(row.get('title', ''))}" if done else ""
+        self._work(
+            lambda session: self._change_subscription(session, kind, payload, success),
+            success=success,
+            persistent=bool(success),
+        )
+
+    def _change_subscription(
+        self, session: ResidentSession, kind: str, payload: Mapping[str, object], success: str
+    ) -> None:
+        session.command(kind, payload)
+        if success and self._tab == _Tab.ANIME and self._anime is not None:
+            self._anime.refused(success)
 
     def _download_now(self, session: ResidentSession, payload: Mapping[str, object]) -> None:
         try:
@@ -708,7 +740,7 @@ class StateController:
         elif key == "delete" and details is not None and not self._delete_misses():
             self._details = None
             self._selected = self._detail_selection
-            self._delete_now((details.set_id,))
+            self._delete_sets((details.set_id,))
         elif key == "enter" or letter == "f":
             self._open_detail_file(reveal=key != "enter")
         elif key in _MOVE_KEYS:
@@ -760,7 +792,7 @@ class StateController:
         self._library_target = None
         self._library_title = None
         self._library_input = None
-        self._library_marks.clear()
+        self._marks.clear()
         self._help = False
         self._close_log()
         self._view_generation += 1
@@ -933,21 +965,77 @@ class StateController:
         item: Mapping[str, object] | None = self._selected_material()
         if item is None:
             return
-        set_id: str | None = deletable_set(item)
-        if key == "delete" and set_id is not None:
-            self._delete_now((set_id,))
-            return
-        target: tuple[str, str] | None = cancel_target(item)
-        if key == "delete" and target is not None:
-            self._cancel_now(target)
-            return
-        group: str | None = failed_group(item)
-        if key == "p" and group is not None:
-            self._retry_now(group, self._material_label(item))
-            return
-        toggle: tuple[str, str] | None = pause_toggle(item)
-        if key == "w" and toggle is not None:
+        if key in {"space", "a"}:
+            self._mark(self._processing_row_ids(), every=key == "a")
+        elif key == "delete":
+            self._remove_materials(self._chosen_materials())
+        elif key == "p":
+            self._retry_materials(self._chosen_materials())
+        elif key == "w" and (toggle := pause_toggle(item)) is not None:
             self._command("transfer", {"info_hash": str(item["info_hash"]), "action": toggle[0]})
+
+    def _mark(self, listed: list[str], *, every: bool) -> None:
+        if every:
+            self._marks = set() if self._marks.issuperset(listed) else set(listed)
+        else:
+            self._marks.symmetric_difference_update({listed[self._selected]})
+
+    def _chosen_materials(self) -> list[Mapping[str, object]]:
+        """Return the marked processing rows, or the row under the cursor without a marked one."""
+        materials: list[Mapping[str, object]] = self._processing_rows()
+        marked: list[Mapping[str, object]] = [
+            item for item, identity in zip(materials, row_ids(materials), strict=True) if identity in self._marks
+        ]
+        return marked or materials[self._selected : self._selected + 1]
+
+    def _remove_materials(self, chosen: list[Mapping[str, object]]) -> None:
+        set_ids: tuple[str, ...] = tuple(
+            dict.fromkeys(set_id for item in chosen if (set_id := deletable_set(item)) is not None)
+        )
+        targets: tuple[tuple[str, str], ...] = tuple(
+            dict.fromkeys(
+                target for item in chosen if deletable_set(item) is None and (target := cancel_target(item)) is not None
+            )
+        )
+        refusal: str = next(
+            (delete_refusal(item) for item in chosen if deletable_set(item) is None and cancel_target(item) is None), ""
+        )
+        if not set_ids and not targets:
+            self._notify(refusal)
+            self._notice_persistent = True
+            return
+        cancelled: Counter[tuple[str, str]] = Counter(
+            target for item in self._processing_rows() if (target := cancel_target(item)) in targets
+        )
+        batch: str = uuid4().hex
+        self._removals[batch] = Removal(single=len(set_ids) + cancelled.total() == 1, refusal=refusal)
+        if set_ids:
+            self._delete_now(set_ids, batch)
+        if targets:
+            self._cancel_now(targets, batch, cancelled)
+
+    def _retry_materials(self, chosen: list[Mapping[str, object]]) -> None:
+        jobs: list[tuple[str, Callable[[ResidentSession], object]]] = []
+        for item in chosen:
+            group: str | None = failed_group(item)
+            admission: str | None = failed_order(item)
+            if group is not None:
+                jobs.append((self._material_label(item), partial(_retry_group, group_id=group)))
+            elif admission is not None:
+                jobs.append((self._material_label(item), partial(_order_again, admission_id=admission)))
+        self._marks.clear()
+        if not jobs:
+            self._notify("Nie ma tu czego ponawiać")
+            self._notice_persistent = True
+            return
+        name: str = (
+            jobs[0][0] if len(jobs) == 1 else f"{len(jobs)} {plural(len(jobs), 'pozycję', 'pozycje', 'pozycji')}"
+        )
+        self._work(
+            lambda session: _perform_all(session, [job for _name, job in jobs]),
+            success=f"Ponawiam · {name}",
+            persistent=True,
+        )
 
     def _selected_material(self) -> Mapping[str, object] | None:
         materials: list[Mapping[str, object]] = self._processing_rows()
@@ -1013,11 +1101,7 @@ class StateController:
         self._invalidate()
 
     def _retry_now(self, group_id: str, name: str) -> None:
-        self._work(
-            lambda session: _execute_retry(session, session.retry_proposal(group_id)),
-            success=f"Ponawiam · {name}",
-            persistent=True,
-        )
+        self._work(partial(_retry_group, group_id=group_id), success=f"Ponawiam · {name}", persistent=True)
 
     def _prepare_retry(self, prepare: Callable[[ResidentSession], RetryProposal]) -> None:
         generation: int = self._view_generation
@@ -1053,13 +1137,10 @@ class StateController:
             return
         set_id: str = library_row_id(episodes[self._selected])
         listed: list[str] = [library_row_id(item) for item in episodes]
-        marked: tuple[str, ...] = tuple(item for item in listed if item in self._library_marks)
         if key == "delete":
-            self._delete_now(marked or (set_id,))
-        elif key == "space":
-            self._library_marks.symmetric_difference_update({set_id})
-        elif key == "a":
-            self._library_marks = set() if len(marked) == len(listed) else set(listed)
+            self._delete_sets(tuple(item for item in listed if item in self._marks) or (set_id,))
+        elif key in {"space", "a"}:
+            self._mark(listed, every=key == "a")
         if key in {"delete", "space", "a"}:
             return
         if key == "d":
@@ -1108,7 +1189,7 @@ class StateController:
             return
         title: LibraryTitle = titles[self._selected]
         self._view_generation += 1
-        self._library_marks.clear()
+        self._marks.clear()
         self._library_title = title.key
         self._selected = 0
         self._offsets[self._viewport()] = 0
@@ -1118,7 +1199,7 @@ class StateController:
     def _close_title(self) -> None:
         key: str | None = self._library_title
         self._view_generation += 1
-        self._library_marks.clear()
+        self._marks.clear()
         self._library_title = None
         keys: list[str] = [item.key for item in self._titles()]
         self._selected = keys.index(key) if key in keys else min(self._selected, max(len(keys) - 1, 0))
@@ -1186,17 +1267,22 @@ class StateController:
             library_row_id(item) for item in titles[self._selected].sets if not item.get("restoring")
         )
         if set_ids:
-            self._delete_now(set_ids)
+            self._delete_sets(set_ids)
 
-    def _delete_now(self, set_ids: tuple[str, ...]) -> None:
+    def _delete_sets(self, set_ids: tuple[str, ...]) -> None:
+        batch: str = uuid4().hex
+        self._removals[batch] = Removal(single=len(set_ids) == 1)
+        self._delete_now(set_ids, batch)
+
+    def _delete_now(self, set_ids: tuple[str, ...], batch: str) -> None:
         self._hidden.update(dict.fromkeys(set_ids, ""))
-        self._library_marks.clear()
+        self._marks.clear()
         self._selected = min(self._selected, max(len(self._deletable_ids()) - 1, 0))
         self._settle_title()
         self._notify("")
         self._show_stopped()
         threading.Thread(
-            target=self._delete_hidden, args=(set_ids,), name="anishift-library-delete", daemon=True
+            target=self._delete_hidden, args=(set_ids, batch), name="anishift-library-delete", daemon=True
         ).start()
 
     def _show_stopped(self, before: str = "") -> None:
@@ -1205,12 +1291,11 @@ class StateController:
             self._notify(" · ".join(part for part in (before, stopped_notice(self._stopped)) if part))
             self._notice_persistent = True
 
-    def _delete_hidden(self, set_ids: tuple[str, ...]) -> None:
+    def _delete_hidden(self, set_ids: tuple[str, ...], batch: str) -> None:
         session: ResidentSession | None = None
         pending: list[str] = list(set_ids)
         deleted: int = 0
         refusal: str = ""
-        batch: str = uuid4().hex
         try:
             session = self._parent.new_session()
             while pending:
@@ -1225,14 +1310,21 @@ class StateController:
                 session.close()
             for set_id in pending:
                 self._settle_deletion(set_id, "")
-        notice: str = deleted_notice(deleted, len(set_ids), refusal)
         with self._lock:
-            if self._tab in {_Tab.FILES, _Tab.PROGRESS} and not self._stop.is_set():
-                self._notify(notice)
-                self._notice_persistent = True
-                self._show_stopped(notice)
-                self._deletion_notice = deleted > 0
+            self._removals[batch].deleted += deleted
+            self._show_removal(batch, refusal, (_Tab.FILES, _Tab.PROGRESS))
         self._invalidate()
+
+    def _show_removal(self, batch: str, refusal: str, tabs: tuple[int, ...]) -> None:
+        removal: Removal = self._removals[batch]
+        removal.refusal = removal.refusal or refusal
+        if self._tab not in tabs or self._stop.is_set():
+            return
+        notice: str = removal.notice()
+        self._notify(notice)
+        self._notice_persistent = True
+        self._show_stopped(notice)
+        self._deletion_notice = removal.deleted > 0
 
     def _settle_deletion(self, set_id: str, operation: str) -> None:
         with self._lock:
@@ -1257,34 +1349,54 @@ class StateController:
         self._stopped.extend(stopped)
         return bool(stopped)
 
-    def _cancel_now(self, target: tuple[str, str]) -> None:
-        self._cancelled.add(target)
+    def _cancel_now(
+        self, targets: tuple[tuple[str, str], ...], batch: str, rows: Mapping[tuple[str, str], int]
+    ) -> None:
+        self._cancelled.update(targets)
+        self._marks.clear()
         self._selected = min(self._selected, max(len(self._processing_rows()) - 1, 0))
         self._notify("")
+        self._show_stopped()
+        self._cancelling += 1
         threading.Thread(
-            target=self._cancel_hidden, args=(target,), name="anishift-processing-cancel", daemon=True
+            target=self._cancel_hidden, args=(targets, batch, rows), name="anishift-processing-cancel", daemon=True
         ).start()
 
-    def _cancel_hidden(self, target: tuple[str, str]) -> None:
+    def _cancel_hidden(
+        self, targets: tuple[tuple[str, str], ...], batch: str, rows: Mapping[tuple[str, str], int]
+    ) -> None:
         session: ResidentSession | None = None
-        notice: str = ""
+        pending: list[tuple[str, str]] = list(targets)
+        refusal: str = ""
         try:
             session = self._parent.new_session()
-            session.command(*cancel_command(target))
+            while pending:
+                problem: str = _cancelled_problem(session, pending[0], batch)
+                self._settle_cancel(pending.pop(0), problem, batch, rows)
+                refusal = refusal or problem
         except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
-            notice = refusal_text(error)
+            refusal = refusal or refusal_text(error)
         finally:
             if session is not None:
                 session.close()
+            for target in pending:
+                self._settle_cancel(target, refusal or "interrupted", batch, rows)
         with self._lock:
-            if notice:
-                old: list[str] = self._processing_row_ids()
-                self._cancelled.discard(target)
-                if self._tab == _Tab.PROGRESS and not self._history_open:
-                    self._selected = _kept(old, self._processing_row_ids(), self._selected)
-            if notice and self._tab == _Tab.PROGRESS and not self._stop.is_set():
-                self._notify(notice)
-                self._notice_persistent = True
+            self._cancelling -= 1
+            self._show_removal(batch, refusal, (_Tab.PROGRESS,))
+        self._invalidate()
+
+    def _settle_cancel(
+        self, target: tuple[str, str], problem: str, batch: str, rows: Mapping[tuple[str, str], int]
+    ) -> None:
+        with self._lock:
+            if not problem:
+                self._removals[batch].cancelled += rows.get(target, 1)
+                return
+            old: list[str] = self._processing_row_ids()
+            self._cancelled.discard(target)
+            if self._tab == _Tab.PROGRESS and not self._history_open:
+                self._selected = _kept(old, self._processing_row_ids(), self._selected)
         self._invalidate()
 
     def _unsettled_cancels(self, snapshot: Mapping[str, object]) -> set[tuple[str, str]]:
@@ -1297,35 +1409,48 @@ class StateController:
         return {target for target in self._cancelled if target in listed}
 
     def _undo_now(self) -> None:
-        if any(not pending.answered for pending in self._restoring.values()) or "" in self._hidden.values():
+        waits: str = UNDO_WAITS if self._cancelling or "" in self._hidden.values() else ""
+        if self._undoing:
+            waits = _UNDO_RUNS
+        if waits:
+            self._notify(waits)
+            self._notice_persistent = True
             return
+        processing: bool = self._tab == _Tab.PROGRESS
         set_ids: tuple[str, ...] = ()
-        for target in undo_targets(self._snapshot):
+        for target in undo_targets(self._snapshot, processing=processing):
             set_ids = (*set_ids, str(target["set_id"]))
             self._restoring[str(target["set_id"])] = PendingRestore(str(target["operation_id"]))
+        self._undoing = True
         self._notify("")
-        threading.Thread(target=self._undo_shown, args=(set_ids,), name="anishift-library-undo", daemon=True).start()
+        threading.Thread(
+            target=self._undo_shown, args=(set_ids, processing), name="anishift-library-undo", daemon=True
+        ).start()
 
-    def _undo_shown(self, set_ids: tuple[str, ...]) -> None:
+    def _undo_shown(self, set_ids: tuple[str, ...], processing: bool) -> None:
         session: ResidentSession | None = None
-        operation: str = ""
+        undone: UndoneRemoval = UndoneRemoval()
         notice: str = ""
         try:
             session = self._parent.new_session()
-            operation = session.undo_deletion()
+            undone = session.undo_removal(processing=processing)
+            _perform_all(session, [partial(_retry_group, group_id=item) for item in undone.retry_groups])
+            notice = _undone_notice(undone)
         except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
-            notice = refusal_text(error)
+            running: bool = isinstance(error, ControlError) and error.reason == "library_deleting"
+            notice = UNDO_WAITS if running else refusal_text(error)
         finally:
             if session is not None:
                 session.close()
         with self._lock:
+            self._undoing = False
             for set_id in set_ids:
                 self._restoring.pop(set_id, None)
-            for item in batch_deletions(self._snapshot, operation) if operation else ():
+            for item in batch_deletions(self._snapshot, undone.operation_id) if undone.operation_id else ():
                 self._restoring[str(item["set_id"])] = PendingRestore(str(item["operation_id"]), answered=True)
-            if notice and self._tab in {_Tab.FILES, _Tab.PROGRESS} and not self._stop.is_set():
+            if self._tab in {_Tab.FILES, _Tab.PROGRESS} and not self._stop.is_set():
                 self._notify(notice)
-                self._notice_persistent = True
+                self._notice_persistent = bool(notice)
         self._invalidate()
 
     def _show_details(self, session: ResidentSession, set_id: str, generation: int) -> None:
@@ -1876,15 +2001,21 @@ class StateController:
         if self._tab != _Tab.PROGRESS:
             return []
         materials: list[Mapping[str, object]] = self._processing_rows()
+        covered: Counter[tuple[str, str] | None] = Counter(cancel_target(item) for item in materials)
         console: Console = Console(width=width)
         reasons: list[list[Text]] = [
-            [] if (reason := failure_reason(item)) is None else list(reason.wrap(console, width)) for item in materials
+            []
+            if (reason := failure_reason(item) or shared_removal(item, covered[cancel_target(item)])) is None
+            else list(reason.wrap(console, width))
+            for item in materials
         ]
         hovered: int | None = self._hovered
         shown: int = hovered if hovered is not None and hovered < len(materials) else self._selected
         lines: list[Text] = reasons[shown] if shown < len(reasons) else []
         height: int = max(map(len, reasons), default=0)
-        return [*lines, *(Text() for _ in range(height - len(lines)))]
+        marked: int = len(self._marks.intersection(row_ids(materials)))
+        counted: list[Text] = [Text(f"Zaznaczone: {marked}", style="gray")] if marked else []
+        return [*counted, *lines, *(Text() for _ in range(height - len(lines)))]
 
     def _help_body(self, columns: int, rows: int) -> Text:
         width: int = max(columns - 4, 1)
@@ -1980,7 +2111,7 @@ class StateController:
                 shown,
                 "",
                 crumbs=("Biblioteka", safe_text(title.title)),
-                marked=frozenset(self._library_marks),
+                marked=frozenset(self._marks),
                 covers=(title.cover_id,) * len(title.sets),
             )
         field: TextInput | None = self._library_input
@@ -2157,7 +2288,10 @@ class StateController:
         names: tuple[str, ...] = tuple(self._material_label(item) for item in items)
         measured: list[tuple[str, float | None]] = [self._processing_phase(item) for item in items]
         phases: tuple[str, ...] = tuple(phase for phase, _ in measured)
-        for item, name, (phase, fraction) in zip(items, names, measured, strict=True):
+        identities: list[str] = row_ids(items)
+        marking: bool = not self._marks.isdisjoint(identities)
+        columns -= _MARK_COLUMNS if marking else 0
+        for item, name, identity, (phase, fraction) in zip(items, names, identities, measured, strict=True):
             if item.get("stage") == "processing":
                 line: Text = self._runs[str(item["run_id"])][1].render_group(
                     str(item["group_id"]), columns, status=phase, label=name, names=names, phases=phases
@@ -2173,7 +2307,7 @@ class StateController:
                     names=names,
                     phases=phases,
                 )
-            entries.append(line)
+            entries.append(_marked(line, identity in self._marks) if marking else line)
         return entries
 
     def _processing_phase(self, item: Mapping[str, object]) -> tuple[str, float | None]:
@@ -2246,6 +2380,10 @@ class StateController:
         return row_ids(self._processing_rows(snapshot))
 
 
+def _marked(line: Text, marked: bool) -> Text:
+    return Text("[x] " if marked else "[ ] ", style="brand_accent" if marked else "gray").append_text(line)
+
+
 def _status_keys(status: Text) -> Text:
     return mark_keys(mark_inert(status), {"O": _AUTOMATION_KEY})
 
@@ -2283,6 +2421,45 @@ def _moved(selected: int, key: str, count: int, page: int) -> int:
 def _kept(old: Sequence[object], new: Sequence[object], position: int) -> int:
     identifier: object = old[position] if position < len(old) else None
     return new.index(identifier) if identifier in new else min(position, max(len(new) - 1, 0))
+
+
+def _undone_notice(undone: UndoneRemoval) -> str:
+    """Return what one Ctrl+Z ordered again and what it could not take back, or nothing for restored files alone."""
+    count: int = undone.ordered + len(undone.retry_groups)
+    ordered: str = f"Zamówiono ponownie · {count} {plural(count, 'odcinek', 'odcinki', 'odcinków')}" if count else ""
+    problem: str = (
+        refusal_text(ControlError(undone.problem, reason=undone.problem, answered=True)) if undone.problem else ""
+    )
+    return " · ".join(part for part in (ordered, problem) if part)
+
+
+def _cancelled_problem(session: ResidentSession, target: tuple[str, str], batch: str) -> str:
+    try:
+        session.command(*cancel_command(target, batch))
+    except (AniShiftError, ControlError, OSError, ValueError, TypeError) as error:
+        return refusal_text(error)
+    return ""
+
+
+def _retry_group(session: ResidentSession, *, group_id: str) -> None:
+    _execute_retry(session, session.retry_proposal(group_id))
+
+
+def _order_again(session: ResidentSession, *, admission_id: str) -> None:
+    session.command("episode_reorder", {"admission_id": admission_id})
+
+
+def _perform_all(session: ResidentSession, jobs: Sequence[Callable[[ResidentSession], object]]) -> None:
+    """Perform every job, then name how many were refused and why the first one was."""
+    refusals: list[str] = []
+    for job in jobs:
+        try:
+            job(session)
+        except (AniShiftError, ControlError, OSError, ValueError) as error:
+            refusals.append(refusal_text(error))
+    if refusals:
+        done: str = f"Ponowiono {len(jobs) - len(refusals)} z {len(jobs)} · " if len(jobs) > 1 else ""
+        raise ValueError(f"{done}{refusals[0]}")
 
 
 def _execute_retry(session: ResidentSession, proposal: RetryProposal) -> None:

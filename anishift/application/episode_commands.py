@@ -106,6 +106,7 @@ class EpisodeReason(StrEnum):
     SUBSCRIPTION_CHECKING = "subscription_checking"
     SUBSCRIPTION_CHECK_SKIPPED = "subscription_check_skipped"
     SUBSCRIPTION_EXHAUSTED = "subscription_exhausted"
+    SUBSCRIPTION_CANCELLED = "subscription_cancelled"
 
 
 @dataclass(frozen=True, slots=True)
