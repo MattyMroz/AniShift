@@ -94,8 +94,12 @@ co pobrał. Wynik jest dla jednej osoby, na jej komputerze.
 - Postęp większy niż liczba odcinków MAL po cichu przycina, a ocenę spoza 0–10 odrzuca kodem 400.
 - Usunięcie wpisu, którego nie ma, zwraca 200, więc można je bezpiecznie powtórzyć.
 - Wyszukiwarka mang zwraca też nowelki (`light_novel`).
+- Kod AniShift na prawdziwym koncie (2026-12-23): wyszukiwarka oddaje stan z listy taki sam jak pełny odczyt, `score=0`
+  i postęp 0 są zapisywane, a obniżenie liczby odcinków razem ze statusem Oglądam działa. Jedna zmiana trwa około 3 sekund.
 
 ### Jednorazowy porządek
+
+Zrobiony 2026-12-23: każda zmiana została potwierdzona ponownym odczytem listy.
 
 - Liczniki tytułów Oglądam, Odłożone i Porzucone zmniejszają się o jeden, bo właściciel wpisywał numer następnego odcinka.
   Zero zostaje zerem.
