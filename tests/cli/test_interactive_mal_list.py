@@ -711,6 +711,53 @@ def test_covers_are_fetched_only_around_the_cursor_and_once(tmp_path: Path) -> N
     assert "" in tab.body(120, 32, None).plain
 
 
+def test_a_cover_that_failed_is_tried_again_on_the_next_visit(tmp_path: Path) -> None:
+    fetched: list[str] = []
+
+    def download(address: str) -> bytes | None:
+        fetched.append(address)
+        return None if len(fetched) == 1 else _png()
+
+    tab: MalListTab = MalListTab(
+        cast("ResidentSession", _Owner((_entry(1, "Alpha", picture_url="https://cdn.myanimelist.net/1.jpg"),))),
+        lambda: None,
+        clock=lambda: _NOW,
+        covers=cast("CoverImages", _Covers()),
+        covers_directory=lambda: tmp_path,
+        download=download,
+        run=_now,
+    )
+    tab.enter()
+    tab.body(120, 32, None)
+    tab.body(120, 32, None)
+    assert len(fetched) == 1
+    tab.leave()
+    tab.enter()
+    tab.body(120, 32, None)
+
+    assert len(fetched) == 2
+    assert [path.name for path in tmp_path.glob("*.jpg")] == ["1.jpg"]
+
+
+def test_a_change_announced_during_a_reading_is_read_after_it(owner: _Owner, monkeypatch: pytest.MonkeyPatch) -> None:
+    tab: MalListTab = _tab(owner)
+    answer: Callable[..., Mapping[str, object]] = owner.command
+
+    def command(kind: str, payload: Mapping[str, object] | None = None, **options: float) -> Mapping[str, object]:
+        page: Mapping[str, object] = answer(kind, payload, **options)
+        if kind == "list_show" and len(owner.entries) > 1:
+            owner.entries = owner.entries[:1]
+            tab.changed()
+        return page
+
+    monkeypatch.setattr(owner, "command", command)
+    tab.enter()
+
+    assert "Delta" in tab.body(120, 32, None).plain
+    assert "Alpha" not in tab.body(120, 32, None).plain
+    assert owner.kinds().count("list_show") == 2
+
+
 def test_the_stored_covers_stay_inside_their_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "_COVER_STORE_BYTES", 2000)
     entries: tuple[ListRow, ...] = tuple(

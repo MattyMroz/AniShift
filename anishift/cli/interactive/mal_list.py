@@ -306,6 +306,10 @@ class _Fetcher:
                 self._stored = set(stored_covers(self._directory()))
             return frozenset(self._stored)
 
+    def retry_failed(self) -> None:
+        with self._lock:
+            self._failed.clear()
+
     def want(self, addresses: Sequence[tuple[int, str]]) -> None:
         stored: frozenset[int] = self.stored()
         with self._lock:
@@ -407,6 +411,8 @@ class MalListTab:
             opened: threading.Event = threading.Event()
             self._open = opened
             self._attempted = None
+        if self._fetcher is not None:
+            self._fetcher.retry_failed()
         self._reload()
         self._run_ticker(opened)
 
@@ -452,16 +458,17 @@ class MalListTab:
         self._run(self._load)
 
     def _load(self) -> None:
-        try:
-            while True:
+        reading: bool = True
+        while reading:
+            try:
                 self._read()
+            except Exception:
                 with self._lock:
-                    if not self._dirty:
-                        break
-                    self._dirty = False
-        finally:
+                    self._loading = self._dirty = False
+                raise
             with self._lock:
-                self._loading = False
+                reading, self._dirty = self._dirty, False
+                self._loading = reading
         self._invalidate()
         self._reread_old()
 
