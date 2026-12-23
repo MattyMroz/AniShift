@@ -11,6 +11,9 @@ from typing import Final
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
+_YOUTUBE_WATCH_URL: Final[str] = "https://www.youtube.com/watch?v="
+"""Address a validated YouTube video ID is appended to."""
+
 _COUR_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:part|cour)\s*\d+\b", re.IGNORECASE)
 """Marker of a later broadcast block of one season, which the catalog lists as its own entry."""
 
@@ -97,6 +100,60 @@ class TitleCandidate:
     def is_cour(self) -> bool:
         """Whether this entry continues the season before it instead of opening a new one."""
         return is_cour_title(self.romaji, self.english)
+
+
+class SeasonName(StrEnum):
+    """Quarter of a year as AniList names it, in calendar order starting with January."""
+
+    WINTER = "WINTER"
+    SPRING = "SPRING"
+    SUMMER = "SUMMER"
+    FALL = "FALL"
+
+
+@dataclass(frozen=True, slots=True)
+class BroadcastSeason:
+    """One anime season: a year and its quarter."""
+
+    year: int
+    name: SeasonName
+
+    @classmethod
+    def of(cls, day: date) -> BroadcastSeason:
+        """Return the season *day* falls in."""
+        return cls(day.year, tuple(SeasonName)[(day.month - 1) // 3])
+
+    def previous(self) -> BroadcastSeason:
+        """Return the season before this one."""
+        return self._shifted(-1)
+
+    def following(self) -> BroadcastSeason:
+        """Return the season after this one."""
+        return self._shifted(1)
+
+    def _shifted(self, step: int) -> BroadcastSeason:
+        names: tuple[SeasonName, ...] = tuple(SeasonName)
+        year: int
+        quarter: int
+        year, quarter = divmod(self.year * len(names) + names.index(self.name) + step, len(names))
+        return BroadcastSeason(year, names[quarter])
+
+
+@dataclass(frozen=True, slots=True)
+class SeasonTitle:
+    """One title of a season with the facts the search candidate does not carry."""
+
+    candidate: TitleCandidate
+    mal_id: int | None
+    genres: tuple[str, ...]
+    studios: tuple[str, ...]
+    next_airing: EpisodeAiring | None
+    trailer_id: str | None
+    """YouTube video ID of the trailer, already checked to be eleven safe characters."""
+
+    def trailer_url(self) -> str | None:
+        """Return the YouTube address of the trailer, or ``None`` without one."""
+        return None if self.trailer_id is None else _YOUTUBE_WATCH_URL + self.trailer_id
 
 
 def _is_latin(text: str) -> bool:

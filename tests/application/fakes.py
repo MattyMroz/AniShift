@@ -21,7 +21,15 @@ from anishift.application.planning import PlanTask, RunSettingsSnapshot, TaskKin
 from anishift.application.results import ArtifactSnapshot, TaskResult
 from anishift.application.scheduler_contracts import TaskHandler, TaskProgressSink
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError
-from anishift.services.catalog import PrequelEntry, SeasonAiring, TitleCandidate, TitleCatalogError, TitleStatus
+from anishift.services.catalog import (
+    BroadcastSeason,
+    PrequelEntry,
+    SeasonAiring,
+    SeasonTitle,
+    TitleCandidate,
+    TitleCatalogError,
+    TitleStatus,
+)
 from anishift.services.media import ContainerKind, MediaCatalog, MediaTrack, MediaTrackKind
 from anishift.services.subtitles import DisplayedLine, SpokenLine
 from anishift.services.translation.protocols import TranslationCancellation, TranslationObserver
@@ -158,6 +166,9 @@ class FakeEpisodeCatalogue:
         self.media_format: str = media_format
         self.down: bool = False
         self.franchised: list[int] = []
+
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        raise AssertionError(season)
 
     def search(self, text: str, *, limit: int = 7) -> tuple[TitleCandidate, ...]:
         raise AssertionError((text, limit))
