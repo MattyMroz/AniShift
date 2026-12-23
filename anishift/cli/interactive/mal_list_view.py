@@ -150,7 +150,7 @@ _GENRE_ICONS: Final[Mapping[str, str]] = MappingProxyType(
         "Idols (Male)": "🕺",
         "Isekai": "🌀",
         "Iyashikei": "🍃",
-        "Love Polygon": "🔺",
+        "Love Polygon": "📐",
         "Love Status Quo": "🥰",
         "Magical Sex Shift": "🔄",
         "Mahou Shoujo": "🪄",
