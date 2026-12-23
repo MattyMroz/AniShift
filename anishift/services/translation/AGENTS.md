@@ -43,4 +43,4 @@ Serwis tłumaczenia: synchroniczna fasada `TranslationService` nad jednym silnik
 - `translation` NIGDY nie importuje `anishift.services.llm` — silnik LLM dostaje protokół `LlmCompleter` przez DI. `protocols.py`
 - Per-request limit znaków NIE jest w `TranslationConfig` — to twardy limit silnika (Google 15000, DeepL 128 KiB), by fasada nie mogła go zaniżyć. `config.py`
 - `TARGET_LANG = "pl"` zawsze — config nie niesie języka docelowego. `constants.py`
-- `_run` scala `spoken` i tekstowe `displayed` chronologicznie do jednego wywołania. LLM zachowuje każde `spoken` i deduplikuje `displayed`; Google/DeepL deduplikują oba. `service.py`
+- `_run` scala `spoken` i tekstowe `displayed` chronologicznie do jednego wywołania. LLM zachowuje każde `spoken` i deduplikuje `displayed`; Google/DeepL deduplikują oba. Powtórkę `displayed` rozpoznaje `DisplayedLine.identity` (puste: sam tekst), więc część szyldu wieloczęściowego powtarza się tylko z całym szyldem. `service.py`
