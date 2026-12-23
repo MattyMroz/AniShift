@@ -569,6 +569,7 @@ class _Count:
         self._opened: int | None = number
         self._known: int | None = limit
         self._full: int | None = number if completed else None
+        self._completed: bool = completed
         self._replaced: int | None = None
         self._filled: bool = False
         self._digits: int = len(str(limit or max(number or 0, _SPARE_NUMBER)))
@@ -581,7 +582,9 @@ class _Count:
     @property
     def lowered(self) -> bool:
         """Whether the number is below the full one, which a completed entry always has."""
-        return self.number is not None and (self._full is None or self.number < self._full)
+        if self.number is None or (self._completed and not self.moved):
+            return False
+        return self._full is None or self.number < (self._known or self._full)
 
     def text(self) -> str:
         """Return the number beside the length of the title, as wide for every number."""
@@ -747,37 +750,21 @@ class EntryForm:
 
     def edits(self, rows: Sequence[ListRow]) -> dict[int, EntryEdit]:
         """Return what the owner changed in the form as the edit of each of *rows*."""
-        if self.marked:
-            return {row.title.mal_id: self._marked_edit(row) for row in rows}
-        status, score = self._opened
-        if self.adding:
-            edit: EntryEdit = _written(self.status, self._score, [count.number for count in self._counts])
-        else:
-            moved: bool = any(count.moved for count in self._counts)
-            edit = _written(
-                self.status if moved or self.status is not status else None,
-                self._score if self._score != score else None,
-                [count.number if count.moved else None for count in self._counts],
-            )
-        return {row.title.mal_id: edit for row in rows}
+        return {row.title.mal_id: self._edit(row) for row in rows}
 
-    def _marked_edit(self, row: ListRow) -> EntryEdit:
-        listed: MalListed = row.listed or MalListed()
-        lengths: tuple[tuple[int | None, int | None], ...] = (
-            (row.title.parts, listed.progress),
-            (row.title.volumes, listed.volumes),
+    def _edit(self, row: ListRow) -> EntryEdit:
+        if self.adding:
+            return _written(self.status, self._score, [count.number for count in self._counts])
+        status, score = self._opened
+        numbers: list[int | None] = [
+            min(count.number, limit or _LONGEST) if count.moved and count.number is not None else None
+            for count, limit in zip(self._counts, (row.title.parts, row.title.volumes), strict=False)
+        ]
+        return _written(
+            _status_beside(row, numbers) if self.status is status else self.status,
+            None if self._score == score else self._score,
+            numbers,
         )
-        numbers: list[int | None] = []
-        status: MalStatus | None = self.status
-        for count, (limit, current) in zip(self._counts, lengths, strict=False):
-            number: int | None = None if count.number is None else min(count.number, limit or _LONGEST)
-            numbers.append(number)
-            if number is None:
-                continue
-            status = status or listed.status
-            if status is MalStatus.COMPLETED and number < (limit or current or 0):
-                status = MalStatus.CURRENT
-        return _written(status, self._score, numbers)
 
     def _step(self, direction: int) -> None:
         self._end_typing()
@@ -798,6 +785,15 @@ class EntryForm:
             else:
                 count.restore()
         self._chosen = status
+
+
+def _status_beside(row: ListRow, numbers: Sequence[int | None]) -> MalStatus | None:
+    title, listed = row.title, row.listed or MalListed()
+    if listed.status is not MalStatus.COMPLETED:
+        return listed.status if numbers[0] is not None and numbers[0] == title.parts else None
+    highest: tuple[int, ...] = (title.parts or listed.progress or 0, title.volumes or listed.volumes or 0)
+    lowered: bool = any(number is not None and number < full for number, full in zip(numbers, highest, strict=False))
+    return MalStatus.CURRENT if lowered else None
 
 
 def _written(status: MalStatus | None, score: int | None, numbers: Sequence[int | None]) -> EntryEdit:

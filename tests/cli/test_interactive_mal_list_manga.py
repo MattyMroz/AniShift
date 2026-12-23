@@ -233,18 +233,14 @@ def test_manga_keys_without_effect_answer_with_words_of_reading(
 @pytest.mark.parametrize(
     ("name", "keys", "shown", "edit"),
     [
-        ("Umi", ("down", "down", "text:9"), ("Czytam", "brak", "9/100", "1/10"), {"status": "current", "progress": 9}),
+        ("Umi", ("down", "down", "text:9"), ("Czytam", "brak", "9/100", "1/10"), {"progress": 9}),
+        ("Umi", ("down", "down", "down", "right"), ("Czytam", "brak", "3/100", "2/10"), {"volumes": 2}),
+        ("Umi", ("down", "down", "down", "text:5", "text:0"), ("Czytam", "brak", "3/100", "10/10"), {"volumes": 10}),
         (
-            "Umi",
+            "Neko",
             ("down", "down", "down", "right"),
-            ("Czytam", "brak", "3/100", "2/10"),
-            {"status": "current", "volumes": 2},
-        ),
-        (
-            "Umi",
-            ("down", "down", "down", "text:5", "text:0"),
-            ("Czytam", "brak", "3/100", "10/10"),
-            {"status": "current", "volumes": 10},
+            ("Czytam", "9", "100/100", "3/10"),
+            {"status": "current", "volumes": 3},
         ),
         (
             "Umi",

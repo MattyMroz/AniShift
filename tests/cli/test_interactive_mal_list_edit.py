@@ -32,7 +32,7 @@ from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoin
 from anishift.cli.interactive.state import StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import TOO_MANY_CONNECTIONS, ControlError, ControlErrorCode
-from anishift.services.mal import MalEntry, MalKind, MalListed, MalStatus
+from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalStatus
 
 pytestmark = pytest.mark.unit
 
@@ -826,7 +826,7 @@ def test_backspace_takes_the_score_back_to_none(panel: StateController, owner: _
         ("Alpha", ("down", *["right"] * 9), ("Oglądam", "10", "2/13"), {"score": 10}),
         ("Alpha", ("right",), ("Obejrzane", "8", "13/13"), {"status": "completed", "progress": 13}),
         ("Alpha", ("right", "right"), ("Odłożone", "8", "2/13"), {"status": "on_hold"}),
-        ("Alpha", ("down", "down", "right"), ("Oglądam", "8", "3/13"), {"status": 1, "progress": 3}),
+        ("Alpha", ("down", "down", "right"), ("Oglądam", "8", "3/13"), {"progress": 3}),
         ("Alpha", ("down", "down", "text:1", "text:3"), ("Oglądam", "8", "13/13"), {"progress": 13}),
         ("Alpha", ("down", "down", "text:9", "text:9"), ("Oglądam", "8", "13/13"), {"progress": 13}),
         ("Alpha", ("down", "down", "text:1", "text:0", "backspace"), ("Oglądam", "8", "1/13"), {}),
@@ -879,6 +879,62 @@ def test_the_form_keeps_13_of_13_with_watching_and_clears_a_score(panel: StateCo
 
     assert owner.listed("Alpha") == (MalStatus.CURRENT, 0, 13)
     assert _said(panel).startswith(f"Alpha · 13/13 · bez oceny · {_UNDO}")
+
+
+@pytest.mark.parametrize(
+    ("name", "keys", "edit", "after"),
+    [
+        ("Alpha", ("down", "down", "text:6"), {"progress": 6}, (MalStatus.ON_HOLD, 8, 6)),
+        ("Bravo", ("down", "down", "right"), {"progress": 2}, (MalStatus.ON_HOLD, None, 2)),
+        ("Echo", ("down", "down", "left"), {"progress": 2}, (MalStatus.ON_HOLD, None, 2)),
+        (
+            "Alpha",
+            ("down", "down", "text:1", "text:3"),
+            {"status": "current", "progress": 13},
+            (MalStatus.CURRENT, 8, 13),
+        ),
+        ("Delta", ("down", "down", "left"), {"status": "current"}, (MalStatus.CURRENT, None, 0)),
+        ("Golf", ("down", "down", "left"), {"status": "current", "progress": 39}, (MalStatus.CURRENT, 9, 39)),
+    ],
+)
+def test_episodes_from_the_form_leave_the_status_from_the_phone(  # noqa: PLR0913, PLR0917
+    panel: StateController,
+    owner: _Editing,
+    name: str,
+    keys: tuple[str, ...],
+    edit: dict[str, object],
+    after: tuple[object, ...],
+) -> None:
+    _on(panel, name)
+    _keys(panel, "enter", *keys)
+    owner.phone(name, status=MalStatus.ON_HOLD)
+    _keys(panel, "escape")
+
+    assert _edits(owner) == [edit]
+    assert owner.listed(name) == after
+
+
+def test_episodes_of_marked_entries_leave_the_status_from_the_phone(panel: StateController, owner: _Editing) -> None:
+    _on(panel, "Alpha")
+    _keys(panel, "space", "down", "space", "enter", "down", "down", "text:6")
+    owner.phone("Alpha", status=MalStatus.ON_HOLD)
+    _keys(panel, "escape")
+
+    assert _edits(owner) == [{"progress": 6}, {"progress": 6}]
+    assert owner.listed("Alpha") == (MalStatus.ON_HOLD, 8, 6)
+
+
+@pytest.mark.parametrize("key", ["text:+", "text:-"])
+def test_a_step_leaves_the_status_to_the_rule_of_the_resident(
+    panel: StateController, owner: _Editing, key: str
+) -> None:
+    _on(panel, "Alpha")
+    panel.handle_key(key)
+    row: ListRow = _LISTED[0]
+
+    assert _edits(owner) == [{"step": 1 if key == "text:+" else -1}]
+    change: MalChange = edited(MalEntry(row.title, row.listed), EntryEdit(step=1 if key == "text:+" else -1))
+    assert change.status is None
 
 
 def test_a_score_from_the_form_never_moves_the_episodes_marked_on_the_phone(

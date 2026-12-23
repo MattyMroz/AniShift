@@ -106,8 +106,9 @@ wierszu pod kursorem.
   - Odcinki: `←→` o jeden; pierwsza cyfra zastępuje liczbę, następne dopisują, `Backspace` kasuje ostatnią. Liczba
     większa niż długość serii zatrzymuje się na długości.
   - Zmniejszenie odcinków przy statusie Obejrzane przełącza go w formularzu na Oglądam.
-  - Zapis wysyła tylko to, co właściciel zmienił, żeby sama ocena nie cofnęła odcinków zaznaczonych na telefonie. Pełna
-    liczba odcinków ze statusem Oglądam zostaje dokładnie taka.
+  - Zapis wysyła tylko to, co właściciel zmienił, żeby sama ocena nie cofnęła odcinków zaznaczonych na telefonie, a same
+    odcinki statusu. Razem z odcinkami status idzie tylko wtedy, gdy od nich zależy: przy zejściu z Obejrzane i przy
+    pełnej liczbie, bo inaczej pełna liczba ze statusem Oglądam zmieniłaby się w Obejrzane, a ma zostać dokładnie taka.
   - Gdy wpis zmieniono na MAL w trakcie edycji, zapis nie wychodzi, a formularz pokazuje nowe wartości i mówi o tym. Ocena
     wpisana w formularzu zostaje, gdy na MAL zmieniły się tylko odcinki, i odwrotnie.
 - **W14. `Space` i `A`** zaznaczają wiersze jak w Anime i Bibliotece (`[x]`). Zmiana więcej niż 20 wpisów naraz pyta o
