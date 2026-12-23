@@ -54,33 +54,14 @@ _LABEL_WORDS: Final[int] = 5
 """Most words of a label ending in a colon at the start of a list item."""
 
 _OPEN_WORDS: Final[frozenset[str]] = frozenset(
-    [
-        "a",
-        "an",
-        "the",
-        "of",
-        "from",
-        "into",
-        "as",
-        "than",
-        "who",
-        "which",
-        "and",
-        "or",
-        "but",
-        "nor",
-        "my",
-        "your",
-        "its",
-        "our",
-        "their",
-    ]
-)
+    {
+        "a", "an", "the", "of", "from", "into", "as", "than", "who", "which", "and", "or", "but", "nor", "my", "your",
+        "its", "our", "their",
+    }
+)  # fmt: skip
 """English words no sentence ends with."""
 
-_LINKING_WORDS: Final[frozenset[str]] = _OPEN_WORDS | frozenset(
-    ["in", "on", "at", "by", "for", "with", "to", "his", "her"]
-)
+_LINKING_WORDS: Final[frozenset[str]] = _OPEN_WORDS | {"in", "on", "at", "by", "for", "with", "to", "his", "her"}
 """Words a title writes in small letters; the last ones may also end a sentence."""
 
 _RE_OPEN_MARK: Final[re.Pattern[str]] = re.compile(r"(?:[,;&-]|['\u2019]s)$")
@@ -126,7 +107,7 @@ def sign_parts(event: SSAEvent, style: SSAStyle | None, *, restyled: str | None 
         return whole
     verses: tuple[StyledVerse, ...] = styled_verses(event.text, style)
     blocks: list[list[int]] = _blocks(verses)
-    frame: float = max((_width(verse, visible_text(verse.raw)) for verse in verses if verse.looks), default=0.0)
+    frame: float = max((_width(verse, visible_text(verse.raw)) for verse in verses if verse.looks), default=0.0) or 1.0
     starts: list[int] = [
         below[0]
         for above, below in pairwise(blocks)

@@ -102,6 +102,12 @@ def test_sign_parts_leaves_a_sign_drawn_as_one_text_whole(source: str) -> None:
 
 
 @pytest.mark.unit
+def test_sign_parts_reads_a_sign_in_a_style_without_a_size() -> None:
+    event: SSAEvent = SSAEvent(style="Sign", text=rf"Night Owl\N{_GREY}So quiet")
+    assert len(sign_parts(event, SSAStyle(fontsize=0))) == 2
+
+
+@pytest.mark.unit
 def test_sign_parts_leaves_a_song_whole() -> None:
     assert _parts(rf"{_BIG}Rain Falls\N{_SMALL}Deszcz pada", style="OP_EN") == ["Rain Falls Deszcz pada"]
 
