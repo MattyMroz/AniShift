@@ -42,11 +42,8 @@ FILTER_KEY: Final[str] = "mal_filter:"
 _SORT_KEY: Final[str] = "text:t"
 """Key a click on the sort name sends."""
 
-_TITLE_CAP: Final[int] = 60
+_TITLE_CAP: Final[int] = 48
 """Widest title cell of the table, so one very long title does not stretch every row."""
-
-_FULL_TITLE_FROM: Final[int] = 40
-"""Title width from which the line under the table repeats the whole title, because the table may cut it."""
 
 _NONE: Final[str] = "–"
 """Shown for a value MyAnimeList does not have."""
@@ -208,14 +205,8 @@ def _anime_row(row: ListRow) -> AnimeRow:
         progress=progress,
         date=season,
         kind=kind,
+        detail=safe_text(row.title.name),
     )
-
-
-def _detail(row: ListRow) -> str:
-    name: str = safe_text(row.title.name)
-    genres: str = safe_text(", ".join(row.title.genres))
-    full: str = name if Text(name).cell_len > _FULL_TITLE_FROM else ""
-    return " · ".join(part for part in (full, genres) if part)
 
 
 # ── Lines ─────────────────────────────────────────────────────────────────────
@@ -348,7 +339,8 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
         row.title.mal_id if row.title.mal_id in model.stored else None for row in window
     )
     highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), covers)
-    notice: str = "\n".join(part for part in (_detail(model.entries[cursor]), model.state) if part)
+    genres: str = safe_text(", ".join(model.entries[cursor].title.genres))
+    notice: str = "\n".join(part for part in (genres, model.state) if part)
     frame: AnimeFrame = render_anime(
         replace(
             probe,

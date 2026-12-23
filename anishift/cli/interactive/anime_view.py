@@ -85,6 +85,9 @@ _TITLE_FLOOR: Final[int] = 12
 _RELEASE_TITLE_FLOOR: Final[int] = 40
 """Fewest release name cells kept before optional release columns are dropped."""
 
+_LIST_TITLE_FLOOR: Final[int] = 24
+"""Fewest title cells of the MyAnimeList table kept before its optional columns are dropped."""
+
 _COLORS: Final[dict[NoticeKind, str]] = {
     NoticeKind.INFO: "gray",
     NoticeKind.SUCCESS: "success",
@@ -441,6 +444,7 @@ def _spec(screen: AnimeScreen) -> _Table:
             (0,) * 6,
             optional=(5, 4, 1, 2),
             right=(1,),
+            floor=_LIST_TITLE_FLOOR,
         )
     return _Table(
         ("Nr", "Tytuł", "Emisja", "Stan"),
@@ -676,7 +680,9 @@ def _footer(  # noqa: PLR0913, PLR0917
         summary.append_text(snapshot.rendered_field or Text(snapshot.field))
     summary.truncate(canvas.width - _MARGIN, overflow="ellipsis")
     notice: str = snapshot.notice
-    if not notice and snapshot.items and snapshot.screen is not AnimeScreen.QUERY:
+    if snapshot.screen is AnimeScreen.LIST:
+        notice = _listed_notice(snapshot, title_width)
+    elif not notice and snapshot.items and snapshot.screen is not AnimeScreen.QUERY:
         item: AnimeRow = snapshot.items[snapshot.cursor]
         full_name: bool = Text(item.title).cell_len > title_width and (
             snapshot.screen is AnimeScreen.RELEASES or not item.detail
@@ -697,6 +703,15 @@ def _footer(  # noqa: PLR0913, PLR0917
         if snapshot.bluray:
             hints.highlight_words((" ".join(BLURAY),), "brand_accent")
         canvas.center(bottom + index, hints)
+
+
+def _listed_notice(snapshot: AnimeSnapshot, title_width: int) -> str:
+    """Return the notice with the whole title first when the table cuts the one under the cursor."""
+    if not 0 <= snapshot.cursor < len(snapshot.items):
+        return snapshot.notice
+    name: str = snapshot.items[snapshot.cursor].detail
+    cut: str = name if Text(name).cell_len > title_width else ""
+    return " · ".join(part for part in (cut, snapshot.notice) if part)
 
 
 def _unshown(snapshot: AnimeSnapshot, item: AnimeRow, canvas: _Canvas, now: float, visible: int) -> str:

@@ -294,7 +294,7 @@ def test_no_line_passes_the_terminal_width_with_long_and_japanese_titles(
     ("columns", "shown", "hidden"),
     [
         (120, ("MAL", "Ty", "Odcinki", "Sezon", "Typ"), ()),
-        (50, ("MAL", "Ty", "Odcinki", "Sezon"), ("Typ",)),
+        (50, ("MAL", "Ty", "Odcinki"), ("Sezon", "Typ")),
     ],
 )
 def test_narrow_terminals_drop_the_least_important_columns_first(
@@ -335,6 +335,31 @@ def test_genres_of_the_cursor_row_stand_under_the_table(panel: StateController) 
     _keys(panel, "down", "down")
 
     assert "Mystery, Romance" in _frame(panel)
+
+
+@pytest.mark.parametrize("columns", [80, 200])
+def test_a_title_the_table_cuts_is_repeated_whole_under_it(panel: StateController, owner: _Owner, columns: int) -> None:
+    name: str = "Shiroi Kage no Monogatari to Kuroi Tokei Daini Ki"
+    owner.entries = (_entry(1, name, season=MalSeason(2025, "summer"), updated=1),)
+    panel._mal.changed()
+
+    lines: list[str] = _frame(panel, columns).splitlines()
+
+    assert any("…" in line and "Odcinki" not in line for line in lines)
+    assert any(name in line for line in lines)
+
+
+def test_the_wheel_can_leave_a_row_without_genres_behind(panel: StateController, owner: _Owner) -> None:
+    owner.entries = tuple(_entry(number, f"Title {number:03}", updated=number) for number in range(1, 101))
+    panel._mal.changed()
+    _frame(panel)
+    panel.handle_key("home")
+    _frame(panel)
+
+    for _ in range(20):
+        panel.scroll(1)
+
+    assert "Title 001" not in _frame(panel)
 
 
 @pytest.mark.parametrize(
