@@ -538,6 +538,32 @@ def test_a_sign_that_fades_in_keeps_the_height_of_its_clip_frame(fade: str) -> N
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "fade", [r"\alpha&HFF&\t(200,500,\alpha&H00&)", r"\alpha&HFF&\t(200,500,\alpha&H00&)\t(4500,4800,\alpha&HFF&)"]
+)
+def test_a_sign_that_fades_in_by_the_edge_stays_on_the_screen(fade: str) -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an7\pos(1600,400)"
+    target: str = "uwaga bardzo groźny pies"
+    plain: str = _fit_measured(f"{{{place}}}Beware of the dog", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of the dog", f"{{{place}{fade}}}{target}", style)
+    assert plain != f"{{{place}}}{target}"
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+def test_a_line_of_hard_spaces_leaves_the_clip_frame_of_a_faded_sign_alone() -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
+    fade: str = r"\alpha&HFF&\t(200,500,\alpha&H00&)"
+    target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog\\N\\h", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog\\N\\h", f"{{{place}{fade}}}{target}", style)
+    assert _scales(plain)
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("show", [r"\alpha&H00&\t(0,100,\fscx100)", r"\t(200,500,\alpha&H00&)"])
 def test_a_sign_shown_against_its_transparent_style_keeps_the_height_of_its_clip_frame(show: str) -> None:
     clear: Color = Color(255, 255, 255, 255)

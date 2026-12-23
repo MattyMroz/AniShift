@@ -131,6 +131,7 @@ class _Member:
     index: int
     event: SSAEvent
     text: str
+    reveal: Callable[[str], str]
     spacing: tuple[int, ...]
     rects: tuple[Rect, ...]
     region: Rect
@@ -227,7 +228,7 @@ def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int,
         source: Rect | None = _union(member.rects)
         laid_out: SSAEvent = scene.target[member.index].copy()
         laid_out.text = texts.get(member.index, laid_out.text)
-        text: Rect | None = _union(screen_rects(laid_out, laid_out.text, scene.profile))
+        text: Rect | None = _union(screen_rects(laid_out, member.reveal(laid_out.text), scene.profile))
         if source is None or text is None:
             continue
         for panel in panels:
@@ -356,12 +357,14 @@ def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile
 
 
 def _reveal(source: SSAEvent, profile: RenderProfile) -> Callable[[str], str]:
-    for change in (str, _without_alpha, _opaque):
-        shown: str = wrap_text(source, change(source.text), profile)
-        widths: tuple[float, ...] = measure_text(source, shown, profile).line_widths
-        if all(width or not verse for verse, width in zip(visible_verses(shown), widths, strict=False)):
-            return change
-    return str
+    changes: tuple[Callable[[str], str], ...] = (str, _without_alpha, _opaque)
+    return min(changes, key=lambda change: _hidden_lines(source, change(source.text), profile))
+
+
+def _hidden_lines(source: SSAEvent, text: str, profile: RenderProfile) -> int:
+    shown: str = wrap_text(source, text, profile)
+    widths: tuple[float, ...] = measure_text(source, shown, profile).line_widths
+    return sum(bool(verse) and not width for verse, width in zip(visible_verses(shown), widths, strict=False))
 
 
 def _without_alpha(text: str) -> str:
@@ -453,7 +456,7 @@ def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> 
     texts: dict[int, str] = _texts(members, chosen, scene.profile)
     report.signs_approximate += measure_text(event, texts[first], scene.profile).status == "approximate"
     report.sign_dialogue_collisions += any(
-        _overlap(screen_rects(member.event, NO_WRAP + texts[member.index], scene.profile), member.dialogue, 0.0) > 0
+        _overlap(_revealed_rects(member, NO_WRAP + texts[member.index], scene.profile), member.dialogue, 0.0) > 0
         for member in members
         if member.dialogue
     )
@@ -668,13 +671,15 @@ def _clip(content: str) -> Rect | None:
 def _member(index: int, text: str, spacing: tuple[int, ...], scene: _Scene) -> _Member:
     source: SSAEvent = scene.source[index]
     near: list[int] = _neighbours(index, scene)
-    exact: bool = measure_text(source, source.text, scene.profile).status == "exact"
-    rects: tuple[Rect, ...] = screen_rects(source, source.text, scene.profile)
+    reveal: Callable[[str], str] = _reveal(source, scene.profile)
+    exact: bool = measure_text(source, reveal(source.text), scene.profile).status == "exact"
+    rects: tuple[Rect, ...] = screen_rects(source, reveal(source.text), scene.profile)
     region: Rect = _region(source.text, scene.profile)
     return _Member(
         index=index,
         event=scene.target[index],
         text=text,
+        reveal=reveal,
         spacing=spacing,
         rects=rects,
         region=region,
@@ -772,7 +777,7 @@ def _excess(
 
 
 def _member_excess(layout: Layout, member: _Member, profile: RenderProfile) -> tuple[float, float]:
-    rects: tuple[Rect, ...] = screen_rects(member.event, NO_WRAP + _render(member, layout, profile), profile)
+    rects: tuple[Rect, ...] = _revealed_rects(member, NO_WRAP + _render(member, layout, profile), profile)
     loss_x, loss_y = _loss(rects, member.region)
     base_x, base_y = member.lost
     framed: bool = member.region != Rect(0, 0, profile.play_res_x, profile.play_res_y)
@@ -782,6 +787,10 @@ def _member_excess(layout: Layout, member: _Member, profile: RenderProfile) -> t
     screen: float = max(0.0, loss_x - base_x - _PIXEL - slack * width, loss_y - base_y - _PIXEL - slack * height)
     grown: float = _overlap(rects, member.near, member.uncertainty) - _overlap(member.rects, member.near, 0.0)
     return screen, max(0.0, grown - _PIXEL)
+
+
+def _revealed_rects(member: _Member, text: str, profile: RenderProfile) -> tuple[Rect, ...]:
+    return screen_rects(member.event, member.reveal(text), profile)
 
 
 def _on_screen(members: Sequence[_Member], profile: RenderProfile) -> list[_Member]:
