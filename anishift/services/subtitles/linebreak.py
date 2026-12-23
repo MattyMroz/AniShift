@@ -25,10 +25,13 @@ from anishift.services.subtitles.text import (
     visible_text,
 )
 from anishift.text.boundaries import BREAKABLE_SPACES
+from anishift.text.gaps import DASHES
 from anishift.text.markers import strip_span_markers
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pysubs2 import SSAEvent, SSAStyle
 
     from anishift.services.subtitles.geometry import RenderProfile, TextBox
@@ -43,6 +46,9 @@ _RE_WORD_BREAK: Final[re.Pattern[str]] = re.compile(r"(\{[^}]*\}|\\[Nn]|" + BREA
 
 NO_WRAP: Final[str] = "{\\q2}"
 """Override that stops libass from wrapping the lines the layout core chose."""
+
+_WRAP: Final[str] = "{\\q0}"
+"""Override that lets libass wrap a line the layout core cannot fit on the screen."""
 
 _RE_WRAP_BLOCK: Final[re.Pattern[str]] = re.compile(r"\{[^}]*\\q[^}]*\}")
 """Override block setting a wrap style; libass keeps the last one of the event."""
@@ -69,7 +75,7 @@ def layout_dialogue(event: SSAEvent, text: str, profile: RenderProfile | None) -
     words: tuple[str, ...] = tuple(word for word in BREAKABLE_SPACES.split(plain) if word)
     if len(words) > MAX_DIALOGUE_WORDS:
         logger.warning("Dialogue line left unbroken over the word limit", words=len(words), limit=MAX_DIALOGUE_WORDS)
-        return DialogueLayout(tagged, frozenset(), too_long=True)
+        return DialogueLayout(_with_wrap(event, tagged, profile), frozenset(), too_long=True)
     if profile is None:
         chosen: Layout = lay_out(plain, dialogue_field(), chars_measure)
         return DialogueLayout(reflow_visible_text(tagged, chosen.lines), chosen.flags)
@@ -80,9 +86,23 @@ def layout_dialogue(event: SSAEvent, text: str, profile: RenderProfile | None) -
     pieces: tuple[str, ...] | None = tagged_words(tagged, words)
     chosen = lay_out(plain, field, _measure(event, profile, words, pieces or words))
     laid_out: str = without_wrap(event, reflow_visible_text(tagged, chosen.lines), profile)
-    approximate: bool = measure_text(event, laid_out, profile).status == "approximate"
+    box: TextBox = measure_text(event, laid_out, profile)
     untagged: bool = pieces is None or len(changes) != len(words) - 1
-    return DialogueLayout(laid_out, chosen.flags, approximate, untagged)
+    if len(words) > 1 and max(box.line_widths, default=0.0) > profile.play_res_x:
+        logger.warning("Dialogue line left unbroken, because its layout leaves the screen", words=len(words))
+        turns: str = reflow_visible_text(tagged, _speaker_turns(chosen.lines))
+        return DialogueLayout(_with_wrap(event, turns, profile), chosen.flags, box.status == "approximate", untagged)
+    return DialogueLayout(laid_out, chosen.flags, box.status == "approximate", untagged)
+
+
+def _speaker_turns(lines: Sequence[str]) -> tuple[str, ...]:
+    turns: list[str] = []
+    for line in lines:
+        if turns and not (line[:1] in DASHES and turns[0][:1] in DASHES):
+            turns[-1] += " " + line
+        else:
+            turns.append(line)
+    return tuple(turns)
 
 
 def tagged_line(event: SSAEvent, text: str, profile: RenderProfile | None) -> str:
@@ -104,15 +124,19 @@ def tagged_measure(event: SSAEvent, tagged: str, profile: RenderProfile) -> Meas
 
 def without_wrap(event: SSAEvent, text: str, profile: RenderProfile) -> str:
     """Return ``text`` with a no-wrap override when libass would wrap its lines automatically."""
-    return text if wrap_text(event, text, profile) == text else _no_wrap(text)
+    return text if wrap_text(event, text, profile) == text else _overridden(text, NO_WRAP)
 
 
-def _no_wrap(text: str) -> str:
+def _with_wrap(event: SSAEvent, text: str, profile: RenderProfile | None) -> str:
+    return text if profile is None or wrap_text(event, text, profile) != text else _overridden(text, _WRAP)
+
+
+def _overridden(text: str, wrap: str) -> str:
     blocks: list[re.Match[str]] = list(_RE_WRAP_BLOCK.finditer(text))
     if not blocks:
-        return NO_WRAP + text
+        return wrap + text
     end: int = blocks[-1].end()
-    return text[:end] + NO_WRAP + text[end:]
+    return text[:end] + wrap + text[end:]
 
 
 def tagged_words(tagged: str, words: tuple[str, ...]) -> tuple[str, ...] | None:
