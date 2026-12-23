@@ -553,7 +553,7 @@ def _imbalance_harms(case: _Case, chars: int, index: int, count: int) -> dict[st
         return {}
     pattern: tuple[float, ...] = case.field.pattern
     content: int = case.chars - (count - 1)
-    share: float = pattern[index] / sum(pattern) if len(pattern) == count else 1 / count
+    share: float = pattern[index] / sum(pattern) if len(pattern) == count and any(pattern) else 1 / count
     deviation: float = abs(chars - content * share)
     name: str = "shape" if case.field.template else "imbalance"
     return {f"{name}_{knot}": max(0.0, deviation - knot / 2) for knot in _IMBALANCE_KNOTS}
