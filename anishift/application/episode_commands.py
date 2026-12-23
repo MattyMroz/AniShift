@@ -94,6 +94,7 @@ class EpisodeReason(StrEnum):
     WAITING_PREVIOUS_TRANSFER = "waiting_previous_transfer"
     EPISODE_FILE_UNRESOLVED = "episode_file_unresolved"
     PUBLICATION_MISSING = "publication_missing"
+    CANCELLED_LEFT = "cancelled_left"
     FINALIZATION_FAILED = "finalization_failed"
     RESULT_MISSING = "result_missing"
     EPISODE_CHANGED = "episode_changed"

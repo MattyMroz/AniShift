@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 from test_automation import _await, _real_service, _request, _serving
+from test_subscription_scenarios import _published
 
 from anishift.application.artifacts import create_group_id
 from anishift.application.automation import AutomationOwner
@@ -372,6 +373,37 @@ def test_a_file_another_program_holds_is_waited_for_and_named_when_it_stays_held
         assert asked.count("01.txt") == (3 if released else 4)
         assert [file.exists() for file in files] == ([False] * 3 if released else [True, True, False])
         assert (entry["problem"], entry["remaining"]) == ((None, 0) if released else (RECYCLE_HELD, 2))
+
+
+@pytest.mark.parametrize(
+    ("stems", "panel", "expected"),
+    [
+        (("01",), False, ["01: nie usunięto 3 z 3 plików"]),
+        (("01", "02", "03"), False, ["Nie usunięto wszystkich plików 3 pozycji"]),
+        (("01",), True, []),
+    ],
+    ids=["one", "many", "panel"],
+)
+def test_deletions_that_stop_without_a_panel_are_told_in_one_notification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stems: tuple[str, ...], panel: bool, expected: list[str]
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    release: threading.Event = threading.Event()
+    for stem in stems:
+        _episode(tmp_path / "ready", stem)
+
+    def refuse(_path: Path, _identity: _Identity) -> RecycleResult:
+        assert release.wait(20)
+        return RecycleResult("refused", "recycle_refused")
+
+    with _owned(tmp_path, refuse) as owner:
+        if panel:
+            owner._on_owner(lambda: owner._panels.add("panel"))
+        for stem in stems:
+            assert _start(owner, create_group_id(Path("ready"), stem), stem, stem).ok
+        release.set()
+        assert _await(lambda: not owner._deleting)
+        assert owner._on_owner(lambda: list(messages)) == expected
 
 
 def test_a_finished_deletion_reports_no_problem(tmp_path: Path) -> None:

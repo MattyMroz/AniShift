@@ -19,6 +19,7 @@ from anishift.application.control import (
 from anishift.application.library import unrecorded_group
 
 __all__ = [
+    "FAILED_BEFORE",
     "UNDONE_BATCH",
     "OwnerAction",
     "action_place",
@@ -32,6 +33,9 @@ __all__ = [
 
 UNDONE_BATCH: Final[str] = "undone_batch"
 """Receipt outcome key naming the Del whose cancellations one Ctrl+Z took back or proved impossible to take back."""
+
+FAILED_BEFORE: Final[str] = "failed_before"
+"""Receipt outcome key listing in JSON the transfers one cancellation only dismissed, because they had failed before."""
 
 type ActionPlace = tuple[int, int]
 """Order of one removal: the place of its command receipt, then of its deletion."""

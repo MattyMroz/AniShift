@@ -127,6 +127,9 @@ from anishift.application.deletions import (
     DeletionStop,
     changed_files,
     deletion_problem,
+    left_after_cancel,
+    left_after_deletion,
+    left_notice,
     recycle_staging,
 )
 from anishift.application.discovery import (
@@ -210,6 +213,7 @@ from anishift.application.library import (
 )
 from anishift.application.mal_list import LIST_PREFIX, ListCommands, MalList
 from anishift.application.owner_actions import (
+    FAILED_BEFORE,
     UNDONE_BATCH,
     OwnerAction,
     action_place,
@@ -1122,6 +1126,8 @@ class AutomationOwner:
         self._deletion_scopes: dict[str, frozenset[Path]] = {}
         self._deletion_dirty: dict[str, set[Path]] = {}
         self._deletion_stops: dict[str, DeletionStop] = {}
+        self._recycling: set[str] = set()
+        self._left_files: list[str] = []
         self._ready_moves: dict[str, ReadyMove] = {
             move.group_id: move for move in (() if ready_store is None else ready_store.pending())
         }
@@ -2516,12 +2522,20 @@ class AutomationOwner:
                 if retry is not None:
                     row.update(failure_code=retry.code, retry_at=retry.due.isoformat(), problem=None)
             materials[group_id] = row
+        cancelled: frozenset[str] = self._cancelled_names()
         for group in () if self._library is None else self._library.groups:
             if group.group_id in requests or group.group_id in materials or group.source.route.target is None:
                 continue
             readiness = resolve_readiness(group)
-            if readiness.ready:
+            left: bool = any(
+                artifact.path is not None
+                and artifact.path.parent == self._service.workspace_root
+                and artifact.path.name in cancelled
+                for artifact in group.artifacts
+            )
+            if readiness.ready and not left:
                 continue
+            reason: str | None = None if readiness.reason is None else readiness.reason.value
             materials[group.group_id] = {
                 "material_id": group.group_id,
                 "group_id": group.group_id,
@@ -2529,7 +2543,7 @@ class AutomationOwner:
                     (artifact.path.name for artifact in group.artifacts if artifact.path is not None), group.source.stem
                 ),
                 "stage": "waiting",
-                "reason": None if readiness.reason is None else readiness.reason.value,
+                "reason": EpisodeReason.CANCELLED_LEFT if left else reason,
                 "active": False,
                 "automatic": True,
                 "attention": True,
@@ -2539,6 +2553,17 @@ class AutomationOwner:
             if row.get("group_id") in deletable and row["stage"] == "waiting":
                 row["set_id"] = unrecorded_set_id(str(row["group_id"]))
         return list(materials.values())
+
+    def _cancelled_names(self) -> frozenset[str]:
+        """Return the workspace names of the sets a cancellation ended half published, which Auto never starts."""
+        return frozenset(
+            name
+            for item in self._state.acquisitions
+            if item.state is AcquisitionState.FAILED
+            and item.requested_action == "cancel"
+            and item.operation_id not in self._recycling
+            for name in _half_published(item)
+        )
 
     def _deletable_groups(self) -> frozenset[str]:
         """Return the workspace groups outside the Library no unfinished run holds, whose files Del may recycle."""
@@ -3154,10 +3179,18 @@ class AutomationOwner:
         )
 
     def _reorder_cancelled(self, request: ControlRequest, action: OwnerAction) -> tuple[int, str]:
-        """Admit again every episode of the cancelled transfers, counting them and naming the first refusal."""
+        """Admit again every episode the cancellation ended, counting them and naming the first refusal."""
         commands: frozenset[str] = frozenset(item.command_id for item in action.cancels)
-        transfers: tuple[AcquisitionConfirmation, ...] = tuple(
+        failed: frozenset[str] = frozenset(
+            operation_id
+            for item in action.cancels
+            for operation_id in json.loads(str(item.outcome.get(FAILED_BEFORE, "[]")))
+        )
+        ended: tuple[AcquisitionConfirmation, ...] = tuple(
             item for item in self._state.acquisitions if item.action_id in commands
+        )
+        transfers: tuple[AcquisitionConfirmation, ...] = tuple(
+            item for item in ended if item.operation_id not in failed
         )
         responses: list[ControlResponse] = [
             self._admit_episode(f"{request.command_id}:{row.admission_id}", row.choice)
@@ -3167,6 +3200,9 @@ class AutomationOwner:
         ]
         if any(not item.selective for item in transfers):
             responses.append(self._retry_refusal("retry_reference_missing"))
+        if ended and not responses:
+            ready: bool = any(row.handed_off for item in transfers for row in item.assignments)
+            return 0, "episode_ready" if ready else "order_failed_before"
         return sum(item.ok for item in responses), next((item.reason for item in responses if not item.ok), "")
 
     def _cancelled_groups(self, action: OwnerAction) -> list[str]:
@@ -3561,6 +3597,7 @@ class AutomationOwner:
             self._record_deletion_history(operation)
             self._report_deletion_stop(operation)
             self._forget_deleted(operation)
+        self._tell_left_files()
         paths: tuple[Path, ...] = tuple(
             self._service.workspace_root / item.path
             for item in (() if operation is None else operation.outcomes)
@@ -3602,13 +3639,20 @@ class AutomationOwner:
 
     def _report_deletion_stop(self, operation: PendingDeletion) -> None:
         reason: str | None = deletion_problem(operation, self._deletion_stops)
-        if reason is not None:
-            logger.warning(
-                "Set recycling stopped",
-                reason=reason,
-                left=len(operation.files) - len(operation.recycled),
-                files=len(operation.files),
-            )
+        if reason is None:
+            return
+        left: int = len(operation.files) - len(operation.recycled)
+        logger.warning("Set recycling stopped", reason=reason, left=left, files=len(operation.files))
+        if not self._panels:
+            name: str = _published_stem(operation.files[0][0])
+            self._left_files.append(left_after_deletion(name, left, len(operation.files)))
+
+    def _tell_left_files(self) -> None:
+        """Send one notification about everything that stayed on disk, once the last running removal has ended."""
+        if self._left_files and not self._deleting and not self._recycling:
+            message: str = left_notice(self._left_files)
+            self._left_files.clear()
+            self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
 
     def _validate_deletion(
         self, request: ControlRequest, group: LibrarySet, files: tuple[LibraryFileIdentity, ...]
@@ -6341,7 +6385,7 @@ class AutomationOwner:
         state: str
         reason: str | None
         set_id: str | None
-        state, reason, set_id = self._lifecycle_status(transfer, group_id, downloaded=True)
+        state, reason, set_id = self._lifecycle_status(transfer, group_id, downloaded=True, handed_off=True)
         if (
             state == "downloaded"
             and publication is not None
@@ -6371,6 +6415,7 @@ class AutomationOwner:
         group_id: str | None,
         *,
         downloaded: bool = False,
+        handed_off: bool = False,
         reason: str | None = None,
     ) -> tuple[str, str | None, str | None]:
         ready: ReadyGroup | None = self._ready_record(group_id)
@@ -6389,8 +6434,10 @@ class AutomationOwner:
             if done is not None:
                 return "ready", reason, done
             return "processing_failed" if failed else "processing", reason, None
-        if transfer.state in {AcquisitionState.FAILED, AcquisitionState.UNCERTAIN} or (
-            transfer.problem and transfer.state is not AcquisitionState.COMPLETE
+        cancelled: bool = transfer.state is AcquisitionState.FAILED and transfer.requested_action == "cancel"
+        if not (handed_off and cancelled) and (
+            transfer.state in {AcquisitionState.FAILED, AcquisitionState.UNCERTAIN}
+            or (transfer.problem and transfer.state is not AcquisitionState.COMPLETE)
         ):
             return "processing_failed", reason or EpisodeReason.TRANSFER_FAILED, None
         if downloaded or transfer.state is AcquisitionState.COMPLETE:
@@ -8405,15 +8452,8 @@ class AutomationOwner:
     def _settle_publication(
         self, operation_id: str, admission_id: str, publication: EpisodePublication, outcome: SetPublication
     ) -> None:
-        root: Path = self._service.workspace_root
         if outcome.complete:
-            if self._update_publication(operation_id, admission_id, publication, replace(publication, handed_off=True)):
-                logger.info("Episode set published and handed to Auto", files=len(publication.files))
-                self.files_changed(
-                    DirectoryChange(
-                        paths=tuple(root / item.name for item in publication.files), reason="transfer_complete"
-                    )
-                )
+            self._hand_off(operation_id, admission_id, publication)
             return
         if outcome.occupied:
             reserved: frozenset[str] | None = self._reserved_names()
@@ -8444,6 +8484,38 @@ class AutomationOwner:
                 ),
             ),
         )
+
+    def _hand_off(self, operation_id: str, admission_id: str, publication: EpisodePublication) -> None:
+        """Record a set that stands whole in the workspace, a fact no stop or cancellation sent meanwhile undoes."""
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        row: EpisodeAssignment | None = next(
+            (
+                item
+                for item in (() if current is None else current.assignments)
+                if item.admission_id == admission_id and item.publication == publication and not item.replaced
+            ),
+            None,
+        )
+        if current is None or row is None:
+            return
+        ready: EpisodeAssignment = replace(row, publication=replace(publication, handed_off=True))
+        assignments: tuple[EpisodeAssignment, ...] = tuple(
+            ready if item is row else item for item in current.assignments
+        )
+        if not self._replace_acquisition(replace(current, assignments=assignments, updated_at=self._now())):
+            return
+        logger.info("Episode set published and handed to Auto", files=len(publication.files))
+        self.files_changed(
+            DirectoryChange(
+                paths=tuple(self._service.workspace_root / item.name for item in publication.files),
+                reason="transfer_complete",
+            )
+        )
+        if current.requested_action == "cancel":
+            logger.info("A cancelled episode was already published", files=len(publication.files))
+            if not self._panels:
+                message: str = f"{self._episode_label(row)}: był już gotowy, więc anulowanie go nie usunęło"
+                self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
 
     def _started_selection(self, operation_id: str, revision: int) -> None:
         current: AcquisitionConfirmation | None = self._confirmation(operation_id)
@@ -9239,11 +9311,19 @@ class AutomationOwner:
             )
             for item in ended
         }
+        failed: list[str] = [item.operation_id for item in ended if item.state is AcquisitionState.FAILED]
+        outcome: dict[str, str | int | bool | None] = {
+            "info_hash": info_hash,
+            "action": "cancel",
+            **_removal_batch(request),
+        }
+        if failed:
+            outcome[FAILED_BEFORE] = json.dumps(failed)
         response: ControlResponse = self._commit_transfer_action(
             request,
             tuple(cancelled.get(item.operation_id, item) for item in self._state.acquisitions),
             ended,
-            {"info_hash": info_hash, "action": "cancel", **_removal_batch(request)},
+            outcome,
         )
         if response.ok:
             self._recycle_cancelled(tuple(item for item in ended if item.state is AcquisitionState.FAILED))
@@ -9274,24 +9354,42 @@ class AutomationOwner:
         return ControlResponse.succeeded(accepted)
 
     def _recycle_cancelled(self, ended: tuple[AcquisitionConfirmation, ...]) -> None:
-        """Send what a cancelled transfer left in its own staging to the Recycle Bin, on the recycling pool."""
-        for item in ended:
-            if item.selective and self._recycler is not None:
+        """Send what a cancelled transfer left in its staging and half published to the Recycle Bin, on its pool."""
+        for basis in ended:
+            item: AcquisitionConfirmation | None = self._confirmation(basis.operation_id)
+            if item is not None and item.selective and self._recycler is not None:
                 self._active_io += 1
-                self._recycle_pool.submit(self._recycle_staging, item.operation_id)
+                self._recycling.add(item.operation_id)
+                self._recycle_pool.submit(self._recycle_staging, item.operation_id, _half_published(item))
 
-    def _recycle_staging(self, operation_id: str) -> None:
+    def _recycle_staging(self, operation_id: str, published: Mapping[str, FileStamp]) -> None:
+        whole: bool = False
         try:
             if self._recycler is not None:
                 left: int = recycle_staging(
-                    self._service.workspace_root, operation_id, self._recycler, self._stopping.wait
+                    self._service.workspace_root, operation_id, published, self._recycler, self._stopping.wait
                 )
+                whole = left == 0
                 if left:
-                    logger.warning("Files of a cancelled download stay in staging", files=left)
+                    logger.warning("Files of a cancelled download stay on disk", files=left)
         except (AniShiftError, OSError, ValueError) as problem:
-            logger.warning("Staging of a cancelled download was not recycled", error_class=type(problem).__name__)
+            logger.warning("Files of a cancelled download were not recycled", error_class=type(problem).__name__)
         finally:
-            self._queue.put(self._finish_io)
+            self._queue.put(partial(self._finish_recycling, operation_id, tuple(published), whole=whole))
+
+    def _finish_recycling(self, operation_id: str, published: tuple[str, ...], *, whole: bool) -> None:
+        self._finish_io()
+        self._recycling.discard(operation_id)
+        item: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        if not whole and item is not None:
+            self._left_files.append(left_after_cancel(self._episode_label(item.assignments[0])))
+        self._tell_left_files()
+        if published:
+            root: Path = self._service.workspace_root
+            self.files_changed(
+                DirectoryChange(paths=tuple(root / name for name in published), reason="recycle_completed")
+            )
+        self._publish_state()
 
     def _reorder_episode(self, request: ControlRequest) -> ControlResponse:
         """Order the same release again for one episode whose transfer failed."""
@@ -10891,6 +10989,22 @@ def _unfinished_selection(item: AcquisitionConfirmation) -> AcquisitionConfirmat
     ):
         return replace(item, state=AcquisitionState.ACCEPTED)
     return item
+
+
+def _half_published(item: AcquisitionConfirmation) -> dict[str, FileStamp]:
+    """Return the workspace names an unfinished publication may have taken, each with the copy that proves it."""
+    return {
+        file.name: file.stamp
+        for row in item.assignments
+        if row.publication is not None and not row.handed_off
+        for file in row.publication.files
+        if file.stamp is not None
+    }
+
+
+def _published_stem(name: str) -> str:
+    candidate: ArtifactName | None = classify_artifact(Path(name), resolve_route(Path(name).parent))
+    return Path(name).stem if candidate is None else candidate.stem
 
 
 def _published_group(names: frozenset[str]) -> str | None:

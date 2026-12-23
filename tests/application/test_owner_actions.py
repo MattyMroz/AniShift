@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+import os
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -24,8 +25,10 @@ from test_subscription_scenarios import (
     _following,
     _idle,
     _order,
+    _published,
     _reaches,
     _record,
+    _root_files,
     _running,
     _stage,
     _started,
@@ -38,6 +41,7 @@ from test_subscription_scenarios import (
 )
 
 from anishift.application import automation as automation_module
+from anishift.application.acquisition_staging import SetPublication, publish_set
 from anishift.application.artifacts import create_group_id
 from anishift.application.automation import AutomationOwner
 from anishift.application.control import (
@@ -46,8 +50,10 @@ from anishift.application.control import (
     CommandReceipt,
     DeletionOutcome,
     DeletionStatus,
+    EpisodePublication,
     PendingDeletion,
     ProcessingRequest,
+    PublishedFile,
     RequestState,
     WatchState,
     planned_retry,
@@ -61,6 +67,7 @@ from anishift.application.subscription_targets import OWNER_CANCELLED, TargetSta
 from anishift.errors import ErrorCode
 from anishift.platform.directory_watch import DirectoryChange
 from anishift.platform.local_control import ControlResponse
+from anishift.platform.recycle_worker import RECYCLE_HELD, RecycleResult
 from anishift.services.torrents import TorrentFile
 
 
@@ -257,6 +264,203 @@ def test_an_episode_whose_files_cannot_be_saved_is_cancelled_with_its_staged_fil
         _until(lambda: not (world.root / "tmp/.acquisition" / _transfer(owner, _FIRST).operation_id).exists())
         assert _materials(owner) == []
         assert recycled
+
+
+@pytest.mark.parametrize("panel", [False, True], ids=["alone", "panel"])
+def test_a_cancellation_that_comes_while_the_whole_set_is_published_leaves_a_ready_episode_del_can_remove(
+    world: _World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    panel: bool,
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr(AutomationOwner, "_start_automatic", lambda self, group, preset: None)
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    pressed: list[bool] = []
+    with _running(world, _following()) as owner:
+        recycled: list[str] = _binned(owner, world.root)
+
+        def publish(root: Path, private: Path, files: Sequence[PublishedFile]) -> SetPublication:
+            outcome: SetPublication = publish_set(root, private, files)
+            if not pressed:
+                pressed.append(True)
+                _cancel(owner, _FIRST, "del")
+            return outcome
+
+        monkeypatch.setattr(automation_module, "publish_set", publish)
+        if panel:
+            owner._on_owner(lambda: owner._panels.add("panel"))
+        _reaches(owner, TargetState.ATTEMPTING)
+        _download(world, owner, _FIRST)
+        _until(_failed(owner, _FIRST))
+        _reaches(owner, TargetState.SATISFIED)
+        files: set[str] = _root_files(world)
+        assert files
+        assert not files & set(recycled)
+        assert _transfer(owner, _FIRST).assignments[0].handed_off
+        _until(lambda: any(item.get("set_id") for item in _materials(owner)))
+        row: Mapping[str, object] = next(item for item in _materials(owner) if item.get("set_id"))
+        assert (row["stage"], row["handed_off"], row["reason"]) == ("waiting", True, "preparing")
+        assert [item for item in messages if "już gotowy" in item] == ([] if panel else [messages[-1]])
+        answer: ControlResponse = _undo(owner, "undo")
+        assert (answer.ok, answer.result["ordered"], answer.result["problem"]) == (True, 0, "episode_ready")
+        _delete(owner, str(row["set_id"]), "file")
+        _until(lambda: not owner._deleting and not _root_files(world))
+
+
+def _half_published(root: Path, private: Path, files: Sequence[PublishedFile]) -> SetPublication:
+    if not (root / files[0].name).exists():
+        os.link(private / str(files[0].index), root / files[0].name)
+    raise OSError(5, "The disk failed")
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["free", "held"])
+def test_a_half_published_set_of_a_cancelled_episode_goes_to_the_bin_or_keeps_a_row_and_never_starts(
+    world: _World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    held: bool,
+) -> None:
+    messages: list[str] = _published(monkeypatch)
+    monkeypatch.setattr("anishift.application.deletions.HELD_RETRY_DELAYS_S", (0.01,))
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    monkeypatch.setattr(automation_module, "publish_set", _half_published)
+    with _running(world, _following()) as owner:
+        recycled: list[str] = _binned(owner, world.root)
+        recycle = _parking(world.root / ".parked", recycled)
+
+        def selective(path: Path, identity: tuple[int, int, int, int]) -> RecycleResult:
+            if held and path.parent == world.root:
+                return RecycleResult("refused", RECYCLE_HELD)
+            return recycle(path, identity)
+
+        owner._recycler = lambda: nullcontext(selective)
+        _reaches(owner, TargetState.ATTEMPTING)
+        _download(world, owner, _FIRST)
+        _until(lambda: len(_root_files(world)) == 1)
+        _cancel(owner, _FIRST, "del")
+        _until(_failed(owner, _FIRST))
+        _until(lambda: not (world.root / "tmp/.acquisition" / _transfer(owner, _FIRST).operation_id).exists())
+        _idle(owner)
+        owner.files_changed(DirectoryChange(reconcile=True, reason="overflow"))
+        if not held:
+            _until(lambda: not _root_files(world))
+            assert _materials(owner) == []
+            assert not [item for item in messages if "po anulowaniu" in item]
+            return
+        _until(lambda: [item["reason"] for item in _materials(owner)] == [EpisodeReason.CANCELLED_LEFT])
+        assert len([item for item in messages if "po anulowaniu" in item]) == 1
+        assert owner.state.requests == ()
+        owner._recycler = lambda: nullcontext(recycle)
+        _delete(owner, str(_materials(owner)[0]["set_id"]), "file")
+        _until(lambda: not owner._deleting and not _root_files(world))
+        _until(lambda: _materials(owner) == [])
+
+
+def test_a_whole_set_left_by_a_resident_that_died_before_recording_it_is_recycled_with_its_cancellation(
+    world: _World,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(AutomationOwner, "_settle_publication", lambda self, *_: None)
+    with _running(world, _following()) as owner:
+        _binned(owner, world.root)
+        _reaches(owner, TargetState.ATTEMPTING)
+        _download(world, owner, _FIRST)
+        _until(lambda: bool(_root_files(world)))
+        publication: EpisodePublication | None = _transfer(owner, _FIRST).assignments[0].publication
+        assert publication is not None
+        assert not publication.handed_off
+        _cancel(owner, _FIRST, "del")
+        _until(_failed(owner, _FIRST))
+        _until(lambda: not _root_files(world))
+        assert _materials(owner) == []
+
+
+def test_ctrl_z_orders_only_what_the_cancellation_ended_and_never_an_older_failure_of_the_same_pack(
+    world: _World,  # noqa: F811
+) -> None:
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    world.season.offered[3] = ()
+    with _running(world, _following(_record(targets=()))) as owner:
+        _binned(owner, world.root)
+        _order(owner, 1, "d-1")
+        _started(world, _FOURTH, 1, listing=(TorrentFile(0, "Neko to Ryuu - 01.mkv", 400, 0.0, 1),))
+        _idle(owner)
+        _fail_transfer(world, owner, _FOURTH)
+        failed: str = _transfer(owner, _FOURTH).operation_id
+        _add_live_twin(owner, _FOURTH)
+        _cancel(owner, _FOURTH, "del")
+        _until(lambda: _undo_ended(owner, _FOURTH))
+        answer: ControlResponse = _undo(owner, "undo")
+        assert (answer.ok, answer.result["ordered"], answer.result["problem"]) == (True, 1, "")
+        ordered = owner.state.acquisitions[-1].assignments
+        assert [item.choice.number for item in ordered] == [2]
+        assert owner.state.acquisitions[0].operation_id == failed
+
+
+def _add_live_twin(owner: AutomationOwner, info_hash: str) -> None:
+    item = _transfer(owner, info_hash)
+    row = item.assignments[0]
+    live = replace(
+        item,
+        operation_id="live-twin",
+        state=AcquisitionState.ADMITTED,
+        assignments=(replace(row, admission_id="live-2", choice=replace(row.choice, number=2)),),
+    )
+    state: WatchState = owner.state
+    assert owner._on_owner(lambda: owner._save(replace(state, acquisitions=(*state.acquisitions, live))))
+
+
+def _undo_ended(owner: AutomationOwner, info_hash: str) -> bool:
+    return all(
+        item.requested_action == "cancel" and item.state is AcquisitionState.FAILED
+        for item in owner.state.acquisitions
+        if item.info_hash == info_hash
+    )
+
+
+def test_ctrl_z_after_a_dismissed_failure_says_it_had_failed_before(
+    world: _World,  # noqa: F811
+) -> None:
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    world.season.offered[3] = ()
+    with _running(world, _following(_record(targets=()))) as owner:
+        _order(owner, 1, "d-1")
+        _started(world, _FOURTH, 1, listing=(TorrentFile(0, "Neko to Ryuu - 01.mkv", 400, 0.0, 1),))
+        _idle(owner)
+        _fail_transfer(world, owner, _FOURTH)
+        _cancel(owner, _FOURTH, "del")
+        answer: ControlResponse = _undo(owner, "undo")
+        assert (answer.ok, answer.result["ordered"], answer.result["problem"]) == (True, 0, "order_failed_before")
+        assert len(owner.state.acquisitions) == 1
+
+
+@pytest.mark.parametrize(
+    ("changes", "shown"),
+    [
+        ({"requested_action": "cancel", "action_id": "long-ago"}, False),
+        ({"problem": automation_module._SEND_UNCONFIRMED}, True),
+        ({}, True),
+    ],
+    ids=["closed", "never-received", "failed"],
+)
+def test_only_a_manual_failure_nobody_closed_has_a_row(
+    world: _World,  # noqa: F811
+    changes: dict[str, str],
+    shown: bool,
+) -> None:
+    world.season.offered[1] = (_stream(_FOURTH, 1, name="Neko to Ryuu - 01.mkv"),)
+    world.season.offered[3] = ()
+    with _running(world, _following(_record(targets=()))) as owner:
+        _order(owner, 1, "d-1")
+        _started(world, _FOURTH, 1, listing=(TorrentFile(0, "Neko to Ryuu - 01.mkv", 400, 0.0, 1),))
+        _idle(owner)
+
+        def end() -> bool:
+            world.network.tracked.pop(_FOURTH)
+            ended = replace(_transfer(owner, _FOURTH), state=AcquisitionState.FAILED, **changes)  # type: ignore[arg-type]
+            return owner._replace_acquisition(ended)
+
+        assert owner._on_owner(end)
+        assert [item["acquisition_state"] for item in _materials(owner)] == (["failed"] if shown else [])
 
 
 def test_ctrl_z_orders_the_cancelled_release_again_once_the_cancellation_has_ended(

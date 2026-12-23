@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from anishift.application.acquisition_staging import drop_empty_staging, staged_names
+from anishift.application.acquisition_staging import drop_empty_staging, file_stamp, staged_names
 from anishift.application.control import DeletionStatus, PendingDeletion
 from anishift.application.library import file_identity
 from anishift.platform.directory_watch import source_is_available
 from anishift.platform.recycle_worker import RECYCLE_HELD
+from anishift.text.plural import plural
 
 if TYPE_CHECKING:
+    from anishift.application.control import FileStamp
     from anishift.application.control_views import LibraryFileIdentity
     from anishift.platform.recycle import RecycleStep
     from anishift.platform.recycle_worker import RecycleResult
@@ -26,6 +28,9 @@ __all__ = [
     "DeletionStop",
     "changed_files",
     "deletion_problem",
+    "left_after_cancel",
+    "left_after_deletion",
+    "left_notice",
     "recycle_staging",
 ]
 
@@ -84,17 +89,42 @@ def deletion_problem(operation: PendingDeletion, stops: Mapping[str, DeletionSto
     )
 
 
+# ── Notices ───────────────────────────────────────────────────────────────────
+
+
+def left_after_deletion(name: str, left: int, total: int) -> str:
+    """Name in Polish the set whose deletion stopped and how many of its files stay."""
+    return f"{name}: nie usunięto {left} z {total} {plural(total, 'pliku', 'plików', 'plików')}"
+
+
+def left_after_cancel(name: str) -> str:
+    """Name in Polish the episode whose cancelled download left files behind."""
+    return f"{name}: po anulowaniu zostały pliki pobierania"
+
+
+def left_notice(left: Sequence[str]) -> str:
+    """Return the only message, or one that counts them all."""
+    return left[0] if len(left) == 1 else f"Nie usunięto wszystkich plików {len(left)} pozycji"
+
+
 # ── Staging ───────────────────────────────────────────────────────────────────
 
 
 def recycle_staging(
     root: Path,
     operation_id: str,
+    published: Mapping[str, FileStamp],
     recycler: Callable[[], AbstractContextManager[RecycleStep]],
     stopped: Callable[[float], bool],
 ) -> int:
-    """Recycle every file one cancelled download left in its own staging and return how many stay there."""
-    names: tuple[str, ...] = staged_names(root, operation_id)
+    """Recycle what one cancelled download left in its staging and *published* of its unfinished set, counting the rest.
+
+    A published name goes first and only while it still holds the copy of this download.
+    """
+    names: tuple[str, ...] = (
+        *(name for name, stamp in published.items() if file_stamp(root / name) == stamp),
+        *staged_names(root, operation_id),
+    )
     left: int = 0
     if names:
         with recycler() as recycle:
