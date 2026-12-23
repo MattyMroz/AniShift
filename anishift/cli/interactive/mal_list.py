@@ -569,25 +569,28 @@ class MalListTab:
 
     def known(self) -> Mapping[int, ListRow] | None:
         """Return the anime entries by their MyAnimeList number and keep them fresh from the first call on."""
-        with self._lock:
-            first: bool = not self._followed
-            self._followed = True
-            self._known_old = self._known_old or first
-        if first:
-            self._work_soon()
+        if not self._followed:
+            self.read_known()
         view: KindView = self._views[MalKind.ANIME]
         return None if view.page is None or view.page.read_at is None else view.rows
+
+    def read_known(self) -> None:
+        """Read the anime entries for the search results."""
+        with self._lock:
+            self._followed = self._known_old = True
+        self._work_soon()
 
     def changed(self, revision: int | None = None) -> None:
         """Read again after the resident announced a change, unless an answer already brought that *revision*."""
         with self._lock:
-            if self._open is None and not self._followed:
+            opened: bool = self._open is not None
+            if not opened and not self._followed:
                 return
-            if self._open is None:
+            if self._followed and (not opened or self._view.kind is not MalKind.ANIME):
                 self._known_old = True
-            elif revision is None:
+            if opened and revision is None:
                 self._dirty = True
-            else:
+            elif opened and revision is not None:
                 self._announced = max(self._announced, revision)
         self._work_soon()
 

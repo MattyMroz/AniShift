@@ -660,10 +660,27 @@ def test_the_search_knows_no_list_before_its_first_reading() -> None:
     assert _tab(_Owner((), read_at=None)).known() is None
 
 
-def test_the_search_goes_on_when_the_list_cannot_be_read(owner: _Owner) -> None:
-    owner.failures["list_show"] = ControlError("gone", code=ControlErrorCode.REFUSED)
+def test_the_search_hears_a_change_of_anime_while_the_tab_shows_manga(panel: StateController, owner: _Owner) -> None:
+    assert panel._mal.known() is not None
+    _keys(panel, "text:g")
+    owner.entries = (_entry(2, "Alpha", score=5, progress=3),)
+    owner.revision = 2
+    panel._mal.changed(2)
+    known: Mapping[int, ListRow] | None = panel._mal.known()
 
-    assert _tab(owner).known() is None
+    assert known is not None
+    assert known[2].listed is not None
+    assert known[2].listed.score == 5
+
+
+def test_the_next_search_reads_a_list_that_could_not_be_read_before(owner: _Owner) -> None:
+    owner.failures["list_show"] = ControlError("gone", code=ControlErrorCode.REFUSED)
+    tab: MalListTab = _tab(owner)
+    assert tab.known() is None
+
+    owner.failures.clear()
+    tab.read_known()
+    assert tab.known() is not None
 
 
 @pytest.mark.parametrize("columns", [120, 60])

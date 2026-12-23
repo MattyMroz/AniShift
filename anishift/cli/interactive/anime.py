@@ -231,6 +231,7 @@ class AnimeController:
         self._show_mal: Callable[[str], None] | None = None
         self._notify_mal: Callable[[str], None] | None = None
         self._known_list: Callable[[], Mapping[int, ListRow] | None] = lambda: None
+        self._read_list: Callable[[], None] = lambda: None
         self._from_list: int | None = None
         self._draft_to_list: bool = False
         self._draft_closed: bool = False
@@ -377,12 +378,14 @@ class AnimeController:
         show_list: Callable[[str], None],
         notify_list: Callable[[str], None],
         known_list: Callable[[], Mapping[int, ListRow] | None],
+        read_list: Callable[[], None],
     ) -> None:
         """Receive the panel callbacks that return to the Lista tab, update its notice and give its anime entries."""
         with self._lock:
             self._show_mal = show_list
             self._notify_mal = notify_list
             self._known_list = known_list
+            self._read_list = read_list
 
     def open_entry(self, anilist_id: int, watched: int) -> None:
         """Show the episodes of one entry of the Lista tab with the next missing ones after *watched* marked."""
@@ -2382,7 +2385,7 @@ class AnimeController:
         if acquisition is None:
             self._fail(generation, UNAVAILABLE, "", _Screen.QUERY)
             return
-        self._known_list()
+        self._read_list()
         try:
             candidates: tuple[TitleCandidate, ...] = acquisition.find_titles(title)
         except (AniShiftError, OSError) as problem:
