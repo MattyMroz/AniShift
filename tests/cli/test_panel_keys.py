@@ -273,6 +273,25 @@ def _entries(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     return probe
 
 
+def _listed_results(monkeypatch: pytest.MonkeyPatch, probe: _Probe) -> _Probe:
+    def handle_found(key: str, *_: object) -> bool:
+        if key == "text:n":
+            probe.work.append(key)
+        return key == "text:n"
+
+    probe.anime._known_list = dict
+    monkeypatch.setattr(probe.panel._mal, "handle_found", handle_found)
+    return probe
+
+
+def _titles_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _titles(monkeypatch))
+
+
+def _entries_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _entries(monkeypatch))
+
+
 def _episodes_at(monkeypatch: pytest.MonkeyPatch, row: int, owner: episodes._ChoiceOwner | None = None) -> _Probe:
     probe: _Probe = _anime_probe(
         monkeypatch, owner or episodes._ChoiceOwner(), "text:/", "text:slime", "enter", "enter"
@@ -541,6 +560,8 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
     "query": _query,
     "titles": _titles,
     "entries": _entries,
+    "titles_listed": _titles_listed,
+    "entries_listed": _entries_listed,
     "episodes": _episodes,
     "episodes_file": _episodes_file,
     "episodes_ordered": _episodes_ordered,
@@ -574,6 +595,8 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
 _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
     "titles": (("Enter", "wybierz"), *_LISTED),
     "entries": (("Enter", "odcinki"), *_LISTED),
+    "titles_listed": (("Enter", "wybierz"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
+    "entries_listed": (("Enter", "odcinki"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
     "episodes": (("Space", "zaznacz"), ("D", "pobierz"), ("B", "Blu-ray"), ("S", "subskrybuj"), *_FRESH_MORE, *_LISTED),
     "episodes_file": (
         ("Enter", "wskaż plik"),
@@ -652,6 +675,8 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
 _ALIASES: Final[dict[str, frozenset[str]]] = {
     "titles": frozenset({"text:s"}),
     "entries": frozenset({"text:s"}),
+    "titles_listed": frozenset({"text:s"}),
+    "entries_listed": frozenset({"text:s"}),
     "draft": frozenset({"enter"}),
     "problem": frozenset({"enter"}),
     "episodes_file": frozenset({"text:i"}),
@@ -686,6 +711,8 @@ _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
     "query": ("Enter szukaj · Esc wróć", ()),
     "titles": ("Enter wybierz · ? klawisze · Esc wróć", ()),
     "entries": ("Enter odcinki · ? klawisze · Esc wróć", ()),
+    "titles_listed": ("Enter wybierz · N na listę · ? klawisze · Esc wróć", ()),
+    "entries_listed": ("Enter odcinki · N na listę · ? klawisze · Esc wróć", ()),
     "episodes": ("Space zaznacz · D pobierz · B Blu-ray · S subskrybuj · ? klawisze · Esc wróć", ()),
     "episodes_failed": ("P ponów · B Blu-ray · S subskrybuj · ? klawisze · Esc wróć", ()),
     "candidates": ("Space zaznacz · D pobierz · B Blu-ray · ? klawisze · Esc wróć", ()),

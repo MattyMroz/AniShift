@@ -141,7 +141,9 @@ takes it back. Downloading or deleting a file never changes the list by itself.
 
 A changed title keeps its place until you switch the filter or the order, search or open the tab again.
 
-The search results in Anime show your score and watched episodes beside every season that is on your list.
+The search results in Anime show your score and watched episodes beside every season that is on your list. **N** there
+opens the same form for the title under the cursor, also for one that is not on your list, and leaving it comes back to
+the same results. **Ctrl+Z** in the results takes back what you changed there.
 
 ### Processing and the library
 

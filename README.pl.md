@@ -140,6 +140,10 @@ listy dodaje, a cofa go **Ctrl+Z** na Liście. Samo pobranie ani usunięcie plik
 Zmieniony tytuł zostaje na swoim miejscu, dopóki nie zmienisz filtra albo kolejności, nie zaczniesz szukać albo nie
 wejdziesz na zakładkę ponownie.
 
+Wyniki wyszukiwania w zakładce Anime pokazują twoją ocenę i obejrzane odcinki przy każdym sezonie, który jest na twojej
+liście. **N** otwiera tam ten sam formularz dla tytułu pod kursorem, także spoza listy, a wyjście z niego wraca do tych
+samych wyników. **Ctrl+Z** w wynikach cofa to, co tam zmieniono.
+
 ### Przetwarzanie i Biblioteka
 
 **Przetwarzanie** pokazuje odcinki zlecone, pobierane, czekające, nieudane i obrabiane: **W**

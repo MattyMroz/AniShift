@@ -77,6 +77,7 @@ class _Editing(_Owner):
             "list_add_many": self._add,
             "list_remove_many": self._remove,
             "list_find": self._find,
+            "list_title": self._title,
             "list_notices_seen": self._seen,
         }.get(kind)
         if handled is None or kind in self.failures:
@@ -154,6 +155,13 @@ class _Editing(_Owner):
     def _find(self, payload: Mapping[str, Any]) -> Mapping[str, object]:
         found: list[ListRow] = [row for row in (*self.entries, *self.outside) if matches(row.title, payload["text"])]
         return {"entries": [encode_view(row) for row in found]}
+
+    def _title(self, payload: Mapping[str, Any]) -> Mapping[str, object]:
+        rows: tuple[ListRow, ...] = (*self.entries, *self.outside)
+        row: ListRow | None = next((row for row in rows if row.title.mal_id == payload["mal_id"]), None)
+        if row is None:
+            raise _refusal(ListRefusal.UNKNOWN_TITLE, payload["mal_id"])
+        return encode_view(row)
 
     def _seen(self, payload: Mapping[str, Any]) -> Mapping[str, object]:
         self.notices = tuple(notice for notice in self.notices if notice.number > payload["number"])

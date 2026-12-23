@@ -10,6 +10,7 @@ from enum import StrEnum
 from functools import partial
 from math import ceil
 from time import sleep, time
+from types import MappingProxyType
 from typing import Final
 from uuid import uuid4
 
@@ -159,6 +160,14 @@ _COPY: Final[tuple[Action, ...]] = (("C", "kopiuj"),)
 _LISTED: Final[tuple[Action, ...]] = (("/", "szukaj"), *_COPY)
 """Actions every catalogue list lists only under ?."""
 
+_UNDO_ADDED: Final[Action] = ("Ctrl+Z", "cofnij")
+"""Action of the search results that takes back a change made with N."""
+
+_RESULT_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
+    {_UNDO_ADDED: "Cofa ostatnią zmianę listy MyAnimeList zrobioną tutaj klawiszem N"}
+)
+"""What the keys of the search results do, where some of them mean something else than on other screens."""
+
 _MAX_BATCH: Final[int] = MAX_EPISODE_KEYS
 """Most episodes one D press sends to the owner, matching its batch limit."""
 
@@ -232,6 +241,7 @@ class AnimeController:
         self._notify_mal: Callable[[str], None] | None = None
         self._known_list: Callable[[], Mapping[int, ListRow] | None] = lambda: None
         self._read_list: Callable[[], None] = lambda: None
+        self._found_notice: Callable[[int], str] = lambda _: ""
         self._from_list: int | None = None
         self._draft_to_list: bool = False
         self._draft_closed: bool = False
@@ -379,13 +389,15 @@ class AnimeController:
         notify_list: Callable[[str], None],
         known_list: Callable[[], Mapping[int, ListRow] | None],
         read_list: Callable[[], None],
+        found_notice: Callable[[int], str],
     ) -> None:
-        """Receive the panel callbacks that return to the Lista tab, update its notice and give its anime entries."""
+        """Receive the panel callbacks to the Lista tab, its anime entries and its line under the search results."""
         with self._lock:
             self._show_mal = show_list
             self._notify_mal = notify_list
             self._known_list = known_list
             self._read_list = read_list
+            self._found_notice = found_notice
 
     def open_entry(self, anilist_id: int, watched: int) -> None:
         """Show the episodes of one entry of the Lista tab with the next missing ones after *watched* marked."""
@@ -404,6 +416,19 @@ class AnimeController:
             self._draft_to_list = True
             generation: int = self._start_work("Wczytuję odcinki…", _Screen.QUERY)
             self._spawn(self._load_draft, (anilist_id, generation))
+
+    def chosen_title(self) -> tuple[int | None, str] | None:
+        """Return the MyAnimeList number and the name of the search result under the cursor, None without results."""
+        with self._lock:
+            chosen: TitleCandidate | FranchiseEntry | None = None if self._details_open else self._chosen()
+            return None if chosen is None else (chosen.mal_id, entry_title(chosen.english, chosen.romaji))
+
+    def _chosen(self) -> TitleCandidate | FranchiseEntry | None:
+        if self._screen is _Screen.TITLES and self._candidates:
+            return self._candidates[self._highlighted]
+        if self._screen is _Screen.ENTRIES and self._franchise is not None and self._franchise.entries:
+            return self._franchise.entries[self._positions.get(_Screen.ENTRIES, 0)]
+        return None
 
     def take_watched(self) -> tuple[int, int] | None:
         """Hand the AniList entry and the episode number that E marked as watched to the panel."""
@@ -661,12 +686,9 @@ class AnimeController:
         self._spawn(self._load_draft, (anilist_id, generation))
 
     def _draft_source(self) -> tuple[int | None, str, EpisodeListing | None]:
-        if self._screen is _Screen.TITLES and self._candidates:
-            candidate: TitleCandidate = self._candidates[self._highlighted]
-            return candidate.anilist_id, entry_title(candidate.english, candidate.romaji), None
-        if self._screen is _Screen.ENTRIES and self._franchise is not None and self._franchise.entries:
-            entry: FranchiseEntry = self._franchise.entries[self._positions.get(_Screen.ENTRIES, 0)]
-            return entry.anilist_id, entry_title(entry.english, entry.romaji), None
+        chosen: TitleCandidate | FranchiseEntry | None = self._chosen()
+        if chosen is not None:
+            return chosen.anilist_id, entry_title(chosen.english, chosen.romaji), None
         if self._screen is _Screen.EPISODES and self._listing is not None and self._entry is not None:
             return self._listing.anilist_id, entry_title(self._entry.english, self._entry.romaji), self._listing
         return None, "", None
@@ -1005,6 +1027,7 @@ class AnimeController:
         with self._lock:
             self._columns = min(columns - 4, WIDE_COLUMNS)
             self._sync_view()
+
             self._view.cover = cover
             self._view.fill = overflows(self._view.screen, len(self._view.items), rows)
             self._visible_count = max(shown_rows(self._view.snapshot(columns), columns, rows), 1)
@@ -1019,6 +1042,9 @@ class AnimeController:
                 self._offsets[self._screen] = offset
             shown: range = range(offset, min(offset + self._visible_count, len(self._view.items)))
             self._view.highlight = highlighted_row(hovered, self._view.cursor, shown, self.cover_ids())
+            told: str = "" if self.chosen_title() is None else self._found_notice(max(columns - 4, 1))
+            if told:
+                self._view.notice, self._view.notice_kind = told, NoticeKind.INFO
             return self._panel.frame(columns, rows)
 
     def cover_ids(self) -> tuple[int | None, ...]:
@@ -1183,13 +1209,14 @@ class AnimeController:
             self._view.notice = " · ".join(note for note in (self._saved_note(), self._view.notice) if note)
         if self._details_open:
             item: AnimeRow | None = self._view.items[self._view.cursor] if self._view.items else None
+            actions: ScreenActions = self._screen_actions()
             self._view.screen = AnimeScreen.DETAILS
             self._view.items = text_rows(
                 (
                     *self._subscription_facts(),
                     item.copy_text if item else "Anime",
                     item.detail if item else "",
-                    *help_lines(self._screen_actions().listed, self._columns - 4),
+                    *help_lines(actions.listed, self._columns - 4, descriptions=actions.descriptions),
                 ),
                 self._columns - 4,
             )
@@ -1210,7 +1237,7 @@ class AnimeController:
         if self._screen is _Screen.QUERY or self._pending_batch is None or self._batch_running:
             return actions
         others: tuple[Action, ...] = tuple(action for action in actions.footer if action[0] != "Enter")
-        return ScreenActions((("Enter", "sprawdź wynik"), *others), actions.more)
+        return ScreenActions((("Enter", "sprawdź wynik"), *others), actions.more, actions.descriptions)
 
     def _base_actions(self) -> ScreenActions:  # noqa: PLR0911
         screen: _Screen = self._screen
@@ -1250,19 +1277,16 @@ class AnimeController:
         return items[self._view.cursor] if 0 <= self._view.cursor < len(items) else None
 
     def _listed_actions(self) -> ScreenActions:
-        status: str = ""
-        anilist_id: int | None = None
-        if self._screen is _Screen.TITLES and self._candidates:
-            candidate: TitleCandidate = self._candidates[self._highlighted]
-            status, anilist_id = candidate.status.value, candidate.anilist_id
-        elif self._screen is _Screen.ENTRIES and self._franchise is not None and self._franchise.entries:
-            entry: FranchiseEntry = self._franchise.entries[self._positions.get(_Screen.ENTRIES, 0)]
-            status, anilist_id = entry.status or "", entry.anilist_id
+        chosen: TitleCandidate | FranchiseEntry | None = self._chosen()
+        status: str = "" if chosen is None else chosen.status
+        anilist_id: int | None = None if chosen is None else chosen.anilist_id
         label: str = "wybierz" if self._screen is _Screen.TITLES else "odcinki"
         enter: tuple[Action, ...] = () if status == "NOT_YET_RELEASED" else (("Enter", label),)
         finished: bool = status == "FINISHED" and anilist_id not in self._subscribed
         subscribe: tuple[Action, ...] = () if finished else (("S", "subskrybuj"),)
-        return ScreenActions((*enter, *subscribe), _LISTED)
+        if chosen is None or self._known_list() is None:
+            return ScreenActions((*enter, *subscribe), _LISTED)
+        return ScreenActions((*enter, *subscribe, ("N", "na listę")), (_UNDO_ADDED, *_LISTED), _RESULT_DESCRIPTIONS)
 
     def _episode_actions(self) -> ScreenActions:
         enter: str = self._episode_enter()

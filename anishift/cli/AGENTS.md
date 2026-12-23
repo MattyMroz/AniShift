@@ -60,6 +60,14 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
     pamięta wpis w `_from_list` i wraca przez `AnimeResult.LIST`; zapis i odmowa szkicu wracają przez `link_list`.
   - `E` w Bibliotece i w odcinkach subskrypcji idzie przez `MalListTab.watch` na własnym połączeniu. Cofnięcie trafia na
     stos Listy (`_undo`), bo `Ctrl+Z` na innych zakładkach cofa to, co dotąd. Odmowę po zmianie zakładki mówi Lista.
+  - `N` na wyniku wyszukiwarki Anime otwiera formularz Listy nad wynikami, bez zmiany zakładki, bo zmiana zakładki z Anime
+    kasuje wyniki otwarte z innej zakładki. `StateController._shows_list` mówi, że widać Listę albo ten formularz; nowe
+    miejsce, które pyta o zakładkę Lista, pyta o niego. Do wyjścia z zakładki Anime `MalListTab` jest wtedy otwarta
+    (`_visiting`, `enter`), więc koniec rezydenta, zmiana na MAL i zmiana konta działają jak na Liście, a odpowiedź stoi pod
+    wynikami (`found_notice`). Klawisze wyników przechodzą najpierw przez `handle_found`. `Ctrl+Z` cofa stamtąd tylko
+    zmianę zrobioną w wynikach (`Operation.searched`), gdy jest ostatnia na stosie, bo zmiany z Listy tam nie widać.
+  - Tytuł spoza listy dla `N` czyta z MAL `list_title` po numerze, bo `list_find` szuka po nazwie, oddaje 25 tytułów i nie
+    gwarantuje tego właściwego. Testy: `test_interactive_mal_list_search.py`.
   - Tytuł spoza listy (`listed=None`) liczy się w Wszystko i Oglądam i stoi na górze kolejności domyślnej; `Del` ukrywa go
     od razu, bo niczego nie usuwa z MAL.
   - Testy przejść między zakładkami: `test_interactive_mal_list_links.py`.

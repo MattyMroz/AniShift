@@ -102,7 +102,8 @@ class _Owner(drafts._Owner):
             self.mal._store((), asked["mal_ids"])
             return self.mal._answer(before, ())
         after: list[ListRow] = [row for row in (_OUTSIDE, _LONG) if row.title.mal_id in asked["mal_ids"]]
-        self.mal._store(after)
+        shown: set[int] = {row.title.mal_id for row in after}
+        self.mal._store(after, [mal_id for mal_id in asked["mal_ids"] if mal_id not in shown])
         return self.mal._answer(before, after)
 
     def sent(self, kind: str) -> list[object]:

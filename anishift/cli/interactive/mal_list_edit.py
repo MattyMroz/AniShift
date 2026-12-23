@@ -181,6 +181,7 @@ class Operation:
     left: int = 0
     skipped: int = 0
     failed: bool = False
+    searched: bool = False
 
     def put_on(self, rows: MutableMapping[int, ListRow]) -> None:
         """Show this operation on *rows* before the resident answered."""

@@ -58,6 +58,7 @@ from anishift.cli.interactive.mal_list_rows import Found, KindView
 from anishift.cli.interactive.mal_list_view import (
     FILTER_KEY,
     KIND_KEY,
+    LOGIN_PATH,
     MINUS,
     WORDS,
     KindWords,
@@ -121,6 +122,12 @@ _NOTICE_CELLS: Final[int] = 76
 _ASKING_ENTRY: Final[str] = "Szukam tytułu w AniList…"
 """Answer to D or S while the resident asks for the AniList entry."""
 
+_READING_TITLE: Final[str] = "Wczytuję tytuł z MyAnimeList…"
+"""Answer to N on a search result while the resident reads a title that is not on the list."""
+
+_NEEDS_SIGN_IN: Final[frozenset[str]] = frozenset({ListRefusal.SIGNED_OUT, ListRefusal.LOGIN_REQUIRED})
+"""Refusals that only a sign-in ends."""
+
 _AGAIN: Final[str] = "spróbuj ponownie"
 """End of a refusal that a later press may avoid."""
 
@@ -167,6 +174,9 @@ _BACK_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt", "backspace
 
 _LEAVE_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt"})
 """Keys leaving a form or a field."""
+
+_CLOSING_KEYS: Final[frozenset[str]] = _LEAVE_KEYS | {"enter"}
+"""Keys that close a form, whose repeats must not reach the search results under it."""
 
 _CONFLICT: Final[str] = " · zmieniono na MAL, nic nie zapisano · zapisać to, co widać?"
 """Question of a form whose entry changed on MyAnimeList while choices of the owner still stand in it."""
@@ -218,6 +228,9 @@ _SEARCHING: Final[str] = "Szukam w MyAnimeList…"
 
 _NOTHING_TO_UNDO: Final[str] = "Nie ma czego cofnąć na Liście"
 """Answer to Ctrl+Z before any change of this panel."""
+
+_NOTHING_TO_UNDO_HERE: Final[str] = "Nie ma czego cofnąć w wynikach wyszukiwarki"
+"""Answer to Ctrl+Z on the search results when the last change was made elsewhere."""
 
 _REFUSALS: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -531,6 +544,7 @@ class MalListTab:
         self._parent: ResidentSession = session
         self._open_anime: Callable[[Opening], None] = open_anime
         self._opening: object = None
+        self._visiting: bool = False
         self._invalidate: Callable[[], None] = invalidate
         self._clock: Callable[[], datetime] = clock
         self._covers: Mapping[MalKind, CoverStore] = covers
@@ -591,6 +605,7 @@ class MalListTab:
             if self._open is not None:
                 self._open.set()
             self._open = None
+            self._visiting = False
             self.input, self._asking = None, False
             if self._form is None:
                 self._speech.question = None
@@ -886,6 +901,7 @@ class MalListTab:
     def _push(self, operation: Operation) -> None:
         view: KindView = self._views[operation.kind]
         operation.expect(view.rows)
+        operation.searched = self._visiting
         view.hold(operation.edits)
         if operation.action is Action.REMOVE:
             view.marks -= operation.edits.keys()
@@ -1039,6 +1055,37 @@ class MalListTab:
             else:
                 return self._entry_key(key, question) or self._list_key(key)
             return True
+
+    def handle_found(self, key: str, mal_id: int | None, title: str) -> bool:
+        """Consume a key pressed on the search result *title* of the Anime tab and report whether the list took it."""
+        with self._lock:
+            repeated: bool = self._repeats(key)
+            adding: bool = key.casefold() == "text:n"
+            if repeated and (adding or key in _CLOSING_KEYS):
+                return True
+            if repeated and key == "undo" and self._visiting:
+                return self._holds(key, repeated=True)
+            if key in _CLOSING_KEYS:
+                self._pressed = ("", 0.0)
+            if self._visiting:
+                self.hush()
+            if adding:
+                self._visit(mal_id, title)
+            elif key == "undo" and self._undo and self._undo[-1].searched:
+                self._start_visit()
+                self._take_back(None)
+            elif key == "undo" and self._visiting:
+                self._speech.say(Message(_NOTHING_TO_UNDO_HERE))
+            else:
+                return False
+            return True
+
+    def hush(self) -> None:
+        """Drop the answer the owner has read and call off a form that is still being opened."""
+        with self._lock:
+            self._opening = None
+            self._failed = False
+            self._speech.begin()
 
     def _repeats(self, key: str) -> bool:
         last, at = self._pressed
@@ -1273,6 +1320,50 @@ class MalListTab:
         if targets:
             self._form = EntryForm(targets, marked=bool(self._view.marks) and self._view.found is None, status=status)
 
+    def _start_visit(self) -> None:
+        self._visiting = True
+        self.enter()
+
+    def _visit(self, mal_id: int | None, title: str) -> None:
+        self._start_visit()
+        if mal_id is None:
+            self._speech.say(Message("", safe_text(title), f" · {_REFUSALS[ListRefusal.NO_PAIR]}"))
+            return
+        row: ListRow | None = self._views[MalKind.ANIME].rows.get(mal_id)
+        if row is not None and row.listed is not None:
+            self._form = EntryForm((row,))
+            return
+        self._speech.say(Message("", safe_text(title), f" · {_READING_TITLE}"))
+        opening: object = object()
+        self._opening = opening
+        self._run(lambda: self._ask_title(opening, mal_id, title))
+
+    def _ask_title(self, opening: object, mal_id: int, title: str) -> None:
+        payload: dict[str, object] = {"kind": MalKind.ANIME.value, "mal_id": mal_id}
+        row: ListRow | Exception = self._answer(
+            "list_title", payload, lambda answer: decode_view(ListRow, dict(answer)), _SEARCH_TIMEOUT_S
+        )
+        with self._lock:
+            if self._opening is not opening or not self._visiting:
+                return
+            self._opening = None
+            if isinstance(row, Exception):
+                reason: str = row.reason if isinstance(row, ControlError) else ""
+                hint: str = f" · zaloguj: {LOGIN_PATH}" if reason in _NEEDS_SIGN_IN else ""
+                self._speech.say(Message("", safe_text(title), f" · {_passing_refusal(row)}{hint}"))
+            else:
+                self._speech.begin()
+                self._form = EntryForm((self._learned(row),))
+        self._invalidate()
+
+    def _learned(self, row: ListRow) -> ListRow:
+        if row.listed is None:
+            return row
+        view: KindView = self._views[row.title.kind]
+        view.base[row.title.mal_id] = row
+        self._overlay(view.kind)
+        return view.rows.get(row.title.mal_id, row)
+
     def _ask_form(self, form: EntryForm, message: Message) -> None:
         if len(form.rows) > CONFIRM_ABOVE:
             message = replace(message, tail=f"{message.tail} · {entries_text(len(form.rows))}")
@@ -1293,7 +1384,7 @@ class MalListTab:
         self._ended = self._ended and not form.touched
         if form.adding:
             return self._save_addition(form, wanted=form.touched or not leaving)
-        rows: Mapping[int, ListRow] = self._view.rows
+        rows: Mapping[int, ListRow] = self._views[form.kind].rows
         opened: dict[int, ListRow] = {row.title.mal_id: row for row in form.rows if row.title.mal_id in rows}
         targets: list[ListRow] = [rows[mal_id] for mal_id in opened]
         skipped: int = form.skipped + len(form.rows) - len(targets)
@@ -1314,7 +1405,7 @@ class MalListTab:
 
     def _save_addition(self, form: EntryForm, *, wanted: bool) -> bool:
         row: ListRow = form.rows[0]
-        current: ListRow | None = self._view.rows.get(row.title.mal_id)
+        current: ListRow | None = self._views[form.kind].rows.get(row.title.mal_id)
         present: bool = current is not None and current.listed is not None
         if current is not None and present and form.touched:
             self._show_newer(form.renewed([current]), [current])
@@ -1342,23 +1433,33 @@ class MalListTab:
         self._opening = opening
         self._run(lambda: self._ask_entry(opening, row.title.mal_id, Opening(0, title, seen, subscribes)))
 
-    def _ask_entry(self, opening: object, mal_id: int, wanted: Opening) -> None:
+    def _answer[T](
+        self, kind: str, payload: Mapping[str, object], read: Callable[[Mapping[str, object]], T], timeout_s: float
+    ) -> T | Exception:
         line: _Line = _Line(self._parent, lambda: self._ended)
-        found: object = None
-        problem_text: str = ""
         try:
-            found = line.open().command("list_pair", {"mal_id": mal_id}, timeout_s=_KEY_TIMEOUT_S).get("anilist_id")
+            return read(line.open().command(kind, payload, timeout_s=timeout_s))
         except (AniShiftError, OSError, ValueError) as problem:
-            logger.info("The AniList entry of a MAL title was not read", error_class=type(problem).__name__)
-            problem_text = _passing_refusal(problem)
+            logger.info(
+                "A question about a MAL title was not answered",
+                command_kind=kind,
+                error_class=type(problem).__name__,
+            )
+            return problem
         finally:
             line.close()
+
+    def _ask_entry(self, opening: object, mal_id: int, wanted: Opening) -> None:
+        found: object = self._answer(
+            "list_pair", {"mal_id": mal_id}, lambda answer: answer.get("anilist_id"), _KEY_TIMEOUT_S
+        )
         with self._lock:
             if self._opening is not opening:
                 return
             self._opening = None
             if not isinstance(found, int):
-                self._speech.say(Message("", safe_text(wanted.title), f" · {problem_text or _refusal(ValueError())}"))
+                problem: Exception = found if isinstance(found, Exception) else ValueError()
+                self._speech.say(Message("", safe_text(wanted.title), f" · {_passing_refusal(problem)}"))
         if isinstance(found, int):
             self._open_anime(replace(wanted, anilist_id=found))
         self._invalidate()
@@ -1524,11 +1625,23 @@ class MalListTab:
                 self._cover_id = painted.cover_id
                 self._want_covers()
                 painted_text = painted.text
-            seen: int | None = self._speech.painted()
-            if seen is not None:
-                self._seen = seen
-                self._work_soon()
+            self._note_painted()
         return painted_text
+
+    def _note_painted(self) -> None:
+        seen: int | None = self._speech.painted()
+        if seen is not None:
+            self._seen = seen
+            self._work_soon()
+
+    def found_notice(self, width: int) -> str:
+        """Return the line under the search results about the last key handled there for the list, empty without one."""
+        with self._lock:
+            sentence: Message | None = self._speech.current() if self._visiting else None
+            if sentence is None:
+                return ""
+            self._note_painted()
+            return sentence.fitted(width)
 
     def _model(self, columns: int, hovered: int | None, now: datetime, notice: str) -> ListModel:
         field: TextInput | None = self.input

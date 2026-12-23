@@ -82,6 +82,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("T", "sortowanie"): "Zmienia kolejność listy",
     ("R", "odśwież"): "Czyta listę z MyAnimeList od nowa",
     ("I", "wydania"): "Pokazuje wydania wybranego odcinka",
+    ("N", "na listę"): "Otwiera status, ocenę i odcinki tytułu na liście MyAnimeList; tytuł spoza niej dodaje",
     ("Z", "zakres"): "Zaznacza odcinki po numerach, np. 1-5",
     ("A", "wszystkie"): "Zaznacza albo odznacza wszystkie wiersze",
     ("S", "subskrybuj"): "Dodaje subskrypcję tego sezonu",

@@ -553,11 +553,11 @@ class StateController:
                 return StateResult.CONTINUE
             if self._retry is not None:
                 return self._retry_key(key)
-            if self._tab == _Tab.ANIME and self._anime is not None:
+            if self._tab == _Tab.ANIME and self._anime is not None and not self._mal.editing:
                 return self._anime_key(key)
             if self._help:
                 return self._help_key(key)
-            if self._tab == _Tab.LIST and self._taken_by_list(key):
+            if self._shows_list and self._taken_by_list(key):
                 self._invalidate()
                 return StateResult.CONTINUE
             if key == "undo" and self._acts_on_rows():
@@ -858,14 +858,27 @@ class StateController:
             self._anime = controller
             controller.refresh_provider_locks(rows(self._snapshot.get("provider_locks")))
             controller.link_subscriptions(self._show_subscription_list, self._subscription_notice)
-            controller.link_list(self._return_to_list, self._list_notice, self._mal.known, self._mal.read_known)
+            controller.link_list(
+                self._return_to_list,
+                self._list_notice,
+                self._mal.known,
+                self._mal.read_known,
+                self._mal.found_notice,
+            )
 
             controller.refresh_subscriptions(self._subscriptions, paused=self._automation_paused())
 
     def _key_after_end(self, key: str) -> StateResult:
-        self._taken_by_list(key)
+        if self._shows_list:
+            self._taken_by_list(key)
+        else:
+            self._mal.hush()
         self._invalidate()
         return StateResult.CONTINUE
+
+    @property
+    def _shows_list(self) -> bool:
+        return self._tab == _Tab.LIST or self._mal.editing
 
     def _taken_by_list(self, key: str) -> bool:
         if self._mal.editing and key.startswith(_CLICKED_TAB):
@@ -873,7 +886,7 @@ class StateController:
         return self._mal.handle(key)
 
     def _kept_by_form(self) -> bool:
-        kept: bool = self._tab == _Tab.LIST and not self._mal.leave_form()
+        kept: bool = not self._mal.leave_form()
         if kept:
             self._invalidate()
         return kept
@@ -902,8 +915,7 @@ class StateController:
             if self._anime.nested:
                 self._anime.leave_subscriptions()
             self._anime.cancel()
-        if self._tab == _Tab.LIST:
-            self._mal.leave()
+        self._mal.leave()
         self._positions[self._tab] = self._selected
         self._tab = tab
         if tab == _Tab.LIST:
@@ -927,7 +939,8 @@ class StateController:
         with self._lock:
             if event.event_type is MouseEventType.MOUSE_DOWN and not is_copy_press(event):
                 self._frame_press = self._anime is None or not self._anime.covers(event.position.y - self._anime_top)
-            if self._tab != _Tab.ANIME or self._anime is None or self._frame_press or self._log is not None:
+            over: bool = self._frame_press or self._log is not None or self._mal.editing
+            if self._tab != _Tab.ANIME or self._anime is None or over:
                 return None
             click: Click = self._anime.mouse(
                 MouseEvent(
@@ -950,7 +963,7 @@ class StateController:
                 self._retry is not None,
                 self._log is not None,
                 self._help,
-                *(self._mal.view_key() if self._tab == _Tab.LIST else ()),
+                *(self._mal.view_key() if self._shows_list else ()),
             )
 
     def place(self, index: int, anchor: int | None = None) -> None:
@@ -971,13 +984,13 @@ class StateController:
         with self._lock:
             if self._log is not None:
                 return False
-            if self._tab == _Tab.ANIME:
-                return self._anime is not None and self._anime.points_at(index)
-            if self._tab == _Tab.LIST:
+            if self._shows_list:
                 if self._help or not self._mal.select(index):
                     return False
                 self._invalidate()
                 return True
+            if self._tab == _Tab.ANIME:
+                return self._anime is not None and self._anime.points_at(index)
             if self._retry is not None or self._help or not 0 <= index < len(self._entries(120)):
                 return False
             if index != self._selected and self._tab in {_Tab.FILES, _Tab.SUBSCRIPTIONS}:
@@ -997,7 +1010,7 @@ class StateController:
                 self._scroll_log(self._log_position() + direction * 3)
                 self._invalidate()
                 return
-            if self._tab == _Tab.ANIME:
+            if self._tab == _Tab.ANIME and not self._mal.editing:
                 if self._anime is not None:
                     self._anime.scroll(direction)
                 self._invalidate()
@@ -1006,7 +1019,7 @@ class StateController:
                 self._help_offset = max(self._help_offset + direction * 3, 0)
                 self._invalidate()
                 return
-            if self._tab == _Tab.LIST:
+            if self._shows_list:
                 self._mal.scroll(direction)
                 self._invalidate()
                 return
@@ -1024,6 +1037,10 @@ class StateController:
             return StateResult.CONTINUE
         if key.casefold() in {"text:o", "text:k", "text:l"} and not anime.accepts_text:
             return self._action_key(key.casefold().removeprefix("text:"))
+        found: tuple[int | None, str] | None = anime.chosen_title()
+        if found is not None and self._mal.handle_found(key, *found):
+            self._invalidate()
+            return StateResult.CONTINUE
         result: AnimeResult = anime.handle_key(key)
         command: tuple[str, Mapping[str, object], int | None] | None = anime.take_subscription_command()
         playback: str | None = anime.take_playback()
@@ -2007,9 +2024,10 @@ class StateController:
             return Text("\n").join([*heading, *body.split("\n", allow_blank=True)])
 
     def _table(self, columns: int, rows: int) -> Text | None:
-        if self._tab == _Tab.LIST:
+        if self._shows_list:
             self._mal.enter()
-            body: Text = self._mal.body(columns, max(rows - 1, 1), self._hovered, self._notice.rstrip("."))
+            notice: str = self._notice.rstrip(".") if self._tab == _Tab.LIST else ""
+            body: Text = self._mal.body(columns, max(rows - 1, 1), self._hovered, notice)
             return self._pin_status(body, columns, rows)
         if self._tab == _Tab.SUBSCRIPTIONS:
             return self._subscription_body(columns, rows)
