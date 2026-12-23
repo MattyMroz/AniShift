@@ -87,12 +87,12 @@ def layout_dialogue(
     return DialogueLayout(laid_out, chosen.flags, approximate, untagged)
 
 
-def tagged_line(event: SSAEvent, text: str, style: SSAStyle | None) -> str:
+def tagged_line(event: SSAEvent, text: str, style: SSAStyle | None, *, guess_breaks: bool = False) -> str:
     """Return the event text with the translation ``text``, its span markers read over the ``style`` they came from."""
     plain: str = strip_span_markers(text)
     if visible_text(event.text) == visible_text(plain):
         return event.text
-    return replace_visible_text(event.text, restore_markers(text, (plain,))[0], style)
+    return replace_visible_text(event.text, restore_markers(text, (plain,))[0], style, guess_breaks=guess_breaks)
 
 
 def tagged_measure(event: SSAEvent, tagged: str, profile: RenderProfile) -> Measure:

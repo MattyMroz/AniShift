@@ -13,12 +13,27 @@ from anishift.services.subtitles.text import (
     is_drawing,
     marked_text,
     marker_fault,
+    marks_a_break,
     reflow_visible_text,
     replace_visible_text,
     restore_markers,
     visible_text,
     visible_verses,
 )
+from anishift.text.markers import strip_span_markers
+
+_BREAK_GUESSES: Final[dict[str, tuple[str, str, str]]] = {
+    "verse_break": (
+        r"{\fs34}Helpers wanted!!\N{\fs18}Do you like work?",
+        "Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>",
+        r"{\fs34}Pomocnicy potrzebni {\fs18}od zaraz!! Lubisz pracę?",
+    ),
+    "verse_break_beside_a_stress": (
+        r"{\c&H00FFFF&}Keep the big door\N{\c&HFFFFFF&}shut {\i1}always{\i0}!",
+        "Drzwi <s1>mają być</s1> <s2>zawsze</s2> zamknięte!",
+        r"{\c&H00FFFF&}Drzwi mają być {\c&HFFFFFF&}{\i1}zawsze{\i0} zamknięte!",
+    ),
+}
 
 _STYLE_EXPERIMENT: Final[Path] = quality_dir() / "experiments" / "styles"
 
@@ -560,6 +575,24 @@ _BOUNDARIES: Final[dict[str, _Boundary]] = {
         "<s1>Anna</s1>, uczennica maga",
         r"{\fs34}Anna, {\fs20}uczennica maga",
     ),
+    "speakers_swapped_by_the_translator": _Boundary(
+        r"{\c&H00FFFF&}-Do you have the key?\N{\c&HFFFFFF&}-No.",
+        "-Do you have the key? <s1>-No.</s1>",
+        "<s1>– Nie.</s1> – Masz klucz?",
+        r"{\c&H00FFFF&}– Nie. {\c&HFFFFFF&}– Masz klucz?",
+    ),
+    "part_in_quotes_after_a_swap": _Boundary(
+        r"{\fs34}Motto\N{\fs20}Anna",
+        "Motto <s1>Anna</s1>",
+        "<s1>Anna</s1>, „Zawsze naprzód”",
+        r"{\fs34}Anna, {\fs20}„Zawsze naprzód”",
+    ),
+    "stress_moved_to_the_line_start": _Boundary(
+        r"You are\N{\i1}the worst{\i0}!",
+        "You are <s1>the worst</s1>!",
+        "<s1>Najgorszy</s1> z ciebie typ!",
+        r"{\i1}Najgorszy{\i0} z ciebie typ!",
+    ),
     "style_reset_between_speakers": _Boundary(
         r"{\i1}-Stop.\N{\r}-Why?",
         "<s1>-Stop.</s1> -Why?",
@@ -654,6 +687,29 @@ def test_marked_text_leaves_a_verse_break_without_a_markable_style_change_unmark
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("name", _BREAK_GUESSES)
+def test_replace_visible_text_can_guess_only_the_verse_breaks(name: str) -> None:
+    source, translation, expected = _BREAK_GUESSES[name]
+    assert replace_visible_text(source, translation, guess_breaks=True) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "expected"),
+    [
+        (r"{\fs34}Rules\N{\fs18}No running", "Regulamin <s1>Nie biegaj</s1>", True),
+        (r"{\fs34}Rules\N{\fs18}No running", "Regulamin Nie biegaj", False),
+        (r"I {\i1}really{\i0} hate this.", "Nie cierpię tego <s1>naprawdę</s1>.", False),
+        (r"{\fs34}Rules\N{\fs18}Rules", "Rules <s1>Rules</s1>", False),
+    ],
+)
+def test_marks_a_break_only_where_an_intact_marker_holds_a_verse_break(
+    source: str, translation: str, *, expected: bool
+) -> None:
+    assert marks_a_break(source, translation) is expected
+
+
+@pytest.mark.unit
 def test_marked_text_keeps_the_mid_verse_ranges_when_a_speaker_boundary_does_not_fit() -> None:
     source: str = r"{\c&H00FFFF&}-A {\i1}b{\i0} c {\i1}d{\i0} e\N{\c&HFFFFFF&}-F"
     assert marked_text(source) == "-A <s1>b</s1> c <s2>d</s2> e -F"
@@ -677,12 +733,28 @@ def test_marked_text_keeps_the_mid_verse_ranges_when_a_speaker_boundary_does_not
             r"{\c&H1&}Pojawił {\c&H2&}się bohater!",
             "whole_line",
         ),
+        (r"-Ready?\N{\i1}-No.{\i0}", "– Gotowy? – Ni<s1>e, jeszcze nie.</s1>", None, "misplaced"),
+        (r"I saw {\i1}Zork{\i0} there", "Widziałem <s1>Zork</s1>a wczoraj", None, "misplaced"),
+        (r"-Hi.\N{\i1}-Hello.{\i0}", "– Cześć.<s1> </s1>– Witaj.", None, "empty"),
+        (
+            r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
+            "<s1>– Teraz?</s1> – Ruszaj! – Tak!",
+            None,
+            "misplaced",
+        ),
+        (
+            r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
+            "– Ruszaj! – Tak! <s1>– Teraz?</s1>",
+            None,
+            "misplaced",
+        ),
     ],
 )
 def test_replace_visible_text_falls_back_to_word_edges_when_markers_are_refused(
-    source: str, translation: str, expected: str, fault: str
+    source: str, translation: str, expected: str | None, fault: str
 ) -> None:
-    assert replace_visible_text(source, translation) == expected
+    unmarked: str = replace_visible_text(source, strip_span_markers(translation))
+    assert replace_visible_text(source, translation) == (expected or unmarked)
     assert marker_fault(source, translation) == fault
 
 

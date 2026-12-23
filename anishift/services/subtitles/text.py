@@ -11,6 +11,7 @@ from typing import Final, Literal
 from pysubs2 import Color, SSAStyle
 
 from anishift.text.boundaries import BREAKABLE_SPACES
+from anishift.text.gaps import DASHES
 from anishift.text.graphemes import split_graphemes
 from anishift.text.markers import SPAN_MARKER, span_marker
 
@@ -21,6 +22,7 @@ __all__ = [
     "is_karaoke",
     "marked_text",
     "marker_fault",
+    "marks_a_break",
     "reflow_visible_text",
     "replace_visible_text",
     "restore_markers",
@@ -82,6 +84,9 @@ _RE_STYLE_COMMAND: Final[re.Pattern[str]] = re.compile(
 
 _RE_HTML_EMPHASIS: Final[re.Pattern[str]] = re.compile(r"<(?P<closing>/?)(?P<letter>[ibus])>", re.IGNORECASE)
 """SRT tag switching italic, bold, underline or strikeout on or off."""
+
+_OPENING_PUNCTUATION: Final[frozenset[str]] = frozenset(("Ps", "Pi"))
+"""Unicode categories of brackets and quotes that belong to the word after them."""
 
 _BGR_MASK: Final[int] = 0xFFFFFF
 """Colour bits of an ASS colour value, without its alpha byte."""
@@ -203,14 +208,21 @@ def marked_text(text: str, style: SSAStyle | None = None) -> str:
 
 def marker_fault(text: str, new_text: str, style: SSAStyle | None = None) -> MarkerFault | None:
     """Tell why the span markers of ``new_text`` cannot place the tags of ``text``, or None when none are needed."""
-    if visible_text(text) == visible_text(new_text):
-        return None
     source: _TextLayout = _parse_layout(text)
     marking: _Marking | None = _marking(source, style)
-    if marking is None:
+    if marking is None or visible_text(text) == visible_text(new_text):
         return None
     placed: dict[int, int] | MarkerFault = _marked_positions(source, _parse_layout(new_text), marking)
     return None if isinstance(placed, dict) else placed
+
+
+def marks_a_break(text: str, new_text: str, style: SSAStyle | None = None) -> bool:
+    """Tell whether an intact span marker of ``new_text`` places tags that stand at a verse break of ``text``."""
+    source: _TextLayout = _parse_layout(text)
+    marking: _Marking | None = _marking(source, style)
+    if marking is None or not marking.seams or visible_text(text) == visible_text(new_text):
+        return False
+    return isinstance(_marked_positions(source, _parse_layout(new_text), marking), dict)
 
 
 def restore_markers(marked: str, verses: tuple[str, ...]) -> tuple[str, ...]:
@@ -239,13 +251,13 @@ def restore_markers(marked: str, verses: tuple[str, ...]) -> tuple[str, ...]:
     return tuple("".join(parts) for parts in restored)
 
 
-def replace_visible_text(text: str, new_text: str, style: SSAStyle | None = None) -> str:
-    """Replace visible text while retaining authored formatting anchors over the event's base ``style``."""
+def replace_visible_text(text: str, new_text: str, style: SSAStyle | None = None, *, guess_breaks: bool = False) -> str:
+    """Replace visible text, its tags kept over the event's ``style``; ``guess_breaks`` ignores verse break markers."""
     if visible_text(text) == visible_text(new_text):
         return text
     source = _parse_layout(text)
     target = _parse_layout(new_text)
-    tags: tuple[_Anchor, ...] = _placed_tags(source, target, style)
+    tags: tuple[_Anchor, ...] = _placed_tags(source, target, style, guess_breaks=guess_breaks)
     hard_spaces = _map_anchors(source.hard_spaces, source.segments, target.segments)
     rendered = [_render_segment(segment, index, tags, hard_spaces) for index, segment in enumerate(target.segments)]
     breaks = source.breaks if len(source.segments) == len(target.segments) else target.breaks
@@ -506,13 +518,17 @@ def _hugged_offset(graphemes: tuple[str, ...], offset: int, *, closing: bool) ->
 # ── Placements ────────────────────────────────────────────────────────────────
 
 
-def _placed_tags(source: _TextLayout, target: _TextLayout, style: SSAStyle | None) -> tuple[_Anchor, ...]:
+def _placed_tags(
+    source: _TextLayout, target: _TextLayout, style: SSAStyle | None, *, guess_breaks: bool
+) -> tuple[_Anchor, ...]:
     """Place every source tag on the translated text, at the span markers where they are intact."""
     guessed: tuple[_Anchor, ...] = _scaled_tags(source, target)
     marking: _Marking | None = _marking(source, style)
     placed: dict[int, int] | MarkerFault = "missing" if marking is None else _marked_positions(source, target, marking)
     if marking is None or not isinstance(placed, dict):
         return guessed
+    if guess_breaks:
+        placed = {cut: position for cut, position in placed.items() if cut not in marking.seams}
     source_starts: tuple[int, ...] = _segment_starts(source.segments)
     target_starts: tuple[int, ...] = _segment_starts(target.segments)
     tags: list[tuple[int, str]] = []
@@ -522,8 +538,8 @@ def _placed_tags(source: _TextLayout, target: _TextLayout, style: SSAStyle | Non
             staying, moving = _split_emphasis(anchor.value, marking.opened)
             tags.extend(((0, staying), (placed.get(0, 0), moving)))
             continue
-        lower: int = max((placed[cut] for cut in marking.cuts if cut <= position), default=0)
-        upper: int = min((placed[cut] for cut in marking.cuts if cut >= position), default=target_starts[-1])
+        lower: int = max((place for cut, place in placed.items() if cut <= position), default=0)
+        upper: int = min((place for cut, place in placed.items() if cut >= position), default=target_starts[-1])
         tags.append((min(max(target_starts[guess.segment] + guess.offset, lower), upper), anchor.value))
     tags.sort(key=lambda tag: tag[0])
     return tuple(_anchored(offset, value, target_starts) for offset, value in tags if value)
@@ -591,11 +607,14 @@ def _marked_positions(source: _TextLayout, target: _TextLayout, marking: _Markin
     starts: tuple[int, ...] = _segment_starts(target.segments)
     offsets: list[int] = [starts[anchor.segment] + anchor.offset for anchor in markers]
     spans: list[tuple[int, int]] = list(zip(offsets[::2], offsets[1::2], strict=True))
-    if any(start >= end for start, end in spans):
-        return "empty"
+    fault: MarkerFault | None = _span_fault(_graphemes(target.segments), spans)
+    if fault is not None:
+        return fault
     placed: dict[int, int] = {end: span[1] for (_, end), span in zip(marking.ranges, spans, strict=True)}
     placed.update((start, span[0]) for (start, _), span in zip(marking.ranges, spans, strict=True))
     placed = {cut: placed[cut] for cut in marking.cuts}
+    if len(marking.cuts) > 1 and marking.seams.issuperset(marking.cuts) and _loses_a_part(source, target, placed):
+        return "misplaced"
     if not _has_unmarked_words(source, marking, marking.cuts) or _has_unmarked_words(
         target, marking, tuple(placed.values())
     ):
@@ -604,12 +623,34 @@ def _marked_positions(source: _TextLayout, target: _TextLayout, marking: _Markin
     return "whole_line" if second_part is None else {marking.cuts[0]: second_part}
 
 
+def _span_fault(graphemes: tuple[str, ...], spans: list[tuple[int, int]]) -> MarkerFault | None:
+    if any(all(map(str.isspace, graphemes[start:end])) for start, end in spans):
+        return "empty"
+    cuts_a_word: bool = any(_edge(graphemes, offset) == "inside" for span in spans for offset in span)
+    return "misplaced" if cuts_a_word else None
+
+
+def _loses_a_part(source: _TextLayout, target: _TextLayout, placed: dict[int, int]) -> bool:
+    """Tell whether a source part between the boundaries keeps none of the translated words."""
+    before: list[tuple[str, ...]] = _pieces(source.segments, list(placed))
+    after: list[tuple[str, ...]] = _pieces(target.segments, list(placed.values()))
+    return any(_has_words(part) and not _has_words(kept) for part, kept in zip(before, after, strict=True))
+
+
 def _second_part(target: _TextLayout, marking: _Marking, end: int) -> int | None:
     """Return where the second of two parts swapped around a verse break starts, or None when nothing follows."""
     if len(marking.cuts) != 1 or marking.cuts[0] not in marking.seams:
         return None
     graphemes: tuple[str, ...] = _graphemes(target.segments)
-    return next((index for index in range(end, len(graphemes)) if _is_word_grapheme(graphemes[index])), None)
+    start: int | None = next((i for i in range(end, len(graphemes)) if _is_word_grapheme(graphemes[i])), None)
+    while start is not None and start > end and _leads_a_part(graphemes[start - 1]):
+        start -= 1
+    return None if start is None else _hugged_offset(graphemes, start, closing=False)
+
+
+def _leads_a_part(grapheme: str) -> bool:
+    """Tell whether a grapheme before a word opens its line: a speaker dash, a bracket, a quote or a space."""
+    return grapheme.isspace() or grapheme in DASHES or unicodedata.category(grapheme[0]) in _OPENING_PUNCTUATION
 
 
 def _has_unmarked_words(layout: _TextLayout, marking: _Marking, cuts: tuple[int, ...]) -> bool:
