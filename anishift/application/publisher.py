@@ -13,7 +13,7 @@ from typing import Final, Never
 from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState, SourceGroup
 from anishift.application.products import PRODUCT_SUFFIXES, SUBTITLE_FORMATS
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError
-from anishift.platform.binaries import Binary, BinaryNotFoundError, require_binary
+from anishift.platform.binaries import Binary, require_binary
 from anishift.services.audio.commands import SubprocessRunner
 from anishift.services.audio.errors import AudioError
 from anishift.services.audio.probe import probe_audio, validate_decode
@@ -175,8 +175,6 @@ def _validate_product(
         except AudioError as error:
             if error.context.code is ErrorCode.CANCELLED:
                 raise ExecutionError(context=error.context) from error
-            _raise_publication_error("Published audio failed content validation", cause=error)
-        except BinaryNotFoundError as error:
             _raise_publication_error("Published audio failed content validation", cause=error)
         return
     if expected_kind is ArtifactKind.TRANSLATED_TEXT:

@@ -7,10 +7,10 @@ from typing import Final
 
 from rich.text import Text
 
-from anishift.application import EpisodeReason, HistoryEvent, RetryProposal, TaskKind
+from anishift.application import DELETION_BATCH, EpisodeReason, HistoryEvent, RetryProposal, TaskKind
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions
 from anishift.cli.interactive.progress import RichRunProgress, stage_label
-from anishift.cli.interactive.state_texts import clock_time, deleting_sets, rows, safe_text, state_word
+from anishift.cli.interactive.state_texts import STATES, clock_time, deleting_sets, rows, safe_text, state_word
 from anishift.errors import ErrorCode
 from anishift.text.plural import plural
 
@@ -23,8 +23,10 @@ __all__ = [
     "cancel_command",
     "cancel_target",
     "deletable_set",
+    "delete_refusal",
     "download_progress",
     "failed_group",
+    "failed_order",
     "failure_reason",
     "held",
     "history_actions",
@@ -35,6 +37,7 @@ __all__ = [
     "processing_rows",
     "retry_entry",
     "row_ids",
+    "shared_removal",
 ]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
@@ -68,6 +71,7 @@ _READINESS_LABELS: Final[dict[str, str]] = {
     "image_missing": "Brak okładki",
     "ambiguous_image": "Kilka okładek",
     "place_starts_no_work": "Folder bez Auto",
+    "cancelled_left": state_word("cancelled_left"),
     "processing_failed": state_word("processing_failed"),
 }
 """Short Polish cause of a workspace material that waits for the user, not for a queue."""
@@ -186,6 +190,12 @@ _UNEXPECTED_FAILURE: Final[tuple[str, str]] = ("nieoczekiwany błąd, szczegół
 _UNKNOWN_FAILURE: Final[str] = "powód w logu (L)"
 """Reason of a failure whose error code the owner no longer holds."""
 
+_TRANSFER_STATES: Final[frozenset[str]] = frozenset({"admitted", "pending_send", "accepted", "failed", "complete"})
+"""Owner states of a download whose row Processing lists, from its order to the start of its processing."""
+
+_NOT_SHOWN: Final[str] = _DOWNLOAD_PROBLEMS["The client does not show this download; resume it to check again"]
+"""Label of an ordered download the client has not confirmed, whose progress nobody knows."""
+
 
 def processing_rows(
     payload: Mapping[str, object],
@@ -212,14 +222,13 @@ def processing_rows(
     downloads: list[Mapping[str, object]] = [
         item
         for item in rows(payload.get("materials"))
-        if item.get("acquisition_state") in {"pending_send", "accepted", "complete"}
-        and (
-            item.get("stage") == "download"
-            or (
-                item.get("stage") == "waiting"
-                and item.get("reason") in {"preparing", EpisodeReason.FINALIZATION_FAILED}
-            )
+        if (
+            item.get("acquisition_state") in _TRANSFER_STATES
+            or (item.get("acquisition_state") == "uncertain" and item.get("admission_id"))
         )
+        and item.get("stage") in {"download", "waiting"}
+        and not item.get("attention")
+        and item.get("reason") != EpisodeReason.PUBLICATION_MISSING
     ]
     preparing: list[Mapping[str, object]] = [
         {**item, "stage": "waiting", "reason": "preparing", "admitted_processing": True}
@@ -275,14 +284,13 @@ def download_progress(  # noqa: PLR0911
     measured: float | None = float(fraction) if isinstance(fraction, (int, float)) else None
     if item.get("restoring"):
         return state_word("restoring"), None
-    if item.get("reason") == EpisodeReason.FINALIZATION_FAILED:
-        return state_word(EpisodeReason.FINALIZATION_FAILED), None
     if item.get("attention"):
         return _attention_label(item, snapshot), None
     if item.get("stage") == "waiting":
-        return (state_word("paused") if held(snapshot, item) else "Przygotowanie"), None
-    if item.get("problem"):
-        return _DOWNLOAD_PROBLEMS.get(str(item.get("problem")), state_word("attention")), None
+        return _waiting_label(item, snapshot), None
+    stopped: str | None = _unmoving_label(item)
+    if stopped is not None:
+        return stopped, None
     if item.get("reason") == EpisodeReason.WAITING_PREVIOUS_TRANSFER:
         return state_word(EpisodeReason.WAITING_PREVIOUS_TRANSFER), None
     if not connected or snapshot.get("transfers_problem"):
@@ -307,6 +315,21 @@ def failed_group(item: Mapping[str, object]) -> str | None:
     return str(group) if item.get("reason") == "processing_failed" and group else None
 
 
+def failed_order(item: Mapping[str, object]) -> str | None:
+    """Return the admission whose failed download P orders again on this row, or None elsewhere."""
+    admission: object = item.get("admission_id")
+    return str(admission) if item.get("acquisition_state") == "failed" and admission else None
+
+
+def shared_removal(item: Mapping[str, object], covered: int) -> Text | None:
+    """Return the line naming how many rows one Del on this row takes away together, or None for a single one."""
+    target: tuple[str, str] | None = None if deletable_set(item) is not None else cancel_target(item)
+    if target is None or covered < 2:  # noqa: PLR2004
+        return None
+    whole: str = "całą paczkę" if target[0] == "info_hash" else "całe zlecenie"
+    return Text(f"Del anuluje {whole} · {covered} {_episodes(covered)}", style="gray")
+
+
 def failure_reason(item: Mapping[str, object]) -> Text | None:
     """Return the line naming the step a failed row stopped at, why, and whether P helps, or None elsewhere."""
     if failed_group(item) is None:
@@ -325,32 +348,48 @@ def failure_reason(item: Mapping[str, object]) -> Text | None:
 
 
 def deletable_set(item: Mapping[str, object]) -> str | None:
-    """Return the set Del deletes on a failed row, as in the Library, or None elsewhere."""
+    """Return the set whose files Del recycles on a waiting row, as in the Library, or None elsewhere."""
     set_id: object = item.get("set_id")
-    return str(set_id) if failed_group(item) is not None and set_id else None
+    return str(set_id) if item.get("stage") == "waiting" and set_id and not item.get("restoring") else None
 
 
 def cancel_target(item: Mapping[str, object]) -> tuple[str, str] | None:
-    """Return the identity Del cancels on a running row, or None when it cannot be cancelled."""
-    if item.get("stage") == "download" and item.get("info_hash"):
-        return "info_hash", str(item["info_hash"])
+    """Return the identity Del cancels on this row, or None when nothing of it is left to cancel."""
     waiting: bool = bool(item.get("retry_at")) and not item.get("set_id")
     if (item.get("stage") == "processing" or item.get("admitted_processing") or waiting) and item.get("run_id"):
         return "run_id", str(item["run_id"])
+    held_by_client: bool = item.get("acquisition_state") != "complete" and not item.get("handed_off")
+    transfer: bool = item.get("stage") == "download" or (item.get("stage") == "waiting" and held_by_client)
+    if transfer and item.get("info_hash") and not item.get("attention"):
+        return "info_hash", str(item["info_hash"])
     return None
+
+
+def removal_id(item: Mapping[str, object]) -> str:
+    """Return the identity a Del counts this row under, the same before and after its files reach the workspace."""
+    return str(item.get("admission_id") or item.get("material_id") or f"{item.get('run_id')}:{item.get('group_id')}")
+
+
+def delete_refusal(item: Mapping[str, object]) -> str:
+    """Return why Del can take this row neither from the disk nor from its download."""
+    if item.get("restoring"):
+        return "Trwa przywracanie tej pozycji · usuń ją po jego końcu"
+    return "Pliki tej pozycji są jeszcze sprawdzane · spróbuj za chwilę"
 
 
 def pause_toggle(item: Mapping[str, object]) -> tuple[str, str] | None:
     """Return the transfer action and label of W on a download row, or None elsewhere."""
     target: tuple[str, str] | None = cancel_target(item)
-    return _download_toggle(item) if target is not None and target[0] == "info_hash" else None
+    if target is None or target[0] != "info_hash" or item.get("stage") != "download":
+        return None
+    return _download_toggle(item)
 
 
-def cancel_command(target: tuple[str, str]) -> tuple[str, Mapping[str, object]]:
-    """Return the owner command cancelling ``target``."""
+def cancel_command(target: tuple[str, str], batch: str) -> tuple[str, Mapping[str, object]]:
+    """Return the owner command cancelling ``target`` as part of the Del *batch* one Ctrl+Z takes back."""
     if target[0] == "info_hash":
-        return "transfer", {"info_hash": target[1], "action": "cancel"}
-    return "cancel", {"run_id": target[1]}
+        return "transfer", {"info_hash": target[1], "action": "cancel", DELETION_BATCH: batch}
+    return "cancel", {"run_id": target[1], DELETION_BATCH: batch}
 
 
 def history_actions(*, listed: bool) -> ScreenActions:
@@ -363,13 +402,16 @@ def processing_actions(item: Mapping[str, object] | None) -> ScreenActions:
     """Return the actions of the highlighted processing row."""
     target: tuple[str, str] | None = None if item is None else cancel_target(item)
     toggle: tuple[str, str] | None = None if item is None else pause_toggle(item)
+    retried: bool = item is not None and (failed_group(item) or failed_order(item)) is not None
     footer: tuple[Action, ...] = (
-        *((("P", "ponów"),) if item is not None and failed_group(item) is not None else ()),
+        *((("P", "ponów"),) if retried else ()),
         *((("Del", "usuń"),) if item is not None and (deletable_set(item) is not None or target is not None) else ()),
         *((("W", toggle[1]),) if toggle is not None else ()),
+        *((("Space", "zaznacz"),) if item is not None else ()),
         ("H", "historia"),
     )
-    return ScreenActions(footer, (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS))
+    more: tuple[Action, ...] = (("A", "wszystkie"),) if item is not None else ()
+    return ScreenActions(footer, (*more, ("Ctrl+Z", "cofnij"), *PANEL_ACTIONS))
 
 
 def history_entry(item: HistoryEvent) -> str:
@@ -388,8 +430,32 @@ def retry_entry(proposal: RetryProposal) -> str:
     return _RETRY_LABELS.get(proposal.action, "Nieznana droga ponowienia")
 
 
+def _episodes(count: int) -> str:
+    return plural(count, "odcinek", "odcinki", "odcinków")
+
+
 def _materials(count: int) -> str:
     return f"{count} {plural(count, 'materiał', 'materiały', 'materiałów')}"
+
+
+def _unmoving_label(item: Mapping[str, object]) -> str | None:
+    """Return the word of a download the client is not known to work on: ordered, unconfirmed, failed or stopped."""
+    if item.get("acquisition_state") == "admitted":
+        return state_word("ordered")
+    if item.get("acquisition_state") == "uncertain":
+        return _NOT_SHOWN
+    failed: bool = item.get("acquisition_state") == "failed"
+    if not failed and not item.get("problem"):
+        return None
+    word: str = state_word(EpisodeReason.TRANSFER_FAILED if failed else "attention")
+    return _DOWNLOAD_PROBLEMS.get(str(item.get("problem")), word)
+
+
+def _waiting_label(item: Mapping[str, object], snapshot: Mapping[str, object]) -> str:
+    reason: str = str(item.get("reason"))
+    if reason in STATES:
+        return state_word(reason)
+    return state_word("paused") if held(snapshot, item) else "Przygotowanie"
 
 
 def _attention_label(item: Mapping[str, object], snapshot: Mapping[str, object]) -> str:
@@ -399,7 +465,7 @@ def _attention_label(item: Mapping[str, object], snapshot: Mapping[str, object])
 
 
 def _download_toggle(item: Mapping[str, object]) -> tuple[str, str] | None:
-    if item.get("acquisition_state") == "pending_send" or item.get("state") in {
+    if item.get("acquisition_state") in {"admitted", "pending_send", "uncertain", "failed"} or item.get("state") in {
         "metaDL",
         "forcedMetaDL",
         "error",

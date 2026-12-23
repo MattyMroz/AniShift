@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_hex
 from typing import TYPE_CHECKING, Final
 
 from anishift.application import (
     DELETION_BATCH,
+    BroadcastSeason,
     DeletionPreview,
     DownloadReceipt,
     EpisodeBatch,
@@ -31,6 +34,7 @@ from anishift.application import (
     ReleaseCatalog,
     ReleaseChoice,
     RetryProposal,
+    SeasonTitle,
     StreamCandidate,
     TitleCandidate,
     WorkspacePage,
@@ -65,6 +69,16 @@ _WORKSPACE_CHANGING: Final[str] = "The workspace kept changing while it was read
 
 WORKSPACE_CHANGING_REASON: Final[str] = "workspace_changing"
 """Machine-readable reason of a workspace read refused because its pages kept changing."""
+
+
+@dataclass(frozen=True, slots=True)
+class UndoneRemoval:
+    """What one Ctrl+Z took back: the newest restored deletion, the ordered episodes and the groups left to retry."""
+
+    operation_id: str = ""
+    ordered: int = 0
+    problem: str = ""
+    retry_groups: tuple[str, ...] = ()
 
 
 class ResidentSession:
@@ -180,9 +194,16 @@ class ResidentSession:
             raise ValueError(msg)
         return self.workspace_root / relative
 
-    def undo_deletion(self) -> str:
-        """Restore every set of the latest effected Del retained by the owner, returning its newest deletion."""
-        return str(self._call("deletion_undo")["operation_id"])
+    def undo_removal(self, *, processing: bool) -> UndoneRemoval:
+        """Take back the latest Del of Processing, or of the Library: its files and its cancelled work."""
+        answer: Mapping[str, object] = self._call("deletion_undo", {"processing": processing})
+        operation: object = answer.get("operation_id")
+        return UndoneRemoval(
+            str(operation) if operation else "",
+            int(str(answer.get("ordered", 0))),
+            str(answer.get("problem", "")),
+            tuple(str(item) for item in json.loads(str(answer.get("retry_groups", "[]")))),
+        )
 
     def validate_deletion(self, preview: DeletionPreview) -> DeletionPreview:
         """Revalidate that exact scope and its owner-side exclusions without deleting files."""
@@ -211,6 +232,16 @@ class ResidentSession:
             msg = "The owner returned an invalid title list"
             raise TypeError(msg)
         return tuple(decode_view(TitleCandidate, item) for item in items)
+
+    def season_titles(self, season: BroadcastSeason, *, refresh: bool = False) -> tuple[SeasonTitle, ...]:
+        """Read every anime of one season through the owner, afresh when *refresh* skips its memory."""
+        items: object = self._episode_read(
+            {"operation": "season_titles", "season": encode_view(season), "refresh": refresh}
+        ).get("items")
+        if not isinstance(items, list):
+            msg = "The owner returned an invalid season"
+            raise TypeError(msg)
+        return tuple(decode_view(SeasonTitle, item) for item in items)
 
     def search(self, query: str) -> ReleaseCatalog:
         """Read releases through the owner's shared request limits."""

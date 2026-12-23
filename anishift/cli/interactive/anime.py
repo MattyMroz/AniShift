@@ -1148,8 +1148,7 @@ class AnimeController:
         return self._positions.get(_Screen.EPISODES, 0) < len(self._shown_episodes())
 
     def _repeatable_episode(self) -> bool:
-        status: EpisodeStatus | None = self._cursor_status()
-        return status is not None and (status.state != "not_ordered" or status.admission_id is not None)
+        return _repeatable(self._cursor_status())
 
     def _failed_group(self) -> str | None:
         status: EpisodeStatus | None = self._cursor_status()
@@ -1487,12 +1486,8 @@ class AnimeController:
             self._playback = ready
         elif key == "enter" and (admission := _unresolved_admission(status)) is not None:
             self._start_files(admission)
-        elif (
-            key.casefold() == "text:p"
-            and status is not None
-            and (status.state != "not_ordered" or status.admission_id is not None)
-        ):
-            self._start_owner_offer(episode, repeat=True)
+        elif key.casefold() == "text:p" and status is not None and _repeatable(status):
+            self._start_owner_offer(episode, repeat=status.reason != EpisodeReason.SUBSCRIPTION_CANCELLED)
         elif key.casefold() == "text:i" or key == "enter":
             self._inspect_episode(episode)
         elif key.casefold() == "text:d":
@@ -2367,6 +2362,15 @@ class AnimeController:
 
 def _ready_set(status: EpisodeStatus | None) -> str | None:
     return status.set_id if status is not None and status.state == "ready" else None
+
+
+def _repeatable(status: EpisodeStatus | None) -> bool:
+    """Whether P offers releases of this episode: it was ordered before, or the owner cancelled it."""
+    return status is not None and (
+        status.state != "not_ordered"
+        or status.admission_id is not None
+        or status.reason == EpisodeReason.SUBSCRIPTION_CANCELLED
+    )
 
 
 def _unresolved_admission(status: EpisodeStatus | None) -> str | None:

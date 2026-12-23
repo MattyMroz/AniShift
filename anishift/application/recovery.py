@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Final
 
 from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState
 from anishift.application.control_views import cached_adapter
-from anishift.application.planning import ExecutionPlan, PlanTask
+from anishift.application.planning import ExecutionPlan, PlanTask, finished_steps
 from anishift.application.results import ProducedArtifact, TaskResult
 from anishift.application.tts_handler import load_narration_manifest
 from anishift.errors import AniShiftError, ExecutionError
@@ -74,6 +74,11 @@ class RunJournal:
     def plan(self) -> ExecutionPlan:
         """Return the remaining graph with verified completed artifacts as ready inputs."""
         return self._checkpoint.plan
+
+    @property
+    def done(self) -> tuple[PlanTask, ...]:
+        """Return the finished steps a new plan may keep instead of repeating them."""
+        return self._checkpoint.done
 
     @property
     def failed(self) -> bool:
@@ -429,22 +434,9 @@ def rebase_plan(
     saved: ExecutionPlan, done: tuple[PlanTask, ...], fresh: ExecutionPlan
 ) -> tuple[ExecutionPlan, tuple[PlanTask, ...]]:
     """Return *fresh* without the finished steps it plans identically over sources or other kept steps."""
-    finished: dict[str, PlanTask] = {task.task_id: task for task in done}
     results: dict[str, Artifact] = {artifact.artifact_id: artifact for artifact in saved.artifacts}
     producers: dict[str, str] = {artifact_id: task.task_id for task in fresh.tasks for artifact_id in task.produces}
-    kept: dict[str, PlanTask] = {}
-    for task in fresh.tasks:
-        if finished.get(task.task_id) != replace(task, depends_on=()):
-            continue
-        made: bool = all(
-            artifact_id in results and results[artifact_id].state in {ArtifactState.READY, ArtifactState.ABSENT}
-            for artifact_id in task.produces
-        )
-        kept_inputs: bool = all(
-            producers.get(artifact_id) is None or producers[artifact_id] in kept for artifact_id in task.requires
-        )
-        if made and kept_inputs:
-            kept[task.task_id] = finished[task.task_id]
+    kept: dict[str, PlanTask] = finished_steps(saved, done, fresh.tasks)
     plan: ExecutionPlan = replace(
         fresh,
         artifacts=tuple(

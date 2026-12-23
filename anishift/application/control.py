@@ -151,6 +151,7 @@ TEMPORARY_FAILURES: Final[frozenset[str]] = frozenset(
     {
         ErrorCode.TIMEOUT,
         ErrorCode.NETWORK_ERROR,
+        ErrorCode.BINARY_NOT_FOUND,
         ErrorCode.LLM_PROVIDER_UNAVAILABLE,
         ErrorCode.LLM_RATE_LIMITED,
         ErrorCode.MAL_PAUSED,
@@ -163,7 +164,7 @@ TEMPORARY_FAILURES: Final[frozenset[str]] = frozenset(
         ErrorCode.TTS_TIMEOUT,
     }
 )
-"""Codes of a task failure that may pass on its own: a busy provider, a request limit, the network or a timeout."""
+"""Codes of a task failure that may pass on its own: a busy provider, a limit, the network, a timeout or a lost tool."""
 
 WORK_RETRY_DELAYS_MIN: Final[tuple[int, ...]] = (10, 30, 60)
 """Minutes before each automatic repeat of temporarily failed work, counted from its latest failure."""
@@ -547,6 +548,11 @@ class EpisodeAssignment:
         return self.file_map is not None
 
     @property
+    def handed_off(self) -> bool:
+        """Whether the files of the episode stand in the workspace for Auto, outside its transfer."""
+        return self.group_id is not None or (self.publication is not None and self.publication.handed_off)
+
+    @property
     def rejected(self) -> bool:
         """Whether the download check rejected the file of this subscription attempt."""
         return self.verification is not None and self.verification.startswith(VERIFICATION_REJECT)
@@ -682,11 +688,13 @@ class AcquisitionConfirmation:
 
     @property
     def protected_assignments(self) -> tuple[EpisodeAssignment, ...]:
-        """Admissions retained unless the user ended their transfer before publication."""
-        ended: bool = self.state is AcquisitionState.FAILED and (
-            self.problem == REMOVED_FROM_CLIENT or self.requested_action == "cancel"
-        )
-        return tuple(item for item in self.assignments if not ended or item.publication is not None)
+        """Admissions retained unless the user ended their transfer before their episode was handed to Auto."""
+        if self.state is not AcquisitionState.FAILED:
+            return self.assignments
+        if self.requested_action == "cancel":
+            return tuple(item for item in self.assignments if item.handed_off)
+        removed: bool = self.problem == REMOVED_FROM_CLIENT
+        return tuple(item for item in self.assignments if not removed or item.publication is not None)
 
     @property
     def client_confirmed(self) -> bool:

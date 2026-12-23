@@ -68,7 +68,14 @@ from anishift.application.transfers import MetadataCheck, TransferInspector, epi
 from anishift.application.watch_state import WATCH_STATE_FILE_NAME, WatchStateStore
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.platform.local_control import ControlResponse
-from anishift.services.catalog import EpisodeAiring, SeasonAiring, TitleCatalogError, TitleStatus
+from anishift.services.catalog import (
+    BroadcastSeason,
+    EpisodeAiring,
+    SeasonAiring,
+    SeasonTitle,
+    TitleCatalogError,
+    TitleStatus,
+)
 from anishift.services.catalog.anizip import AniZipCatalog
 from anishift.services.catalog.types import PrequelEntry, TitleCandidate
 from anishift.services.media.probe import MediaProbe
@@ -150,6 +157,9 @@ class _Season:
 
     def search_many(self, texts: Collection[str], *, limit: int = 7) -> dict[str, tuple[TitleCandidate, ...]]:
         raise AssertionError((texts, limit))
+
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        raise AssertionError(season)
 
     def prequel_episodes(self, candidate: TitleCandidate) -> tuple[PrequelEntry, ...]:
         return ()
@@ -1436,7 +1446,7 @@ def test_a_manual_order_that_succeeds_satisfies_its_target_and_finishes_normally
 
     transfer: AcquisitionConfirmation = next(item for item in saved.acquisitions if item.info_hash == _FIRST)
     manual: EpisodeAssignment = next(item for item in transfer.assignments if item.choice.number == 3)
-    assert (manual.replaced, automation_module._handed_off(manual)) == (False, True)
+    assert (manual.replaced, manual.handed_off) == (False, True)
     assert transfer.requested_action is None
     assert (_FIRST, "cancel") not in world.network.actions
     assert [item.choice.number for item in transfer.active_assignments] == ([3, 5] if shared else [3])
@@ -1625,7 +1635,7 @@ def test_cancelling_the_only_manual_transfer_of_a_mixed_pack_in_a_pause_closes_i
     assert world.network.actions.count((_FIRST, "cancel")) == 1
     assert world.network.actions.count((_FIRST, "stop")) == stops
     target: SubscriptionTarget = saved.subscriptions[0].targets[0]
-    assert (target.attempts, target.reason) == (1, "failed")
+    assert (target.attempts, target.reason) == (1, "cancelled")
     assert _closures(world) == [(1, "dead")]
 
 
@@ -1642,7 +1652,9 @@ def _ended(world: _World, owner: AutomationOwner, how: str) -> None:
     if how == "removed":
         world.network.tracked.pop(_FIRST)
         return
-    _command(owner, "transfer", "cancel-first", info_hash=_FIRST, action="cancel")
+    _idle(owner)
+    failed: AcquisitionConfirmation = replace(_transfer(owner, _FIRST), state=AcquisitionState.FAILED)
+    assert owner._on_owner(lambda: owner._replace_acquisition(failed))
 
 
 @pytest.mark.parametrize("how", ["failed", "removed", "rejected", "stopped"])

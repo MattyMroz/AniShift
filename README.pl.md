@@ -103,10 +103,14 @@ uv run anishift subs remove ID   # usuń jedną subskrypcję
 
 ### Przetwarzanie i Biblioteka
 
-**Przetwarzanie** pokazuje pobrania i obróbkę: **W** wstrzymuje lub wznawia transfer,
-**Del** od razu, bez pytania, anuluje trwające pobieranie albo przetwarzanie, a **H** otwiera
-historię. Na odcinku, którego obróbka się nie udała, **P** od razu ją ponawia, a **Del**
-przenosi jego pliki do Kosza jak w Bibliotece; **Ctrl+Z** je przywraca.
+**Przetwarzanie** pokazuje odcinki zlecone, pobierane, czekające, nieudane i obrabiane: **W**
+wstrzymuje lub wznawia transfer, a **H** otwiera historię. **Del** działa na każdym wierszu, od
+razu i bez pytania: anuluje pobieranie albo przetwarzanie, a pliki, które są już na dysku,
+przenosi do Kosza. Odcinek, który był gotowy przed anulowaniem, zostaje, a panel o tym mówi.
+**P** ponawia nieudane pobieranie albo obróbkę. **Spacja** zaznacza wiersz, a **A** wszystkie, do
+jednego **Del** albo **P**. **Ctrl+Z** cofa ostatnie Del z tej zakładki: przywraca pliki i zamawia
+ponownie anulowane odcinki albo mówi, dlaczego się nie da. Subskrypcja nie pobiera anulowanego
+odcinka ponownie, dopóki sam go nie zamówisz.
 
 W `workspace/` może być osobny podfolder na każdą serię. Wyszukiwanie plików czyta katalog
 główny i wszystkie podfoldery poza zarządzanym `tmp/` i katalogami ukrytymi. Przy włączonym
@@ -120,9 +124,11 @@ a wszystkie produkty odcinka mają tę samą nazwę; film ma sam tytuł serii. P
 `workspace/` ręcznie zachowują swoje nazwy.
 
 W **Bibliotece** Enter otwiera wynik, **F** pokazuje go w Eksploratorze, a **Del** przenosi
-do Kosza bez pytania cały zestaw, cały tytuł albo zaznaczone odcinki. **Ctrl+Z** przywraca
-wszystko, co usunęło ostatnie Del, także po restarcie rezydenta; każde kolejne Ctrl+Z
-przywraca wcześniejsze Del z czasu działania rezydenta. Usunięcie, którego plików nie ma już w Koszu, jest pomijane. Nigdy nie nadpisuje
+do Kosza bez pytania cały zestaw, cały tytuł albo zaznaczone odcinki. Gdy coś zostanie, panel mówi
+ile i dlaczego, do pierwszego klawisza innego niż Del, a bez otwartego panelu przychodzi
+powiadomienie z liczbą. **Ctrl+Z** przywraca wszystko, co usunęło ostatnie Del z tej zakładki,
+także po restarcie rezydenta; każde kolejne Ctrl+Z przywraca wcześniejsze Del z czasu działania
+rezydenta. Usunięcie, którego plików nie ma już w Koszu, jest pomijane. Nigdy nie nadpisuje
 zajętego miejsca.
 
 Stan rezydenta w `config/watch/state.json` ma wersję (schemat 5). Nowsza wersja AniShift

@@ -221,6 +221,28 @@ def clean_staging(  # noqa: PLR0913, PLR0917 - every protected fact stays an exp
     return not _present(data.parent)
 
 
+def staged_names(workspace_root: Path, operation_id: str) -> tuple[str, ...]:
+    """Return the workspace name of every file one operation keeps in its own staging, linked folders left out."""
+    root: Path = lexical_path(workspace_root)
+    return tuple(
+        (folder / name).relative_to(root).as_posix()
+        for part in (staging_path(root, operation_id), publication_path(root, operation_id))
+        for folder, _folders, names in part.walk()
+        for name in names
+    )
+
+
+def drop_empty_staging(workspace_root: Path, operation_id: str) -> None:
+    """Remove the folders of one operation that hold no file any more."""
+    data: Path = staging_path(workspace_root, operation_id)
+    parts: tuple[Path, ...] = (data, publication_path(workspace_root, operation_id))
+    for part in parts:
+        for folder, _folders, _names in part.walk(top_down=False):
+            _remove_empty(folder)
+    if data.parent.is_dir():
+        _remove_empty(data.parent)
+
+
 def _operation_path(workspace_root: Path, operation_id: str, part: str) -> Path:
     relative: PurePosixPath = torrent_relative_path(operation_id)
     if len(relative.parts) != 1:

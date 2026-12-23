@@ -4,22 +4,25 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import accumulate, groupby, pairwise
-from typing import TYPE_CHECKING, Final, Literal
+from typing import Final, Literal
+
+from pysubs2 import Color, SSAStyle
 
 from anishift.text.boundaries import BREAKABLE_SPACES
+from anishift.text.gaps import DASHES
 from anishift.text.graphemes import split_graphemes
 from anishift.text.markers import SPAN_MARKER, span_marker
 
-if TYPE_CHECKING:
-    from pysubs2 import SSAStyle
-
 __all__ = [
     "RE_TAG_BLOCK",
+    "MarkerFault",
     "is_drawing",
     "is_karaoke",
     "marked_text",
+    "marker_fault",
+    "marks_a_break",
     "reflow_visible_text",
     "replace_visible_text",
     "restore_markers",
@@ -60,16 +63,45 @@ _ASS_HARD_SPACE: Final[str] = "\\h"
 """ASS non-breaking hard-space token."""
 
 _MAX_MARKED_BOUNDARIES: Final[int] = 4
-"""Most mid-verse style boundaries, two ranges, sent to the translator as span markers."""
+"""Most style boundaries of one line, two ranges, sent to the translator as span markers."""
 
-_RE_EMPHASIS: Final[re.Pattern[str]] = re.compile(r"\\([ibus])([01])(?![0-9])")
-"""ASS command switching italic, bold, underline or strikeout on or off, captured as attribute letter and state."""
+_NEIGHBOUR_BOUNDARIES: Final[int] = 3
+"""Boundaries of two ranges standing next to each other, the second opened where the first closes."""
+
+_RE_ANIMATION: Final[re.Pattern[str]] = re.compile(r"\\t\([^()]*(?:\([^()]*\)[^()]*)*\)")
+"""ASS ``\\t`` command with its arguments, one nested level of parentheses included."""
+
+_RE_EMPHASIS: Final[re.Pattern[str]] = re.compile(r"\\(?P<letter>[ibus])(?P<value>[0-9]*)(?![a-z0-9])")
+"""ASS command setting italic, bold, underline or strikeout; without a value it returns to the style."""
+
+_RE_STYLE_COMMAND: Final[re.Pattern[str]] = re.compile(
+    _RE_EMPHASIS.pattern
+    + r"|\\(?P<colour>1?c|3c)(?!lip)(?:&?H?(?P<bgr>[0-9A-Fa-f]*)&?)"
+    + r"|\\fs(?P<sign>[+-]?)(?P<size>[0-9.]*)(?![a-z])"
+    + r"|\\(?P<reset>r)[^\\}]*"
+)
+"""ASS command changing an attribute of ``_Look``."""
+
+_RE_HTML_EMPHASIS: Final[re.Pattern[str]] = re.compile(r"<(?P<closing>/?)(?P<letter>[ibus])>", re.IGNORECASE)
+"""SRT tag switching italic, bold, underline or strikeout on or off."""
+
+_OPENING_PUNCTUATION: Final[frozenset[str]] = frozenset(("Ps", "Pi"))
+"""Unicode categories of brackets and quotes that belong to the word after them."""
+
+_BGR_MASK: Final[int] = 0xFFFFFF
+"""Colour bits of an ASS colour value, without its alpha byte."""
+
+type MarkerFault = Literal["missing", "misplaced", "empty", "whole_line"]
+"""Why the span markers of a translation were refused and its style boundaries placed by text length."""
 
 type _Edge = Literal["start", "end", "inside", "outside"]
 """Where a source tag sits relative to the word graphemes around it."""
 
 _EDGE_PRIORITY: Final[tuple[_Edge, ...]] = ("start", "end", "inside", "outside")
 """Edge kept when tags from both sides of a verse break meet at one position."""
+
+
+# ── Types ─────────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +133,29 @@ class _Boundary:
     values: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _Look:
+    """Style attributes whose change between words separates a speaker, a stressed word or a sign title."""
+
+    emphasis: frozenset[str]
+    fill: int
+    outline: int
+    size: float
+
+
+@dataclass(frozen=True, slots=True)
+class _Marking:
+    """Source boundaries that span markers carry, as positions among the graphemes of all verses."""
+
+    cuts: tuple[int, ...]
+    ranges: tuple[tuple[int, int], ...]
+    opened: frozenset[str] = frozenset()
+    seams: frozenset[int] = frozenset()
+
+
+# ── Texts ─────────────────────────────────────────────────────────────────────
+
+
 def is_drawing(text: str) -> bool:
     """Tell whether an event's raw text is a vector drawing."""
     return bool(_RE_DRAW_TAG.search(text))
@@ -130,20 +185,44 @@ def visible_verses(text: str) -> tuple[str, ...]:
 
 
 def marked_text(text: str, style: SSAStyle | None = None) -> str:
-    """Return visible text with up to two mid-verse style ranges, over the event's base ``style``, as span markers."""
+    """Return visible text with up to two ranges that look different from the event's ``style`` as span markers."""
     layout: _TextLayout = _parse_layout(text)
-    boundaries: tuple[_Boundary, ...] = _marked_boundaries(layout, style)
-    if not boundaries:
+    marking: _Marking | None = _marking(layout, style)
+    if marking is None:
         return visible_text(text)
-    markers: tuple[str, ...] = _span_markers(len(boundaries))
-    inserts: dict[tuple[int, int], str] = {}
-    for boundary, marker in zip(boundaries, markers[: len(boundaries)], strict=True):
-        graphemes: tuple[str, ...] = split_graphemes(layout.segments[boundary.segment])
-        key: tuple[int, int] = (boundary.segment, _hugged_offset(graphemes, boundary.offset, closing=marker[1] == "/"))
-        inserts[key] = inserts.get(key, "") + marker
-    verses: list[str] = [_with_markers(segment, index, inserts) for index, segment in enumerate(layout.segments)]
-    marked: str = " ".join(verses) + "".join(markers[len(boundaries) :])
-    return _RE_SPACES.sub(" ", marked).strip()
+    graphemes: tuple[str, ...] = _graphemes(layout.segments)
+    openings: dict[int, str] = {}
+    closings: dict[int, str] = {}
+    for number, (start, end) in enumerate(marking.ranges, 1):
+        openings[_hugged_offset(graphemes, start, closing=False)] = span_marker(number)
+        closings[_hugged_offset(graphemes, end, closing=True)] = span_marker(number, closing=True)
+    verse_starts: set[int] = set(_segment_starts(layout.segments))
+    parts: list[str] = []
+    for position, grapheme in enumerate((*graphemes, "")):
+        parts.append(closings.get(position, ""))
+        parts.append(" " if position in verse_starts else "")
+        parts.append(openings.get(position, ""))
+        parts.append(grapheme)
+    return _RE_SPACES.sub(" ", "".join(parts)).strip()
+
+
+def marker_fault(text: str, new_text: str, style: SSAStyle | None = None) -> MarkerFault | None:
+    """Tell why the span markers of ``new_text`` cannot place the tags of ``text``, or None when none are needed."""
+    source: _TextLayout = _parse_layout(text)
+    marking: _Marking | None = _marking(source, style)
+    if marking is None or visible_text(text) == visible_text(new_text):
+        return None
+    placed: dict[int, int] | MarkerFault = _marked_positions(source, _parse_layout(new_text), marking)
+    return None if isinstance(placed, dict) else placed
+
+
+def marks_a_break(text: str, new_text: str, style: SSAStyle | None = None) -> bool:
+    """Tell whether an intact span marker of ``new_text`` places tags that stand at a verse break of ``text``."""
+    source: _TextLayout = _parse_layout(text)
+    marking: _Marking | None = _marking(source, style)
+    if marking is None or not marking.seams or visible_text(text) == visible_text(new_text):
+        return False
+    return isinstance(_marked_positions(source, _parse_layout(new_text), marking), dict)
 
 
 def restore_markers(marked: str, verses: tuple[str, ...]) -> tuple[str, ...]:
@@ -172,13 +251,13 @@ def restore_markers(marked: str, verses: tuple[str, ...]) -> tuple[str, ...]:
     return tuple("".join(parts) for parts in restored)
 
 
-def replace_visible_text(text: str, new_text: str, style: SSAStyle | None = None) -> str:
-    """Replace visible text while retaining authored formatting anchors over the event's base ``style``."""
+def replace_visible_text(text: str, new_text: str, style: SSAStyle | None = None, *, guess_breaks: bool = False) -> str:
+    """Replace visible text, its tags kept over the event's ``style``; ``guess_breaks`` ignores verse break markers."""
     if visible_text(text) == visible_text(new_text):
         return text
     source = _parse_layout(text)
     target = _parse_layout(new_text)
-    tags: tuple[_Anchor, ...] = _placed_tags(source, target, style)
+    tags: tuple[_Anchor, ...] = _placed_tags(source, target, style, guess_breaks=guess_breaks)
     hard_spaces = _map_anchors(source.hard_spaces, source.segments, target.segments)
     rendered = [_render_segment(segment, index, tags, hard_spaces) for index, segment in enumerate(target.segments)]
     breaks = source.breaks if len(source.segments) == len(target.segments) else target.breaks
@@ -219,6 +298,9 @@ def reflow_visible_text(text: str, verses: tuple[str, ...]) -> str:
         parts.append(token)
         offset += 1
     return "".join(parts)
+
+
+# ── Boundaries ────────────────────────────────────────────────────────────────
 
 
 def _parse_layout(text: str) -> _TextLayout:
@@ -277,67 +359,151 @@ def _edge(graphemes: tuple[str, ...], offset: int) -> _Edge:
     return "end" if before else "outside"
 
 
-def _marked_boundaries(layout: _TextLayout, style: SSAStyle | None) -> tuple[_Boundary, ...]:
-    """Return the mid-verse word-edge boundaries sent as span markers, or none when markers do not fit."""
+# ── Markings ──────────────────────────────────────────────────────────────────
+
+
+def _marking(layout: _TextLayout, style: SSAStyle | None) -> _Marking | None:
+    """Return the style boundaries of a line that fit the span markers, those at verse breaks only when they fit too."""
+    if not layout.tags:
+        return None
+    starts: tuple[int, ...] = _segment_starts(layout.segments)
     lengths: tuple[int, ...] = tuple(_grapheme_count(segment) for segment in layout.segments)
     interior: tuple[_Boundary, ...] = tuple(
         boundary
         for boundary in _boundaries(layout, merge_verses=False)
         if 0 < boundary.offset < lengths[boundary.segment] and not all(map(_is_comment, boundary.values))
     )
-    if len(interior) > _MAX_MARKED_BOUNDARIES or any(boundary.edge == "inside" for boundary in interior):
-        return ()
-    if not interior or _closes_a_range(layout, interior, style):
-        return ()
+    if any(boundary.edge == "inside" for boundary in interior):
+        return None
+    looks: tuple[_Look, ...] = _looks(layout, style)
+    seams: frozenset[int] = frozenset(
+        position for position in starts[1:-1] if 0 < position < len(looks) and looks[position - 1] != looks[position]
+    )
+    inner: tuple[int, ...] = tuple(starts[boundary.segment] + boundary.offset for boundary in interior)
+    if not seams:
+        if interior and _switches_off_nothing(interior[0], looks, inner[0]):
+            return None
+        return _fitted_marking(layout, style, looks, inner)
+    whole: _Marking | None = _fitted_marking(layout, style, looks, tuple(sorted({*inner, *seams})), added=True)
+    return replace(whole, seams=seams) if whole is not None else _fitted_marking(layout, style, looks, inner)
+
+
+def _switches_off_nothing(first: _Boundary, looks: tuple[_Look, ...], position: int) -> bool:
+    """Tell whether a line's first boundary only repeats a switch-off of an emphasis that is not on."""
+    switched_off: bool = any(
+        match["value"] == "0" for value in first.values for match in _RE_EMPHASIS.finditer(_still(value))
+    )
+    return switched_off and looks[position - 1].emphasis <= looks[position].emphasis
+
+
+def _fitted_marking(
+    layout: _TextLayout, style: SSAStyle | None, looks: tuple[_Look, ...], cuts: tuple[int, ...], *, added: bool = False
+) -> _Marking | None:
+    """Pair boundaries into ranges, or return None when they break the limits of the span markers."""
+    if not cuts:
+        return None
+    opened: frozenset[str] = _opened_at_line_start(looks, cuts, style)
+    if opened:
+        cuts = (0, *cuts)
+    if len(cuts) > _MAX_MARKED_BOUNDARIES:
+        return None
+    worded: list[bool] = [_has_words(piece) for piece in _pieces(layout.segments, list(cuts))]
+    picked: tuple[int, ...] = tuple(range(1, len(worded), 2))
+    if len(cuts) == _NEIGHBOUR_BOUNDARIES and not worded[-1]:
+        picked = (1, 2)
+    if not all(worded[index] for index in picked):
+        return None
+    if (added or opened) and not any(has for index, has in enumerate(worded) if index not in picked):
+        return None
+    ends: tuple[int, ...] = (*cuts, len(looks))
+    return _Marking(cuts, tuple((ends[index - 1], ends[index]) for index in picked), opened)
+
+
+def _opened_at_line_start(looks: tuple[_Look, ...], cuts: tuple[int, ...], style: SSAStyle | None) -> frozenset[str]:
+    """Return the emphasis a line opens and its first boundary closes, unless the whole line is based on it."""
+    closed: frozenset[str] = looks[cuts[0] - 1].emphasis - looks[cuts[0]].emphasis
+    reopened: frozenset[str] = frozenset().union(
+        *(looks[cut].emphasis - looks[cut - 1].emphasis for cut in cuts[1:] if cut < len(looks))
+    )
+    if closed <= looks[0].emphasis & looks[-1].emphasis & reopened:
+        return frozenset()
+    return closed & (looks[0].emphasis - _style_look(style).emphasis)
+
+
+def _style_look(style: SSAStyle | None) -> _Look:
+    """Return the look of text without override tags."""
+    base: SSAStyle = SSAStyle() if style is None else style
+    switched: dict[str, bool] = {"i": base.italic, "b": base.bold, "u": base.underline, "s": base.strikeout}
+    return _Look(
+        frozenset(letter for letter, enabled in switched.items() if enabled),
+        _bgr(base.primarycolor),
+        _bgr(base.outlinecolor),
+        float(base.fontsize),
+    )
+
+
+def _bgr(colour: Color) -> int:
+    return colour.b << 16 | colour.g << 8 | colour.r
+
+
+def _looks(layout: _TextLayout, style: SSAStyle | None) -> tuple[_Look, ...]:
+    """Return the look of every grapheme of all verses."""
+    base: _Look = _style_look(style)
     starts: tuple[int, ...] = _segment_starts(layout.segments)
-    cuts: list[int] = [starts[boundary.segment] + boundary.offset for boundary in interior]
-    if not all(_has_words(piece) for piece in _pieces(layout.segments, cuts)[1::2]):
-        return ()
-    return interior
+    look: _Look = base
+    looks: list[_Look] = []
+    for anchor in layout.tags:
+        looks.extend([look] * (starts[anchor.segment] + anchor.offset - len(looks)))
+        look = _overridden(look, anchor.value, base)
+    looks.extend([look] * (starts[-1] - len(looks)))
+    return tuple(looks)
+
+
+def _overridden(look: _Look, value: str, base: _Look) -> _Look:
+    """Return ``look`` after one formatting token, animated changes left out."""
+    html: re.Match[str] | None = _RE_HTML_EMPHASIS.fullmatch(value)
+    if html is not None:
+        return _emphasized(look, html["letter"].lower(), on=not html["closing"])
+    if not value.startswith("{"):
+        return look
+    for match in _RE_STYLE_COMMAND.finditer(_still(value)):
+        if match["reset"]:
+            look = base
+        elif match["letter"]:
+            letter: str = match["letter"]
+            look = _emphasized(look, letter, on=int(match["value"]) > 0 if match["value"] else letter in base.emphasis)
+        elif match["colour"] == "3c":
+            look = replace(look, outline=int(match["bgr"], 16) & _BGR_MASK if match["bgr"] else base.outline)
+        elif match["colour"]:
+            look = replace(look, fill=int(match["bgr"], 16) & _BGR_MASK if match["bgr"] else base.fill)
+        else:
+            look = replace(look, size=_font_size(match["sign"], match["size"], look.size, base.size))
+    return look
+
+
+def _still(value: str) -> str:
+    """Return a tag block without its animated commands."""
+    return _RE_ANIMATION.sub("", value)
+
+
+def _emphasized(look: _Look, letter: str, *, on: bool) -> _Look:
+    return replace(look, emphasis=look.emphasis | {letter} if on else look.emphasis - {letter})
+
+
+def _font_size(sign: str, digits: str, current: float, base: float) -> float:
+    """Return the size after a font size command; a signed value changes it by tenths, zero returns to the style."""
+    try:
+        value: float = float(digits)
+    except ValueError:
+        return base
+    if sign:
+        value = current * (1 + float(f"{sign}{digits}") / 10)
+    return value if value > 0 else base
 
 
 def _is_comment(value: str) -> bool:
     """Tell whether a tag token is an override block without commands, an invisible comment."""
     return value.startswith("{") and "\\" not in value
-
-
-def _closes_a_range(layout: _TextLayout, interior: tuple[_Boundary, ...], style: SSAStyle | None) -> bool:
-    """Tell whether the first boundary's emphasis switch-off fails to open a marked range over the line's base."""
-    first: _Boundary = interior[0]
-    switched_off: set[str] = _switched(first, on=False)
-    if not switched_off:
-        return False
-    styled: dict[str, bool] = (
-        {} if style is None else {"i": style.italic, "b": style.bold, "u": style.underline, "s": style.strikeout}
-    )
-    starts: tuple[int, ...] = _segment_starts(layout.segments)
-    active: set[str] = switched_off & _emphasis_at(layout, starts[first.segment] + first.offset - 1, styled)
-    base: set[str] = _emphasis_at(layout, 0, styled) & _emphasis_at(layout, starts[-1] - 1, styled)
-    reopened: set[str] = {letter for boundary in interior[1:] for letter in _switched(boundary, on=True)}
-    return not active or not active <= base & reopened
-
-
-def _switched(boundary: _Boundary, *, on: bool) -> set[str]:
-    """Return the emphasis letters a boundary's tags switch on, or off."""
-    return {
-        letter for value in boundary.values for letter, state in _RE_EMPHASIS.findall(value) if (state == "1") == on
-    }
-
-
-def _emphasis_at(layout: _TextLayout, position: int, styled: dict[str, bool]) -> set[str]:
-    """Return the emphasis letters on at a global grapheme ``position`` after the tags placed before it."""
-    starts: tuple[int, ...] = _segment_starts(layout.segments)
-    state: dict[str, bool] = dict(styled)
-    for anchor in layout.tags:
-        if starts[anchor.segment] + anchor.offset > position:
-            break
-        state.update((letter, value == "1") for letter, value in _RE_EMPHASIS.findall(anchor.value))
-    return {letter for letter, enabled in state.items() if enabled}
-
-
-def _span_markers(count: int) -> tuple[str, ...]:
-    """Return the markers that wrap ``count`` boundaries as alternately opened and closed spans."""
-    return tuple(span_marker(index // 2 + 1, closing=bool(index % 2)) for index in range(count + count % 2))
 
 
 def _hugged_offset(graphemes: tuple[str, ...], offset: int, *, closing: bool) -> int:
@@ -349,15 +515,64 @@ def _hugged_offset(graphemes: tuple[str, ...], offset: int, *, closing: bool) ->
     return offset
 
 
-def _with_markers(segment: str, index: int, inserts: dict[tuple[int, int], str]) -> str:
-    """Render one source verse with its span markers inserted."""
-    graphemes: tuple[str, ...] = split_graphemes(segment)
-    marked: str = "".join(inserts.get((index, offset), "") + grapheme for offset, grapheme in enumerate(graphemes))
-    return marked + inserts.get((index, len(graphemes)), "")
+# ── Placements ────────────────────────────────────────────────────────────────
 
 
-def _placed_tags(source: _TextLayout, target: _TextLayout, style: SSAStyle | None) -> tuple[_Anchor, ...]:
-    """Place every source tag on the translated text, honouring intact span markers."""
+def _placed_tags(
+    source: _TextLayout, target: _TextLayout, style: SSAStyle | None, *, guess_breaks: bool
+) -> tuple[_Anchor, ...]:
+    """Place every source tag on the translated text, at the span markers where they are intact."""
+    guessed: tuple[_Anchor, ...] = _scaled_tags(source, target)
+    marking: _Marking | None = _marking(source, style)
+    placed: dict[int, int] | MarkerFault = "missing" if marking is None else _marked_positions(source, target, marking)
+    if marking is None or not isinstance(placed, dict):
+        return guessed
+    if guess_breaks:
+        placed = {cut: position for cut, position in placed.items() if cut not in marking.seams}
+    source_starts: tuple[int, ...] = _segment_starts(source.segments)
+    target_starts: tuple[int, ...] = _segment_starts(target.segments)
+    tags: list[tuple[int, str]] = []
+    for anchor, guess in zip(source.tags, guessed, strict=True):
+        position: int = source_starts[anchor.segment] + anchor.offset
+        if position == 0:
+            staying, moving = _split_emphasis(anchor.value, marking.opened)
+            tags.extend(((0, staying), (placed.get(0, 0), moving)))
+            continue
+        lower: int = max((place for cut, place in placed.items() if cut <= position), default=0)
+        upper: int = min((place for cut, place in placed.items() if cut >= position), default=target_starts[-1])
+        tags.append((min(max(target_starts[guess.segment] + guess.offset, lower), upper), anchor.value))
+    tags.sort(key=lambda tag: tag[0])
+    return tuple(_anchored(offset, value, target_starts) for offset, value in tags if value)
+
+
+def _anchored(position: int, value: str, starts: tuple[int, ...]) -> _Anchor:
+    """Return the anchor of a position counted over all verses."""
+    segment: int = max(index for index, start in enumerate(starts[:-1]) if start <= position)
+    return _Anchor(segment, position - starts[segment], value)
+
+
+def _split_emphasis(value: str, letters: frozenset[str]) -> tuple[str, str]:
+    """Split a line-start token into what styles the whole line and what switches ``letters`` on."""
+    html: re.Match[str] | None = _RE_HTML_EMPHASIS.fullmatch(value)
+    if html is not None:
+        return ("", value) if html["letter"].lower() in letters else (value, "")
+    animated: list[tuple[int, int]] = [match.span() for match in _RE_ANIMATION.finditer(value)]
+    moving: list[re.Match[str]] = [
+        match
+        for match in _RE_EMPHASIS.finditer(value)
+        if match["letter"] in letters
+        and match["value"].strip("0")
+        and not any(start <= match.start() < end for start, end in animated)
+    ]
+    if not moving:
+        return value, ""
+    edges: list[int] = [0, *(edge for match in moving for edge in match.span()), len(value)]
+    staying: str = "".join(value[start:end] for start, end in zip(edges[::2], edges[1::2], strict=True))
+    return "" if staying == "{}" else staying, "{" + "".join(match[0] for match in moving) + "}"
+
+
+def _scaled_tags(source: _TextLayout, target: _TextLayout) -> tuple[_Anchor, ...]:
+    """Place every source tag by its share of the text length, moved to the nearest word edge."""
     boundaries: tuple[_Boundary, ...] = _boundaries(source, merge_verses=len(source.segments) != len(target.segments))
     positions: tuple[_Anchor, ...] = _map_anchors(
         tuple(_Anchor(boundary.segment, boundary.offset, "") for boundary in boundaries),
@@ -370,50 +585,92 @@ def _placed_tags(source: _TextLayout, target: _TextLayout, style: SSAStyle | Non
         snapped.append(_snapped(position, boundary.edge, target.segments, floor))
     positions = tuple(snapped)
     positions = _spread_inside(boundaries, positions, target.segments)
-    marked: tuple[_Boundary, ...] = _marked_boundaries(source, style)
-    markers: tuple[_Anchor, ...] | None = _marker_anchors(source, marked, target) if marked else None
-    placed: dict[tuple[int, int], _Anchor] = (
-        {}
-        if markers is None
-        else {(boundary.segment, boundary.offset): anchor for boundary, anchor in zip(marked, markers, strict=True)}
+    return _monotonic_anchors(
+        tuple(
+            _Anchor(position.segment, position.offset, value)
+            for boundary, position in zip(boundaries, positions, strict=True)
+            for value in boundary.values
+        )
     )
-    tags: list[_Anchor] = []
-    for boundary, position in zip(boundaries, positions, strict=True):
-        anchor: _Anchor = placed.get((boundary.segment, boundary.offset), position)
-        tags.extend(_Anchor(anchor.segment, anchor.offset, value) for value in boundary.values)
-    return _monotonic_anchors(tuple(tags))
 
 
-def _marker_anchors(
-    source: _TextLayout,
-    marked: tuple[_Boundary, ...],
-    target: _TextLayout,
-) -> tuple[_Anchor, ...] | None:
-    """Return translated positions of marked boundaries, or None when markers are broken or swallow the plain text."""
+def _marked_positions(source: _TextLayout, target: _TextLayout, marking: _Marking) -> dict[int, int] | MarkerFault:
+    """Return the translated position of every marked source boundary, or why its span markers are refused."""
     markers: tuple[_Anchor, ...] = tuple(anchor for anchor in target.tags if SPAN_MARKER.fullmatch(anchor.value))
-    if tuple(anchor.value for anchor in markers) != _span_markers(len(marked)):
-        return None
+    if not markers:
+        return "missing"
+    expected: list[str] = [
+        span_marker(number + 1, closing=closing) for number in range(len(marking.ranges)) for closing in (False, True)
+    ]
+    if [anchor.value for anchor in markers] != expected:
+        return "misplaced"
     starts: tuple[int, ...] = _segment_starts(target.segments)
     offsets: list[int] = [starts[anchor.segment] + anchor.offset for anchor in markers]
-    if any(offsets[index] >= offsets[index + 1] for index in range(0, len(offsets), 2)):
-        return None
-    source_starts: tuple[int, ...] = _segment_starts(source.segments)
-    source_cuts: list[int] = [source_starts[boundary.segment] + boundary.offset for boundary in marked]
-    if _has_unmarked_words(source.segments, source_cuts) and not _has_unmarked_words(
-        target.segments, offsets[: len(marked)]
+    spans: list[tuple[int, int]] = list(zip(offsets[::2], offsets[1::2], strict=True))
+    fault: MarkerFault | None = _span_fault(_graphemes(target.segments), spans)
+    if fault is not None:
+        return fault
+    placed: dict[int, int] = {end: span[1] for (_, end), span in zip(marking.ranges, spans, strict=True)}
+    placed.update((start, span[0]) for (start, _), span in zip(marking.ranges, spans, strict=True))
+    placed = {cut: placed[cut] for cut in marking.cuts}
+    seams: set[int] = set(marking.cuts) - {0}
+    parted: bool = bool(seams) and len(marking.cuts) > 1 and marking.seams.issuperset(seams)
+    if parted and _loses_a_part(source, target, placed):
+        return "misplaced"
+    if not _has_unmarked_words(source, marking, marking.cuts) or _has_unmarked_words(
+        target, marking, tuple(placed.values())
     ):
+        return placed
+    second_part: int | None = _second_part(target, marking, spans[0][1])
+    return "whole_line" if second_part is None else {marking.cuts[0]: second_part}
+
+
+def _span_fault(graphemes: tuple[str, ...], spans: list[tuple[int, int]]) -> MarkerFault | None:
+    if any(all(map(str.isspace, graphemes[start:end])) for start, end in spans):
+        return "empty"
+    cuts_a_word: bool = any(_edge(graphemes, offset) == "inside" for span in spans for offset in span)
+    return "misplaced" if cuts_a_word else None
+
+
+def _loses_a_part(source: _TextLayout, target: _TextLayout, placed: dict[int, int]) -> bool:
+    """Tell whether a source part between the boundaries keeps none of the translated words."""
+    before: list[tuple[str, ...]] = _pieces(source.segments, list(placed))
+    after: list[tuple[str, ...]] = _pieces(target.segments, list(placed.values()))
+    return any(_has_words(part) and not _has_words(kept) for part, kept in zip(before, after, strict=True))
+
+
+def _second_part(target: _TextLayout, marking: _Marking, end: int) -> int | None:
+    """Return where the second of two parts swapped around a verse break starts, or None when nothing follows."""
+    if len(marking.cuts) != 1 or marking.cuts[0] not in marking.seams:
         return None
-    return markers[: len(marked)]
+    graphemes: tuple[str, ...] = _graphemes(target.segments)
+    start: int | None = next((i for i in range(end, len(graphemes)) if _is_word_grapheme(graphemes[i])), None)
+    while start is not None and start > end and _leads_a_part(graphemes[start - 1]):
+        start -= 1
+    return None if start is None else _hugged_offset(graphemes, start, closing=False)
 
 
-def _has_unmarked_words(segments: tuple[str, ...], cuts: list[int]) -> bool:
-    """Tell whether any word grapheme lies outside the spans that alternate between ``cuts``."""
-    return any(_has_words(piece) for piece in _pieces(segments, cuts)[::2])
+def _leads_a_part(grapheme: str) -> bool:
+    """Tell whether a grapheme before a word opens its line: a speaker dash, a bracket, a quote or a space."""
+    return grapheme.isspace() or grapheme in DASHES or unicodedata.category(grapheme[0]) in _OPENING_PUNCTUATION
+
+
+def _has_unmarked_words(layout: _TextLayout, marking: _Marking, cuts: tuple[int, ...]) -> bool:
+    """Tell whether any word grapheme lies outside the ranges once their boundaries stand at ``cuts``."""
+    marked: set[int] = {marking.cuts.index(start) + 1 for start, _ in marking.ranges}
+    return any(
+        _has_words(piece) for index, piece in enumerate(_pieces(layout.segments, list(cuts))) if index not in marked
+    )
+
+
+def _graphemes(segments: tuple[str, ...]) -> tuple[str, ...]:
+    """Return the graphemes of all verses in one run."""
+    return tuple(grapheme for segment in segments for grapheme in split_graphemes(segment))
 
 
 def _pieces(segments: tuple[str, ...], cuts: list[int]) -> list[tuple[str, ...]]:
     """Return the graphemes between consecutive global ``cuts`` across all verses."""
-    graphemes: tuple[str, ...] = tuple(grapheme for segment in segments for grapheme in split_graphemes(segment))
+    graphemes: tuple[str, ...] = _graphemes(segments)
     return [graphemes[start:end] for start, end in pairwise((0, *cuts, len(graphemes)))]
 
 
@@ -590,6 +847,9 @@ def _nearest_boundary(offset: int, spans: tuple[tuple[int, int], ...]) -> int:
 def _segment_starts(segments: tuple[str, ...]) -> tuple[int, ...]:
     """Return the global grapheme offset where every verse starts."""
     return tuple(accumulate((_grapheme_count(segment) for segment in segments), initial=0))
+
+
+# ── Verses ────────────────────────────────────────────────────────────────────
 
 
 def _render_segment(

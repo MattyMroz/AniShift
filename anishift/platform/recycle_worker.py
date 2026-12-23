@@ -30,6 +30,12 @@ _RECYCLE_FLAGS: Final[int] = 0x20184404
 _FAIL: Final[int] = -2147467259
 """E_FAIL cancels the requested item and subsequent shell operations."""
 
+_SHARING_VIOLATION: Final[int] = -2144927705
+"""COPYENGINE_E_SHARING_VIOLATION_SRC: another program holds the file open, so the shell left it untouched."""
+
+RECYCLE_HELD: Final[str] = "recycle_held"
+"""Refusal reason of a file another program holds open, which a later attempt may recycle."""
+
 _DRIVE_FIXED: Final[int] = 3
 """Local fixed media are the supported class for native recycling."""
 
@@ -353,7 +359,7 @@ def _native_recycle(path: Path, identity: tuple[int, int, int, int]) -> RecycleR
             or (sink.allowed and (sink.failed or aborted.value))
         ):
             return RecycleResult("uncertain", "recycle_incomplete", sink.receipt)
-        return RecycleResult("refused", "recycle_refused")
+        return RecycleResult("refused", RECYCLE_HELD if sink.post_hr == _SHARING_VIOLATION else "recycle_refused")
     finally:
         for pointer in (item, operation):
             if pointer.value:

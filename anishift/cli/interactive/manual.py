@@ -29,6 +29,7 @@ from anishift.application import (
     Mp4AudioSource,
     NarrationTimeline,
     PlanPreview,
+    PlanProblem,
     ProductIntent,
     ProductKind,
     RebuildRequest,
@@ -68,7 +69,15 @@ from anishift.cli.resident import ResidentSession
 from anishift.errors import AniShiftError
 from anishift.text.plural import plural
 
-__all__ = ["ManualController", "ManualDraft", "ManualResult", "ManualRun", "default_draft", "materialize_intent"]
+__all__ = [
+    "ManualController",
+    "ManualDraft",
+    "ManualResult",
+    "ManualRun",
+    "default_draft",
+    "materialize_intent",
+    "problem_text",
+]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -133,6 +142,9 @@ _PROBLEM_MESSAGES: Final[dict[str, str]] = {
     "subtitle_selection_invalid": "Wybrane napisy są niedostępne lub nieprawidłowe",
     "subtitle_selection_missing": "Wybrany rodzaj napisów wymaga wskazania źródła",
     "subtitle_source_missing": "Brak zgodnego źródła napisów",
+    "translation_key_missing": "Brak klucza usługi tłumaczenia · Ustawienia → Połączenia",
+    "tts_key_missing": "Brak klucza ElevenLabs · Ustawienia → Połączenia",
+    "tts_voice_missing": "Nie wybrano głosu ElevenLabs · Ustawienia → Lektor → Głos",
     "video_missing": "Brak prawidłowego źródła wideo",
 }
 """Polish presentation of common planner problems."""
@@ -221,6 +233,11 @@ class _SourceChoice:
     track_id: int | None = None
     video_artifact_id: str | None = None
     audio_role: ExternalAudioRole | None = None
+
+
+def problem_text(problem: PlanProblem, unnamed: str | None = None) -> str:
+    """Return the Polish cause of one plan problem, or *unnamed* or its own message when the panel has none."""
+    return _PROBLEM_MESSAGES.get(problem.code, _safe(problem.message) if unnamed is None else unnamed)
 
 
 def default_draft(group: InspectedSourceGroup, preset: AutoPreset) -> ManualDraft:
@@ -1233,8 +1250,7 @@ class ManualController:
         if plan is None:
             return ()
         return tuple(
-            f"✗ {self._labels.get(problem.group_id or '', 'Plan')} · "
-            f"{_PROBLEM_MESSAGES.get(problem.code, _safe(problem.message))}"
+            f"✗ {self._labels.get(problem.group_id or '', 'Plan')} · {problem_text(problem)}"
             for problem in plan.problems
             if problem.is_blocking
         )
@@ -1243,8 +1259,7 @@ class ManualController:
         if plan is None:
             return ()
         return tuple(
-            f"! {self._labels.get(problem.group_id or '', 'Plan')} · "
-            f"{_PROBLEM_MESSAGES.get(problem.code, _safe(problem.message))}"
+            f"! {self._labels.get(problem.group_id or '', 'Plan')} · {problem_text(problem)}"
             for problem in plan.problems
             if not problem.is_blocking
         )

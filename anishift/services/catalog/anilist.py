@@ -17,9 +17,11 @@ from anishift.application.episode_selection import FranchiseGraph, JsonObject, L
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.services.catalog.errors import TitleCatalogError, TitleNotFoundError
 from anishift.services.catalog.types import (
+    BroadcastSeason,
     EpisodeAiring,
     PrequelEntry,
     SeasonAiring,
+    SeasonTitle,
     TitleCandidate,
     TitleStatus,
     is_cour_title,
@@ -210,6 +212,12 @@ class AniListCatalog:
             deferred=len(dict.fromkeys(texts)) - len(chosen),
         )
         return found
+
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        """Return every non-adult anime of *season*, most popular first, refusing an incomplete answer."""
+        from anishift.services.catalog.season import read_season  # noqa: PLC0415 - season imports this module
+
+        return read_season(season, self._post)
 
     def prequel_episodes(self, candidate: TitleCandidate) -> tuple[PrequelEntry, ...]:
         """Return every entry airing before *candidate*, direct prequel first."""

@@ -1300,7 +1300,7 @@ def _audio_and_composition_specs(defaults: UserSettings) -> tuple[SettingSpec, .
         SettingSpec(
             setting_id="composition_quality_preset",
             label="Composition quality",
-            description="Select the high, balanced, or compact hardsub quality target.",
+            description="Select the high, balanced, or compact quality of encoded MP4 video.",
             value_type=SettingValueType.STRING,
             default=defaults.composition_quality_preset,
             scope=SettingScope.GLOBAL,

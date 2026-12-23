@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
+from conftest import memory_settings_store
 from loguru import logger as loguru_logger
 
 from anishift.application import runtime
@@ -47,7 +48,7 @@ def _service(tmp_path: Path, env_file: Path | None) -> AppService:
         handler_factory=_unused_handlers,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         env_file=env_file,
     )
 

@@ -12,12 +12,28 @@ from anishift.paths import quality_dir
 from anishift.services.subtitles.text import (
     is_drawing,
     marked_text,
+    marker_fault,
+    marks_a_break,
     reflow_visible_text,
     replace_visible_text,
     restore_markers,
     visible_text,
     visible_verses,
 )
+from anishift.text.markers import strip_span_markers
+
+_BREAK_GUESSES: Final[dict[str, tuple[str, str, str]]] = {
+    "verse_break": (
+        r"{\fs34}Helpers wanted!!\N{\fs18}Do you like work?",
+        "Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>",
+        r"{\fs34}Pomocnicy potrzebni {\fs18}od zaraz!! Lubisz pracę?",
+    ),
+    "verse_break_beside_a_stress": (
+        r"{\c&H00FFFF&}Keep the big door\N{\c&HFFFFFF&}shut {\i1}always{\i0}!",
+        "Drzwi <s1>mają być</s1> <s2>zawsze</s2> zamknięte!",
+        r"{\c&H00FFFF&}Drzwi mają być {\c&HFFFFFF&}{\i1}zawsze{\i0} zamknięte!",
+    ),
+}
 
 _STYLE_EXPERIMENT: Final[Path] = quality_dir() / "experiments" / "styles"
 
@@ -311,17 +327,17 @@ def test_replace_visible_text_ignores_markers_that_leave_no_unstyled_words() -> 
     assert result == r"{\c&H0600A9&\pos(1,2)}Pojawił {\c&HFEFDFE&}się latający przystojniak!"
 
 
-def test_marked_text_leaves_a_range_opened_at_the_verse_start_unmarked() -> None:
-    assert marked_text(r"{\i1}Why{\i0} are you here?") == "Why are you here?"
+def test_marked_text_wraps_a_range_opened_at_the_line_start() -> None:
+    assert marked_text(r"{\i1}Why{\i0} are you here?") == "<s1>Why</s1> are you here?"
 
 
 def test_marked_text_leaves_a_word_closed_before_punctuation_unmarked() -> None:
     assert marked_text(r"{\i1}Water{\i0}?") == "Water?"
 
 
-def test_marked_text_leaves_a_range_opened_at_a_later_verse_start_unmarked() -> None:
+def test_marked_text_wraps_a_range_opened_at_a_later_verse_start() -> None:
     source: str = r"This scene is inspired by\N{\i1}Idiots Are Coming in Tanks{\i0} (1964)."
-    assert marked_text(source) == "This scene is inspired by Idiots Are Coming in Tanks (1964)."
+    assert marked_text(source) == "This scene is inspired by <s1>Idiots Are Coming in Tanks</s1> (1964)."
 
 
 def test_replace_visible_text_keeps_a_verse_start_range_on_whole_words_without_markers() -> None:
@@ -369,21 +385,32 @@ def test_marked_text_wraps_a_word_negating_emphasis_held_from_the_first_to_the_l
 
 
 @pytest.mark.unit
-def test_marked_text_leaves_emphasis_opened_at_the_line_start_and_closed_mid_line_unmarked() -> None:
+def test_marked_text_wraps_emphasis_opened_at_the_line_start_and_closed_mid_line() -> None:
     source: str = r"{\i1}You're{\i0} society's darker side!"
-    assert marked_text(source, SSAStyle(bold=True)) == "You're society's darker side!"
+    assert marked_text(source, SSAStyle(bold=True)) == "<s1>You're</s1> society's darker side!"
 
 
 @pytest.mark.unit
-def test_marked_text_leaves_a_negation_reopened_only_at_a_verse_end_unmarked() -> None:
+def test_marked_text_wraps_a_negation_reopened_at_a_verse_end() -> None:
     source: str = r"{\i1\q2}Isn't it just oh so {\i0}convenient{\i1}\N that the door would get stuck?"
-    assert marked_text(source, SSAStyle(bold=True)) == "Isn't it just oh so convenient that the door would get stuck?"
+    assert (
+        marked_text(source, SSAStyle(bold=True))
+        == "Isn't it just oh so <s1>convenient</s1> that the door would get stuck?"
+    )
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("source", [r"{\i0}Why {\i0}are you here?{\i1}", r"{\i0}Why\N{\i1}are {\i0}you here?"])
-def test_marked_text_leaves_a_style_emphasis_switched_off_before_the_first_grapheme_unmarked(source: str) -> None:
-    assert marked_text(source, SSAStyle(italic=True)) == "Why are you here?"
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"{\i0}Why {\i0}are you here?{\i1}", "Why are you here?"),
+        (r"{\i0}Why\N{\i1}are {\i0}you here?", "Why <s1>are</s1> you here?"),
+    ],
+)
+def test_marked_text_marks_a_style_emphasis_switched_off_at_the_start_only_where_it_changes(
+    source: str, expected: str
+) -> None:
+    assert marked_text(source, SSAStyle(italic=True)) == expected
 
 
 @pytest.mark.unit
@@ -452,6 +479,305 @@ def test_replace_visible_text_places_the_range_on_the_marked_word_after_reorderi
     source: str, translation: str, style: SSAStyle | None, expected: str
 ) -> None:
     assert replace_visible_text(source, translation, style) == expected
+
+
+@dataclass(frozen=True, slots=True)
+class _Boundary:
+    source: str
+    marked: str
+    translation: str
+    expected: str
+    style: SSAStyle | None = None
+
+
+_BOUNDARIES: Final[dict[str, _Boundary]] = {
+    "two_speakers_in_two_colours": _Boundary(
+        r"{\c&H00FFFF&}-Did you find the key?\N{\c&HFFFFFF&}-Not yet.",
+        "-Did you find the key? <s1>-Not yet.</s1>",
+        "– Udało ci się wreszcie znaleźć ten klucz? <s1>– Nie.</s1>",
+        r"{\c&H00FFFF&}– Udało ci się wreszcie znaleźć ten klucz? {\c&HFFFFFF&}– Nie.",
+    ),
+    "first_speaker_in_italics": _Boundary(
+        r"{\i1}-Hi.{\i0}\N-Hello.",
+        "<s1>-Hi.</s1> -Hello.",
+        "<s1>– Cześć.</s1> – Witaj.",
+        r"{\i1}– Cześć.{\i0} – Witaj.",
+    ),
+    "second_speaker_in_italics_with_two_sentences": _Boundary(
+        r"{\c&HFFFFFF&}-Ready?\N{\c&HFFFFFF&}{\i1}-Not yet.{\i0}",
+        "-Ready? <s1>-Not yet.</s1>",
+        "– Wszystko gotowe? <s1>– Nie. Jeszcze nie.</s1>",
+        r"{\c&HFFFFFF&}– Wszystko gotowe? {\c&HFFFFFF&}{\i1}– Nie. Jeszcze nie.{\i0}",
+    ),
+    "three_speakers_in_three_colours": _Boundary(
+        r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
+        "-Go! <s1>-Now?</s1> -Yes!",
+        "– Ruszaj! <s1>– Teraz?</s1> – Tak!",
+        r"{\c&H00FFFF&}– Ruszaj! {\c&HFFFF00&}– Teraz?{\c&HFFFFFF&} – Tak!",
+    ),
+    "second_speaker_stressing_a_word": _Boundary(
+        r"{\c&H00FFFF&}-Who did it?\N{\c&HFFFFFF&}-It was {\i1}you{\i0}!",
+        "-Who did it? <s1>-It was</s1> <s2>you</s2>!",
+        "– Kto to zrobił? <s1>– To byłeś</s1> <s2>ty</s2>!",
+        r"{\c&H00FFFF&}– Kto to zrobił? {\c&HFFFFFF&}– To byłeś {\i1}ty{\i0}!",
+    ),
+    "stress_from_the_line_start_after_reordering": _Boundary(
+        r"{\i1}Why{\i0} are you here?",
+        "<s1>Why</s1> are you here?",
+        "Co ty tu robisz, <s1>czemu</s1>?",
+        r"Co ty tu robisz, {\i1}czemu{\i0}?",
+    ),
+    "stress_leaving_the_line_position_behind": _Boundary(
+        r"{\pos(960,1024)\i1\bord3}There{\i0} you are!",
+        "<s1>There</s1> you are!",
+        "O, <s1>tu</s1> jesteś!",
+        r"{\pos(960,1024)\bord3}O, {\i1}tu{\i0} jesteś!",
+    ),
+    "stress_leaving_an_animated_command_behind": _Boundary(
+        r"{\t(0,200,\i1)\i1}There{\i0} you are!",
+        "<s1>There</s1> you are!",
+        "O, <s1>tu</s1> jesteś!",
+        r"{\t(0,200,\i1)}O, {\i1}tu{\i0} jesteś!",
+    ),
+    "two_stresses_the_first_from_the_line_start": _Boundary(
+        r"{\i1}I{\i0} will feed {\i1}you{\i0}, kitten!",
+        "<s1>I</s1> will feed <s2>you</s2>, kitten!",
+        "To <s1>ja</s1> nakarmię <s2>ciebie</s2>, kotku!",
+        r"To {\i1}ja{\i0} nakarmię {\i1}ciebie{\i0}, kotku!",
+    ),
+    "stress_closed_at_a_verse_end": _Boundary(
+        r"I'm {\i1}upset{\i0}\N by the news!",
+        "I'm <s1>upset</s1> by the news!",
+        "Te wieści mnie <s1>martwią</s1>!",
+        r"Te wieści mnie {\i1}martwią{\i0}!",
+    ),
+    "title_and_body_of_a_sign": _Boundary(
+        r"{\an8\fs34\c&H00D7FF&}No experience needed!\NHelpers wanted!!\N{\fs18\c&HFFFFFF&}Do you like\Nwork?",
+        "No experience needed! Helpers wanted!! <s1>Do you like work?</s1>",
+        "Doświadczenie zbędne! Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>",
+        r"{\an8\fs34\c&H00D7FF&}Doświadczenie zbędne! Pomocnicy potrzebni od zaraz!! {\fs18\c&HFFFFFF&}Lubisz pracę?",
+    ),
+    "role_and_name_differing_only_in_size": _Boundary(
+        r"{\fs34}Magic Beast\N{\fs20}Zork",
+        "Magic Beast <s1>Zork</s1>",
+        "Niebezpieczna bestia <s1>Zork</s1>",
+        r"{\fs34}Niebezpieczna bestia {\fs20}Zork",
+    ),
+    "body_enlarged_by_a_relative_size": _Boundary(
+        r"Rules\N{\fs+5}No running",
+        "Rules <s1>No running</s1>",
+        "Regulamin naszej szkoły <s1>Nie biegaj</s1>",
+        r"Regulamin naszej szkoły {\fs+5}Nie biegaj",
+    ),
+    "role_and_name_swapped_by_the_translator": _Boundary(
+        r"{\fs34}Wizard's Pupil\N{\fs20}Anna",
+        "Wizard's Pupil <s1>Anna</s1>",
+        "<s1>Anna</s1>, uczennica maga",
+        r"{\fs34}Anna, {\fs20}uczennica maga",
+    ),
+    "speakers_swapped_by_the_translator": _Boundary(
+        r"{\c&H00FFFF&}-Do you have the key?\N{\c&HFFFFFF&}-No.",
+        "-Do you have the key? <s1>-No.</s1>",
+        "<s1>– Nie.</s1> – Masz klucz?",
+        r"{\c&H00FFFF&}– Nie. {\c&HFFFFFF&}– Masz klucz?",
+    ),
+    "part_in_quotes_after_a_swap": _Boundary(
+        r"{\fs34}Motto\N{\fs20}Anna",
+        "Motto <s1>Anna</s1>",
+        "<s1>Anna</s1>, „Zawsze naprzód”",
+        r"{\fs34}Anna, {\fs20}„Zawsze naprzód”",
+    ),
+    "stress_moved_to_the_line_start": _Boundary(
+        r"You are\N{\i1}the worst{\i0}!",
+        "You are <s1>the worst</s1>!",
+        "<s1>Najgorszy</s1> z ciebie typ!",
+        r"{\i1}Najgorszy{\i0} z ciebie typ!",
+    ),
+    "style_reset_between_speakers": _Boundary(
+        r"{\i1}-Stop.\N{\r}-Why?",
+        "<s1>-Stop.</s1> -Why?",
+        "<s1>– Stój.</s1> – Dlaczego?",
+        r"{\i1}– Stój.{\r} – Dlaczego?",
+    ),
+    "nested_stress": _Boundary(
+        r"Hi {\i1}my {\b1}dear{\b0} friend{\i0}",
+        "Hi <s1>my</s1> dear <s2>friend</s2>",
+        "Hej, <s1>mój</s1> drogi <s2>druhu</s2>",
+        r"Hej, {\i1}mój{\b1} drogi {\b0}druhu{\i0}",
+    ),
+    "combining_grapheme_at_the_range_end": _Boundary(
+        "{\\i1}Cafe\u0301{\\i0} opens",
+        "<s1>Cafe\u0301</s1> opens",
+        "Kawiarnia <s1>Cafe\u0301</s1> otwarta",
+        "Kawiarnia {\\i1}Cafe\u0301{\\i0} otwarta",
+    ),
+    "effect_pushed_past_the_range_by_its_length": _Boundary(
+        r"I {\be1}{\i1}love{\i0} long winter evenings with a book",
+        "I <s1>love</s1> long winter evenings with a book",
+        "<s1>Uwielbiam</s1> z książką długie zimowe wieczory",
+        r"{\be1}{\i1}Uwielbiam{\i0} z książką długie zimowe wieczory",
+    ),
+    "clip_that_is_no_colour_reset": _Boundary(
+        r"{\c&H00FFFF&}Cat Cafe\N{\clip(0,0,9,9)}Open today",
+        "Cat Cafe Open today",
+        "Kawiarnia Pod Kotem Dziś otwarte",
+        r"{\c&H00FFFF&}Kawiarnia Pod {\clip(0,0,9,9)}Kotem Dziś otwarte",
+    ),
+    "srt_stress_from_the_line_start": _Boundary(
+        "<i>Why</i> are you here?",
+        "<s1>Why</s1> are you here?",
+        "Co ty tu robisz, <s1>czemu</s1>?",
+        "Co ty tu robisz, <i>czemu</i>?",
+    ),
+    "srt_first_speaker_in_italics": _Boundary(
+        "<i>-Hi.</i>\n-Hello.",
+        "<s1>-Hi.</s1> -Hello.",
+        "<s1>– Cześć.</s1> – Witaj.",
+        "<i>– Cześć.</i> – Witaj.",
+    ),
+    "second_speaker_without_the_italics_of_the_style": _Boundary(
+        r"-Hi.\N{\i0}-Hello.",
+        "-Hi. <s1>-Hello.</s1>",
+        "– Cześć wam wszystkim. <s1>– Witaj.</s1>",
+        r"– Cześć wam wszystkim. {\i0}– Witaj.",
+        SSAStyle(italic=True),
+    ),
+    "word_taken_out_of_italics": _Boundary(
+        r"For {\i0}you{\i1} only,",
+        "For <s1>you</s1> only,",
+        "Tylko dla <s1>ciebie</s1>,",
+        r"Tylko dla {\i0}ciebie{\i1},",
+        SSAStyle(italic=True),
+    ),
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _BOUNDARIES)
+def test_marked_text_wraps_every_part_whose_style_differs(name: str) -> None:
+    case: _Boundary = _BOUNDARIES[name]
+    assert marked_text(case.source, case.style) == case.marked
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _BOUNDARIES)
+def test_replace_visible_text_keeps_every_style_on_the_marked_words(name: str) -> None:
+    case: _Boundary = _BOUNDARIES[name]
+    assert replace_visible_text(case.source, case.translation, case.style) == case.expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"{\i1}I was afraid,{\i0}\N{\i1}so I hid.{\i0}", "I was afraid, so I hid."),
+        (r"{\c&HFFFFFF&}You always\N{\c&Hffffff&}help others.", "You always help others."),
+        (r"-Hi.\N{\rOther}-Hello.", "-Hi. -Hello."),
+        (r"Kate{*note}\N{*note}waits", "Kate waits"),
+        (r"{\fs20\i1\i}Up{\fscx90}\N{\fs}down", "Up down"),
+        (
+            r"{\c&H1&}One\N{\c&H2&}Two\N{\c&H3&}Three\N{\c&H4&}Four\N{\c&H5&}Five\N{\c&H6&}Six",
+            "One Two Three Four Five Six",
+        ),
+        (r"{\i1}Water{\i0}?\N{\i1}Wine{\i0}!", "Water? Wine!"),
+    ],
+)
+def test_marked_text_leaves_a_verse_break_without_a_markable_style_change_unmarked(source: str, expected: str) -> None:
+    assert marked_text(source) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _BREAK_GUESSES)
+def test_replace_visible_text_can_guess_only_the_verse_breaks(name: str) -> None:
+    source, translation, expected = _BREAK_GUESSES[name]
+    assert replace_visible_text(source, translation, guess_breaks=True) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "expected"),
+    [
+        (r"{\fs34}Rules\N{\fs18}No running", "Regulamin <s1>Nie biegaj</s1>", True),
+        (r"{\fs34}Rules\N{\fs18}No running", "Regulamin Nie biegaj", False),
+        (r"I {\i1}really{\i0} hate this.", "Nie cierpię tego <s1>naprawdę</s1>.", False),
+        (r"{\fs34}Rules\N{\fs18}Rules", "Rules <s1>Rules</s1>", False),
+        (r"{\fs70\b1}Magic Beast\N{\fs44\b0}Anna", "<s1>Groźna bestia</s1> Anna", True),
+    ],
+)
+def test_marks_a_break_only_where_an_intact_marker_holds_a_verse_break(
+    source: str, translation: str, *, expected: bool
+) -> None:
+    assert marks_a_break(source, translation) is expected
+
+
+@pytest.mark.unit
+def test_marked_text_keeps_the_mid_verse_ranges_when_a_speaker_boundary_does_not_fit() -> None:
+    source: str = r"{\c&H00FFFF&}-A {\i1}b{\i0} c {\i1}d{\i0} e\N{\c&HFFFFFF&}-F"
+    assert marked_text(source) == "-A <s1>b</s1> c <s2>d</s2> e -F"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "expected", "fault"),
+    [
+        (r"-Hi.\N{\i1}-Hello.{\i0}", "– Cześć, witaj.", r"– Cześć{\i1}, witaj.{\i0}", "missing"),
+        (
+            r"{\i1}Thanks{\i0} to {\i1}you{\i0}!",
+            "<s2>Tobie</s2> wielkie <s1>dzięki</s1>!",
+            r"{\i1}Tobie wielkie{\i0} {\i1}dzięki{\i0}!",
+            "misplaced",
+        ),
+        (r"Up\N{\i1}down{\i0}", "Góra <s1></s1>dół", r"{\i1}Góra dół{\i0}", "empty"),
+        (
+            r"{\c&H1&}A {\c&H2&}Hero Appeared!",
+            "<s1>Pojawił się bohater!</s1>",
+            r"{\c&H1&}Pojawił {\c&H2&}się bohater!",
+            "whole_line",
+        ),
+        (r"-Ready?\N{\i1}-No.{\i0}", "– Gotowy? – Ni<s1>e, jeszcze nie.</s1>", None, "misplaced"),
+        (r"I saw {\i1}Zork{\i0} there", "Widziałem <s1>Zork</s1>a wczoraj", None, "misplaced"),
+        (r"{\fs70\b1}Magic Beast\N{\fs44\b0}Anna", "Anna, <s1>groźna magiczna bestia</s1>", None, "misplaced"),
+        (
+            r"{\i1\c&H00FFFF&}-Go!\N{\i0\c&HFFFFFF&}-Why?",
+            "– Dlaczego? <s1>– Ruszaj!</s1>",
+            None,
+            "misplaced",
+        ),
+        (r"-Hi.\N{\i1}-Hello.{\i0}", "– Cześć.<s1> </s1>– Witaj.", None, "empty"),
+        (
+            r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
+            "<s1>– Teraz?</s1> – Ruszaj! – Tak!",
+            None,
+            "misplaced",
+        ),
+        (
+            r"{\c&H00FFFF&}-Go!\N{\c&HFFFF00&}-Now?\N{\c&HFFFFFF&}-Yes!",
+            "– Ruszaj! – Tak! <s1>– Teraz?</s1>",
+            None,
+            "misplaced",
+        ),
+    ],
+)
+def test_replace_visible_text_falls_back_to_word_edges_when_markers_are_refused(
+    source: str, translation: str, expected: str | None, fault: str
+) -> None:
+    unmarked: str = replace_visible_text(source, strip_span_markers(translation))
+    assert replace_visible_text(source, translation) == (expected or unmarked)
+    assert marker_fault(source, translation) == fault
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        (r"I {\i1}really{\i0} hate this.", "Nie cierpię tego <s1>naprawdę</s1>."),
+        (r"{\i1}All of it.{\i0}", "Wszystko."),
+        (r"I {\i1}really{\i0} hate this.", "I really hate this."),
+        (r"{\fs34}Wizard's Pupil\N{\fs20}Anna", "<s1>Anna</s1>, uczennica maga"),
+    ],
+)
+def test_marker_fault_is_silent_when_the_boundaries_need_no_guess(source: str, translation: str) -> None:
+    assert marker_fault(source, translation) is None
 
 
 @pytest.mark.integration

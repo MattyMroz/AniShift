@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
@@ -44,12 +44,14 @@ from anishift.application.intents import (
     TranslationAction,
 )
 from anishift.application.planning import (
+    SERVICE_PROBLEMS,
     ExecutionPlan,
     GroupPlan,
     PlanProblem,
     PlanTask,
     RunSettingsSnapshot,
     TaskKind,
+    finished_steps,
     stable_topological_order,
 )
 from anishift.application.products import product_path
@@ -277,11 +279,15 @@ def replan(  # noqa: PLR0913 - every planning input stays an explicit call-site 
     saved: ExecutionPlan,
     settings: RunSettingsSnapshot,
     *,
+    done: tuple[PlanTask, ...] = (),
     rebuild: RebuildRequest | None = None,
     published: frozenset[Path] | None = None,
     dialogue_font_unusable: bool = False,
 ) -> ExecutionPlan:
-    """Plan the unfinished groups of a saved run again under *settings*, over only the files it was accepted with."""
+    """Plan the unfinished groups of a saved run again under *settings*, over only the files it was accepted with.
+
+    A service the settings leave without its key or voice blocks only the steps that *done* does not already cover.
+    """
     unfinished: dict[str, GroupIntent] = {group.group_id: group.intent for group in saved.groups if group.task_ids}
     accepted: frozenset[str] = frozenset(artifact.artifact_id for artifact in saved.artifacts)
     known: tuple[InspectedSourceGroup, ...] = tuple(
@@ -293,6 +299,7 @@ def replan(  # noqa: PLR0913 - every planning input stays an explicit call-site 
         _ordered_unique_groups(known),
         unfinished,
         settings,
+        finished=lambda tasks: finished_steps(saved, done, tasks),
         rebuild=rebuild,
         published=published,
         dialogue_font_unusable=dialogue_font_unusable,
@@ -334,6 +341,7 @@ def _plan(  # noqa: PLR0913 - every planning input stays an explicit call-site c
     intents: Mapping[str, GroupIntent],
     settings: RunSettingsSnapshot,
     *,
+    finished: Callable[[Sequence[PlanTask]], Mapping[str, PlanTask]] = lambda _tasks: {},
     rebuild: RebuildRequest | None = None,
     published: frozenset[Path] | None = None,
     dialogue_font_unusable: bool = False,
@@ -353,6 +361,9 @@ def _plan(  # noqa: PLR0913 - every planning input stays an explicit call-site c
             dialogue_font_unusable=dialogue_font_unusable,
         )
         group_plan, group_artifacts, group_tasks = builder.build()
+        kept: Mapping[str, PlanTask] = finished(group_tasks)
+        owed: frozenset[TaskKind] = frozenset(task.kind for task in group_tasks if task.task_id not in kept)
+        group_plan = _with_service_problems(group_plan, owed, settings)
         group_plans.append(group_plan)
         artifacts.extend(group_artifacts)
         tasks.extend(group_tasks)
@@ -392,6 +403,16 @@ def _plan(  # noqa: PLR0913 - every planning input stays an explicit call-site c
         tasks=ordered_tasks,
         problems=tuple(problems),
     )
+
+
+def _with_service_problems(plan: GroupPlan, owed: frozenset[TaskKind], settings: RunSettingsSnapshot) -> GroupPlan:
+    """Block *plan* for every step it still owes whose chosen service lacks its key or voice."""
+    problems: tuple[PlanProblem, ...] = tuple(
+        PlanProblem(code, "The chosen service needs its key and voice before this work can start", plan.group_id)
+        for code, kind in SERVICE_PROBLEMS.items()
+        if code in settings.service_problems and kind in owed
+    )
+    return replace(plan, problems=(*plan.problems, *problems)) if problems else plan
 
 
 def _without_planned_artifacts(problem: PlanProblem, source_ids: tuple[str, ...]) -> PlanProblem:
@@ -853,6 +874,7 @@ class _GroupPlanner:
     def _synthesize_speech(
         self, script: Artifact, timeline: NarrationTimeline, signs: Artifact | None = None
     ) -> Artifact:
+
         manifest: Artifact = self._intermediate(ArtifactKind.TTS_MANIFEST, f"tts-manifest-{timeline.value}")
         self._add_task(
             TaskKind.SYNTHESIZE_SPEECH,
@@ -1874,6 +1896,7 @@ class _GroupPlanner:
     ) -> None:
         if not produces:
             return
+
         task_id: str = _task_id(self.group.group_id, kind, variant)
         dependencies: tuple[str, ...] = tuple(
             sorted(

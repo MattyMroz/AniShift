@@ -29,7 +29,14 @@ from anishift.application.control_views import encode_view
 from anishift.application.discovery import SOURCE_SUBTITLE_FORMATS, DiscoveryResult
 from anishift.application.intents import ExternalAudioRole
 from anishift.application.selection import choose_primary_video
-from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
+from anishift.errors import (
+    AniShiftError,
+    ErrorCode,
+    ErrorContext,
+    ExecutionError,
+    MediaProbeError,
+    ToolsUnavailableError,
+)
 from anishift.platform.binaries import Binary, require_binary
 from anishift.platform.directory_watch import source_is_available
 from anishift.platform.local_control import MAX_FRAME_BYTES
@@ -435,6 +442,7 @@ class WorkspaceInspector:
         except MediaProbeError as error:
             if error.context.code is ErrorCode.CANCELLED:
                 raise
+            _require_started(error)
             invalid, _, warning = self._invalid(
                 artifact,
                 _UNREADABLE,
@@ -541,6 +549,7 @@ class WorkspaceInspector:
         except ExecutionError as error:
             if error.context.code is ErrorCode.CANCELLED:
                 raise
+            _require_started(error)
             invalid, _, warning = self._invalid(
                 artifact,
                 "audio_invalid",
@@ -726,6 +735,12 @@ def _audio_execution_error(error: ProcessExecutionError) -> ExecutionError:
             details={"operation": "external_audio_decode", "reason": error.reason.value},
         )
     )
+
+
+def _require_started(error: AniShiftError) -> None:
+    """Refuse to blame a file for a tool the system did not let start."""
+    if error.context.details.get("reason") == ProcessFailureReason.START_FAILED:
+        raise ToolsUnavailableError(context=error.context) from error
 
 
 def _inspection_error(message: str, *, code: ErrorCode = ErrorCode.UNKNOWN) -> ExecutionError:

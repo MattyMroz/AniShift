@@ -31,6 +31,7 @@ __all__ = [
     "MAX_ATTEMPTS",
     "MAX_SUBSCRIPTIONS",
     "MAX_TRANSIENT_FAILURES",
+    "OWNER_CANCELLED",
     "Blocker",
     "PauseReason",
     "PolishObservation",
@@ -120,6 +121,9 @@ _LATE_AFTER: Final[timedelta] = timedelta(days=7)
 
 LEGACY_ORDERED: Final[str] = "legacy_ordered"
 """Reason of a target the former subscription file already ordered."""
+
+OWNER_CANCELLED: Final[str] = "cancelled"
+"""Reason of a target whose download the owner cancelled, so only an explicit order takes its episode again."""
 
 ATTEMPT_ACTIVE: Final[str] = "active"
 """Fact of an attempt or manual order whose transfer is still working."""
@@ -392,6 +396,7 @@ class TargetFacts:
     check_skipped: bool = False
     refunded: bool = False
     dead: ResolutionClass | None = None
+    cancelled: bool = False
 
 
 def settle_target(target: SubscriptionTarget, facts: TargetFacts, now: datetime) -> SubscriptionTarget:
@@ -426,14 +431,16 @@ def _settle(target: SubscriptionTarget, facts: TargetFacts, now: datetime) -> Su
 
 def _released_manual(target: SubscriptionTarget, facts: TargetFacts, now: datetime) -> SubscriptionTarget:
     if target.reason != LEGACY_ORDERED:
-        return after_close(replace(target, reason=None), now)
+        return after_close(replace(target, reason=OWNER_CANCELLED if facts.cancelled else None), now)
     return replace(target, state=TargetState.SATISFIED, reason=None) if facts.legacy_complete else target
 
 
 def late(target: SubscriptionTarget, now: datetime) -> bool:
     """Whether *target* still waits for a release a week after it aired and nobody was told yet."""
     due: datetime | None = _moment(target.due_at)
-    return target.state is TargetState.DUE and not target.notified_late and due is not None and now - due >= _LATE_AFTER
+    if target.state is not TargetState.DUE or target.reason == OWNER_CANCELLED or due is None:
+        return False
+    return not target.notified_late and now - due >= _LATE_AFTER
 
 
 def after_close(target: SubscriptionTarget, now: datetime, n_max: int = MAX_ATTEMPTS) -> SubscriptionTarget:
@@ -546,7 +553,7 @@ def skip_active(target: SubscriptionTarget) -> bool:
 def next_search_at(target: SubscriptionTarget, checked_at: datetime | None) -> datetime | None:
     """Return the next search of a due *target* after *checked_at*: its grid, 15 min while reads pend, or its skip."""
     due: datetime | None = _moment(target.due_at)
-    if target.state is not TargetState.DUE or due is None:
+    if target.state is not TargetState.DUE or due is None or target.reason == OWNER_CANCELLED:
         return None
     skip: PolishSkip | None = target.polish_skip
     if skip is not None and skip_active(target) and not skip.settled and not skip.tried:
@@ -725,7 +732,9 @@ def _display_key(record: SubscriptionRecord) -> tuple[int, float, str, str]:
 
 
 def _lagging(record: SubscriptionRecord) -> SubscriptionTarget | None:
-    lagging: list[SubscriptionTarget] = [item for item in record.targets if item.state in _LAGGING_STATES]
+    lagging: list[SubscriptionTarget] = [
+        item for item in record.targets if item.state in _LAGGING_STATES and item.reason != OWNER_CANCELLED
+    ]
     return min(lagging, key=lambda item: item.number) if lagging else None
 
 
@@ -733,7 +742,9 @@ def _nearest(record: SubscriptionRecord) -> SubscriptionTarget | None:
     dated: list[tuple[datetime, int, SubscriptionTarget]] = [
         (moment, item.number, item)
         for item in record.targets
-        if item.state in _OPEN_STATES and (moment := _moment(item.due_at)) is not None
+        if item.state in _OPEN_STATES
+        and item.reason != OWNER_CANCELLED
+        and (moment := _moment(item.due_at)) is not None
     ]
     return min(dated, key=lambda entry: entry[:2])[2] if dated else None
 

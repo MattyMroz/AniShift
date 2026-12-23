@@ -44,6 +44,7 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "client_silent": "klient pobierania nie odpowiada, próbuję dalej co 5 min",
         "computer_fault": "błąd plików na tym komputerze, próbuję dalej co 5 min",
         "unconfirmed": "klient pobierania nie potwierdza wydania, sprawdzam dalej",
+        "name_unusable": "z tytułu na AniList nie da się ułożyć nazwy pliku, odcinek czeka w folderze pobierania",
     }
 )
 """Polish phrase of each reason an episode has no download yet, stopped, or was taken without Polish."""
@@ -94,6 +95,7 @@ class EpisodeReason(StrEnum):
     WAITING_PREVIOUS_TRANSFER = "waiting_previous_transfer"
     EPISODE_FILE_UNRESOLVED = "episode_file_unresolved"
     PUBLICATION_MISSING = "publication_missing"
+    CANCELLED_LEFT = "cancelled_left"
     FINALIZATION_FAILED = "finalization_failed"
     RESULT_MISSING = "result_missing"
     EPISODE_CHANGED = "episode_changed"
@@ -106,6 +108,7 @@ class EpisodeReason(StrEnum):
     SUBSCRIPTION_CHECKING = "subscription_checking"
     SUBSCRIPTION_CHECK_SKIPPED = "subscription_check_skipped"
     SUBSCRIPTION_EXHAUSTED = "subscription_exhausted"
+    SUBSCRIPTION_CANCELLED = "subscription_cancelled"
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import hidden_window_options
+from conftest import hidden_window_options, memory_settings_store
 
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
@@ -42,7 +42,14 @@ from anishift.platform.binaries import Binary, require_binary
 from anishift.platform.local_control import ControlClient, ControlServer, control_endpoint
 from anishift.platform.qbittorrent_process import ManagedQBittorrent
 from anishift.services.audio import AudioService
-from anishift.services.catalog.types import PrequelEntry, SeasonAiring, TitleCandidate, TitleStatus
+from anishift.services.catalog.types import (
+    BroadcastSeason,
+    PrequelEntry,
+    SeasonAiring,
+    SeasonTitle,
+    TitleCandidate,
+    TitleStatus,
+)
 from anishift.services.media import DefaultMediaProbe
 from anishift.services.media.probe import MediaProbe
 from anishift.services.subtitles import DisplayedLine, SpokenLine
@@ -261,6 +268,9 @@ class Catalog:
     def search_many(self, texts: Collection[str], *, limit: int = 7) -> dict[str, tuple[TitleCandidate, ...]]:
         raise AssertionError((texts, limit))
 
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        raise AssertionError(season)
+
     def prequel_episodes(self, candidate: TitleCandidate) -> tuple[PrequelEntry, ...]:
         return ()
 
@@ -434,7 +444,7 @@ def resident(
         handler_factory=Handlers(lambda: settings),
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         acquisition=acquisition,
         env_file=root / "absent.env",
     )

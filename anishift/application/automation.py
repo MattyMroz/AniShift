@@ -8,7 +8,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -94,7 +94,6 @@ from anishift.application.control import (
     deletion_batches,
     episode_conflict,
     interruptions,
-    latest_deletions,
     legacy_conflict,
     legacy_number,
     mark_manual_handled,
@@ -120,6 +119,18 @@ from anishift.application.control_views import (
     decode_view,
     encode_view,
     preview_plan,
+)
+from anishift.application.deletions import (
+    DELETION_WORKERS,
+    HELD_RETRY_DELAYS_S,
+    RECYCLE_WORKERS,
+    DeletionStop,
+    changed_files,
+    deletion_problem,
+    left_after_cancel,
+    left_after_deletion,
+    left_notice,
+    recycle_staging,
 )
 from anishift.application.discovery import (
     SOURCE_SUBTITLE_FORMATS,
@@ -201,8 +212,18 @@ from anishift.application.library import (
     unrecorded_set_id,
 )
 from anishift.application.mal_list import LIST_PREFIX, ListCommands, MalList
+from anishift.application.owner_actions import (
+    FAILED_BEFORE,
+    UNDONE_BATCH,
+    OwnerAction,
+    action_place,
+    cancelled_transfers,
+    deletion_place,
+    latest_action,
+    of_processing,
+)
 from anishift.application.planner import auto_group_products
-from anishift.application.planning import ExecutionPlan, PlanTask, TaskState
+from anishift.application.planning import SERVICE_PROBLEMS, ExecutionPlan, PlanTask, TaskKind, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
 from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint, without_groups
@@ -235,6 +256,7 @@ from anishift.application.subscription_targets import (
     LEGACY_ORDERED,
     MAX_ATTEMPTS,
     MAX_SUBSCRIPTIONS,
+    OWNER_CANCELLED,
     PauseReason,
     PolishObservation,
     PolishSkip,
@@ -276,19 +298,33 @@ from anishift.application.transfers import (
     reserved_stem,
     video_sidecars,
 )
-from anishift.application.watch import SCAN_INTERVAL_S, WatchLedger, snapshot_sources, source_fingerprint
+from anishift.application.watch import (
+    SCAN_INTERVAL_S,
+    WatchLedger,
+    misses_product,
+    snapshot_sources,
+    source_fingerprint,
+)
 from anishift.application.watch_state import load_recognized, save_recognized
 from anishift.application.workflows import WorkflowRoute, WorkflowTarget, resolve_route
 from anishift.config.workspace import cleanup_orphaned_tmp, run_tmp_dir
-from anishift.errors import AniShiftError, ErrorCode, ExecutionError, MediaProbeError, UnsupportedMediaError
+from anishift.errors import (
+    AniShiftError,
+    ErrorCode,
+    ExecutionError,
+    MediaProbeError,
+    ToolsUnavailableError,
+    UnsupportedMediaError,
+)
 from anishift.paths import READY_DIRECTORY, RESTORE_STAGING_PREFIX, TMP_DIRECTORY
 from anishift.platform.binaries import BinaryNotFoundError
 from anishift.platform.directory_watch import DirectoryChange, source_is_available
 from anishift.platform.local_control import ControlErrorCode, ControlRequest, ControlResponse
 from anishift.platform.recycle import RecycleStep, RestoreRequest, RestoreStep
-from anishift.platform.recycle_worker import RecycleResult
-from anishift.services.catalog import TitleCandidate
+from anishift.platform.recycle_worker import RECYCLE_HELD, RecycleResult
+from anishift.services.catalog import BroadcastSeason, TitleCandidate
 from anishift.services.torrents.query import EpisodeRange
+from anishift.text.plural import plural
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -477,6 +513,9 @@ _EPISODE_ADMITTED: Final[str] = "This episode was already admitted"
 _COMMAND_REUSED: Final[str] = "This command identifier already admitted another episode"
 """Reason returned when one command identifier arrives again for a different episode."""
 
+_TRANSFER_ENDED: Final[str] = "This download has already ended, so there is nothing to cancel"
+"""Public refusal of a cancellation that names only complete or already cancelled transfers."""
+
 _TRANSFER_NOT_STARTED: Final[str] = "This episode is admitted but its transfer has not started yet"
 """Reason returned when a client action targets an admission that has no transfer lifecycle."""
 
@@ -555,8 +594,12 @@ _RECOVERY_EXHAUSTED: Final[str] = "Automatic recovery attempts are exhausted; se
 _RECOVERY_SOURCES_CHANGED: Final[str] = "The sources changed or are missing; inspect the files before resuming"
 """Problem of an interrupted run whose source files are no longer the ones it accepted."""
 
+_RECOVERY_BLOCKED: Final[str] = "The current settings or files no longer allow this run; its finished steps are kept"
+"""Problem of an interrupted run whose new plan is refused, so an explicit resume can still take its finished steps."""
+
 _RECOVERY_STOPS: Final[Mapping[str, str]] = MappingProxyType(
     {
+        _RECOVERY_BLOCKED: "ustawienia albo pliki nie pozwalają dokończyć pracy, popraw je i naciśnij P",
         _REMOTE_INTERRUPTED: "przerwany razem z AniShift w trakcie pracy usługi, P dokończy pracę",
         _RECOVERY_EXHAUSTED: "przerywany za każdym razem, P dokończy pracę",
         _RECOVERY_SOURCES_CHANGED: "pliki zmieniły się albo zniknęły w trakcie pracy",
@@ -677,6 +720,40 @@ _SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
 _SOURCE_REFUSED: Final[str] = "Auto nie może ułożyć planu, sprawdź go w Ręcznym"
 """Polish cause of a source whose blocking plan problem has no phrase of its own."""
 
+SUBTITLE_NOTICE_S: Final[float] = 60.0
+"""Time without another video lacking subtitles after which all of them are reported in one notice."""
+
+_TOOL_LOST: Final[str] = "brakuje FFmpeg albo MKVToolNix, uruchom „anishift setup” i naciśnij P"
+"""Polish cause of work that every automatic repeat found without its media tool."""
+
+_NO_SUBTITLES: Final[str] = "subtitle_source_missing"
+"""Reason of a video that waits because no text subtitles come with it."""
+
+NAME_NOTICE_S: Final[float] = 1800.0
+"""Time a downloaded episode may wait for its catalogue title before the owner is told."""
+
+_NAME_WAITING: Final[str] = "name_waiting"
+"""Reason of a downloaded episode whose wait for a title one notice about the silent catalogue already covers."""
+
+_NAME_UNUSABLE: Final[str] = "name_unusable"
+"""Notice reason of a downloaded episode whose title leaves nothing a file name accepts."""
+
+_NAMES_OUTAGE: Final[NotificationKey] = ("catalogue", "titles_silent", "")
+"""Notification key of a catalogue that keeps leaving downloaded episodes without a title, held until it answers."""
+
+_TOOLS_OUTAGE: Final[NotificationKey] = ("tools", "unavailable", "")
+"""Notification key of media tools that keep being missing or refused, held until one whole library read succeeds."""
+
+_TOOLLESS_KINDS: Final[frozenset[TaskKind]] = frozenset(
+    {TaskKind.NORMALIZE_SUBTITLES, TaskKind.SPLIT_SUBTITLES, TaskKind.TRANSLATE_SUBTITLES}
+)
+"""Steps an outage of the media tools does not stop."""
+
+_SERVICE_OUTAGES: Final[Mapping[str, NotificationKey]] = MappingProxyType(
+    {problem: ("settings", problem, "") for problem in SERVICE_PROBLEMS}
+)
+"""Notification key of each missing service key or voice, held until the settings no longer need or lack it."""
+
 _LIBRARY_OUTAGE: Final[NotificationKey] = ("library", "unreadable", "")
 """Notification key of a library that keeps refusing its reads, held until one read succeeds."""
 
@@ -696,6 +773,15 @@ _OUTAGES: Final[Mapping[NotificationKey, str]] = MappingProxyType(
     {
         _LIBRARY_OUTAGE: "Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min",
         _CLIENT_OUTAGE: "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min",
+        _NAMES_OUTAGE: "Pobrane odcinki czekają na nazwę: AniList od 30 min nie podaje tytułu, próbuję dalej",
+        _TOOLS_OUTAGE: "Praca stoi: nie da się uruchomić FFmpeg albo MKVToolNix, próbuję dalej co 5 min",
+        _SERVICE_OUTAGES["translation_key_missing"]: (
+            "Praca stoi: brak klucza usługi tłumaczenia, dodaj go w Ustawienia → Połączenia"
+        ),
+        _SERVICE_OUTAGES["tts_key_missing"]: "Praca stoi: brak klucza ElevenLabs, dodaj go w Ustawienia → Połączenia",
+        _SERVICE_OUTAGES["tts_voice_missing"]: (
+            "Praca stoi: nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos"
+        ),
     }
 )
 """Polish message of each outage that holds every episode at once, reported once until it ends."""
@@ -970,6 +1056,7 @@ class _FilesChanged:
 class _Inspected:
     workspace: InspectedWorkspace | None
     journals: tuple[tuple[ProcessingRequest, RunJournal], ...] = ()
+    outage: NotificationKey = _LIBRARY_OUTAGE
 
 
 @dataclass(frozen=True, slots=True)
@@ -1004,6 +1091,7 @@ class _EpisodeIndex:
     admissions: Mapping[str, tuple[AcquisitionConfirmation, EpisodeAssignment]]
     complete: frozenset[str]
     legacy: Mapping[int, tuple[LegacyOrder, ...]]
+    cancelled: frozenset[tuple[int, int]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1058,7 +1146,7 @@ class AutomationOwner:
         self._media_probe: MediaProbe | None = media_probe
         self._check_retries: dict[str, float] = {}
         self._checking: set[str] = set()
-        self._unnamed: set[str] = set()
+        self._unnamed: dict[str, float] = {}
         self._batches: tuple[tuple[CommandReceipt, ...], Mapping[EpisodeKey, str]] | None = None
         self._subscriptions_at: float | None = None
         self._subscription_checks: set[str] = set()
@@ -1079,7 +1167,15 @@ class AutomationOwner:
         self._panels: set[str] = set()
         self._panel_opening_at: float = 0.0
         loaded: WatchState = store.load()
-        self._adopted_deletions: set[str] = {item.operation_id for item in latest_deletions(loaded)}
+        self._started_at: datetime = clock()
+        last: tuple[OwnerAction | None, ...] = tuple(
+            latest_action(loaded, processing=processing, since=datetime.min.replace(tzinfo=UTC), kept=None)
+            for processing in (False, True)
+        )
+        self._kept_batch: str | None = None if last[1] is None else last[1].batch
+        self._adopted_deletions: set[str] = {
+            item.operation_id for action in last if action is not None for item in action.deletions
+        }
         self._state: WatchState = retain_deletions(loaded, instance_id, frozenset(self._adopted_deletions))
         self._restart_requests: tuple[ProcessingRequest, ...] = self._state.requests
         self._run_groups: dict[str, tuple[InspectedSourceGroup, ...]] = {}
@@ -1091,6 +1187,9 @@ class AutomationOwner:
         self._deletion_retries: dict[str, int] = {}
         self._deletion_scopes: dict[str, frozenset[Path]] = {}
         self._deletion_dirty: dict[str, set[Path]] = {}
+        self._deletion_stops: dict[str, DeletionStop] = {}
+        self._recycling: set[str] = set()
+        self._left_files: list[str] = []
         self._ready_moves: dict[str, ReadyMove] = {
             move.group_id: move for move in (() if ready_store is None else ready_store.pending())
         }
@@ -1131,6 +1230,14 @@ class AutomationOwner:
         ] = SimpleQueue()
         self._pool: ThreadPoolExecutor = ThreadPoolExecutor(
             max_workers=IO_WORKERS,
+            thread_name_prefix=IO_THREAD_PREFIX,
+        )
+        self._deletion_pool: ThreadPoolExecutor = ThreadPoolExecutor(
+            max_workers=DELETION_WORKERS,
+            thread_name_prefix=IO_THREAD_PREFIX,
+        )
+        self._recycle_pool: ThreadPoolExecutor = ThreadPoolExecutor(
+            max_workers=RECYCLE_WORKERS,
             thread_name_prefix=IO_THREAD_PREFIX,
         )
         self._previews: dict[str, _Preview] = {}
@@ -1190,6 +1297,9 @@ class AutomationOwner:
         self._library: InspectedWorkspace | None = None
         self._discovered: tuple[InspectedWorkspace, dict[str, WorkflowTarget], EncodedWorkspace] | None = None
         self._subtitles_missing: frozenset[str] = frozenset()
+        self._unsubtitled: Mapping[NotificationKey, str] = {}
+        self._unsubtitled_at: float | None = None
+        self._held_runs: set[str] = set()
         self._work_retry_at: float | None = None
         self._probe_retries: StepRetries = StepRetries()
         self._probes_due: dict[Path, float] = {}
@@ -1220,6 +1330,7 @@ class AutomationOwner:
         self._file_version: int = 0
         self._group_versions: dict[str, int] = {}
         self._reconciled_version: int = 0
+        self._replaced_version: int = 0
         self._history: HistoryJournal = HistoryJournal(store.history_path())
         if self._state.reservations:
             self._state = replace(self._state, reservations=())
@@ -1235,7 +1346,7 @@ class AutomationOwner:
         )
         if not paths and not change.reconcile:
             return
-        self._invalidate_changed_inputs(paths, reconcile=change.reconcile)
+        self._invalidate_changed_inputs(paths, frozenset(change.modified_paths), reconcile=change.reconcile)
         with self._files_lock:
             if change.reason not in {"transfer_complete", "resume"}:
                 self._watch_mode = "polling" if change.reason == "polling_fallback" else "native"
@@ -1253,22 +1364,22 @@ class AutomationOwner:
             self._files_queued = True
         self._queue.put(_FilesChanged())
 
-    def _invalidate_changed_inputs(self, paths: set[Path], *, reconcile: bool) -> None:
+    def _invalidate_changed_inputs(self, paths: set[Path], modified: frozenset[Path], *, reconcile: bool) -> None:
         with self._previews_lock:
             self._file_version += 1
             for operation_id, scope in self._deletion_scopes.items():
-                self._deletion_dirty[operation_id].update(
-                    scope if reconcile else (item for item in scope if any(item.is_relative_to(path) for path in paths))
-                )
-            if reconcile or paths.intersection(
-                {self._service.workspace_root, self._service.workspace_root / READY_DIRECTORY}
-            ):
+                self._deletion_dirty[operation_id].update(changed_files(scope, paths, modified))
+            if paths.intersection({self._service.workspace_root, self._service.workspace_root / READY_DIRECTORY}):
+                self._replaced_version = self._file_version
+            if reconcile or self._replaced_version == self._file_version:
                 self._reconciled_version = self._file_version
             for path in paths:
                 relative: Path = path.parent.relative_to(self._service.workspace_root)
                 candidate: ArtifactName | None = classify_artifact(path, resolve_route(relative))
                 if candidate is not None:
                     self._group_versions[create_group_id(relative, candidate.stem)] = self._file_version
+                    continue
+                if path in modified:
                     continue
                 affected: set[str] = {
                     group.group_id
@@ -1392,7 +1503,8 @@ class AutomationOwner:
             self._serving = False
             if self._mal_list is not None:
                 self._mal_list.close()
-            self._pool.shutdown(wait=True)
+            for pool in (self._pool, self._deletion_pool, self._recycle_pool):
+                pool.shutdown(wait=True)
 
     def _start_mal_list(self) -> None:
         if self._mal_list is None:
@@ -1481,6 +1593,7 @@ class AutomationOwner:
                         self._series_retry_at,
                         self._unsaved_at,
                         self._work_retry_at,
+                        self._unsubtitled_at,
                         min(self._probes_due.values(), default=None),
                     )
                     if deadline is not None
@@ -1497,6 +1610,7 @@ class AutomationOwner:
                 self._poll_series()
                 self._poll_unsaved()
                 self._poll_probes()
+                self._poll_unsubtitled()
                 self._poll_work_retries()
                 continue
             except KeyboardInterrupt:
@@ -1515,7 +1629,7 @@ class AutomationOwner:
             elif callable(item):
                 item()
             elif isinstance(item, _Inspected):
-                self._record_inspection(item.workspace, item.journals)
+                self._record_inspection(item.workspace, item.journals, item.outage)
             else:
                 self._dispatch(item)
             self._poll_transfers()
@@ -1525,6 +1639,7 @@ class AutomationOwner:
             self._poll_series()
             self._poll_unsaved()
             self._poll_probes()
+            self._poll_unsubtitled()
             self._poll_work_retries()
             if self._drained():
                 return
@@ -1541,14 +1656,17 @@ class AutomationOwner:
         )
 
     def _record_inspection(
-        self, workspace: InspectedWorkspace | None, journals: tuple[tuple[ProcessingRequest, RunJournal], ...] = ()
+        self,
+        workspace: InspectedWorkspace | None,
+        journals: tuple[tuple[ProcessingRequest, RunJournal], ...] = (),
+        outage: NotificationKey = _LIBRARY_OUTAGE,
     ) -> None:
         self._inspecting = False
         self._inspected_journals = {
             request.request_id: (request, journal) for request, journal in journals if request in self._state.requests
         }
         if workspace is None:
-            self._retry_inspection()
+            self._retry_inspection(outage)
         else:
             self._settle_inspection()
         if workspace is not None:
@@ -1582,7 +1700,8 @@ class AutomationOwner:
         missing: frozenset[str] = frozenset(
             group.group_id
             for group in workspace.groups
-            if resolve_readiness(group).reason is ReadinessReason.SUBTITLE_SOURCE_MISSING
+            if resolve_readiness(group).reason
+            in {ReadinessReason.SUBTITLE_SOURCE_MISSING, ReadinessReason.SIDECAR_MISSING}
         )
         for group_id in sorted(missing - self._subtitles_missing):
             logger.warning(
@@ -1590,6 +1709,47 @@ class AutomationOwner:
                 group_id=group_id,
             )
         self._subtitles_missing = missing
+
+    def _await_subtitles(self, eligible: Sequence[InspectedSourceGroup], preset: AutoPreset) -> None:
+        """Give every new video that still misses a product time to get its subtitles before the owner is told."""
+        present: frozenset[ArtifactState] = frozenset({ArtifactState.READY, ArtifactState.CANDIDATE})
+        found: dict[NotificationKey, str] = {
+            _source_key(group, _NO_SUBTITLES): _source_name(group)
+            for group in eligible
+            if group.group_id in self._subtitles_missing and misses_product(group, preset, self._state.recipes, present)
+        }
+        waiting: dict[NotificationKey, str] = {
+            key: name for key, name in found.items() if key not in self._state.notified
+        }
+        if waiting.keys() - self._unsubtitled.keys():
+            self._unsubtitled_at = time.monotonic() + SUBTITLE_NOTICE_S
+        self._unsubtitled = waiting
+
+    def _poll_unsubtitled(self) -> None:
+        """Tell the owner once about all the videos that got no subtitles in time."""
+        if self._shutting_down:
+            self._unsubtitled_at = None
+        if self._unsubtitled_at is None or self._unsubtitled_at > time.monotonic():
+            return
+        if self._library is not None and self._library.pending_paths:
+            self._unsubtitled_at = time.monotonic() + SUBTITLE_NOTICE_S
+            return
+        self._unsubtitled_at = None
+        found: Mapping[NotificationKey, str] = self._unsubtitled
+        if not found:
+            return
+        if not self._save(replace(self._state, notified=self._state.notified | found.keys())):
+            self._unsubtitled_at = time.monotonic() + SUBTITLE_NOTICE_S
+            return
+        self._unsubtitled = {}
+        logger.warning("Videos without subtitles were reported", videos=len(found))
+        message: str = (
+            f"{next(iter(found.values()))}: brak napisów tekstowych, dołóż plik .ass albo .srt o tej samej nazwie"
+            if len(found) == 1
+            else f"{len(found)} {plural(len(found), 'film', 'filmy', 'filmów')} bez napisów tekstowych, "
+            "dołóż do każdego plik .ass albo .srt o tej samej nazwie"
+        )
+        self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
 
     def _retry_unread(self, workspace: InspectedWorkspace) -> None:
         """Probe each unreadable video outside ``ready`` again after a growing wait, then report it once."""
@@ -1631,15 +1791,11 @@ class AutomationOwner:
 
     def _report_source(self, group: InspectedSourceGroup, reason: str) -> None:
         """Tell the owner once per source version why Auto cannot take one group."""
-        version: str = hashlib.sha256(repr(_group_fingerprint(group)).encode()).hexdigest()[:_SOURCE_VERSION_LENGTH]
-        key: NotificationKey = (group.group_id, version, reason)
+        key: NotificationKey = _source_key(group, reason)
         if key in self._state.notified or not self._save(replace(self._state, notified=self._state.notified | {key})):
             return
         logger.warning("Auto cannot take a source", group_id=group.group_id, reason=reason)
-        name: str = next(
-            (artifact.path.name for artifact in group.artifacts if artifact.path is not None), group.source.stem
-        )
-        message: str = f"{name}: {_SOURCE_STOPS.get(reason, _SOURCE_REFUSED)}"
+        message: str = f"{_source_name(group)}: {_SOURCE_STOPS.get(reason, _SOURCE_REFUSED)}"
         self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
 
     def _on_owner[T](self, action: Callable[[], T]) -> T:
@@ -1703,6 +1859,7 @@ class AutomationOwner:
             self._inspect_ready_changes(paths)
             return
         workspace: InspectedWorkspace | None = None
+        outage: NotificationKey = _LIBRARY_OUTAGE
         journals: list[tuple[ProcessingRequest, RunJournal]] = []
         try:
             found: InspectedWorkspace = self._service.discover(changed_paths=paths)
@@ -1720,9 +1877,11 @@ class AutomationOwner:
             workspace = found
         except Exception as problem:  # noqa: BLE001 - a lost inspection must return its files whatever stopped it
             logger.warning("Library reconciliation failed", error_class=type(problem).__name__)
+            if isinstance(problem, (ToolsUnavailableError, BinaryNotFoundError)):
+                outage = _TOOLS_OUTAGE
             self._return_changes(paths)
         finally:
-            self._queue.put(_Inspected(workspace, tuple(journals)))
+            self._queue.put(_Inspected(workspace, tuple(journals), outage))
 
     def _return_changes(self, paths: tuple[Path, ...] | None) -> None:
         """Keep the files of a failed inspection waiting for the next one."""
@@ -1732,23 +1891,42 @@ class AutomationOwner:
             else:
                 self._changed_paths.update(paths)
 
-    def _retry_inspection(self) -> None:
+    def _retry_inspection(self, outage: NotificationKey = _LIBRARY_OUTAGE) -> None:
         """Look at the returned files again after a wait that grows with every failure in a row."""
         delays: tuple[float, ...] = (self._scan_interval_s, *self._step_delays())
         self._inspection_at = time.monotonic() + delays[min(self._inspection_failures, len(delays) - 1)]
         self._inspection_failures += 1
         if self._inspection_failures >= _LIBRARY_OUTAGE_READS:
-            self._report_outage(_LIBRARY_OUTAGE)
+            self._report_outage(outage)
 
     def _settle_inspection(self) -> None:
         self._inspection_failures = 0
         self._settle_outage(_LIBRARY_OUTAGE)
+        self._settle_outage(_TOOLS_OUTAGE)
 
-    def _report_outage(self, outage: NotificationKey) -> None:
-        """Tell the owner once about one outage, also when a refused state write delays the notice."""
-        if outage in self._state.notified:
+    def _look_for_tools(self) -> None:
+        """Read the whole library again, because that read installs a missing tool or reports its outage."""
+        with self._files_lock:
+            self._reconcile = True
+        self._queue_inspection()
+
+    def _settle_services(self) -> None:
+        """End the outage of every service key and voice the current settings no longer lack."""
+        reported: tuple[str, ...] = tuple(code for code, key in _SERVICE_OUTAGES.items() if key in self._state.notified)
+        if not reported:
             return
-        if not self._save(replace(self._state, notified=self._state.notified | {outage})):
+        missing: frozenset[str] = self._service.run_settings().service_problems
+        for code in reported:
+            if code not in missing:
+                self._settle_outage(_SERVICE_OUTAGES[code])
+
+    def _report_outage(self, outage: NotificationKey, covered: frozenset[NotificationKey] = frozenset()) -> None:
+        """Tell the owner once about one outage, recording the *covered* episodes its notice speaks for."""
+        known: bool = outage in self._state.notified
+        keys: frozenset[NotificationKey] = covered | {outage}
+        if keys <= self._state.notified:
+            return
+        if not self._save(replace(self._state, notified=self._state.notified | keys)) or known:
             return
         logger.warning("A lasting outage was reported", outage=outage[0])
         self._publish_notification(_ATTENTION_TITLE, _OUTAGES[outage], None)
@@ -1812,7 +1990,9 @@ class AutomationOwner:
         if groups is None:
             self._retry_inspection()
         else:
-            self._settle_inspection()
+            if self._inspection_failures:
+                self._inspection_failures = 0
+                self._settle_outage(_LIBRARY_OUTAGE)
             self._project_ready(groups)
             self._publish_state()
         self._inspect_changes()
@@ -1824,21 +2004,25 @@ class AutomationOwner:
         if any(receipt.pending is not None for receipt in self._state.command_receipts):
             return
         workspace: InspectedWorkspace | None = self._library
-        if self._shutting_down or workspace is None or not workspace.groups:
+        if self._shutting_down or workspace is None:
             return
         try:
-            self._admit_library(workspace)
+            self._settle_services()
+            if workspace.groups:
+                self._admit_library(workspace)
+            else:
+                self._unsubtitled = {}
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("Automatic library admission failed", error_class=type(problem).__name__)
 
-    def _admit_library(self, workspace: InspectedWorkspace) -> None:
-        preset: AutoPreset = self._service.get_preset(self._service.default_preset_id())
+    def _eligible_groups(self, workspace: InspectedWorkspace, preset: AutoPreset) -> tuple[InspectedSourceGroup, ...]:
+        """Return the groups Auto may take by its policy and history, whether or not their sources are complete."""
         succeeded_groups: dict[str, frozenset[str]] = {
             request.request_id: self._succeeded_groups(request)
             for request in self._state.requests
             if request.state in {RequestState.FAILED, RequestState.PARTIAL}
         }
-        eligible: tuple[InspectedSourceGroup, ...] = tuple(
+        return tuple(
             group
             for group in workspace.groups
             if group.group_id not in self._relocating_groups() | self._deleting_groups()
@@ -1856,6 +2040,11 @@ class AutomationOwner:
             )
             and not self._confirmed_absence_completes(group, preset)
         )
+
+    def _admit_library(self, workspace: InspectedWorkspace) -> None:
+        preset: AutoPreset = self._service.get_preset(self._service.default_preset_id())
+        eligible: tuple[InspectedSourceGroup, ...] = self._eligible_groups(workspace, preset)
+        self._await_subtitles(eligible, preset)
         ready: tuple[str, ...] = self._ledger.candidates(
             InspectedWorkspace(eligible, ()),
             preset,
@@ -1925,7 +2114,7 @@ class AutomationOwner:
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         plan: ExecutionPlan = self._service.plan_auto((group.group_id,), preset, recipes=self._state.recipes)
         if not plan.can_execute:
-            self._report_source(group, next(item.code for item in plan.problems if item.is_blocking))
+            self._report_refusal(group, plan)
             return
         if not plan.tasks:
             return
@@ -1951,12 +2140,24 @@ class AutomationOwner:
             with self._files_lock:
                 self._fresh_sources.difference_update(artifact.path for artifact in group.artifacts)
 
+    def _report_refusal(self, group: InspectedSourceGroup, plan: ExecutionPlan) -> None:
+        """Report what stops *group* itself, or the missing service keys and voice that stop every group alike."""
+        codes: tuple[str, ...] = _blocking_codes(plan)
+        own: tuple[str, ...] = tuple(code for code in codes if code not in _SERVICE_OUTAGES)
+        if own:
+            self._report_source(group, own[0])
+            return
+        for code in codes:
+            self._report_outage(_SERVICE_OUTAGES[code])
+
     def _file_origin(self, group: InspectedSourceGroup, *, downloaded: bool = False) -> RequestOrigin | None:
         paths: set[Path | None] = {artifact.path for artifact in group.artifacts}
         for acquisition in reversed(self._state.acquisitions):
             for assignment in acquisition.assignments:
                 if assignment.group_id is not None and assignment.group_id == group.group_id:
                     return RequestOrigin.USER if acquisition.manual else RequestOrigin.BACKGROUND
+                if _ended_by_cancel(acquisition) and not assignment.handed_off and not self._left_copies(acquisition):
+                    continue
                 publication: EpisodePublication | None = assignment.publication
                 if publication is not None and any(
                     self._service.workspace_root / item.name in paths for item in publication.files
@@ -2015,7 +2216,8 @@ class AutomationOwner:
                 command.answer(_refuse(RefusalReason.SHUTTING_DOWN))
                 return
             self._active_io += 1
-            self._pool.submit(self._answer_slow, command)
+            pool: ThreadPoolExecutor = self._deletion_pool if request.kind.startswith("deletion_") else self._pool
+            pool.submit(self._answer_slow, command)
             return
         self._answer(command)
 
@@ -2167,7 +2369,10 @@ class AutomationOwner:
                 | "deletion_start"
                 | "deletion_retry"
             ):
-                return self._inspect_library_command(request)
+                inspected: ControlResponse = self._inspect_library_command(request)
+                if not inspected.ok and request.kind.startswith("deletion_"):
+                    logger.info("A deletion command was refused", command_kind=request.kind, reason=inspected.reason)
+                return inspected
             case "library_details":
                 return self._library_details(request)
             case "deletion_get":
@@ -2228,6 +2433,8 @@ class AutomationOwner:
                 return self._episode_files_command(request)
             case "transfer":
                 return self._transfer_command(request)
+            case "episode_reorder":
+                return self._reorder_episode(request)
             case kind if kind.startswith("subscription"):
                 return self._subscription_command(request)
             case _:
@@ -2243,6 +2450,7 @@ class AutomationOwner:
         materials: list[dict[str, object]] = self._processing_materials()
         library: tuple[LibrarySet, ...] = self._named(self._ready_library)
         batches: dict[str, str] = deletion_batches(self._state)
+        undoable: OwnerAction | None = self._latest_action(processing=True)
         return {
             "instance_id": self._instance_id,
             "notification_problem": self._notification_problem,
@@ -2362,6 +2570,7 @@ class AutomationOwner:
             ],
             "library_problems": [encode_view(group) for group in library if not group.available and _shown(group)],
             "covers": sorted(self._covers),
+            "cancelled_batch": undoable.batch if undoable is not None and undoable.cancels else None,
             "deletions": [
                 {
                     "operation_id": item.operation_id,
@@ -2380,6 +2589,9 @@ class AutomationOwner:
                         for file in group.files
                     ),
                     "active": item.operation_id in self._deleting,
+                    "problem": None
+                    if item.operation_id in self._deleting
+                    else deletion_problem(item, self._deletion_stops),
                     "recycled": len(item.recycled),
                     "total": len(item.files),
                     "uncertain": any(
@@ -2463,15 +2675,21 @@ class AutomationOwner:
                 row.update(self._failure_fields(request, group_id))
                 if retry is not None:
                     row.update(failure_code=retry.code, retry_at=retry.due.isoformat(), problem=None)
-                if self._outside_library(group_id):
-                    row["set_id"] = unrecorded_set_id(group_id)
             materials[group_id] = row
+        cancelled: frozenset[str] = self._cancelled_names()
         for group in () if self._library is None else self._library.groups:
             if group.group_id in requests or group.group_id in materials or group.source.route.target is None:
                 continue
             readiness = resolve_readiness(group)
-            if readiness.ready:
+            left: bool = any(
+                artifact.path is not None
+                and artifact.path.parent == self._service.workspace_root
+                and artifact.path.name in cancelled
+                for artifact in group.artifacts
+            )
+            if readiness.ready and not left:
                 continue
+            reason: str | None = None if readiness.reason is None else readiness.reason.value
             materials[group.group_id] = {
                 "material_id": group.group_id,
                 "group_id": group.group_id,
@@ -2479,12 +2697,48 @@ class AutomationOwner:
                     (artifact.path.name for artifact in group.artifacts if artifact.path is not None), group.source.stem
                 ),
                 "stage": "waiting",
-                "reason": None if readiness.reason is None else readiness.reason.value,
+                "reason": EpisodeReason.CANCELLED_LEFT if left else reason,
                 "active": False,
                 "automatic": True,
                 "attention": True,
             }
+        deletable: frozenset[str] = self._deletable_groups()
+        for row in materials.values():
+            if row.get("group_id") in deletable and row["stage"] == "waiting":
+                row["set_id"] = unrecorded_set_id(str(row["group_id"]))
         return list(materials.values())
+
+    def _cancelled_names(self) -> frozenset[str]:
+        """Return the workspace names that hold our copies of the sets a cancellation ended half published."""
+        return frozenset(
+            name
+            for item in self._state.acquisitions
+            if _ended_by_cancel(item) and item.operation_id not in self._recycling
+            for name in self._left_copies(item)
+        )
+
+    def _left_copies(self, item: AcquisitionConfirmation) -> frozenset[str]:
+        """Return the names of an unfinished publication that still hold its copy, not a file put there since."""
+        return frozenset(
+            name
+            for name, stamp in _half_published(item).items()
+            if file_stamp(self._service.workspace_root / name) == stamp
+        )
+
+    def _deletable_groups(self) -> frozenset[str]:
+        """Return the workspace groups outside the Library no unfinished run holds, whose files Del may recycle."""
+        held: frozenset[str] = frozenset(
+            group_id
+            for request in self._state.requests
+            if request.state in _ACTIVE_STATES
+            for group_id in request.group_ids
+        )
+        held |= {item.group_id for item in self._ready_library}
+        return frozenset(
+            group.group_id
+            for group in (() if self._library is None else self._library.groups)
+            if group.group_id not in held
+        )
 
     def _failed_sources(self) -> frozenset[str]:
         """Return the groups whose latest run failed or was cancelled while their video still waits on disk."""
@@ -2715,7 +2969,9 @@ class AutomationOwner:
     ) -> dict[str, dict[str, object]]:
         rows: dict[str, dict[str, object]] = {}
         for assignment in transfer.active_assignments:
-            if transfer.cleaned and not _handed_off(assignment):
+            if transfer.cleaned and not assignment.handed_off:
+                continue
+            if transfer.state is AcquisitionState.FAILED and not self._failed_order(assignment):
                 continue
             status: EpisodeStatus = self._assignment_status(transfer, assignment)
             if status.state == "ready":
@@ -2726,7 +2982,7 @@ class AutomationOwner:
             )
             identity: str = group_id or assignment.admission_id
             fractions: tuple[float | None, ...] = tuple(measured.get(path) for _index, path, _size in assignment.files)
-            downloaded: bool = _handed_off(assignment) or status.state in {"downloaded", "processing"}
+            downloaded: bool = assignment.handed_off or status.state in {"downloaded", "processing"}
             progress: float | None = None
             if downloaded:
                 progress = 1.0
@@ -2747,6 +3003,7 @@ class AutomationOwner:
                 "name": name,
                 "progress": progress,
                 "downloaded": downloaded,
+                "handed_off": assignment.handed_off,
                 "stage": "waiting" if downloaded else "download",
                 "reason": status.reason or ("preparing" if downloaded else None),
                 "acquisition_state": "complete" if downloaded else transfer.state.value,
@@ -2754,6 +3011,12 @@ class AutomationOwner:
                 "problem": transfer.problem or (status.reason if status.reason in _MATERIAL_PROBLEM_REASONS else None),
             }
         return rows
+
+    def _failed_order(self, assignment: EpisodeAssignment) -> bool:
+        """Whether a failed transfer still answers for the episode the owner ordered, which waits for P or Del."""
+        return (assignment.handed_off or assignment.source is not AdmissionSource.SUBSCRIPTION) and self._newer_order(
+            assignment
+        ) is None
 
     def _entry_fields(self, episode: DownloadedEpisode, name: str) -> dict[str, object]:
         record: SubscriptionRecord | None = next(
@@ -2780,20 +3043,17 @@ class AutomationOwner:
             )
         except AniShiftError, OSError, ValueError:
             return self._library_refusal("library_release_unavailable")
-        return self._on_owner(lambda: self._library_command(request, groups, acquisitions, released))
+        return self._on_owner(lambda: self._library_command(request, groups, released))
 
     def _library_command(  # noqa: PLR0911 - each library command has a distinct validated response
         self,
         request: ControlRequest,
         groups: tuple[SourceGroup, ...],
-        acquisitions: tuple[AcquisitionConfirmation, ...] = (),
         released: frozenset[str] = frozenset(),
     ) -> ControlResponse:
-        if acquisitions != self._state.acquisitions and request.kind.startswith("deletion_"):
-            return self._library_refusal("library_scope_changed")
         identifier: str | None = _text(request.payload, "set_id")
-        failed: str | None = unrecorded_group(identifier)
-        if request.kind in {"deletion_preview", "deletion_validate", "deletion_start"} and failed is None:
+        loose: str | None = unrecorded_group(identifier)
+        if request.kind in {"deletion_preview", "deletion_validate", "deletion_start"} and loose is None:
             scoped: LibrarySet | None = None if identifier is None else self._projected_set(identifier, groups)
             if scoped is None:
                 return self._library_refusal("library_set_missing")
@@ -2801,7 +3061,7 @@ class AutomationOwner:
         self._project_ready(groups)
         self._publish_state()
         if request.kind == "deletion_undo":
-            return self._start_restore(request, released)
+            return self._undo_last(request, released)
         if request.kind == "library_refresh":
             named: tuple[LibrarySet, ...] = self._named(self._ready_library)
             return ControlResponse.succeeded({"sets": [encode_view(item) for item in named]})
@@ -2809,8 +3069,8 @@ class AutomationOwner:
             return self._retry_deletion(request, released)
         group: LibrarySet | None = (
             next((item for item in self._ready_library if item.set_id == identifier), None)
-            if failed is None
-            else self._failed_set(failed)
+            if loose is None
+            else self._workspace_set(loose)
             if request.kind.startswith("deletion_")
             else None
         )
@@ -2913,12 +3173,13 @@ class AutomationOwner:
     def _outside_library(self, group_id: str) -> bool:
         return not any(item.group_id == group_id for item in self._ready_library)
 
-    def _failed_set(self, group_id: str) -> LibrarySet | None:
-        """Return the failed workspace group outside the Library that Del in Processing recycles."""
-        if self._library is None or group_id not in self._failed_sources() or not self._outside_library(group_id):
+    def _workspace_set(self, group_id: str) -> LibrarySet | None:
+        """Return the workspace group outside the Library that Del in Processing recycles."""
+        groups: tuple[InspectedSourceGroup, ...] = () if self._library is None else self._library.groups
+        group: SourceGroup | None = next((item.source for item in groups if item.group_id == group_id), None)
+        if group is None or not self._outside_library(group_id):
             return None
         root: Path = self._service.workspace_root
-        group: SourceGroup = next(item.source for item in self._library.groups if item.group_id == group_id)
         paths: tuple[str, ...] = tuple(
             artifact.path.relative_to(root).as_posix()
             for artifact in group.artifacts
@@ -2999,43 +3260,136 @@ class AutomationOwner:
                     self._deletion_retries.pop(previous.operation_id, None)
                     self._deletion_scopes.pop(previous.operation_id, None)
                     self._deletion_dirty.pop(previous.operation_id, None)
+                    self._deletion_stops.pop(previous.operation_id, None)
         self._launch_deletion(operation)
         return ControlResponse.succeeded(outcome)
 
     def _deletion_by_id(self, operation_id: str | None) -> PendingDeletion | None:
         return next((item for item in self._state.pending_deletions if item.operation_id == operation_id), None)
 
-    def _start_restore(self, request: ControlRequest, released: frozenset[str]) -> ControlResponse:  # noqa: PLR0911
+    def _latest_action(self, *, processing: bool) -> OwnerAction | None:
+        return latest_action(self._state, processing=processing, since=self._started_at, kept=self._kept_batch)
+
+    def _undo_last(self, request: ControlRequest, released: frozenset[str]) -> ControlResponse:
+        """Take back the newest Del of one tab: restore its files and order its cancelled work again."""
         receipt: CommandReceipt | None = self._receipt(request)
         if receipt is not None:
             return ControlResponse.succeeded(dict(receipt.outcome))
-        operations: tuple[PendingDeletion, ...] = latest_deletions(self._state)
-        if not operations:
-            return self._library_refusal("restore_nothing")
-        if self._restorer is None:
-            return self._library_refusal("recycle_unsupported")
-        newer: tuple[PendingDeletion, ...] = self._state.pending_deletions[
-            self._state.pending_deletions.index(operations[0]) :
-        ]
-        if any(item.operation_id in self._deleting for item in newer):
+        processing: bool = request.payload.get("processing") is True
+        action: OwnerAction | None = self._latest_action(processing=processing)
+        refusal: ControlResponse | None = self._undo_refusal(action, processing, released)
+        if refusal is None and request.session_id in self._closed_sessions:
+            refusal = _refuse(RefusalReason.SESSION_CLOSED)
+        if action is None or refusal is not None:
+            return refusal or self._library_refusal("undo_nothing" if processing else "restore_nothing")
+        outcome: dict[str, str | int | bool | None] = {
+            "operation_id": action.deletions[-1].operation_id if action.deletions else None
+        }
+        problem: str = ""
+        if action.cancels:
+            groups: list[str] = self._cancelled_groups(action)
+            ordered, problem = self._reorder_cancelled(request, action)
+            if not problem and not groups and any("run_id" in item.outcome for item in action.cancels):
+                problem = "retry_source_missing"
+            outcome |= {
+                UNDONE_BATCH: action.batch,
+                "ordered": ordered,
+                "problem": problem,
+                "retry_groups": json.dumps(groups),
+            }
+        refusal = self._restore_deletions(request, action.deletions, outcome)
+        if refusal is not None:
+            return refusal
+        logger.info(
+            "The last owner action was taken back",
+            deletions=len(action.deletions),
+            cancels=len(action.cancels),
+            problem=problem,
+        )
+        self._schedule_transfers()
+        self._publish_state()
+        return ControlResponse.succeeded(outcome)
+
+    def _undo_refusal(
+        self, action: OwnerAction | None, processing: bool, released: frozenset[str]
+    ) -> ControlResponse | None:
+        """Refuse a Ctrl+Z that would skip a newer removal still running, or that finds nothing it may take back."""
+        place: tuple[int, int] = (-1, -1) if action is None else action_place(self._state, action)
+        if any(
+            item.operation_id in self._deleting
+            and of_processing(item) is processing
+            and deletion_place(self._state, item) >= place
+            for item in self._state.pending_deletions
+        ):
             return self._library_refusal("library_deleting")
-        for operation in operations:
-            refusal: ControlResponse | None = self._restore_conflict(operation, released)
-            if refusal is not None:
-                return refusal
-        if request.session_id in self._closed_sessions:
-            return _refuse(RefusalReason.SESSION_CLOSED)
+        if action is None:
+            return None
+        if any(self._cancel_unfinished(item) for item in action.cancels):
+            return self._library_refusal("undo_cancelling")
+        if action.deletions and self._restorer is None:
+            return self._library_refusal("recycle_unsupported")
+        conflicts: Iterator[ControlResponse | None] = (
+            self._restore_conflict(operation, released) for operation in action.deletions
+        )
+        return next((item for item in conflicts if item is not None), None)
+
+    def _cancel_unfinished(self, receipt: CommandReceipt) -> bool:
+        return str(receipt.outcome.get("run_id")) in self._service.active_run_ids() or any(
+            item.action_id == receipt.command_id and item.action_pending for item in self._state.acquisitions
+        )
+
+    def _reorder_cancelled(self, request: ControlRequest, action: OwnerAction) -> tuple[int, str]:
+        """Admit again every episode the cancellation ended, counting them and naming the first refusal."""
+        commands: frozenset[str] = frozenset(item.command_id for item in action.cancels)
+        failed: frozenset[str] = frozenset(
+            operation_id
+            for item in action.cancels
+            for operation_id in json.loads(str(item.outcome.get(FAILED_BEFORE, "[]")))
+        )
+        ended: tuple[AcquisitionConfirmation, ...] = tuple(
+            item for item in self._state.acquisitions if item.action_id in commands
+        )
+        transfers: tuple[AcquisitionConfirmation, ...] = tuple(
+            item for item in ended if item.operation_id not in failed
+        )
+        responses: list[ControlResponse] = [
+            self._admit_episode(f"{request.command_id}:{row.admission_id}", row.choice)
+            for item in transfers
+            for row in item.assignments
+            if not row.replaced and not row.handed_off
+        ]
+        if any(not item.selective for item in transfers):
+            responses.append(self._retry_refusal("retry_reference_missing"))
+        if ended and not responses:
+            ready: bool = any(row.handed_off for item in transfers for row in item.assignments)
+            return 0, "episode_ready" if ready else "order_failed_before"
+        return sum(item.ok for item in responses), next((item.reason for item in responses if not item.ok), "")
+
+    def _cancelled_groups(self, action: OwnerAction) -> list[str]:
+        """Return the groups of the cancelled runs that still wait for an explicit retry."""
+        runs: frozenset[str] = frozenset(str(item.outcome.get("run_id")) for item in action.cancels)
+        failed: frozenset[str] = self._failed_sources()
+        return [
+            group_id
+            for request in self._state.requests
+            if request.request_id in runs
+            for group_id in request.group_ids
+            if group_id in failed
+        ]
+
+    def _restore_deletions(
+        self, request: ControlRequest, operations: tuple[PendingDeletion, ...], outcome: CommandOutcome
+    ) -> ControlResponse | None:
         updated: dict[str, PendingDeletion] = {
             operation.operation_id: replace(operation, restore=operation.restore or _restore_intent(operation))
             for operation in operations
         }
-        outcome: CommandOutcome = {"operation_id": operations[-1].operation_id}
         self._adopted_deletions.update(updated)
         candidate: WatchState = replace(
             self._state,
             pending_deletions=tuple(updated.get(item.operation_id, item) for item in self._state.pending_deletions),
         )
-        refusal = self._commit(request, candidate, outcome)
+        refusal: ControlResponse | None = self._commit(request, candidate, outcome)
         if refusal is not None:
             return refusal
         for operation in updated.values():
@@ -3043,9 +3397,8 @@ class AutomationOwner:
             self._deleting[operation.operation_id] = operation.set_id
             self._restoring.add(operation.operation_id)
             self._active_io += 1
-            self._pool.submit(self._restore_set, operation)
-        self._publish_state()
-        return ControlResponse.succeeded(outcome)
+            self._recycle_pool.submit(self._restore_set, operation)
+        return None
 
     def _restore_conflict(self, operation: PendingDeletion, released: frozenset[str]) -> ControlResponse | None:
         group: LibrarySet | None = self._deletion_set(operation)
@@ -3225,6 +3578,7 @@ class AutomationOwner:
 
     def _launch_deletion(self, operation: PendingDeletion) -> None:
         self._deletion_retries.pop(operation.operation_id, None)
+        self._deletion_stops.pop(operation.operation_id, None)
         self._deleting[operation.operation_id] = operation.set_id
         with self._previews_lock:
             self._deletion_scopes.setdefault(
@@ -3233,7 +3587,7 @@ class AutomationOwner:
             )
             self._deletion_dirty.setdefault(operation.operation_id, set())
         self._active_io += 1
-        self._pool.submit(self._recycle_set, operation.operation_id)
+        self._recycle_pool.submit(self._recycle_set, operation.operation_id)
         logger.info("Confirmed set recycling admitted", files=len(operation.files))
         self._publish_state()
 
@@ -3244,35 +3598,48 @@ class AutomationOwner:
                 with self._recycler() as recycle:
                     self._recycle_files(operation_id, recycle)
             groups = self._service.library_inventory()
-        except AniShiftError, OSError, ValueError:
-            logger.warning("Set recycling interrupted; durable in-flight evidence retained")
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.warning(
+                "Set recycling interrupted; durable in-flight evidence retained", error_class=type(problem).__name__
+            )
         finally:
             self._queue.put(partial(self._settle_deletion, operation_id, groups))
 
     def _recycle_files(self, operation_id: str, recycle: RecycleStep) -> None:
         recycled: tuple[str, RecycleResult] | None = None
+        waits: Iterator[float] = iter(HELD_RETRY_DELAYS_S)
         try:
             while True:
                 groups: tuple[SourceGroup, ...] = self._service.library_inventory()
                 acquisitions: tuple[AcquisitionConfirmation, ...] = self._on_owner(lambda: self._state.acquisitions)
                 released: frozenset[str] = self._read_released(acquisitions)
-                admitted: tuple[LibraryFileIdentity, bool] | None = self._on_owner(
-                    partial(self._begin_deletion_file, operation_id, groups, acquisitions, released, recycled)
+                following: tuple[LibraryFileIdentity, bool] | DeletionStop = self._on_owner(
+                    partial(self._begin_deletion_file, operation_id, groups, released, recycled)
                 )
                 recycled = None
-                if admitted is None:
+                if isinstance(following, DeletionStop):
+                    if following is DeletionStop.BUSY and self._waits_for_file(waits):
+                        continue
                     return
-                item, last = admitted
+                item, last = following
                 result: RecycleResult = recycle(
                     self._service.workspace_root / item.path, (item.size, item.modified_ns, item.device, item.inode)
                 )
-                if result.outcome != "recycled" or last:
-                    self._on_owner(partial(self._finish_deletion_file, operation_id, item.path, result))
+                if result.outcome == "recycled" and not last:
+                    recycled = (item.path, result)
+                    waits = iter(HELD_RETRY_DELAYS_S)
+                    continue
+                self._on_owner(partial(self._finish_deletion_file, operation_id, item.path, result))
+                if result.outcome != "refused" or result.reason != RECYCLE_HELD or not self._waits_for_file(waits):
                     return
-                recycled = (item.path, result)
         finally:
             if recycled is not None:
                 self._on_owner(partial(self._finish_deletion_file, operation_id, *recycled))
+
+    def _waits_for_file(self, waits: Iterator[float]) -> bool:
+        """Wait before the next look at a file another program holds, or answer that the waiting is over."""
+        delay: float | None = next(waits, None)
+        return delay is not None and not self._stopping.wait(delay)
 
     def _deletion_scope_matches(
         self, operation: PendingDeletion, group: LibrarySet, *, verify_files: bool = True
@@ -3303,56 +3670,60 @@ class AutomationOwner:
         self,
         operation_id: str,
         groups: tuple[SourceGroup, ...],
-        acquisitions: tuple[AcquisitionConfirmation, ...],
         released: frozenset[str],
         recycled: tuple[str, RecycleResult] | None,
-    ) -> tuple[LibraryFileIdentity, bool] | None:
+    ) -> tuple[LibraryFileIdentity, bool] | DeletionStop:
         """Save the last recycled result with the next file in flight, telling whether that file is the last one."""
         operation: PendingDeletion | None = self._deletion_by_id(operation_id)
         if operation is None:
-            return None
+            return DeletionStop.MISSING
         if recycled is not None:
             operation = self._recorded_deletion(operation, *recycled)
-        admitted: tuple[LibraryFileIdentity, bool] | None = self._next_deletion_file(
-            operation, groups, acquisitions, released
+        following: tuple[LibraryFileIdentity, bool] | DeletionStop = self._next_deletion_file(
+            operation, groups, released
         )
-        if admitted is None and recycled is None:
-            return None
-        if admitted is not None:
+        if isinstance(following, DeletionStop):
+            self._deletion_stops[operation_id] = following
+            if recycled is None:
+                return following
+        else:
+            self._deletion_stops.pop(operation_id, None)
             operation = _with_deletion_outcome(
-                operation, DeletionOutcome(admitted[0].path, DeletionStatus.INFLIGHT, "recycle_inflight")
+                operation, DeletionOutcome(following[0].path, DeletionStatus.INFLIGHT, "recycle_inflight")
             )
         saved: bool = self._save(self._replace_deletion(operation))
         if recycled is not None:
             logger.info("Native recycle file result recorded", outcome=recycled[1].outcome, saved=saved)
             self._publish_state()
-        return admitted if saved else None
+        if not saved:
+            self._deletion_stops[operation_id] = DeletionStop.UNSAVED
+            return DeletionStop.UNSAVED
+        return following
 
     def _next_deletion_file(
         self,
         operation: PendingDeletion,
         groups: tuple[SourceGroup, ...],
-        acquisitions: tuple[AcquisitionConfirmation, ...],
         released: frozenset[str],
-    ) -> tuple[LibraryFileIdentity, bool] | None:
-        if acquisitions != self._state.acquisitions or self._shutting_down:
-            return None
+    ) -> tuple[LibraryFileIdentity, bool] | DeletionStop:
+        if self._shutting_down:
+            return DeletionStop.SHUTTING_DOWN
         group: LibrarySet | None = (
             self._deletion_set(operation)
             if unrecorded_group(operation.set_id) is not None
             else self._projected_set(operation.set_id, groups)
         )
-        if (
-            group is None
-            or not self._deletion_scope_matches(operation, group)
-            or self._ownership_problem(group, released) is not None
-        ):
-            return None
         files: tuple[LibraryFileIdentity, ...] = tuple(
-            item.identity for item in group.files if item.identity is not None
+            item.identity for item in (() if group is None else group.files) if item.identity is not None
         )
-        if not files or any(not source_is_available(self._service.workspace_root / item.path) for item in files):
-            return None
+        if group is None or not files:
+            return DeletionStop.MISSING
+        if not self._deletion_scope_matches(operation, group):
+            return DeletionStop.CHANGED
+        if self._ownership_problem(group, released) is not None:
+            return DeletionStop.HELD
+        if any(not source_is_available(self._service.workspace_root / item.path) for item in files):
+            return DeletionStop.BUSY
         return files[0], len(files) == 1
 
     def _recorded_deletion(self, operation: PendingDeletion, path: str, result: RecycleResult) -> PendingDeletion:
@@ -3370,6 +3741,8 @@ class AutomationOwner:
         if operation is None:
             return False
         saved: bool = self._save(self._replace_deletion(self._recorded_deletion(operation, path, result)))
+        if not saved:
+            self._deletion_stops[operation_id] = DeletionStop.UNSAVED
         logger.info("Native recycle file result recorded", outcome=result.outcome, saved=saved)
         self._publish_state()
         return saved
@@ -3382,6 +3755,9 @@ class AutomationOwner:
         operation: PendingDeletion | None = self._deletion_by_id(operation_id)
         if operation is not None:
             self._record_deletion_history(operation)
+            self._report_deletion_stop(operation)
+            self._forget_deleted(operation)
+        self._tell_left_files()
         paths: tuple[Path, ...] = tuple(
             self._service.workspace_root / item.path
             for item in (() if operation is None else operation.outcomes)
@@ -3413,6 +3789,31 @@ class AutomationOwner:
                 self._deletion_dirty.pop(operation_id, None)
         self._publish_state()
 
+    def _forget_deleted(self, operation: PendingDeletion) -> None:
+        """Drop a wholly recycled group before the next inspection, so nothing shows or repeats its work meanwhile."""
+        group_id: str | None = unrecorded_group(operation.set_id)
+        if self._library is not None and group_id is not None and len(operation.recycled) == len(operation.files):
+            self._library = replace(
+                self._library, groups=tuple(item for item in self._library.groups if item.group_id != group_id)
+            )
+
+    def _report_deletion_stop(self, operation: PendingDeletion) -> None:
+        reason: str | None = deletion_problem(operation, self._deletion_stops)
+        if reason is None:
+            return
+        left: int = len(operation.files) - len(operation.recycled)
+        logger.warning("Set recycling stopped", reason=reason, left=left, files=len(operation.files))
+        if not self._panels:
+            name: str = _published_stem(operation.files[0][0])
+            self._left_files.append(left_after_deletion(name, left, len(operation.files)))
+
+    def _tell_left_files(self) -> None:
+        """Send one notification about everything that stayed on disk, once the last running removal has ended."""
+        if self._left_files and not self._deleting and not self._recycling:
+            message: str = left_notice(self._left_files)
+            self._left_files.clear()
+            self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
+
     def _validate_deletion(
         self, request: ControlRequest, group: LibrarySet, files: tuple[LibraryFileIdentity, ...]
     ) -> ControlResponse:
@@ -3423,7 +3824,7 @@ class AutomationOwner:
             return self._library_refusal("library_scope_changed")
         preview: DeletionPreview = stored[0]
         with self._previews_lock:
-            changed: bool = max(self._reconciled_version, self._group_versions.get(group.group_id, 0)) > stored[2]
+            changed: bool = max(self._replaced_version, self._group_versions.get(group.group_id, 0)) > stored[2]
         if (
             changed
             or preview.set_id != group.set_id
@@ -3626,6 +4027,7 @@ class AutomationOwner:
             for item in self._state.requests
             if item.state is RequestState.PAUSED
             and item.request_id not in active
+            and item.request_id not in self._held_runs
             and (self._state.policy.auto_enabled or not item.automatic)
         )
         if not paused or self._recovering:
@@ -3856,7 +4258,7 @@ class AutomationOwner:
                     selected[group.group_id] for group in journal.plan.groups
                 )
                 fresh: ExecutionPlan = self._service.replan(
-                    resumed, journal.plan, rebuild=rebuild, published=self._published_products()
+                    resumed, journal.plan, done=journal.done, rebuild=rebuild, published=self._published_products()
                 )
                 journal.rebase(fresh)
                 return journal.plan, resumed, rebuild, fresh
@@ -4132,7 +4534,7 @@ class AutomationOwner:
         cancelled: bool = run_id in self._service.active_run_ids() or any(
             item.request_id == run_id for item, _due, _groups in self._work_retries()
         )
-        outcome: dict[str, str | int | bool | None] = {"run_id": run_id, "cancelled": cancelled}
+        outcome: CommandOutcome = {"run_id": run_id, "cancelled": cancelled, **_removal_batch(request)}
         return self._accept_local_command(request, outcome)
 
     def _watch_run(self, run_id: str, handle: RunHandle) -> None:
@@ -4228,15 +4630,10 @@ class AutomationOwner:
             self._prepare_ready(completion.result, groups, finished.recipe, tuple(artifacts.values()))
             self._notify_ready_results(finished.group_ids, finished.request_id)
         if retry is not None:
-            logger.info(
-                "Temporarily failed work waits for its automatic repeat",
-                request_id=finished.request_id,
-                error_code=retry.code,
-                due=retry.due.isoformat(),
-                repeats=finished.attempts - finished.generation,
-            )
+            self._await_repeat(finished, retry)
         elif failed:
-            self._notify_failure(finished, _failed_groups(finished, completion.result), TaskState.FAILED)
+            lost: str | None = _TOOL_LOST if code == ErrorCode.BINARY_NOT_FOUND else None
+            self._notify_failure(finished, _failed_groups(finished, completion.result), TaskState.FAILED, cause=lost)
         self._publish_state()
         self._publish(
             {"event": "run_finished", "payload": {"run_id": completion.request_id}},
@@ -4244,6 +4641,17 @@ class AutomationOwner:
         )
         if finished.state is RequestState.PAUSED:
             self._restore_paused()
+
+    def _await_repeat(self, request: ProcessingRequest, retry: WorkRetry) -> None:
+        logger.info(
+            "Temporarily failed work waits for its automatic repeat",
+            request_id=request.request_id,
+            error_code=retry.code,
+            due=retry.due.isoformat(),
+            repeats=request.attempts - request.generation,
+        )
+        if retry.code == ErrorCode.BINARY_NOT_FOUND:
+            self._look_for_tools()
 
     def _temporary_failure(self, run_id: str) -> str | None:
         """Return the code of a run whose every failed task may pass on its own while Auto works, or nothing."""
@@ -4284,7 +4692,8 @@ class AutomationOwner:
             max((due - now).total_seconds(), _HELD_RETRY_S if self._blocked(groups, self._instance_id) else 0.0)
             if groups
             else 0.0
-            for _item, due, groups in self._work_retries()
+            for item, due, groups in self._work_retries()
+            if not self._stands(item)
         )
         if waits:
             self._work_retry_at = time.monotonic() + max(0.0, min(waits))
@@ -4299,7 +4708,8 @@ class AutomationOwner:
         due: tuple[ProcessingRequest, ...] = tuple(
             item
             for item, moment, groups in self._work_retries()
-            if not groups or (moment <= now and not self._blocked(groups, self._instance_id))
+            if not self._stands(item)
+            and (not groups or (moment <= now and not self._blocked(groups, self._instance_id)))
         )
         if not due:
             self._schedule_work_retries()
@@ -4307,6 +4717,14 @@ class AutomationOwner:
         self._recovering = True
         self._active_io += 1
         self._pool.submit(self._repeat_runs, due)
+
+    def _stands(self, request: ProcessingRequest) -> bool:
+        """Whether a repeat of *request* would only meet the missing key, voice or tool that stopped it."""
+        if request.request_id in self._held_runs:
+            return True
+        return _TOOLS_OUTAGE in self._state.notified and any(
+            task.kind not in _TOOLLESS_KINDS for task in self._stopped_tasks_of(request).values()
+        )
 
     def _resume_scope(self, request: ProcessingRequest, plan: ExecutionPlan) -> _ResumeScope:
         """Divide the groups of *request* by what its saved *plan* still owes them and what the library holds."""
@@ -4509,6 +4927,10 @@ class AutomationOwner:
             for run_id in active:
                 self._service.pause_run(run_id)
             logger.info("Active runs pause to be planned again under the changed settings", runs=len(active))
+        self._held_runs.clear()
+        self._schedule_work_retries()
+        self._queue.put(self._restore_paused)
+        self._queue.put(self._refresh_automatic)
         return ControlResponse.succeeded({"reloaded": True})
 
     def _shutdown(self, request: ControlRequest, reason: _ShutdownReason) -> ControlResponse:
@@ -5122,7 +5544,7 @@ class AutomationOwner:
 
     def _polish_waiting(self, record: SubscriptionRecord, target: SubscriptionTarget, now: datetime) -> datetime | None:
         """Return the end of the Polish wait of a due *target* that still waits for it, without a user skip."""
-        if target.state is not TargetState.DUE or skip_active(target):
+        if target.state is not TargetState.DUE or target.reason == OWNER_CANCELLED or skip_active(target):
             return None
         deadline: datetime | None = self._polish_deadline(record, target)
         return deadline if deadline is not None and deadline > now else None
@@ -5337,7 +5759,7 @@ class AutomationOwner:
             notices.update(
                 (f"subscription:{record.subscription_id}:{item.number}", "exhausted", "")
                 for item in targets
-                if item.state is TargetState.EXHAUSTED
+                if item.state is TargetState.EXHAUSTED and item.reason != OWNER_CANCELLED
             )
             notices.update(
                 key
@@ -5382,6 +5804,9 @@ class AutomationOwner:
         fact: str | None = (
             _attempt_fact(attempt, stalled) if target.state is TargetState.ATTEMPTING and stalled is not None else None
         )
+        cancelled: bool = (record.anilist_id, target.number) in index.cancelled
+        if cancelled and fact not in {None, ATTEMPT_ACTIVE, ATTEMPT_SATISFIED}:
+            fact = OWNER_CANCELLED
         facts: TargetFacts = TargetFacts(
             attempt=ATTEMPT_ACTIVE if target.state is TargetState.ATTEMPTING and fact is None else fact,
             manual=_manual_fact(rows, stalled),
@@ -5393,6 +5818,7 @@ class AutomationOwner:
             check_skipped=attempt is not None and attempt[1].verification == VERIFICATION_SKIPPED,
             refunded=fact in ASSIGNMENT_STOPS,
             dead=_dead_resolution(attempt[1].choice) if attempt is not None and fact in _DEAD_FACTS else None,
+            cancelled=cancelled,
         )
         result: SubscriptionTarget = settle_target(target, facts, now)
         if (
@@ -6029,6 +6455,8 @@ class AutomationOwner:
         self, record: SubscriptionRecord, target: SubscriptionTarget, now: datetime
     ) -> EpisodeReason | None:
         """Return the phase every view shows for *target*, or nothing while its transfers speak for it."""
+        if target.reason == OWNER_CANCELLED:
+            return EpisodeReason.SUBSCRIPTION_CANCELLED
         if target.state is TargetState.EXHAUSTED:
             return EpisodeReason.SUBSCRIPTION_EXHAUSTED
         if target.state is TargetState.ATTEMPTING:
@@ -6049,6 +6477,8 @@ class AutomationOwner:
         self, record: SubscriptionRecord, target: SubscriptionTarget, now: datetime
     ) -> tuple[TargetNotice, ...]:
         """Return why *target* has no download yet: its failed attempt, the blocker it kept and its sources."""
+        if target.reason == OWNER_CANCELLED:
+            return ()
         failed: TargetNotice | None = self._attempt_notice(target)
         notices: list[TargetNotice] = [] if failed is None else [failed]
         if target.state is not TargetState.DUE:
@@ -6097,7 +6527,7 @@ class AutomationOwner:
     def _assignment_status(self, transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> EpisodeStatus:
         key: EpisodeKey = EpisodeKey(assignment.choice.anilist_id, assignment.choice.number)
         uncertain: bool = assignment.choice.verdict is not IdentityVerdict.MATCH
-        if _handed_off(assignment):
+        if assignment.handed_off:
             return self._handed_off_status(key, transfer, assignment, uncertain=uncertain)
         reason: str | None = EpisodeReason.TRANSFER_FAILED if transfer.problem is not None else None
         complete: frozenset[str] = frozenset(transfer.complete_files)
@@ -6136,7 +6566,7 @@ class AutomationOwner:
         state: str
         reason: str | None
         set_id: str | None
-        state, reason, set_id = self._lifecycle_status(transfer, group_id, downloaded=True)
+        state, reason, set_id = self._lifecycle_status(transfer, group_id, downloaded=True, handed_off=True)
         if (
             state == "downloaded"
             and publication is not None
@@ -6166,6 +6596,7 @@ class AutomationOwner:
         group_id: str | None,
         *,
         downloaded: bool = False,
+        handed_off: bool = False,
         reason: str | None = None,
     ) -> tuple[str, str | None, str | None]:
         ready: ReadyGroup | None = self._ready_record(group_id)
@@ -6184,8 +6615,9 @@ class AutomationOwner:
             if done is not None:
                 return "ready", reason, done
             return "processing_failed" if failed else "processing", reason, None
-        if transfer.state in {AcquisitionState.FAILED, AcquisitionState.UNCERTAIN} or (
-            transfer.problem and transfer.state is not AcquisitionState.COMPLETE
+        if not (handed_off and _ended_by_cancel(transfer)) and (
+            transfer.state in {AcquisitionState.FAILED, AcquisitionState.UNCERTAIN}
+            or (transfer.problem and transfer.state is not AcquisitionState.COMPLETE)
         ):
             return "processing_failed", reason or EpisodeReason.TRANSFER_FAILED, None
         if downloaded or transfer.state is AcquisitionState.COMPLETE:
@@ -7900,6 +8332,8 @@ class AutomationOwner:
         if assignment is None or assignment.publication is not None:
             return None
         name, failure = self._catalogue_name(assignment)
+        if failure is None:
+            self._owned(partial(self._settle_outage, _NAMES_OUTAGE))
         core: str | None = None
         if name is not None:
             try:
@@ -7908,6 +8342,8 @@ class AutomationOwner:
                 failure = "unusable_series_title"
         if self._owned(partial(self._mark_unnamed, admission_id, waiting=core is None)):
             logger.warning("Episode name waits for the catalogue", provider="anilist", error_class=failure)
+        if core is None:
+            self._owned(partial(self._report_unnamed, assignment, usable=name is None))
         return core
 
     def _catalogue_name(self, assignment: EpisodeAssignment) -> tuple[EpisodeName | None, str | None]:
@@ -7937,11 +8373,25 @@ class AutomationOwner:
         if waiting == (admission_id in self._unnamed):
             return False
         if waiting:
-            self._unnamed.add(admission_id)
+            self._unnamed[admission_id] = time.monotonic()
         else:
-            self._unnamed.discard(admission_id)
+            del self._unnamed[admission_id]
         self._publish_state()
         return waiting
+
+    def _report_unnamed(self, assignment: EpisodeAssignment, *, usable: bool) -> None:
+        """Tell the owner once about an episode no name can be made for, or whose title stays unknown for too long."""
+        since: float = self._unnamed.get(assignment.admission_id, time.monotonic())
+        if usable and time.monotonic() - since < NAME_NOTICE_S:
+            return
+        key: NotificationKey = (assignment.admission_id, _NAME_WAITING if usable else _NAME_UNUSABLE, "")
+        if key in self._state.notified:
+            return
+        if usable:
+            waiting: frozenset[NotificationKey] = frozenset((item, _NAME_WAITING, "") for item in self._unnamed)
+            self._report_outage(_NAMES_OUTAGE, waiting | {key})
+        elif self._save(replace(self._state, notified=self._state.notified | {key})):
+            self._notify_stop(assignment, _NAME_UNUSABLE)
 
     def _followed_title(self, assignment: EpisodeAssignment) -> str | None:
         records: tuple[SubscriptionRecord, ...] = (
@@ -8200,15 +8650,8 @@ class AutomationOwner:
     def _settle_publication(
         self, operation_id: str, admission_id: str, publication: EpisodePublication, outcome: SetPublication
     ) -> None:
-        root: Path = self._service.workspace_root
         if outcome.complete:
-            if self._update_publication(operation_id, admission_id, publication, replace(publication, handed_off=True)):
-                logger.info("Episode set published and handed to Auto", files=len(publication.files))
-                self.files_changed(
-                    DirectoryChange(
-                        paths=tuple(root / item.name for item in publication.files), reason="transfer_complete"
-                    )
-                )
+            self._hand_off(operation_id, admission_id, publication)
             return
         if outcome.occupied:
             reserved: frozenset[str] | None = self._reserved_names()
@@ -8240,6 +8683,38 @@ class AutomationOwner:
             ),
         )
 
+    def _hand_off(self, operation_id: str, admission_id: str, publication: EpisodePublication) -> None:
+        """Record a set that stands whole in the workspace, a fact no stop or cancellation sent meanwhile undoes."""
+        current: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        row: EpisodeAssignment | None = next(
+            (
+                item
+                for item in (() if current is None else current.assignments)
+                if item.admission_id == admission_id and item.publication == publication and not item.replaced
+            ),
+            None,
+        )
+        if current is None or row is None:
+            return
+        ready: EpisodeAssignment = replace(row, publication=replace(publication, handed_off=True))
+        assignments: tuple[EpisodeAssignment, ...] = tuple(
+            ready if item is row else item for item in current.assignments
+        )
+        if not self._replace_acquisition(replace(current, assignments=assignments, updated_at=self._now())):
+            return
+        logger.info("Episode set published and handed to Auto", files=len(publication.files))
+        self.files_changed(
+            DirectoryChange(
+                paths=tuple(self._service.workspace_root / item.name for item in publication.files),
+                reason="transfer_complete",
+            )
+        )
+        if current.requested_action == "cancel":
+            logger.info("A cancelled episode was already published", files=len(publication.files))
+            if not self._panels:
+                message: str = f"{self._episode_label(row)}: był już gotowy, więc anulowanie go nie usunęło"
+                self._publish_notification(_ATTENTION_TITLE, sanitize_event_message(message) or "Materiał", None)
+
     def _started_selection(self, operation_id: str, revision: int) -> None:
         current: AcquisitionConfirmation | None = self._confirmation(operation_id)
         if current is None or current.applied_revision != revision:
@@ -8266,6 +8741,14 @@ class AutomationOwner:
             for item in self._state.acquisitions
         )
         if acquisitions != self._state.acquisitions and self._save(replace(self._state, acquisitions=acquisitions)):
+            commanded: frozenset[str] = cancelled_transfers(self._state)
+            self._recycle_cancelled(
+                tuple(
+                    item
+                    for item in basis
+                    if item.state is not AcquisitionState.FAILED and item.operation_id in commanded
+                )
+            )
             self._publish_state()
             paths: tuple[Path, ...] = tuple(
                 self._service.workspace_root / item.directory / name
@@ -8603,10 +9086,17 @@ class AutomationOwner:
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         try:
             fresh: ExecutionPlan = self._service.replan(
-                groups, journal.plan, rebuild=request.rebuild, published=self._published_products()
+                groups,
+                journal.plan,
+                done=journal.done,
+                rebuild=request.rebuild,
+                published=self._published_products(),
             )
         except AniShiftError, ValueError:
             self._failed_recovery(request, "The saved run cannot be planned again; explicitly resume it from Manual")
+            return
+        if not fresh.can_execute:
+            self._refuse_recovery(request, _blocking_codes(fresh))
             return
         journal.rebase(fresh)
         if scope.idle or scope.left:
@@ -8642,6 +9132,22 @@ class AutomationOwner:
         )
         if not response.ok:
             self._failed_recovery(request, "The saved run could not be admitted; explicitly resume it from Manual")
+
+    def _refuse_recovery(self, request: ProcessingRequest, codes: tuple[str, ...]) -> None:
+        """Leave the saved steps of a refused run alone, waiting for its service or reporting any other cause."""
+        logger.warning("The new plan of an unfinished run is refused", request_id=request.request_id, reasons=codes)
+        if not _SERVICE_OUTAGES.keys() >= set(codes):
+            self._failed_recovery(request, _RECOVERY_BLOCKED)
+            return
+        self._held_runs.add(request.request_id)
+        for code in codes:
+            self._report_outage(_SERVICE_OUTAGES[code])
+        if planned_retry(request) is not None or request.state is RequestState.PAUSED:
+            return
+        paused: ProcessingRequest = replace(request, state=RequestState.PAUSED)
+        if not self._save(record_request(self._state, paused)):
+            self._retry_save(request.request_id, partial(self._refuse_recovery, request, codes))
+        self._publish_state()
 
     def _failed_recovery(self, request: ProcessingRequest, problem: str) -> None:
         if not self._can_restore(request):
@@ -8955,12 +9461,18 @@ class AutomationOwner:
             item.info_hash == info_hash for item in self._state.acquisitions
         ):
             return _invalid("A transfer command needs a known hash and stop, resume or cancel")
+        if self._shutting_down:
+            return _refuse(RefusalReason.SHUTTING_DOWN)
+        if action == "cancel":
+            return self._cancel_transfer(request, info_hash)
+        return self._switch_transfer(request, info_hash, action)
+
+    def _switch_transfer(self, request: ControlRequest, info_hash: str, action: str) -> ControlResponse:
+        """Stop or resume the newest transfer of one hash."""
         if any(
             item.info_hash == info_hash and item.state is AcquisitionState.ADMITTED for item in self._state.acquisitions
         ):
             return ControlResponse.refused(ControlErrorCode.REFUSED, _TRANSFER_NOT_STARTED, "transfer_not_started")
-        if self._shutting_down:
-            return _refuse(RefusalReason.SHUTTING_DOWN)
         current: AcquisitionConfirmation = next(
             item for item in reversed(self._state.acquisitions) if item.info_hash == info_hash
         )
@@ -8991,24 +9503,131 @@ class AutomationOwner:
             else item
             for item in self._state.acquisitions
         )
-        remaining: tuple[str, ...] = (
-            tuple(item for item in self._state.pause_owned_transfers if item != info_hash)
-            if action in {"stop", "cancel"}
-            else self._state.pause_owned_transfers
+        return self._commit_transfer_action(
+            request, acquisitions, (current,), {"info_hash": info_hash, "action": action}
         )
-        outcome: dict[str, str | bool] = {"info_hash": info_hash, "action": action, "accepted": True}
-        refusal: ControlResponse | None = self._commit(
+
+    def _cancel_transfer(self, request: ControlRequest, info_hash: str) -> ControlResponse:
+        """End every unfinished or failed transfer of one hash, at once when the client holds nothing of it."""
+        ended: tuple[AcquisitionConfirmation, ...] = tuple(
+            item
+            for item in self._state.acquisitions
+            if item.info_hash == info_hash
+            and item.state is not AcquisitionState.COMPLETE
+            and not (item.state is AcquisitionState.FAILED and item.requested_action == "cancel")
+        )
+        if not ended:
+            return ControlResponse.refused(ControlErrorCode.REFUSED, _TRANSFER_ENDED, "transfer_ended")
+        unheld: frozenset[AcquisitionState] = frozenset({AcquisitionState.ADMITTED, AcquisitionState.FAILED})
+        cancelled: dict[str, AcquisitionConfirmation] = {
+            item.operation_id: replace(
+                item,
+                state=AcquisitionState.FAILED if item.state in unheld else item.state,
+                requested_action="cancel",
+                action_id=request.command_id,
+                action_pending=item.state not in unheld,
+                action_sent=False,
+                problem=item.problem if item.state in unheld else None,
+                updated_at=item.updated_at if item.state in unheld else self._now(),
+            )
+            for item in ended
+        }
+        failed: list[str] = [item.operation_id for item in ended if item.state is AcquisitionState.FAILED]
+        outcome: dict[str, str | int | bool | None] = {
+            "info_hash": info_hash,
+            "action": "cancel",
+            **_removal_batch(request),
+        }
+        if failed:
+            outcome[FAILED_BEFORE] = json.dumps(failed)
+        response: ControlResponse = self._commit_transfer_action(
             request,
-            replace(self._state, acquisitions=acquisitions, pause_owned_transfers=remaining),
+            tuple(cancelled.get(item.operation_id, item) for item in self._state.acquisitions),
+            ended,
             outcome,
         )
-        if refusal is None:
-            self._settle_step(current)
-            for row in current.assignments:
+        if response.ok:
+            self._recycle_cancelled(tuple(item for item in ended if item.state is AcquisitionState.FAILED))
+        return response
+
+    def _commit_transfer_action(
+        self,
+        request: ControlRequest,
+        acquisitions: tuple[AcquisitionConfirmation, ...],
+        changed: tuple[AcquisitionConfirmation, ...],
+        outcome: CommandOutcome,
+    ) -> ControlResponse:
+        accepted: CommandOutcome = {**outcome, "accepted": True}
+        owned: tuple[str, ...] = self._state.pause_owned_transfers
+        if outcome["action"] in {"stop", "cancel"}:
+            owned = tuple(item for item in owned if item != outcome["info_hash"])
+        refusal: ControlResponse | None = self._commit(
+            request, replace(self._state, acquisitions=acquisitions, pause_owned_transfers=owned), accepted
+        )
+        if refusal is not None:
+            return refusal
+        for item in changed:
+            self._settle_step(item)
+            for row in item.assignments:
                 self._step_retries.settle(row.admission_id)
-            self._schedule_transfers()
-            self._publish_state()
-        return refusal if refusal is not None else ControlResponse.succeeded(outcome)
+        self._schedule_transfers()
+        self._publish_state()
+        return ControlResponse.succeeded(accepted)
+
+    def _recycle_cancelled(self, ended: tuple[AcquisitionConfirmation, ...]) -> None:
+        """Send what a cancelled transfer left in its staging and half published to the Recycle Bin, on its pool."""
+        for basis in ended:
+            item: AcquisitionConfirmation | None = self._confirmation(basis.operation_id)
+            if item is not None and item.selective and self._recycler is not None:
+                self._active_io += 1
+                self._recycling.add(item.operation_id)
+                self._recycle_pool.submit(self._recycle_staging, item.operation_id, _half_published(item))
+
+    def _recycle_staging(self, operation_id: str, published: Mapping[str, FileStamp]) -> None:
+        whole: bool = False
+        try:
+            if self._recycler is not None:
+                left: int = recycle_staging(
+                    self._service.workspace_root, operation_id, published, self._recycler, self._stopping.wait
+                )
+                whole = left == 0
+                if left:
+                    logger.warning("Files of a cancelled download stay on disk", files=left)
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.warning("Files of a cancelled download were not recycled", error_class=type(problem).__name__)
+        finally:
+            self._queue.put(partial(self._finish_recycling, operation_id, tuple(published), whole=whole))
+
+    def _finish_recycling(self, operation_id: str, published: tuple[str, ...], *, whole: bool) -> None:
+        self._finish_io()
+        self._recycling.discard(operation_id)
+        item: AcquisitionConfirmation | None = self._confirmation(operation_id)
+        if not whole and item is not None:
+            self._left_files.append(left_after_cancel(self._episode_label(item.assignments[0])))
+        self._tell_left_files()
+        if published:
+            root: Path = self._service.workspace_root
+            self.files_changed(
+                DirectoryChange(paths=tuple(root / name for name in published), reason="recycle_completed")
+            )
+        self._publish_state()
+
+    def _reorder_episode(self, request: ControlRequest) -> ControlResponse:
+        """Order the same release again for one episode whose transfer failed."""
+        admission: str | None = _text(request.payload, "admission_id")
+        failed: EpisodeAssignment | None = next(
+            (
+                row
+                for item in self._state.acquisitions
+                if item.state is AcquisitionState.FAILED
+                for row in item.active_assignments
+                if row.admission_id == admission and not row.handed_off
+            ),
+            None,
+        )
+        if failed is None:
+            return self._retry_refusal("retry_reference_missing")
+        return self._admit_episode(request.command_id, failed.choice, previous=failed.admission_id)
 
     def _apply_transfer_actions(
         self, service: AcquisitionService, acquisitions: tuple[AcquisitionConfirmation, ...]
@@ -10316,7 +10935,25 @@ def _episode_index(state: WatchState, anilist_ids: frozenset[int | None]) -> _Ep
         },
         complete=frozenset(item.operation_id for item in state.acquisitions if item.state is AcquisitionState.COMPLETE),
         legacy={key: tuple(value) for key, value in legacy.items()},
+        cancelled=_cancelled_episodes(state, anilist_ids),
     )
+
+
+def _cancelled_episodes(state: WatchState, anilist_ids: frozenset[int | None]) -> frozenset[tuple[int, int]]:
+    """Return the episodes whose newest order the owner cancelled before its files reached the workspace."""
+    cancelled: frozenset[str] = cancelled_transfers(state)
+    newest: dict[tuple[int, int], tuple[str, bool]] = {}
+    for transfer in state.acquisitions if cancelled else ():
+        for row in transfer.assignments:
+            key: tuple[int, int] = (row.choice.anilist_id, row.choice.number)
+            if key[0] in anilist_ids and row.admitted_at >= newest.get(key, ("", False))[0]:
+                newest[key] = (row.admitted_at, transfer.operation_id in cancelled and not row.handed_off)
+    return frozenset(key for key, (_moment, ended) in newest.items() if ended)
+
+
+def _removal_batch(request: ControlRequest) -> CommandOutcome:
+    batch: str | None = _text(request.payload, DELETION_BATCH)
+    return {} if batch is None else {DELETION_BATCH: batch}
 
 
 def _attempt_fact(found: tuple[AcquisitionConfirmation, EpisodeAssignment] | None, stalled: frozenset[str]) -> str:
@@ -10327,7 +10964,7 @@ def _attempt_fact(found: tuple[AcquisitionConfirmation, EpisodeAssignment] | Non
         None if assignment.publication is None else _PUBLICATION_STOPS.get(assignment.publication.problem or "")
     )
     checks: tuple[tuple[bool, str], ...] = (
-        (_handed_off(assignment), ATTEMPT_SATISFIED),
+        (assignment.handed_off, ATTEMPT_SATISFIED),
         (assignment.replaced, "replaced"),
         (assignment.rejected, "rejected"),
         (assignment.stopped is not None, assignment.stopped or ""),
@@ -10418,7 +11055,7 @@ def _orphan_attempts(state: WatchState, known: frozenset[str], stalled: frozense
 def _manual_fact(
     rows: tuple[tuple[AcquisitionConfirmation, EpisodeAssignment], ...], stalled: frozenset[str] | None
 ) -> str | None:
-    if any(_handed_off(assignment) for _transfer, assignment in rows):
+    if any(assignment.handed_off for _transfer, assignment in rows):
         return ATTEMPT_SATISFIED
     if any(
         _manual_order(assignment) and (stalled is None or not _dead_transfer(transfer, stalled))
@@ -10483,8 +11120,12 @@ def _closed_by_subscription(transfer: AcquisitionConfirmation, assignment: Episo
         assignment.replaced
         or assignment.rejected
         or assignment.stopped is not None
-        or transfer.state is AcquisitionState.FAILED
+        or (transfer.state is AcquisitionState.FAILED and not assignment.handed_off)
     )
+
+
+def _ended_by_cancel(transfer: AcquisitionConfirmation) -> bool:
+    return transfer.state is AcquisitionState.FAILED and transfer.requested_action == "cancel"
 
 
 def _awaits_file(transfer: AcquisitionConfirmation, assignment: EpisodeAssignment) -> bool:
@@ -10569,12 +11210,26 @@ def _unfinished_selection(item: AcquisitionConfirmation) -> AcquisitionConfirmat
         item.selective
         and not item.cleaned
         and item.state is AcquisitionState.COMPLETE
-        and (
-            not _selection_confirmed(item) or not all(_handed_off(assignment) for assignment in item.active_assignments)
-        )
+        and (not _selection_confirmed(item) or not all(assignment.handed_off for assignment in item.active_assignments))
     ):
         return replace(item, state=AcquisitionState.ACCEPTED)
     return item
+
+
+def _half_published(item: AcquisitionConfirmation) -> dict[str, FileStamp]:
+    """Return the workspace names an unfinished publication may have taken, each with the copy that proves it."""
+    return {
+        file.name: file.stamp
+        for row in item.assignments
+        if row.publication is not None and not row.handed_off
+        for file in row.publication.files
+        if file.stamp is not None
+    }
+
+
+def _published_stem(name: str) -> str:
+    candidate: ArtifactName | None = classify_artifact(Path(name), resolve_route(Path(name).parent))
+    return Path(name).stem if candidate is None else candidate.stem
 
 
 def _published_group(names: frozenset[str]) -> str | None:
@@ -10593,10 +11248,6 @@ def _cleared_publications(assignments: tuple[EpisodeAssignment, ...]) -> tuple[E
         else row
         for row in assignments
     )
-
-
-def _handed_off(assignment: EpisodeAssignment) -> bool:
-    return assignment.group_id is not None or (assignment.publication is not None and assignment.publication.handed_off)
 
 
 def _retained_episode(assignment: EpisodeAssignment) -> EpisodeAssignment:
@@ -10967,6 +11618,20 @@ def _group_fingerprint(group: InspectedSourceGroup) -> SourceFingerprint:
     return source_fingerprint(snapshot_sources(group, {}, 0.0))
 
 
+def _source_key(group: InspectedSourceGroup, reason: str) -> NotificationKey:
+    """Return the notification key of one version of *group* that *reason* stops."""
+    version: str = hashlib.sha256(repr(_group_fingerprint(group)).encode()).hexdigest()[:_SOURCE_VERSION_LENGTH]
+    return group.group_id, version, reason
+
+
+def _source_name(group: InspectedSourceGroup) -> str:
+    return next((artifact.path.name for artifact in group.artifacts if artifact.path is not None), group.source.stem)
+
+
+def _blocking_codes(plan: ExecutionPlan) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(item.code for item in plan.problems if item.is_blocking))
+
+
 def _accepted_sources(group: InspectedSourceGroup, request: ProcessingRequest) -> bool:
     """Whether the group's source files still match the ones its request accepted."""
     return _group_fingerprint(group) == request.fingerprints.get(group.group_id)
@@ -11150,9 +11815,9 @@ def _closing_key(
 ) -> NotificationKey | None:
     if before.state is not TargetState.ATTEMPTING or after.state not in {TargetState.DUE, TargetState.AWAITING_AIRING}:
         return None
-    if after.reason is None or after.reason == _REPLACED:
+    if after.reason in {None, _REPLACED, OWNER_CANCELLED}:
         return None
-    return f"subscription:{record.subscription_id}:{after.number}", after.reason, str(after.started)
+    return f"subscription:{record.subscription_id}:{after.number}", str(after.reason), str(after.started)
 
 
 def _blocker_notice(target: SubscriptionTarget, made: _Decided) -> TargetNotice:
@@ -11255,6 +11920,12 @@ def _catalog_read(
     operation: object = payload.get("operation")
     if operation == "search":
         return ControlResponse.succeeded(encode_view(acquisition.search(str(payload.get("query", "")))))
+    if operation == "season_titles":
+        season: BroadcastSeason = decode_view(BroadcastSeason, payload.get("season"))
+        refresh: bool = payload.get("refresh") is True
+        return ControlResponse.succeeded(
+            {"items": [encode_view(item) for item in acquisition.season_titles(season, refresh=refresh)]}
+        )
     if operation == "episodes":
         return ControlResponse.succeeded(encode_view(acquisition.episodes(decode_view(int, payload.get("anilist_id")))))
     if operation != "offer":
