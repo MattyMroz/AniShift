@@ -18,6 +18,7 @@ from anishift.cli.interactive.settings import (
     _TRANSLATION_FIELDS,
     _TTS_FIELDS,
     SettingsController,
+    _choice_label,
     _field_title,
     _SettingField,
 )
@@ -74,6 +75,22 @@ def test_layout_never_repeats_a_setting() -> None:
 def test_every_editor_title_names_its_field_instead_of_its_identifier() -> None:
     titles: dict[str, str] = {setting_id: _field_title(setting_id) for setting_id, _label, _section in _layout_fields()}
     assert titles == {setting_id: label.upper() for setting_id, label, _section in _layout_fields()}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("setting_id", "labels"),
+    [
+        ("tts_voice_id", ["Marek", "Zofia"]),
+        ("tts_output_profile", ["AAC", "EAC3", "FLAC", "MP3", "Opus", "WAV"]),
+    ],
+)
+def test_every_edge_voice_and_narration_codec_has_a_readable_label(setting_id: str, labels: list[str]) -> None:
+    spec: SettingSpec = _panel_specs(_normalised(tts_engine="edge"))[setting_id]
+
+    shown: list[str] = [_choice_label(setting_id, str(value)) for value in spec.allowed_values]
+
+    assert shown == labels
 
 
 @pytest.mark.unit

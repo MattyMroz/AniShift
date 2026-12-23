@@ -35,6 +35,12 @@ def _settings() -> RunSettingsSnapshot:
     )
 
 
+@pytest.mark.parametrize("percent", [-1, 21])
+def test_run_settings_refuse_a_sign_speed_up_outside_its_range(percent: int) -> None:
+    with pytest.raises(ValueError, match="between 0 and 20"):
+        replace(_settings(), sign_speed_up_percent=percent)
+
+
 def _intent() -> GroupIntent:
     return GroupIntent(
         group_id="episode",

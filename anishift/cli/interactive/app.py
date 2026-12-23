@@ -32,7 +32,7 @@ from anishift.cli.interactive.anime import AnimeController
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.home import HomeAction, brand_for_geometry, centered_block, working_directory_label
 from anishift.cli.interactive.mal_list import CoverStore
-from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun
+from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun, problem_text
 from anishift.cli.interactive.mascot import MascotController, MascotState
 from anishift.cli.interactive.mascot_native import MASCOT_REST_TOP_ROWS
 from anishift.cli.interactive.menu import with_footer
@@ -117,6 +117,9 @@ _REFUSAL_MESSAGES: Final[dict[str, str]] = {
     "The workspace holds no source group to run.": "W folderze AniShift nie ma odcinka do przetworzenia",
     "No discovered source group is ready to run.": "Żaden odcinek nie jest gotowy do przetworzenia",
     "The plan cannot run because of a blocking problem.": "Plan nie może zostać uruchomiony",
+    "The chosen service needs its key and voice before this work can start": (
+        "Brakuje klucza albo głosu wybranej usługi · Ustawienia → Połączenia albo Lektor"
+    ),
 }
 """Polish presentation of stable UI-neutral Auto refusals."""
 
@@ -861,7 +864,7 @@ class _InteractiveApplication:
             preview: PlanPreview = session.plan_auto(group_ids, self._service.get_preset(preset_id))
             cancel.raise_if_cancelled()
             if not preview.can_execute:
-                return AutoRunRefusal("Nie można przygotować wybranych odcinków")
+                return AutoRunRefusal(problem_text(next(item for item in preview.problems if item.is_blocking)))
             if not preview.tasks:
                 return AutoRunRefusal("Wszystkie odcinki są już gotowe")
             prepared = ManualRun(workspace, preview, session)
@@ -1267,7 +1270,8 @@ def _fit_frame(content: Text, version: str, directory: str, columns: int, rows: 
 def _refusal_text(refusal: AutoRunRefusal) -> Text:
     message = Text(_REFUSAL_MESSAGES.get(refusal.message, _safe(refusal.message)), style="warning")
     for blocker in refusal.blockers:
-        message.append(f"\n  {_safe(blocker.scope)}: {_safe(blocker.message)}")
+        reason: str = _REFUSAL_MESSAGES.get(blocker.message, _safe(blocker.message))
+        message.append(f"\n  {_safe(blocker.scope)}: {reason}")
     if refusal.suggestion:
         suggestion: str = _REFUSAL_SUGGESTIONS.get(refusal.suggestion, _safe(refusal.suggestion))
         message.append(f"\n  {suggestion}", style="gray")

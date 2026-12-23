@@ -115,6 +115,7 @@ def test_load_rejects_non_string_choices(key: str, value: object, config_file: P
         ("llm_max_output_tokens", 100.5),
         ("llm_max_concurrency", 1.5),
         ("tts_max_retries", 1.5),
+        ("sign_speed_up_percent", 1.5),
     ],
 )
 @pytest.mark.parametrize("kind", ["fraction", "float", "bool", "string"])
@@ -127,6 +128,15 @@ def test_load_rejects_non_integer_counts(key: str, fraction: float, kind: str, c
     assert getattr(loaded, key) == getattr(UserSettings(), key)
     assert type(getattr(loaded, key)) is int
     assert loaded.primary_model_alias == "kept"
+
+
+@pytest.mark.parametrize(("stored", "loaded"), [(None, 15), (0, 0), (20, 20), (21, 15), (-1, 15)])
+def test_sign_speed_up_defaults_to_15_and_never_loads_over_20(
+    stored: int | None, loaded: int, config_file: Path
+) -> None:
+    config_file.write_text(json.dumps({} if stored is None else {"sign_speed_up_percent": stored}), encoding="utf-8")
+
+    assert load_user_settings().sign_speed_up_percent == loaded
 
 
 def test_load_invalid_processing_order_falls_back_to_default(config_file: Path) -> None:
@@ -678,9 +688,7 @@ def test_saved_removed_elevenbytes_endpoint_becomes_run5(saved_endpoint: str) ->
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("engine", "voice"), [("edge", "pl-PL-MarekNeural"), ("elevenlabs", "dallin"), ("sapi", "agnieszka")]
-)
+@pytest.mark.parametrize(("engine", "voice"), [("edge", "pl-PL-MarekNeural"), ("sapi", "agnieszka")])
 def test_user_settings_switch_from_elevenreader_selects_engine_default_voice(engine: str, voice: str) -> None:
     settings = UserSettings(tts_engine="elevenreader", tts_voice_id="fronczewski")
 
@@ -688,6 +696,16 @@ def test_user_settings_switch_from_elevenreader_selects_engine_default_voice(eng
     settings.__post_init__()
 
     assert settings.tts_voice_id == voice
+
+
+@pytest.mark.unit
+def test_user_settings_switch_from_elevenreader_to_elevenlabs_leaves_the_voice_unchosen() -> None:
+    settings = UserSettings(tts_engine="elevenreader", tts_voice_id="fronczewski")
+
+    settings.tts_engine = "elevenlabs"
+    settings.__post_init__()
+
+    assert settings.tts_voice_missing
 
 
 @pytest.mark.unit

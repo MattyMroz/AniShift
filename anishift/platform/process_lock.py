@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import sys
+import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 if sys.platform == "win32":
@@ -16,7 +19,7 @@ if sys.platform == "win32":
 else:
     import fcntl
 
-__all__ = ["ProcessLock"]
+__all__ = ["ProcessLock", "locked_file"]
 
 logger = get_logger(__name__)
 
@@ -27,6 +30,28 @@ _REGION_BYTES: Final[int] = 1
 
 _LOCK_FILE_MODE: Final[int] = 0o644
 """Permission bits applied when the lock file is created."""
+
+_WAIT_S: Final[float] = 10.0
+"""Longest a writer waits for another writer of the same file."""
+
+_POLL_S: Final[float] = 0.01
+"""Pause between two attempts to take the lock of a file being written."""
+
+
+@contextmanager
+def locked_file(path: Path) -> Iterator[None]:
+    """Hold the writer lock beside *path*, so two writers never read and replace it at once."""
+    lock: ProcessLock = ProcessLock(path.with_name(f"{path.name}.lock"))
+    deadline: float = time.monotonic() + _WAIT_S
+    while not lock.acquire():
+        if time.monotonic() >= deadline:
+            msg = "Another process kept the file locked"
+            raise TimeoutError(msg)
+        time.sleep(_POLL_S)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class ProcessLock:

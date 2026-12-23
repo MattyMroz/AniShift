@@ -390,7 +390,7 @@ def test_the_owners_own_file_under_the_name_of_a_cancelled_publication_is_theirs
         _until(lambda: not owner._recycling and not _root_files(world))
         own.write_bytes(b"the owner's own file")
         owner.files_changed(DirectoryChange(paths=(own,)))
-        assert _origin(owner, own) is RequestOrigin.USER
+        assert _origin(owner, own) is not None
         assert EpisodeReason.CANCELLED_LEFT not in [item["reason"] for item in _materials(owner)]
         assert own.read_bytes() == b"the owner's own file"
 

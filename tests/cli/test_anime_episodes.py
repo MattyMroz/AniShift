@@ -16,6 +16,7 @@ from typing import Any, Final, cast
 
 import httpx
 import pytest
+from conftest import memory_settings_store
 from loguru import logger as loguru_logger
 from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import set_app
@@ -3439,7 +3440,7 @@ def _running_panel(  # noqa: PLR0913
             handler_factory=_unused_handler,
             preset_loader=default_preset_file,
             preset_saver=lambda value: None,
-            settings_saver=lambda value: None,
+            settings_store=memory_settings_store(lambda value: None),
             acquisition=acquisition,
         )
         if not remote:

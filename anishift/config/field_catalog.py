@@ -21,7 +21,7 @@ from anishift.application.intents import (
     SubtitleSourcePolicy,
     TranslationAction,
 )
-from anishift.application.planning import SIGN_NARRATION_MODES
+from anishift.application.planning import SIGN_NARRATION_MODES, SIGN_SPEED_UP_RANGE
 from anishift.config.user_settings import (
     BATCH_SIZE_RANGE,
     CHUNK_CHARS_RANGE,
@@ -329,6 +329,7 @@ USER_SETTING_DISPOSITIONS: Final[MappingProxyType[str, SettingDisposition]] = Ma
         "translation_engine": SettingDisposition.VISIBLE,
         "dialogue_font_file": SettingDisposition.VISIBLE,
         "sign_narration": SettingDisposition.VISIBLE,
+        "sign_speed_up_percent": SettingDisposition.CONDITIONAL,
         "translation_chunk_chars": SettingDisposition.VISIBLE,
         "translation_batch_size": SettingDisposition.VISIBLE,
         "translation_concurrency": SettingDisposition.VISIBLE,
@@ -751,6 +752,20 @@ def _translation_specs(
             default=defaults.sign_narration,
             scope=SettingScope.GLOBAL,
             allowed_values=SIGN_NARRATION_MODES,
+            invalidates=_TTS_INVALIDATES,
+        ),
+        SettingSpec(
+            setting_id="sign_speed_up_percent",
+            label="Largest sign speed-up",
+            description="Read signs that miss their pause by a little up to this percent faster; zero leaves them out.",
+            value_type=SettingValueType.INTEGER,
+            default=defaults.sign_speed_up_percent,
+            scope=SettingScope.GLOBAL,
+            minimum=SIGN_SPEED_UP_RANGE[0],
+            maximum=SIGN_SPEED_UP_RANGE[1],
+            depends_on=(
+                SettingCondition("sign_narration", tuple(mode for mode in SIGN_NARRATION_MODES if mode != "off")),
+            ),
             invalidates=_TTS_INVALIDATES,
         ),
         SettingSpec(
@@ -1285,7 +1300,7 @@ def _audio_and_composition_specs(defaults: UserSettings) -> tuple[SettingSpec, .
         SettingSpec(
             setting_id="composition_quality_preset",
             label="Composition quality",
-            description="Select the high, balanced, or compact hardsub quality target.",
+            description="Select the high, balanced, or compact quality of encoded MP4 video.",
             value_type=SettingValueType.STRING,
             default=defaults.composition_quality_preset,
             scope=SettingScope.GLOBAL,

@@ -14,7 +14,9 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   i `series_title`. Decyzje produktowe zostają w plannerze; staging publikuje `scheduler_runtime.py`.
 - Rdzeń nazwy pobranego odcinka składa wyłącznie `library.episode_file_stem` (`products.episode_stem`) z faktów
   `AcquisitionService.episode_name`, raz przy rezerwacji publikacji na puli transferów; nazwy z torrenta nie nazywają
-  zestawu z kluczem odcinka, a zarezerwowana nazwa się nie zmienia.
+  zestawu z kluczem odcinka, a zarezerwowana nazwa się nie zmienia. Odcinek bez nazwy czeka w stagingu: tytuł, z którego
+  nic nie zostaje, zgłasza się od razu, a milczenie katalogu po `NAME_NOTICE_S` to jedna awaria wszystkich czekających
+  odcinków, do pierwszej odpowiedzi (`_report_unnamed`).
 - Nazwy trwałych produktów pochodzą wyłącznie z `products.py`; nikt inny nie zapisuje literałów `.pl`, `.spoken.pl`,
   `.displayed.pl`, `.pl.mkv`, `.pl.mp4` ani `.m4a`.
 - CLI używa publicznej fasady `anishift.application`, nie wewnętrznych helperów I/O ani schedulera.
@@ -50,13 +52,29 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Odmowa zapisu stanu na końcu runu wraca przez `_retry_save`; do udanego zapisu run zostaje w `_pending`.
 - Nieudany odczyt biblioteki oddaje swoje pliki następnemu (`_return_changes`), a wyjątek przy automatycznym starcie
   jednej grupy nie przerywa pętli ownera ani pozostałych grup.
-- Awaria, która wstrzymuje wszystkie odcinki naraz, daje jedno powiadomienie (`_report_outage`): biblioteka po trzecim
-  nieudanym odczycie z rzędu, klient po `CLIENT_OUTAGE_NOTICE_S` nieudanych odczytów przy przyjętych pobraniach. Klucz
-  z `_OUTAGES` stoi w `notified` do pierwszego udanego odczytu, więc restart w trakcie awarii go nie powtarza.
+- Awaria, która wstrzymuje wszystkie odcinki naraz, daje jedno powiadomienie (`_report_outage`): biblioteka albo
+  narzędzia po trzecim nieudanym odczycie z rzędu, klient po `CLIENT_OUTAGE_NOTICE_S` nieudanych odczytów przy
+  przyjętych pobraniach, brak klucza usługi albo głosu od razu. Klucz z `_OUTAGES` stoi w `notified` do pierwszego
+  udanego odczytu, a przy usłudze do uzupełnienia ustawienia albo zmiany silnika, więc restart w trakcie awarii go nie
+  powtarza.
+- `ToolsUnavailableError` znaczy, że zawiodło narzędzie, nie plik: FFmpeg albo MKVToolNix nie dało się pobrać ani
+  uruchomić. Krok z `BINARY_NOT_FOUND` czeka na samoczynną powtórkę, a owner od razu czyta bibliotekę ponownie, bo ten
+  odczyt instaluje brakujące narzędzie; w czasie awarii narzędzi powtórka, której następny krok ich potrzebuje, stoi i
+  nie zużywa prób. Awarię kończy tylko pełny odczyt, nie odczyt samego `ready/`.
+- Brak klucza usługi albo głosu ElevenLabs to blokujący `PlanProblem` (`SERVICE_PROBLEMS`, z
+  `RunSettingsSnapshot.service_problems`), więc odmowa przychodzi przed płatnym krokiem. Zlecenie niedokończone czeka wtedy jako `PAUSED` albo na swojej powtórce
+  (`_held_runs`) i rusza samo po `reload_settings`.
+- Problem usługi (klucz, głos) dopisuje `_with_service_problems` dopiero do gotowego grafu i tylko dla kroków, których dziennik
+  nie ma w `done` (`replan(done=...)`, `planning.finished_steps`), bo odmowa za krok już opłacony zatrzymywała pracę.
+- Wznowienie, którego nowy plan jest zablokowany, nie zapisuje dziennika: `journal.persist()` z takim planem kasuje
+  listę `done`, czyli opłacone kroki, i zlecenia nie da się już dokończyć.
+- Wideo, które Auto wzięłoby, gdyby miało napisy, i któremu brakuje zamówionego produktu, daje jedno zbiorcze
+  powiadomienie po `SUBTITLE_NOTICE_S` bez kolejnego takiego pliku; czas liczy się od nowa, bo kopiowanie trwa.
 - Ponowienie (P) i wznowienie po restarcie to jedna droga: `AppService.replan` planuje zapisane intencje
   niedokończonych grup na bieżących ustawieniach (tylko z plików przyjętych w checkpoincie; grupa skończona zostaje z
   checkpointu), a `RunJournal.rebase` (`recovery.rebase_plan`) zostawia z listy `done` checkpointu tylko krok, który
-  świeży plan ma identyczny (bez `depends_on`) i którego wejścia są źródłami albo wynikami zostawionych kroków. Bez
+  świeży plan ma identyczny (bez `depends_on`) i którego wejścia są źródłami albo wynikami zostawionych kroków. Nagranie
+  z manifestem, którego nie da się odczytać, a potrzebuje go pozostały krok, nie jest gotowe i powstaje od nowa. Bez
   zmiany ustawień wynik równa się dziennikowi; zmiana profilu audio robi od nowa MIX i dalej, zmiana języka extract i
   dalej, zmiana modelu czy silnika niczego gotowego nie unieważnia. `_admit` rebazuje dziennik ponownie z
   `_Preview.fresh`, a `STALE_PREVIEW` porównuje tylko taski. Zmiana ustawienia kształtującego graf
@@ -357,7 +375,7 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - `AppService.discover()` jest serializowane (`_discover_lock`), oczekiwanie sprawdza anulowanie. `WorkspaceInspector`
   trzyma cache niezmienionych grup — nie dodawaj cache w UI; równoległa inspekcja zachowuje kolejność discovery.
   Produkcyjne `discover()` cicho instaluje brakujące narzędzia przez callback z `bootstrap.py` (MKV: MKVToolNix i
-  FFmpeg; MP4/audio: FFmpeg; TXT i napisy: nic); konstruktory i renderer nie pobierają plików.
+  FFmpeg; MP4, audio, audiobook i okładka: FFmpeg; inny TXT i napisy: nic); konstruktory i renderer nie pobierają plików.
 - Polecenie IPC `discover` idzie stronami (`workspace_page`, najwyżej pół ramki grup) z rewizją całego workspace;
   owner koduje workspace raz na wersję (`encode_workspace`), a `ResidentSession.discover` składa tylko strony jednej
   rewizji i czyta od nowa najwyżej 3 razy. Nie wracaj do jednej ramki: odpowiedź rośnie z biblioteką.
@@ -376,8 +394,9 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - `RunServices` (`runtime.py`) buduje usługi runu leniwie, przy starcie taska, i dzieli je między taski o równej
   konfiguracji (z sekretami czytanymi przy starcie): `TtsConfig → TtsService`, tak samo tłumaczenie, audio i
   kompozycja; zamyka je koniec runu. Dzięki temu limit kart ElevenReadera i `tts_request_concurrency` się nie mnożą.
-- Ślad ustawień w produkcie pośrednim pochodzi z kroku, który go zrobił: manifest TTS zapisuje tempo i MIX czyta je
-  z manifestu; ASS niesie `font_files` czcionki dialogów, którą go ułożono (split i publikacja przekazują je dalej),
+- Ślad ustawień w produkcie pośrednim pochodzi z kroku, który go zrobił: manifest TTS zapisuje tempo i przyspieszenie
+  każdego szyldu (`speed_up_percent`), a MIX czyta je z manifestu; ASS niesie `font_files` czcionki dialogów,
+  którą go ułożono (split i publikacja przekazują je dalej),
   a kompozycja dołącza je obok czcionki z ustawień (serwis zostawia tylko użyte). Split ASS przy lektorze zawsze
   pisze kandydatów szyldów; TTS czyta `sign_narration` przy starcie, więc tryb szyldów nie zmienia grafu.
 - TTS w `runtime.py`: jeden `FfmpegClipService` jest walidatorem, assemblerem i splitterem `TtsService`. Wiedza
@@ -393,6 +412,12 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   `ExecutionError` z kodem, treścią i sugestią `SpeechBatchResult.failure` (panel pokazuje tylko
   `context.message`, więc sugestia jest też w treści), szyld bez klipu (pominięty albo nieudany) wypada z manifestu z ostrzeżeniem z liczbą i grupami w
   metadanych `signs_unrecorded`, w obu ścieżkach. `tts_handler.py`
+- Szyld, który nie mieści się w żadnej pauzie, `select_signs` przyspiesza razem z całą jego serią (odczyty jednej pauzy
+  rozdzielone ciszą do `SIGN_RUN_GAP_MS`) o najmniejszy wspólny pełny procent, ale tylko wtedy, gdy dokończenie reszty
+  bez nowego przyspieszania nadal czyta wszystko, co czyta przebieg z 0%. O miejscu decyduje zmierzona długość
+  gotowego klipu z FFmpeg, nie wyliczona, bo `atempo` i przycięcie ciszy nie skracają nagrania dokładnie o tyle;
+  FFmpeg rusza dopiero dla procentu, który pasuje z wyliczenia. Wagę szyldu liczysz z długości przed przyspieszeniem,
+  bo inaczej limit zmieniałby to, które szyldy są ważne. `sign_narration.py`
 - Sesję ElevenReadera panel czyta, odświeża i czyści przez fasadę (`elevenreader_session`, `elevenreader_sign_in`,
   `elevenreader_sign_out`);
   logowanie tylko otwiera zwykłe okno Chrome i od razu wraca, a wylogowanie blokuje wątek wołający na start

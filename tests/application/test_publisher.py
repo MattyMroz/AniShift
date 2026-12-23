@@ -11,6 +11,7 @@ import pytest
 from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState, SourceGroup
 from anishift.application.publisher import ArtifactPublisher, PublishRequest
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError
+from anishift.platform.binaries import BinaryNotFoundError
 from anishift.services.audio.errors import AudioCancelledError
 
 
@@ -213,6 +214,23 @@ def test_audio_stage_preserves_cancelled_error_code(monkeypatch: pytest.MonkeyPa
         )
 
     assert raised.value.context.code is ErrorCode.CANCELLED
+    assert staging.exists() is False
+
+
+def test_audio_stage_names_a_missing_tool_instead_of_blaming_the_audio(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source: Path = tmp_path / "temp.eac3"
+    source.write_bytes(b"audio")
+    staging: Path = tmp_path / "staging.eac3"
+
+    def missing(_binary: object) -> Path:
+        raise BinaryNotFoundError(context=ErrorContext(code=ErrorCode.BINARY_NOT_FOUND, message="no ffprobe"))
+
+    monkeypatch.setattr("anishift.application.publisher.require_binary", missing)
+    with pytest.raises(BinaryNotFoundError):
+        ArtifactPublisher().stage(_request(source, tmp_path / "Episode.eac3", ArtifactKind.NARRATION_AUDIO), staging)
+
     assert staging.exists() is False
 
 

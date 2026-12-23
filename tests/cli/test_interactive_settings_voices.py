@@ -300,6 +300,28 @@ def test_tts_items_elevenreader_saved_check_shows_local_time(
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
+    ("engine", "label"),
+    [("elevenreader", "Odcinków jednocześnie"), ("elevenbytes", "Syntez jednocześnie")],
+)
+def test_tts_concurrency_row_and_editor_title_name_what_the_engine_counts(
+    panel: SettingsController,
+    service: FakeSettingsService,
+    engine: str,
+    label: str,
+) -> None:
+    service.settings = UserSettings(tts_engine=engine)
+    _activate(panel, "category:tts")
+    row: str = next(item.label for item in panel._items if item.key == "setting:tts_profile.concurrency")
+
+    _activate(panel, "setting:tts_profile.concurrency")
+
+    assert row == label
+    assert panel._editor is not None
+    assert panel._editor.title == label.upper()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
     ("outcome", "feedback"),
     [
         (SignInOutcome.OPENED, "Otwarto okno ElevenReadera · zaloguj się i zamknij okno"),

@@ -4,8 +4,9 @@ import re
 from pathlib import Path
 
 import pytest
-from pysubs2 import SSAEvent, SSAFile, SSAStyle
+from pysubs2 import Color, SSAEvent, SSAFile, SSAStyle
 
+from anishift.services.fonts import FontIndex, system_font_paths
 from anishift.services.subtitles import fitting
 from anishift.services.subtitles.fitting import fit_signs
 from anishift.services.subtitles.geometry import Rect, RenderProfile, screen_rects
@@ -493,6 +494,132 @@ def test_malformed_sign_or_drawing_overrides_keep_the_translation(sign_tags: str
     )
     fitted: dict[int, str] = fit_signs(subs, translated, [0], profile, LayoutReport())
     assert visible_text(fitted[0]) == "BRAMA SZKOŁY"
+
+
+def _fit_measured(source: str, target: str, style: SSAStyle, styles: dict[str, SSAStyle] | None = None) -> str:
+    paths: tuple[Path, ...] = system_font_paths()
+    if not any(path.name.casefold() == "arial.ttf" for path in paths):
+        pytest.skip("system Arial is not available")
+    subs, translated, _ = _files([SSAEvent(text=source, end=5000)], [target], styles or {"Default": style}, _FULL_HD)
+    profile: RenderProfile = RenderProfile.from_subs(subs, FontIndex.build((), paths))
+    return fit_signs(subs, translated, [0], profile, LayoutReport())[0]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "fade",
+    [
+        r"\alpha&HFF&\t(2860,2900,\alpha&H00&)",
+        r"\1a&HFF&\3a&HFF&\4a&HFF&\t(2860,2900,1,\1a&H00&\3a&H00&)",
+    ],
+)
+def test_a_sign_that_fades_in_is_laid_out_like_the_same_sign_shown_from_the_start(fade: str) -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an7\pos(100,100)"
+    target: str = "Uwaga, bardzo groźny pies na podwórku"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog", f"{{{place}{fade}}}{target}", style)
+    assert len(visible_verses(plain)) > 1
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "fade", [r"\alpha&HFF&\t(200,500,\alpha&H00&)", r"\alpha&HFF&\t(200,500,\alpha&H00&)\t(4500,4800,\alpha&HFF&)"]
+)
+def test_a_sign_that_fades_in_keeps_the_height_of_its_clip_frame(fade: str) -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
+    target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog", f"{{{place}{fade}}}{target}", style)
+    assert _scales(plain)
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "fade", [r"\alpha&HFF&\t(200,500,\alpha&H00&)", r"\alpha&HFF&\t(200,500,\alpha&H00&)\t(4500,4800,\alpha&HFF&)"]
+)
+def test_a_sign_that_fades_in_by_the_edge_stays_on_the_screen(fade: str) -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an7\pos(1600,400)"
+    target: str = "uwaga bardzo groźny pies"
+    plain: str = _fit_measured(f"{{{place}}}Beware of the dog", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of the dog", f"{{{place}{fade}}}{target}", style)
+    assert plain != f"{{{place}}}{target}"
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("fade", "kept"), [("", True), (r"\t(0,99,\clip(0,0,1920,1080)\alpha&H00&)", False)])
+def test_only_a_sign_that_is_ever_shown_grows_the_panel_under_it(fade: str, kept: bool) -> None:
+    paths: tuple[Path, ...] = system_font_paths()
+    if not any(path.name.casefold() == "arial.ttf" for path in paths):
+        pytest.skip("system Arial is not available")
+    panel: str = r"{\an7\pos(760,480)\p1}m 0 0 l 400 0 400 120 0 120"
+    place: str = rf"{{\an5\pos(960,540)\alpha&HFF&{fade}}}"
+    subs, translated, _ = _files(
+        [SSAEvent(text=panel, end=5000), SSAEvent(text=f"{place}Exit", end=5000)],
+        [panel, f"{place}Wyjście ewakuacyjne na drugim piętrze"],
+        {"Default": SSAStyle(fontname="Arial", fontsize=60)},
+        _FULL_HD,
+    )
+    profile: RenderProfile = RenderProfile.from_subs(subs, FontIndex.build((), paths))
+    fitted: dict[int, str] = fit_signs(subs, translated, [0, 1], profile, LayoutReport())
+    assert (fitted.get(0, panel) == panel) is kept
+
+
+@pytest.mark.integration
+def test_a_line_of_hard_spaces_leaves_the_clip_frame_of_a_faded_sign_alone() -> None:
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
+    fade: str = r"\alpha&HFF&\t(200,500,\alpha&H00&)"
+    target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog\\N\\h", f"{{{place}}}{target}", style)
+    faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog\\N\\h", f"{{{place}{fade}}}{target}", style)
+    assert _scales(plain)
+    assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("show", [r"\alpha&H00&\t(0,100,\fscx100)", r"\t(200,500,\alpha&H00&)"])
+def test_a_sign_shown_against_its_transparent_style_keeps_the_height_of_its_clip_frame(show: str) -> None:
+    clear: Color = Color(255, 255, 255, 255)
+    visible: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    hidden: SSAStyle = SSAStyle(fontname="Arial", fontsize=60, primarycolor=clear, outlinecolor=clear, backcolor=clear)
+    place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
+    target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", visible)
+    shown: str = _fit_measured(f"{{{place}{show}}}Beware of\\Nthe dog", f"{{{place}{show}}}{target}", hidden)
+    assert _scales(plain)
+    assert set(_scales(shown)) == set(_scales(plain))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("hidden", [r"{\alpha&HFF&\t(2000,2200,\alpha&H00&)}", r"{\rHidden}"])
+@pytest.mark.parametrize("lead", [r"Alpha\N\N", r"Alpha\NBravo\N\NCharlie\NDelta\N\N"])
+def test_a_list_with_one_transparent_block_keeps_its_whole_translation(lead: str, hidden: str) -> None:
+    place: str = r"{\an7\pos(100,100)}"
+    clear: Color = Color(255, 255, 255, 255)
+    styles: dict[str, SSAStyle] = {
+        "Default": SSAStyle(fontname="Arial", fontsize=60),
+        "Hidden": SSAStyle(fontname="Arial", fontsize=60, primarycolor=clear, outlinecolor=clear, backcolor=clear),
+    }
+    source: str = f"{place}{lead}{hidden}Echo\\NFoxtrot"
+    target: str = "Jabłka i gruszki, śliwki oraz bardzo dojrzałe czereśnie z sadu"
+    fitted: str = _fit_measured(source, place + target, styles["Default"], styles)
+    assert " ".join(verse for verse in visible_verses(fitted) if verse) == target
+
+
+@pytest.mark.integration
+def test_a_sign_with_a_transparent_style_keeps_its_translation() -> None:
+    hidden: Color = Color(255, 255, 255, 255)
+    style: SSAStyle = SSAStyle(
+        fontname="Arial", fontsize=60, primarycolor=hidden, outlinecolor=hidden, backcolor=hidden
+    )
+    fitted: str = _fit_measured(r"{\pos(960,540)}Beware of\Nthe dog", "Uwaga, bardzo groźny pies na podwórku", style)
+    assert " ".join(visible_verses(fitted)) == "Uwaga, bardzo groźny pies na podwórku"
 
 
 @pytest.mark.unit

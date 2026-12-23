@@ -3,17 +3,19 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from anishift.config.user_settings import SettingsStore, UserSettings
 from anishift.platform.binaries import Binary, resolve_binary
 from anishift.services.tts.engines.elevenreader.redo import read_parts, timings
 from anishift.services.tts.engines.elevenreader.types import AlignmentChunk
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from anishift.services.tts import DocumentPart, PartTiming
 
@@ -66,6 +68,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: Iterable[pytest.
     for item in items:
         if "network" in item.keywords:
             item.add_marker(skip)
+
+
+def memory_settings_store(saved: Callable[[UserSettings], object]) -> SettingsStore:
+    def store(current: UserSettings, change: Callable[[UserSettings], None]) -> UserSettings:
+        candidate: UserSettings = deepcopy(current)
+        change(candidate)
+        candidate.__post_init__()
+        saved(candidate)
+        return candidate
+
+    return store
 
 
 @pytest.fixture(autouse=True)

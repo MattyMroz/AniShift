@@ -375,12 +375,13 @@ class AudioService:
         tempo: float,
         cancel: threading.Event | None,
     ) -> NormalizedClip:
-        """Normalize one committed TTS clip into its reusable audio artifact."""
+        """Normalize one committed TTS clip, *tempo* raised by its own speed-up, into its reusable audio artifact."""
+        clip_tempo: float = tempo * (1 + clip.speed_up_percent / 100)
         normalized_dir: Path = tmp_root / "narration" / "normalized"
         key: str = _digest_name(
             normalization_fingerprint(
                 clip,
-                post_process_tempo=tempo,
+                post_process_tempo=clip_tempo,
                 config=self._config,
             ),
         )
@@ -388,7 +389,7 @@ class AudioService:
             return normalize_clip(
                 clip,
                 normalized_dir / f"{key}.pcm",
-                tempo=tempo,
+                tempo=clip_tempo,
                 context=NormalizationContext(
                     config=self._config,
                     ffmpeg=self._ffmpeg,

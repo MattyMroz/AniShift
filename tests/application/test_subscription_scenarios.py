@@ -68,7 +68,14 @@ from anishift.application.transfers import MetadataCheck, TransferInspector, epi
 from anishift.application.watch_state import WATCH_STATE_FILE_NAME, WatchStateStore
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.platform.local_control import ControlResponse
-from anishift.services.catalog import EpisodeAiring, SeasonAiring, TitleCatalogError, TitleStatus
+from anishift.services.catalog import (
+    BroadcastSeason,
+    EpisodeAiring,
+    SeasonAiring,
+    SeasonTitle,
+    TitleCatalogError,
+    TitleStatus,
+)
 from anishift.services.catalog.anizip import AniZipCatalog
 from anishift.services.catalog.types import PrequelEntry, TitleCandidate
 from anishift.services.media.probe import MediaProbe
@@ -150,6 +157,9 @@ class _Season:
 
     def search_many(self, texts: Collection[str], *, limit: int = 7) -> dict[str, tuple[TitleCandidate, ...]]:
         raise AssertionError((texts, limit))
+
+    def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
+        raise AssertionError(season)
 
     def prequel_episodes(self, candidate: TitleCandidate) -> tuple[PrequelEntry, ...]:
         return ()

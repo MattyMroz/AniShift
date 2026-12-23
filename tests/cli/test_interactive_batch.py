@@ -11,9 +11,12 @@ from rich.text import Text
 
 from anishift.application import (
     AppService,
+    EventCancellationToken,
     ExecutionPlan,
     GroupResult,
     GroupStatus,
+    PlanPreview,
+    PlanProblem,
     ProducedArtifact,
     RunEvent,
     RunEventKind,
@@ -292,6 +295,38 @@ def test_interrupting_a_batch_cancels_its_run_and_exits_cancelled(monkeypatch: p
     assert cancelled == ["run-1"]
     assert renderer.exits == 1
     assert application._exit_code == EXIT_CANCELLED
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("tts_key_missing", "Brak klucza ElevenLabs · Ustawienia → Połączenia"),
+        ("narration_times_unavailable", "Nie można przygotować wybranych odcinków"),
+    ],
+)
+def test_an_auto_start_refused_by_the_resident_names_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch, code: str, said: str
+) -> None:
+    _install(monkeypatch)
+    problems: tuple[PlanProblem, ...] = (
+        PlanProblem("audio_source_missing", "No audio", is_blocking=False),
+        PlanProblem(code, "An English sentence of the planner"),
+    )
+    session: SimpleNamespace = SimpleNamespace(
+        discover=lambda cancel: SimpleNamespace(groups=()),
+        reserve=lambda group_ids: None,
+        plan_auto=lambda group_ids, preset: PlanPreview("preview", "instance", (), (), problems),
+        close=lambda: None,
+    )
+    service: SimpleNamespace = SimpleNamespace(
+        discover=lambda: None, default_preset_id=lambda: "default", get_preset=lambda preset_id: None
+    )
+    application = interactive_app._InteractiveApplication(cast("AppService", service), batch=("group-1",))
+    monkeypatch.setattr(application, "_resident", SimpleNamespace(new_session=lambda: session))
+
+    refusal: object = application._prepare_resident_auto("default", EventCancellationToken())
+
+    assert refusal == AutoRunRefusal(said)
 
 
 def test_a_session_without_a_batch_keeps_home_and_returns_success(monkeypatch: pytest.MonkeyPatch) -> None:
