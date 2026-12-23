@@ -83,7 +83,7 @@ class AudioProbe:
 
 @dataclass(frozen=True, slots=True)
 class TimedClip:
-    """One synthesized clip joined by the pipeline with subtitle timing."""
+    """One synthesized clip with its subtitle timing and the whole percent it is read faster than the common tempo."""
 
     request_id: str
     start_ms: int
@@ -94,6 +94,7 @@ class TimedClip:
     sample_rate: int
     channels: int
     duration_ms: int
+    speed_up_percent: int = 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -65,9 +65,18 @@ def test_narration_fingerprint_ignores_mix_settings_but_tracks_tempo_and_timing(
         config=config,
     )
 
+    speed_changed = narration_fingerprint(
+        scope_id="scope",
+        clips=(replace(clip, speed_up_percent=5),),
+        post_process_tempo=1.0,
+        paragraph_pauses=False,
+        config=config,
+    )
+
     assert baseline == mix_changed
     assert baseline != tempo_changed
     assert baseline != timing_changed
+    assert baseline != speed_changed
     assert baseline != paragraphs_changed
 
 

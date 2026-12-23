@@ -347,6 +347,43 @@ def test_stream_preparation_is_reused_without_second_normalization(
     assert runner.operations.count("normalize_clip") == 1
 
 
+@pytest.mark.integration
+@requires_binaries(Binary.FFMPEG, Binary.FFPROBE)
+@pytest.mark.parametrize("percent", [1, 10, 15, 20])
+@pytest.mark.parametrize("tempo", [1.0, 1.35])
+def test_a_sped_up_clip_lasts_as_planned_and_only_that_clip_is_shorter_in_the_mix(
+    tmp_path: Path, percent: int, tempo: float
+) -> None:
+    source: Path = tmp_path / "clip.wav"
+    write_tone_wav(source, frames=48_000 * 3)
+    plain: TimedClip = _timed_clip(source)
+    faster: TimedClip = replace(
+        plain, request_id="sign-1", start_ms=5_000, end_ms=8_000, source_order=1, speed_up_percent=percent
+    )
+    request = AudioRenderRequest(
+        scope_id="sped-up",
+        source_path=tmp_path / "Episode.mkv",
+        source_audio_path=None,
+        clips=(plain, faster),
+        tmp_root=tmp_path / "tmp" / "sped-up" / "audio",
+        destination=tmp_path / "Episode.eac3",
+        post_process_tempo=tempo,
+    )
+    runner = _RecordingRunner()
+    service = AudioService(
+        AudioConfig(codec_profile=AudioCodecProfile.EAC3), runner=runner, ffmpeg=FFMPEG, ffprobe=FFPROBE
+    )
+
+    spoken = service.prepare_clip(plain, tmp_root=request.tmp_root, tempo=tempo, cancel=None)
+    sped_up = service.prepare_clip(faster, tmp_root=request.tmp_root, tempo=tempo, cancel=None)
+    result = service.render(request)
+
+    assert abs(sped_up.duration_ms - spoken.duration_ms * 100 / (100 + percent)) <= 20
+    assert [placement.clip_duration_ms for placement in result.placements] == [spoken.duration_ms, sped_up.duration_ms]
+    assert [placement.actual_start_ms for placement in result.placements] == [100, 5_000]
+    assert runner.operations.count("normalize_clip") == 2
+
+
 @pytest.mark.skipif(
     FFMPEG is None or FFPROBE is None,
     reason="bundled FFmpeg is unavailable",

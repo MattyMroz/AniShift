@@ -33,6 +33,9 @@ sidecara audio przez FFmpeg.
   ma ścieżki „neutralny WAV bez przetwarzania”: wynikiem normalizacji jest zawsze
   surowy PCM. Zmiana każdej z tych stałych wchodzi do `normalization_fingerprint`
   (sekcja `edge_trim`). `normalize.py`, `levels.py`
+- `TimedClip.speed_up_percent` podnosi tempo jednego klipu ponad `post_process_tempo` żądania. Oba składa tylko
+  `prepare_clip`, w jeden filtr `atempo` na źródłowym nagraniu; procent wchodzi do `narration_fingerprint`, a złożone
+  tempo do `normalization_fingerprint`. `service.py`, `fingerprint.py`
 - `anishift/utils/pauses.py` jest jedynym źródłem poziomów RMS w ramkach `FRAME_MS` (trim i cięcie
   nagrania) i reguły cięcia; obliczenia przez stdlib (`array`, `math.sumprod`), bez numpy. `levels.py`
   ma tylko `speech_bounds`.

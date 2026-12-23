@@ -47,7 +47,7 @@ def narration_fingerprint(
     paragraph_pauses: bool,
     config: AudioConfig,
 ) -> str:
-    """Hash ordered clip content, timing, paragraph pauses, tempo, and target PCM settings."""
+    """Hash ordered clip content, timing and speed-up, paragraph pauses, tempo, and target PCM settings."""
     ordered: tuple[TimedClip, ...] = tuple(
         sorted(clips, key=lambda clip: (clip.start_ms, clip.source_order)),
     )
@@ -73,6 +73,7 @@ def narration_fingerprint(
                 "sample_rate": clip.sample_rate,
                 "channels": clip.channels,
                 "duration_ms": clip.duration_ms,
+                "speed_up_percent": clip.speed_up_percent,
             }
             for clip in ordered
         ],
