@@ -1,160 +1,214 @@
----
-kind: specification
-status: draft
-updated: 2026-10-25
----
+# Style w przetłumaczonym napisie (#34)
 
-# Specyfikacja: granice stylów po tłumaczeniu (#34)
+Stan: w toku. Rozstrzygnięcia z sekcji 6 obowiązują na tę wersję; właściciel ocenia je na obrazach przed scaleniem.
+
+Sekcje 1 i 2 opisują kod sprzed tej zmiany (`main`, `ea732fe6`, 2026-12-23). Skąd są liczby, mówi [evidence.md](evidence.md).
 
 ## Cel
 
-Inline'owy styl ASS z fragmentu linii (kursywa, pogrubienie, podkreślenie, przekreślenie, kolor wypełnienia, kolor obrysu) trafia po tłumaczeniu na polskie słowa o tym samym znaczeniu albo na kwestię tego samego mówcy, także gdy polski szyk i długości są inne niż w źródle. Zamyka [#34](https://github.com/MattyMroz/AniShift/issues/34).
+Gdy jedna linia napisu ma części o różnych stylach (dwóch mówców, wyróżnione słowo, tytuł i treść szyldu), każda część zachowuje po tłumaczeniu swój styl, bez względu na długość i szyk polskiego zdania.
 
-## Użytkownik i intencja
+Najważniejsze: styl jednego mówcy nie przechodzi na drugiego, a tytuł szyldu nie traci słów na rzecz treści.
 
-Właściciel ogląda polskie napisy w mpv. Kursywa głosu zza kadru, wyróżnione słowo i kolor mówcy mają zostać przy właściwych słowach. Styl jednego mówcy nigdy nie może przejść na drugiego.
+## Nazwy
 
-## Stan wyjściowy
+- **Wers**: część linii między znakami `\N`.
+- **Styk**: miejsce między dwoma wersami, razem ze wszystkimi tagami, które tam stoją.
+- **Granica**: miejsce, w którym zmienia się styl słów.
+- **Znacznik**: `<s1>…</s1>` albo `<s2>…</s2>` w tekście dla modelu. Obejmuje fragment o innym stylu; model przenosi go na polskie słowa.
+- **Proporcja**: dzisiejsza droga zapasowa. Granica trafia w miejsce wyliczone z liczby znaków i dosunięte do krawędzi słowa.
 
-Pełne dowody, ścieżki i linie: [evidence.md](evidence.md).
+## 1. Jak jest dziś
 
-- Zakres w środku wersu (najwyżej 2 zakresy, 4 granice) idzie do LLM jako `<sN>…</sN>` i trafia dobrze: 7/7 w gotowych produktach, 6/7 w powtórce na zapisanych odpowiedziach, a LLM zwraca znaczniki w 56/56 linii.
-- Znaczników nie dostaje granica na krawędzi wersu, więc kwestia drugiego mówcy w osobnym wersie (Koori 03, l. 374) dostaje kursywę na ostatnim słowie pierwszego mówcy.
-- Znaczników nie dostaje też zakres otwarty blokiem z początku linii i zamknięty w jej środku (73 z 1109 unikalnych kwestii z akcentem, 6,6%), więc akcent ląduje na zgadniętym słowie (Grand Blue S2E06, l. 272).
-- Zamknięcie stylu tuż przed `\N` nie jest granicą, więc 11 kwestii dostaje dziś zakres do końca linii (Kaguya06, l. 112).
-- `marked_text` liczy granice na stylu źródła, a `replace_visible_text` na stylu klonu dialogu (`restyle.py:221-225` może włączyć pogrubienie, `204-218` zmienia kolor tekstu).
-- Bez nienaruszonych znaczników (Google, DeepL, odrzucenie) styl idzie mapowaniem proporcjonalnym przyciąganym do krawędzi słów, które nie zna sensu.
+Opis w #34 jest już częściowo nieaktualny: od 2026-10-17 (`ecc72229`) część granic idzie do modelu jako znaczniki. Proporcja została tam, gdzie znacznika nie ma.
 
-## Pojęcia
+| Krok | Miejsce | Co się dzieje |
+| --- | --- | --- |
+| Tekst dla modelu | `anishift/application/translation_handler.py:436`, `anishift/services/subtitles/text.py:132-146` | Wersy łączy spacja, więc model nie widzi `\N`. Znacznik dostaje tylko granica **wewnątrz wersu**. |
+| Kiedy znacznika nie ma | `text.py:280-317` | Granica na styku; wyróżnienie otwarte na początku linii i zamknięte w środku; więcej niż 4 granice; granica w środku słowa; fragment bez słów. |
+| Model | `anishift/services/translation/engines/llm/prompts/system.md:36` | Dostaje polecenie zwrócić znaczniki wokół słów o tym samym znaczeniu. Google i DeepL dostają tekst bez znaczników (`google/service.py`, `deepl/service.py:139`). |
+| Zapis | `linebreak.py:88-94` → `text.py:175-185`, `359-406` | Całe znaczniki ustawiają granice. Bez nich działa proporcja (`text.py:425-473`). Odrzucenie znaczników nie zostawia śladu w logu. |
+| Szyldy | `fitting.py:518-558` (`_structure`, `_moved`) | Po ustawieniu tagów układ szyldu może przesunąć zmianę rozmiaru na dwukropek albo myślnik. |
 
-- **Atrybut zakresu:** kursywa `\i`, pogrubienie `\b`, podkreślenie `\u`, przekreślenie `\s`, kolor wypełnienia `\c`/`\1c`, kolor obrysu `\3c`.
-- **Stan efektywny:** wartości atrybutów zakresu na danym grafemie, wynikające ze stylu źródłowego zdarzenia i tagów przed tym grafemem. `\r` i `\rStyl` przywracają stan stylu zdarzenia, bo `marked_text` zna tylko ten styl. Kolory porównuje się jako wartość BGR bez kanału alfa, niezależnie od zapisu (`&HFFFFFF&`, `&Hffffff&`).
-- **Styk wersów:** wszystkie tagi z końca wersu k−1 i z początku wersu k, traktowane jako jedno miejsce w tekście złączonym z wersów.
-- **Blok początku linii:** tagi stojące przed pierwszym widocznym grafemem zdarzenia.
-- **Nienaruszone znaczniki:** odpowiedź, którą dziś przyjmuje `_marker_anchors` (właściwe znaczniki w kolejności, niepuste zakresy, słowa poza zakresem zostają, gdy miało je źródło).
+**Odtworzenie** (kod sprzed zmiany, zdania zmyślone):
 
-## Ustalenia
+| Przypadek | Do modelu idzie | Wynik |
+| --- | --- | --- |
+| dwóch mówców | `-Did you find the key? -Not yet.` | `{żółty}– Udało ci się wreszcie znaleźć ten{biały} klucz? – Nie.` |
+| tytuł i treść | `Helpers wanted!! Do you like hard work?` | `{duży}Pomocnicy potrzebni {mały}od zaraz!! Lubisz ciężką pracę?` |
+| akcent od początku | `Why are you here?` | `{\i1}Co ty{\i0} tutaj robisz i czemu?` |
+| akcent w środku | `I <s1>really</s1> hate this.` | `Nie cierpię tego {\i1}naprawdę{\i0}.` (dobrze) |
 
-- Heurystyki mają postać logiki rozmytej na wartościach lingwistycznych. Ta zmiana nie wprowadza nowej heurystyki ani progu: granica zakresu jest faktem (stan atrybutu zmienia się albo nie), a tam, gdzie potrzebny jest sens, rozstrzyga LLM znacznikami. Mapowanie proporcjonalne zostaje jedynie zapasem.
-- Limity napisów (42 znaki, 17 CPS) są wytycznymi. Zmiana ich nie dotyka; łamanie robi dalej rdzeń układu.
-- Twarde są tylko zakazy chroniące sens (sekcja „Zakazy chroniące sens”).
-- Kontrakt znaczników pozostaje bez zmian: składnia `<sN>…</sN>` (`anishift/text/markers.py`), najwyżej 2 zakresy i 4 granice, zakresy kolejno i bez zagnieżdżeń, ten sam prompt LLM.
-- Tłumacz dalej dostaje linię bez `\N` (wersy złączone spacją). Rdzeń układu jest jedynym miejscem łamania.
+## 2. Jak częste są przypadki
 
-## Wymagania funkcjonalne
+Materiał: 235 plików ASS (183 z `workspace/.quality/dataset_ass`, 52 angielskie ścieżki wyjęte z MKV w `workspace/ready`). 44 pliki polskie pominięto. Zostało 67 445 unikalnych linii (styl i surowy tekst): 53 535 kwestii i 13 910 szyldów, w tym rysunki. Zmianę stylu liczono na słowach: kursywa, pogrubienie, podkreślenie, przekreślenie, kolor tekstu, kolor obwódki, rozmiar.
 
-- **W1. Zakres od początku linii.** Gdy pierwsza granica linii (wewnątrz wersu albo na styku z W2) wyłącza wyróżnienie (`\i`, `\b`, `\u`, `\s`) włączone blokiem początku linii, a to wyróżnienie nie jest bazą linii w dzisiejszym sensie (`_closes_a_range`: nie trwa na ostatnim grafemie albo nie wraca na dalszej granicy, przy czym granice z W2 też się liczą), `marked_text` otwiera zakres na pierwszym grafemie: `{\i1}Why{\i0} are you here?` → `<s1>Why</s1> are you here?`. Gdy wyróżnienie jest bazą linii, obowiązuje dzisiejsza negacja (K9).
-- **W2. Zmiana stanu na styku wersów.** Styk wersów jest granicą zakresu wtedy i tylko wtedy, gdy stan efektywny któregoś atrybutu zakresu różni się między ostatnim grafemem przed stykiem a pierwszym grafemem po nim. Powtórzony tag bez zmiany (`{\c&Hffffff&}` na każdym wersie, `{\i0}\N{\i1}` w linii całej kursywą) granicą nie jest. Reguła obejmuje zarówno otwarcie na początku wersu (`\N{\i1}-I need…`), jak i zamknięcie na jego końcu (`{\i1}bothered{\i0}\N by…`). Styki o tej samej pozycji w tekście złączonym (puste wersy `\N\N`) są jednym stykiem.
-- **W3. Te same warunki co dziś.** Do granic z W1 i W2 stosują się obecne warunki `_marked_boundaries`: najwyżej 4 granice, żadna granica w słowie, każdy zakres zawiera słowo. W linii, w której pojawiło się cięcie z W1 albo W2, dochodzi jeden warunek: poza zakresami zostaje przynajmniej jedno słowo, bo zakres całej linii nie jest akcentem. Linie bez takiego cięcia zachowują dzisiejsze warunki bez zmian.
-- **W4. Ustawienie tagów.** Przy nienaruszonych znacznikach granice zakresów z W1 i W2 stoją dokładnie na pozycjach znaczników. Wszystkie tagi styku wersów przechodzą razem na pozycję znacznika.
-- **W5. Podział bloku początku linii.** Dla zakresu z W1 na pozycję znacznika przechodzą tylko polecenia wyróżnienia, które ten zakres otwierają. Pozostałe polecenia bloku (`\pos`, `\an`, `\fscx`, `\bord`, `\q` i inne) zostają na początku linii, w tej samej kolejności: `{\pos(960,1024)\i1}There{\i0} you are!` + `O, <s1>tu</s1> jesteś!` → `{\pos(960,1024)}O, {\i1}tu{\i0} jesteś!`.
-- **W6. Ten sam styl po obu stronach.** `replace_visible_text` liczy granice znaczników na stylu, z którego powstał klon dialogu albo szyldu (`clone_source`), czyli na tym samym stylu, który dostał `marked_text`.
-- **W7. Bez znaczników bez zmian.** Gdy przekład nie ma nienaruszonych znaczników (Google, DeepL, odrzucenie, linia bez granic), wynik `replace_visible_text` jest bajtowo taki jak dziś.
-- **W8. Regresja #34.** Dwie kwestie różnych mówców w osobnych wersach, z różnym stylem i nierówną długością przekładu, zachowują styl swojego mówcy po `layout_dialogue`.
+„Dobrze dziś” znaczy: każda granica ma znacznik. „Po zmianie” to wynik gotowego kodu.
 
-## Inwarianty
+| Klasa | Linii | Dobrze dziś | Po zmianie |
+| --- | ---: | ---: | ---: |
+| **Kwestie** | | | |
+| jedno wyróżnione miejsce w wersie | 242 | 231 | 242 |
+| kilka wyróżnionych miejsc | 2 | 1 | 1 |
+| dwóch mówców (wersy od myślnika) | 12 | 2 | 12 |
+| zmiana na styku, bez myślników | 21 | 1 | 20 |
+| zmiana na styku i w wersie | 18 | 11 | 18 |
+| **Szyldy** | | | |
+| tytuł i treść, inny rozmiar | 69 | 4 | 67 |
+| wersy w innym kolorze albo kursywie | 17 | 1 | 14 |
+| zmiana na styku i w wersie | 20 | 1 | 9 |
+| jedno wyróżnione miejsce | 46 | 39 | 41 |
+| kilka wyróżnionych miejsc | 13 | 12 | 12 |
+| dwóch mówców | 1 | 0 | 1 |
+| **Razem do ustawienia** | **461** | **303** | **437** |
 
-- **I1.** Linia, która dziś dostaje znaczniki i nie ma granicy z W1 ani W2, dostaje identyczny `marked_text`.
-- **I2.** Polecenia override zdarzenia zostają zachowane co do liczby i kolejności. Jedyna dozwolona zmiana bloków to podział bloku początku linii z W5 na dwa.
-- **I3.** Tag nie rozcina słowa ani grafemu, z wyjątkiem efektów stojących w środku słowa już w źródle.
-- **I4.** `strip_span_markers(marked_text(x)) == visible_text(x)`.
-- **I5.** `SpokenLine.text` (wejście TTS, klucz FBF) nie zawiera znaczników.
-- **I6.** Rysunki, karaoke i kwestia z przekładem równym tekstowi źródła zostają bajtowo bez zmian.
-- **I7.** Granice zakresów zachowują kolejność ze źródła.
+Linie, w których nie ma czego ustawiać między słowami:
 
-## Zakazy chroniące sens
+| Klasa | Kwestie | Szyldy |
+| --- | ---: | ---: |
+| cała linia w jednym stylu | 608 | 219 |
+| tagi tylko na początku linii | 758 | 5 085 |
+| tagi bez wpływu na słowa (powtórzenia, komentarze, sama interpunkcja) | 522 | 215 |
+| zmiana w środku słowa (gradient, litery) | 7 | 48 |
+| zmienia się tylko przezroczystość, krój, skala, obwódka albo rozmycie | 2 | 9 |
+| karaoke | 0 | 211 |
+| rysunek | 0 | 7 352 |
+| same tagi, bez słów | 5 | 0 |
+| bez tagów | 51 338 | 605 |
 
-- **Z1.** Przy nienaruszonych znacznikach styl jednego mówcy nie obejmuje słów drugiego.
-- **Z2.** Przy nienaruszonych znacznikach granica zakresu nie leży gdzie indziej niż znacznik.
-- **Z3.** Tag nie rozcina słowa (I3).
+Trzy wnioski:
 
-## Zakazane
+- W kwestiach problem jest rzadki, około 0,1% linii. Boli dlatego, że zawsze widać go gołym okiem.
+- W szyldach najczęstsza jest plakietka „kto \N imię” albo „tytuł \N treść”. W 50 z 69 takich linii zmienia się **wyłącznie rozmiar**.
+- Klasa „mówcy w różnych kolorach” z #34 w tym materiale nie wystąpiła. Wszystkie 12 kwestii dwóch mówców (z myślnikami) różni samo wyróżnienie, czyli kursywa albo pogrubienie.
 
-- Zmiana promptu LLM, składni znaczników, limitu 2 zakresów i 4 granic.
-- Zmiana ścieżki bez znaczników (`_map_anchors`, `_snapped`, `_spread_inside`, `_monotonic_anchors`) i wag rdzenia układu.
-- Nowa zależność, nowy moduł, nowa stała progowa.
-- Wysyłanie `\N` do tłumacza.
-- Zmiany w `restyle.py`, `fitting.py`, `layout.py` i w silnikach tłumaczenia.
+**Gotowe polskie pliki.** W 42 parach źródło i wynik jest 17 unikalnych szyldów ze zmianą stylu na styku (bez dwóch gradientów). W 8 z nich granica stoi dziś w złym miejscu: kategoria rozcięta w połowie, plakietka z odwróconą kolejnością, nagłówek bez ostatniego słowa. Oceniłem je czytaniem. Czasy zapisu tych plików to 10.10–22.12, więc część mogła powstać przed znacznikami, ale na styku znaczników nie ma także dzisiejszy kod.
 
-## Zakres
+## 3. Wymagania
 
-- `marked_text` i `_marked_boundaries` w `anishift/services/subtitles/text.py`: W1–W3.
-- `_placed_tags` w tym samym pliku: W4–W5.
-- `tagged_line` w `anishift/services/subtitles/linebreak.py`: W6.
-- Testy z katalogu przypadków i dostosowanie istniejących oczekiwań (lista w planie).
-- Aktualizacja pułapek `text.py` w `anishift/services/subtitles/AGENTS.md`.
-- Ta sama reguła obejmuje kwestie i szyldy, bo `marked_text` jest wspólne (zob. D1).
+- **W1. Akcent od początku linii.** Wyróżnienie otwarte na początku linii i zamknięte w jej środku dostaje znacznik. Wyjątek zostaje jak dziś: gdy wyróżniona jest cała linia, a jedno słowo jest z niej wyjęte, znacznik obejmuje to słowo.
+- **W2. Zmiana stylu na styku.** Styk jest granicą, gdy po nim zmienia się kursywa, pogrubienie, podkreślenie, przekreślenie, kolor tekstu, kolor obwódki albo rozmiar. Powtórzony tag, który niczego nie zmienia, granicą nie jest.
+- **W3. Kiedy znaczników nie ma.** Zostają dzisiejsze warunki: najwyżej 4 granice i 2 znaczniki, żadna granica w słowie, każdy oznaczony fragment ma słowo. Fragment na całą linię nie dostaje znacznika.
+- **W4. Granica stoi na znaczniku.** Przy całych znacznikach tagi granicy stoją dokładnie tam, gdzie znacznik. Tagi bez znacznika nie mogą go przesunąć.
+- **W5. Początek linii zostaje na miejscu.** Z bloku na początku linii rusza się tylko polecenie wyróżnienia, które otwiera fragment. Pozycja, wyrównanie, rozmiar, kolor i reszta zostają.
+- **W6. Ten sam styl przy odczycie.** Granice liczy się przy zapisie na tym samym stylu źródłowym co przy wysyłce, a nie na kopii „(dialog)”.
+- **W7. Żadna linia nie traci znaczników przez nowe granice.** Gdy nowa granica nie mieści się w limicie, linia dostaje znaczniki jak dziś. Gdy drugi mówca ma w swojej kwestii akcent, oba fragmenty stoją obok siebie: `-Who did it? <s1>-It was</s1> <s2>you</s2>!`.
+- **W8. Zamieniona kolejność części.** Model dostaje w prompcie jedno zdanie: części z osobnych wersów zostają w kolejności źródła. Gdy mimo to zamieni dwie części, granica staje między nimi: pierwsza część bierze pierwszy styl, druga drugi.
+- **W9. Szyld nie rusza granicy ze znacznika.** Dwukropek ani myślnik w szyldzie nie przesuwa granicy, którą ustawił znacznik.
+- **W10. SRT.** `<i>`, `<b>` i `<u>` podlegają tym samym regułom co `\i`, `\b` i `\u`.
+- **W11. Ślad.** Podsumowanie układu pliku w logu liczy linie, w których znaczniki odpadły, z podziałem na powody: brak (`markers_missing`), zły zestaw albo kolejność (`markers_misplaced`), pusty fragment (`markers_empty`), cały tekst w znaczniku (`markers_whole_line`). Treści napisu w logu nie ma. Google i DeepL nie oddają znaczników, więc u nich liczba braków mówi, ile linii ustawiła proporcja.
+- **W12. Bez znaczników jak dziś.** Gdy przekład nie ma całych znaczników, wynik jest bajtowo taki jak dziś.
 
-## Poza zakresem
+### Niezmienne
 
-- Ścieżka bez znaczników (Google, DeepL, uszkodzone znaczniki), która wymagałaby wyrównania słów źródła i przekładu.
-- Więcej niż 2 zakresy, zakresy zagnieżdżone, efekty w słowie, kinetyka i odsłanianie `\alpha`.
-- Atrybuty spoza listy: przezroczystość, krój `\fn`, rozmiar `\fs`. `\rStyl` nie wnosi stanu stylu nazwanego (liczy się jak `\r`).
-- Licznik odrzuconych znaczników w raporcie układu.
-- SRT jako źródło (znaczniki HTML działają jak dziś).
+- Żadne polecenie stylu nie ginie i nie powstaje nowe. Blok początku linii wolno podzielić na dwa (W5).
+- Tag nie rozcina słowa ani znaku złożonego (litera ze znakiem łączonym, emoji). Wyjątek to efekty, które stały w środku słowa już w źródle.
+- Rysunki, karaoke i kwestie z przekładem równym źródłu zostają bajtowo bez zmian.
+- Tekst dla lektora nie zawiera znaczników.
+- Model dalej nie dostaje `\N`. O podziale wierszy decyduje tylko AniShift.
 
-## Odłożone
+### Poza zakresem
 
-- Kolory i krój otwierane blokiem początku linii (W1 tylko dla wyróżnień): w kwestiach brak przypadku w danych, a w szyldach to styl pozycyjny (D2).
-- Reset `\rStyl` na styku wersów jako granica mówcy: brak w danych (K17).
-- Licznik odrzuceń znaczników w `LayoutReport`: wymaga zmiany API `replace_visible_text`; wróci, gdy potrzebny będzie pomiar na przebiegach właściciela.
+- Dopasowanie rozmiaru tekstu i ramki szyldu (#129, punkt pierwszy) oraz nowy układ (#22).
+- Więcej niż 2 znaczniki w linii, gradienty, animacje liter, sama przezroczystość, krój, skala, obwódka albo rozmycie.
+- Miejsce twardych spacji `\h` w przekładzie.
+- `\rNazwa`: liczy się jak zwykłe `\r`.
+- Zmiana koloru przez `<font>` w SRT na styku wersów.
 
-## Odrzucone
+## 4. Przypadki brzegowe
 
-- Wysyłanie wersów (`\N`) do tłumacza: wiąże polski szyk z angielskim podziałem i odwraca decyzję, że rdzeń układu jest jedynym miejscem łamania.
-- Odwrócenie zakresu (zakres na słowach bez stylu) dla W1: przy zmianie szyku zostawia akcent na początku linii (sprawdzone: `{\i1}Co ty{\i0} tu robisz, czemu?`).
+Przykłady są zmyślone. `[A]` i `[B]` to tagi dwóch różnych stylów, `|` to podział wiersza przez AniShift. Kolumna „Dziś” mówi, czy obecny kod daje ten wynik.
 
-## Katalog przypadków
-
-Oczekiwane wyniki dla stylu domyślnego `SSAStyle()` (biały tekst, bez wyróżnień), chyba że zaznaczono inaczej. „Dziś” oznacza wynik obecnego kodu, sprawdzony uruchomieniem.
-
-| # | Źródło | `marked_text` | Odpowiedź tłumacza | Oczekiwany wynik `replace_visible_text` | Dziś |
+| # | Źródło | Odpowiedź modelu | Oczekiwany wynik | Dlaczego | Dziś |
 | --- | --- | --- | --- | --- | --- |
-| K1 | `{\i1}Why{\i0} are you here?` | `<s1>Why</s1> are you here?` | `Co ty tu robisz, <s1>czemu</s1>?` | `Co ty tu robisz, {\i1}czemu{\i0}?` | bez znaczników: `{\i1}Co ty{\i0} tu robisz, czemu?` |
-| K2 | `{\pos(960,1024)\i1}There{\i0} you are!` | `<s1>There</s1> you are!` | `O, <s1>tu</s1> jesteś!` | `{\pos(960,1024)}O, {\i1}tu{\i0} jesteś!` | bez znaczników |
-| K3 | jak K1 | jak K1 | `<s1>Czemu</s1> tu jesteś?` | `{\i1}Czemu{\i0} tu jesteś?` | ten sam wynik bez znaczników |
-| K4 | `{\i1}I{\i0} will be the one feeding {\i1}you{\i0}, Shinomiya!` | `<s1>I</s1> will be the one feeding <s2>you</s2>, Shinomiya!` | `To <s1>ja</s1> będę karmić <s2>ciebie</s2>, Shinomiya!` | `To {\i1}ja{\i0} będę karmić {\i1}ciebie{\i0}, Shinomiya!` | bez znaczników: `{\i1}To{\i0} ja … {\i1}ciebie{\i0}` |
-| K5a | `{\c&Hffffff&}-I don't need them now.\N{\c&Hffffff&}{\i1}-I need to be careful.{\i0}` (Koori 03) | `-I don't need them now. <s1>-I need to be careful.</s1>` | `– Teraz już ich nie zbieram. <s1>– Muszę uważać.</s1>` | `{\c&Hffffff&}– Teraz już ich nie zbieram. {\c&Hffffff&}{\i1}– Muszę uważać.{\i0}`; po `layout_dialogue` (bez profilu): `{\c&Hffffff&}– Teraz już ich nie zbieram.\N{\c&Hffffff&}{\i1}– Muszę uważać.{\i0}` | `…nie {\c&Hffffff&}{\i1}zbieram.\N– Muszę uważać.{\i0}` (Z1 złamany) |
-| K5b | jak K5a | jak K5a | `– Teraz już ich nie zbieram, nie są mi już do niczego potrzebne. <s1>– Uważaj.</s1>` | `{\c&Hffffff&}– Teraz już ich nie zbieram, nie są mi już do niczego potrzebne. {\c&Hffffff&}{\i1}– Uważaj.{\i0}` | kursywa zaczyna się w kwestii pierwszego mówcy |
-| K5c | jak K5a | jak K5a | `– Teraz już ich nie zbieram. – <s1>Muszę uważać.</s1>` | `{\c&Hffffff&}– Teraz już ich nie zbieram. – {\c&Hffffff&}{\i1}Muszę uważać.{\i0}` (myślnik bez kursywy, dopuszczalne) | jak K5a |
-| K6 | `{\i1}-Hi.{\i0}\N-Hello.` | `<s1>-Hi.</s1> -Hello.` | `<s1>– Cześć.</s1> – Witaj.` | `{\i1}– Cześć.{\i0} – Witaj.` | bez znaczników |
-| K7 | `{\c&H00FFFF&}-Hi!\N{\c&HFFFFFF&}-Hello!` | `-Hi! <s1>-Hello!</s1>` | `– Hej! <s1>– Cześć!</s1>` | `{\c&H00FFFF&}– Hej! {\c&HFFFFFF&}– Cześć!` | bez znaczników |
-| K8 | `This scene is inspired by\N{\i1}Idiots Are Coming in Tanks{\i0} (1964).` | `This scene is inspired by <s1>Idiots Are Coming in Tanks</s1> (1964).` | `Scenę zainspirował film <s1>Idioci jadą czołgami</s1> (1964).` | `Scenę zainspirował film {\i1}Idioci jadą czołgami{\i0} (1964).` | bez znaczników |
-| K9 | `{\i1\q2}Isn't it just oh so {\i0}convenient{\i1}\N that the door would get stuck?` (styl pogrubiony) | `Isn't it just oh so <s1>convenient</s1> that the door would get stuck?` | `Jakie to <s1>wygodne</s1>, że drzwi akurat się zacięły.` | `{\i1\q2}Jakie to {\i0}wygodne{\i1}, że drzwi akurat się zacięły.` | bez znaczników |
-| K10 | `{\i0}Why\N{\i1}are {\i0}you here?` (styl kursywny) | `Why <s1>are</s1> you here?` | `Czemu tu <s1>jesteś</s1>?` | `{\i0}Czemu tu {\i1}jesteś{\i0}?` | bez znaczników |
-| K11 | `{\c&Hffffff&}You're always going on\N{\c&Hffffff&}about doing things for others,` | bez znaczników | dowolna | jak dziś | bez znaczników |
-| K12 | `{\i1}I was scared of change,{\i0}\N{\i1}so I kept thinking.{\i0}` | bez znaczników (cała linia) | dowolna | jak dziś (`…keeps_split_verse_prefixes_together_at_a_word_start`) | bez znaczników |
-| K13 | `{\i1}Water{\i0}?` | bez znaczników (cała linia, W3) | `Woda?` | `{\i1}Woda{\i0}?` | to samo |
-| K14 | `{\i0}Why {\i0}are you here?{\i1}` (styl kursywny) | bez znaczników | dowolna | jak dziś | to samo |
-| K15 | `{\i1}A{\i0} b {\i1}c{\i0} d {\i1}e{\i0} f` | bez znaczników (> 4 granice) | dowolna | jak dziś | to samo |
-| K16 | `T{\3c&H1&}h{\3c&H2&}e {\3c&H3&}Ice` | bez znaczników (granica w słowie) | dowolna | jak dziś | to samo |
-| K17 | `-Hi.\N{\rAlt}-Hello.` | bez znaczników (`\rAlt` liczony jak `\r`, więc stan się nie zmienia) | dowolna | jak dziś | to samo |
-| K18 | `{\c&H0000FF&}Red{\c&HFFFFFF&} sword is here` | `Red <s1>sword is here</s1>` (bez zmian) | `<s1>Tu jest miecz</s1> czerwony` | jak dziś: odrzucone, `{\c&H0000FF&}Tu jest{\c&HFFFFFF&} miecz czerwony` (zob. D2) | to samo |
-| K19 | `Well, she {\i0}did{\i1} spend so much time alone\Nthat it pushed her into a rampage.` (styl kursywny) | `Well, she <s1>did</s1> spend…` (bez zmian) | `Cóż, była sama tak długo, że aż wpadła w szał.` (bez znaczników) | jak dziś: `Cóż, {\i0}była{\i1} sama…` (zob. D3) | to samo |
-| K20 | `The {\c&H0000FF&}Red{\c&HFFFFFF&} Sword` | `The <s1>Red</s1> Sword` (bez zmian) | `<s1></s1>Czerwony Miecz` | jak dziś: rozkład (`…falls_back_when_markers_wrap_nothing`) | to samo |
-| K21 | `thanks to {\i1}someone{\i0}...` | bez zmian | `przez <s1>pewną osobę</s1>...` | `przez {\i1}pewną osobę{\i0}...` | to samo |
-| K22 | `{\c&H0600A9&\pos(1,2)}A {\c&HFEFDFE&}Flying, Handsome Man Appeared!` | bez zmian | `<s1>Pojawił się latający przystojniak!</s1>` | jak dziś: odrzucone, `{\c&H0600A9&\pos(1,2)}Pojawił {\c&HFEFDFE&}się latający przystojniak!` (zob. D4) | to samo |
-| K23 | jak K4 | jak K4 | `<s2>Ciebie</s2> będę karmić <s1>ja</s1>, Shinomiya!` | rozkład jak dla linii bez znaczników (zła kolejność) | — |
-| K24 | `Hello {\i1}my {\b1}dear{\b0} friend{\i0}` | `Hello <s1>my</s1> dear <s2>friend</s2>` (bez zmian) | `Witaj, <s1>mój</s1> drogi <s2>przyjacielu</s2>` | `Witaj, {\i1}mój{\b1} drogi {\b0}przyjacielu{\i0}` | to samo |
-| K25 | dowolne z K1–K10 | jak wyżej | przekład Google/DeepL (znaczniki usunięte) | jak dziś (W7) | to samo |
-| K27 | `If anything I'm actually {\i1}bothered{\i0}\N by all the rumors about us!` (Kaguya06) | `If anything I'm actually <s1>bothered</s1> by all the rumors about us!` | `Prawdę mówiąc, raczej <s1>przeszkadzają</s1> mi te wszystkie plotki o nas!` | `Prawdę mówiąc, raczej {\i1}przeszkadzają{\i0} mi te wszystkie plotki o nas!` | `…<s1>bothered by all the rumors about us!</s1>`, a `{\i0}` ląduje proporcjonalnie |
-| K28 | `-{\i1\c&Hffffff&\fnTrebuchet MS}That's so like him.{\c}{\fn\i0}\N-Master.` (Katainaka 02) | `-<s1>That's so like him.</s1> -Master.` | `– <s1>To do niego podobne.</s1> – Mistrzu.` | `– {\i1\c&Hffffff&\fnTrebuchet MS}To do niego podobne.{\c}{\fn\i0} – Mistrzu.` | `-<s1>That's so like him. -Master.</s1>`; kursywa na myślniku drugiego mówcy |
-| K26 | `-Hi!\N{\c&HFFFFFF&}-Hello!` w stylu `Default` z żółtym tekstem, zdarzenie przeniesione do klonu `Default (dialog)` z białym tekstem | `-Hi! <s1>-Hello!</s1>` | `– Hej! <s1>– Cześć!</s1>` | `– Hej! {\c&HFFFFFF&}– Cześć!` (granice liczone na `Default`, W6) | bez znaczników; po W2 bez W6 znaczniki zostałyby odrzucone przez niezgodność stylu |
+| 1 | `[A]-Did you find the key?\N[B]-Not yet.` | `– Udało ci się znaleźć ten klucz? <s1>– Nie.</s1>` | `[A]– Udało ci się znaleźć ten klucz? \| [B]– Nie.` | styl idzie za mówcą, nie za liczbą znaków | nie |
+| 2 | `{\i1}-Hi.{\i0}\N-Hello.` | `<s1>– Cześć.</s1> – Witaj.` | `{\i1}– Cześć.{\i0} \| – Witaj.` | akcent pierwszego mówcy kończy się na nim | nie |
+| 3 | `[A]-Go!\N[B]-Now?\N[C]-Yes!` | `– Ruszaj! <s1>– Teraz?</s1> – Tak!` | każdy mówca w swoim stylu | jeden znacznik zamyka obie granice | nie |
+| 4 | `[A]-Who did it?\N[B]-It was {\i1}you{\i0}!` | `– Kto to zrobił? <s1>– To byłeś</s1> <s2>ty</s2>!` | `[A]– Kto to zrobił? \| [B]– To byłeś {\i1}ty{\i0}!` | W7: dwa fragmenty obok siebie | nie (akcent tak, mówca nie) |
+| 5 | `{\i1}Why{\i0} are you here?` | `Co ty tu robisz, <s1>czemu</s1>?` | `Co ty tu robisz, {\i1}czemu{\i0}?` | zmieniony szyk, akcent idzie za sensem | nie |
+| 6 | `{\pos(…)\i1}There{\i0} you are!` | `O, <s1>tu</s1> jesteś!` | `{\pos(…)}O, {\i1}tu{\i0} jesteś!` | pozycja dotyczy całej linii | nie |
+| 7 | `I {\i1}really{\i0} hate this.` | `Nie cierpię tego <s1>naprawdę</s1>.` | `Nie cierpię tego {\i1}naprawdę{\i0}.` | działa i ma działać dalej | tak |
+| 8 | styl kursywny: `For {\i0}you{\i1} only,` | `Tylko dla <s1>ciebie</s1>,` | `Tylko dla {\i0}ciebie{\i1},` | słowo wyjęte z kursywy | tak |
+| 9 | `I'm {\i1}upset{\i0}\N by the news!` | `Te wieści mnie <s1>martwią</s1>!` | `Te wieści mnie {\i1}martwią{\i0}!` | zamknięcie tuż przed `\N` to też granica | nie (model dostaje fragment do końca linii) |
+| 10 | `{\i1}I was afraid,{\i0}\N{\i1}so I hid.{\i0}` | bez znaczników | cała linia kursywą, jak dziś | nic się nie zmienia na styku | tak |
+| 11 | `{\i1}Water{\i0}?` | `Woda?` | `{\i1}Woda{\i0}?` | cała linia, znacznik zbędny | tak |
+| 12 | `{biały}You always\N{biały}help others.` | bez znaczników | jak dziś | powtórzony tag bez skutku | tak |
+| 13 | `{\fs34}Helpers wanted!!\N{\fs18}Do you like work?` | `Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>` | cały tytuł duży, treść mała, podział wiersza na granicy | tytuł zostaje tytułem (#129, punkt trzeci) | nie |
+| 14 | `{\fs34}Magic Beast\N{\fs20}Zork` | `Magiczna bestia <s1>Zork</s1>` | `Magiczna bestia` duże, `Zork` małe | zmienia się tylko rozmiar | przypadkiem, zależnie od długości słów |
+| 15 | `{\fs34}Wizard's Pupil\N{\fs20}Anna` | `<s1>Anna</s1>, uczennica maga` | `{\fs34}Anna, \| {\fs20}uczennica maga` | W8: części zamienione, więc granica stoi między nimi, a nie w środku frazy | nie (`Anna, uczennica \| maga`) |
+| 16 | `{\fs34}Guild Notice\N{\fs20}Rewards: five coins` | `Ogłoszenie gildii <s1>Nagrody: pięć monet</s1>` | `Ogłoszenie gildii \| Nagrody: pięć monet` | W9: dwukropek nie zabiera słowa treści | nie |
+| 17 | szyld z 6 wersami w 6 kolorach | bez znaczników | jak dziś | 5 granic, ponad limit | – |
+| 18 | jeden mówca z dwoma akcentami i drugi mówca w innym stylu | znaczniki na obu akcentach | akcenty na swoich słowach, mówca według proporcji | W7: lepiej stracić jedną granicę niż wszystkie | tak |
+| 19 | `-Hi.\N{\i1}-Hello.{\i0}` | `– Cześć, witaj.` (kwestie zlane, bez znacznika) | jak dziś, wpis w logu | model złamał umowę, a zgadywanie nie ma podstaw | tak, bez logu |
+| 20 | `I {\i1}did{\i0} wait.` | `Czekałem.` (bez znacznika) | `Czekałem.`, a tagi jak dziś | brak polskiego odpowiednika (pytanie 3) | tak |
+| 21 | `{\i1}thanks{\i0} to {\i1}you{\i0}` | `<s2>tobie</s2> <s1>dzięki</s1>` | jak dziś, wpis w logu | zła kolejność znaczników | tak, bez logu |
+| 22 | `The {\c…}Red{\c…} Sword` | `<s1></s1>Czerwony Miecz` | jak dziś, wpis w logu | pusty znacznik niczego nie mówi | tak, bez logu |
+| 23 | `[A]A [B]Hero Appeared!` | `<s1>Pojawił się bohater!</s1>` | jak dziś, wpis w logu | rodzajnik zniknął, znacznik objął wszystko | tak, bez logu |
+| 24 | jedno zdanie przez dwa wersy, akcent na słowie w drugim | znacznik na słowie | akcent na słowie, podział wiersza dowolny | AniShift dzieli wiersze od nowa | nie, gdy akcent otwiera drugi wers |
+| 25 | polska kwestia rozdzielona na dwa zdania wewnątrz znacznika | `<s1>– Nie. Jeszcze nie.</s1>` | oba zdania w stylu mówcy | znacznik obejmuje całą kwestię | nie |
+| 26 | `{\i1}-Stop.\N{\r}-Why?` | `<s1>– Stój.</s1> – Dlaczego?` | `{\i1}– Stój.{\r} \| – Dlaczego?` | `\r` cofa styl, więc to granica | nie |
+| 27 | `-Hi.\N{\rInny}-Hello.` | bez znaczników | jak dziś | styl nazwany poza zakresem, nie wystąpił w materiale z października | tak |
+| 28 | linia z `\p1` | nie idzie do modelu | bajtowo jak źródło | rysunek to nie tekst | tak |
+| 29 | karaoke `\k` | jak dziś | bajtowo jak źródło | reguła repozytorium | tak |
+| 30 | `Hi {\i1}my {\b1}dear{\b0} friend{\i0}` | `Hej, <s1>mój</s1> drogi <s2>druhu</s2>` | `Hej, {\i1}mój{\b1} drogi {\b0}druhu{\i0}` | zagnieżdżenie: 4 granice, 2 znaczniki | tak |
+| 31 | kolor liter `T{…}h{…}e` | bez znaczników | jak dziś, kolory rozłożone na litery | efekt, nie akcent | tak |
+| 32 | `{\i1}Cafe` + znak łączony + `{\i0} opens` | znacznik na słowie | znak łączony zostaje przy literze | znak złożony jest niepodzielny | rozcięcia nie ma, miejsce akcentu nie |
+| 33 | `Kate{*notka} waits` | bez znaczników | jak dziś | komentarz jest niewidoczny | tak |
+| 34 | `No.\h1\N{\i1}Red\hCafe{\i0}` | `Nr 1 <s1>Czerwona Kawiarnia</s1>` | kursywa na nazwie, `\h` jak dziś | miejsce `\h` poza zakresem | tak |
+| 35 | SRT: `<i>Why</i> are you here?` | `Co ty tu robisz, <s1>czemu</s1>?` | `Co ty tu robisz, <i>czemu</i>?` | W10; dziś model dostaje znacznik na słowach **bez** kursywy | nie |
+| 36 | dowolne z powyższych | Google albo DeepL | jak dziś | bez znaczników (pytanie 4) | tak |
 
-## Warunki sukcesu
+## 5. Drogi rozwiązania
 
-- **S1 (test).** Każdy wiersz katalogu K1–K28 jest testem jednostkowym i przechodzi. K5a, K5b i K26 przechodzą przez `layout_dialogue` albo `tagged_line`.
-- **S2 (pomiar na korpusie).** Spis unikalnych kwestii z akcentem na tym samym zbiorze 254 plików, co w evidence, pokazuje najwyżej 3 kwestie bez znaczników (dziś 77): Joshiraku 04 l. 201, Joshiraku 07 l. 478, Seihantai 05 l. 538, z powodami jak w evidence (prototyp).
-- **S3 (przegląd zmian).** Lista wszystkich linii korpusu (kwestie i szyldy), dla których `marked_text` zmienia się względem stanu sprzed zmiany, jest wypisana i przejrzana. Każda zmiana wynika z cięcia W1 albo W2 (razem z warunkiem W3 w tej samej linii). Zmiana w linii bez takiego cięcia łamie I1.
-- **S4 (regresja bez znaczników).** `python -m scripts.subtitle_quality replay` przed zmianą i po niej, porównane `--compare … --events`, daje zero różnic zdarzeń (W7).
-- **S5 (zapisane odpowiedzi LLM).** Testy integracyjne na `workspace/.quality/experiments/styles` przechodzą bez zmian oczekiwań, a powtórka writera na tych odpowiedziach daje te same 7 wyników co w evidence (B).
-- **S6 (bramki repo).** ruff, ruff format, mypy (także `--platform linux`) i pytest przechodzą.
-- **S7 (ocena człowieka).** Właściciel akceptuje katalog K przed kodem. Po kodzie orkiestrator przegląda listę z S3, a właściciel ocenia w mpv jedną linię dwóch mówców i jedną z zakresem od początku linii z najbliższego tłumaczonego odcinka, który je ma.
+| Droga | Jakość | Koszt | Ryzyko |
+| --- | --- | --- | --- |
+| **A. Brakujące granice jako znaczniki** (rozszerzenie dzisiejszego mechanizmu) | Model widzi całe zdanie i sam wskazuje słowa. W październiku zwrócił znaczniki w 56 z 56 linii; nowych fragmentów na modelu nie sprawdzono. | Małe zmiany w `text.py`, `linebreak.py`, `fitting.py` i jedno zdanie promptu. W całym materiale około 1 100 znaków więcej na 191 plików. | Model zamieni części albo zgubi znacznik: W8, W11, W12. |
+| B. Każda część tłumaczona osobno | Zła, gdy styl zmienia się w środku zdania: model dostaje urwane kawałki, a szyk się nie zmieni. Dobra tylko przy dwóch mówcach. | Więcej rekordów i drugie zasady numerowania linii. | Dwie drogi zależne od rodzaju linii i zgadywanie, która obowiązuje. |
+| C. Dopasowanie po fakcie po słowach i interpunkcji | Działa, gdy liczba zdań albo myślników się zgadza. Plakietki „kto \N imię” nie mają interpunkcji, a to najczęstszy przypadek. Akcentu nie znajdzie. | Nowa heurystyka z własnym strojeniem. | Pewny siebie zły wynik. |
+| D. `\N` wysyłane do modelu | Model trzyma się angielskiego podziału wierszy. | Mała zmiana kodu. | Odwraca decyzję, że wiersze dzieli AniShift. |
+| E. Więcej znaczników (3 i więcej) | Pomaga garstce szyldów: po zmianie A bez pełnych znaczników zostają 24 z 461 linii, część przez limit, część z innych powodów. | Mały. | Gęste znaczniki w prompcie, brak danych, jak radzi sobie model. |
 
-## Nierozstrzygnięte (do decyzji właściciela)
+**Rekomendacja: A.** To ten sam mechanizm, który działa dla akcentu w środku wersu, i jedyny, który zna sens zdania. Nie wprowadza żadnego progu: styl się zmienia albo nie.
 
-- **D1. Czy reguła obejmuje też szyldy?** `marked_text` jest wspólne dla kwestii i szyldów. Według prototypu W2 zmienia 478 unikalnych linii szyldów: 386 dostaje znaczniki (np. `Cakey\N{\c…}Café`, Grand Blue S2E10 l. 491), 90 dostaje dokładniejszy zakres, a 2 linie czatu telefonu (lycoris 07, l. 130 i 172) tracą znaczniki przez limit 4 granic. Szyldy z ponad 2 zakresami (listy, odsłanianie) zostają bez zmian. **Rekomendacja:** tak, jedna reguła dla obu, bo osobna wymagałaby parametru rodzaju linii, a każdą zmianę szyldu i tak wypisuje S3. Dwie utracone linie przyjmujemy: mają więcej niż dwa kolory wersów, więc i dziś znaczniki obejmują tylko część z nich.
-- **D2. Czy W1 ma objąć kolory i krój otwierane blokiem początku linii?** Dziś taki zakres oznaczany jest odwrotnie (na słowach bez koloru) i działa, dopóki szyk zostaje (K18). W kwestiach nie ma przypadku w danych. W szyldach to zwykle styl pozycyjny pierwszego słowa (Yasei: „The”, „A”), gdzie rodzajnik znika w przekładzie. **Rekomendacja:** nie teraz, tylko wyróżnienia `\i \b \u \s`.
-- **D3. Co, gdy wyróżnione słowo nie ma polskiego odpowiednika** (wzmacniające „do”/„did”, K19, D6 w evidence)? Dziś rozkład kładzie styl na zgadniętym słowie. Możliwość: przy nienaruszonych znacznikach z pustym zakresem albo przy jawnym pominięciu postawić oba tagi obok siebie (brak widocznego wyróżnienia, polecenia zachowane). Danych o częstości brak; w 14 realnych liniach ścieżki LLM ani razu. **Rekomendacja:** zostawić jak dziś i wrócić, gdy licznik odrzuceń (odłożony) pokaże skalę.
-- **D4. Zakres obejmujący cały przekład** (rodzajnik źródła znika, K22). Dziś walidacja go odrzuca, a pierwsze polskie słowo dostaje kolor pierwszego słowa źródła. **Rekomendacja:** zostawić. To styl pozycyjny karty tytułowej, a wynik wygląda jak w źródle.
-- **D5. Zmiana oczekiwań istniejących testów.** Pięć testów zapisuje dziś brak znaczników dla przypadków z W1–W2 (lista w planie). **Rekomendacja:** zmienić ich oczekiwania i nazwy zgodnie z K1, K8, K9, K10 i `{\i1}You're{\i0} society's darker side!` → `<s1>You're</s1> society's darker side!`.
+**Zachowanie awaryjne**, od najlepszego do najgorszego:
+
+1. Całe znaczniki: granice na znacznikach.
+2. Model zamienił dwie części z osobnych wersów: granica między częściami (W8).
+3. Znaczniki uszkodzone albo brak: dzisiejsza proporcja, dosunięta do krawędzi słowa, i wpis w logu.
+
+Tekst jest wyświetlany w każdym z tych wypadków.
+
+**Pamięć tłumaczeń.** AniShift jej nie ma, więc nie ma czego przenosić. Znaczniki wchodzą do klucza, po którym w jednym przebiegu łączą się powtórzone szyldy: ten sam tekst w dwóch układach stylów to dwa zapytania, jak dziś.
+
+**Koszt tokenów.** W materiale znaczniki dostaną 452 linie zamiast 332, czyli średnio poniżej jednej nowej na plik. Tekst linii z tagami rośnie o 0,7%, a cały plik mniej. Liczby tokenów nie mierzyłem.
+
+**Inne narzędzia:**
+
+- Subtitle Edit przed tłumaczeniem zdejmuje tagi z początku i końca linii i nie wysyła rysunków, a tagi zależne od miejsca zostawia w tekście ([PR 15262](https://github.com/SubtitleEdit/subtitleedit/pull/15262), scalony 2026-09-24). Znaczniki AniShift robią to samo w prostszym zapisie.
+- API DeepL samo przenosi znaczniki wokół słów (`tag_handling=xml`, [dokumentacja](https://developers.deepl.com/docs/xml-and-html-handling/xml)). AniShift dziś je przed wysłaniem usuwa.
+
+## 6. Rozstrzygnięcia na tę wersję
+
+1. **Plakietki i tytuły zachowują kolejność części ze źródła**, bo rola ma zostać duża, a imię małe. Mówi o tym jedno zdanie promptu.
+2. **Ta sama reguła obejmuje szyldy, także zmianę samego rozmiaru**, bo szyldów z tym błędem jest więcej niż kwestii, a bez rozmiaru większość tytułów zostałaby bez poprawy.
+3. **Wyróżnione słowo bez polskiego odpowiednika: jak dotąd**, czyli styl trafia na zgadnięte słowo. Sprawa wraca, gdy log pokaże, ile takich linii jest naprawdę.
+4. **Google i DeepL bez zmian.** DeepL sam umie przenosić znaczniki, więc przekazanie mu ich to osobne zadanie, gdy właściciel zacznie go używać do napisów.
+
+## 7. Jak sprawdzić poprawkę
+
+- **Testy przypadków:** wiersze tabeli z sekcji 4 są testami w `tests/services/subtitles/test_subtitles_text.py`. Wiersze 1–4 i 13–16 przechodzą też przez cały zapis pliku (`layout_translated`), bo tam widać podział wierszy i działanie `fitting.py`.
+- **Istniejące testy:** pięć testów zapisywało brak znaczników dla przypadków z W1 i W2: wyróżnienie od początku linii (dwa), od początku drugiego wersu, zamknięte i otwarte ponownie na końcu wersu, oraz włączone na styku w stylu kursywnym. Zmieniły oczekiwanie i nazwę. Inne testy zostają bez zmian.
+- **Cały materiał, bez modelu:** bez znaczników 0 różnic wobec stanu sprzed zmiany, 0 zgubionych poleceń, 0 linii, które straciły znaczniki, i nie mniej niż 435 z 461 linii z pełnymi znacznikami. Wyniki są w [evidence.md](evidence.md).
+- **Lista zmian:** każda linia, dla której zmienia się tekst wysyłany do modelu, wypisana i przejrzana przez recenzenta. Lista zostaje poza repozytorium, bo to cudze napisy.
+- **Prawdziwy model:** jeden odcinek z plakietkami i jeden z dwoma mówcami, na słowo właściciela, bo to płatne. Tylko ta próba pokaże, czy model oznacza całą kwestię mówcy i trzyma kolejność części.
+- **Obrazy dla właściciela:** galeria „źródło, przed, po” w `workspace/.quality/cases/34-style-boundaries/review/`.
+
+## 8. Co sprawdzono, a czego nie
+
+Sprawdzone: testy, cały materiał bez modelu ([evidence.md](evidence.md)) i obrazy.
+
+Niesprawdzone:
+
+- Zachowanie modelu na nowych znacznikach i nowym zdaniu promptu: wymaga płatnych zapytań.
+- Częstość przypadków w źródłach SRT.
+- Plakat z #129 w całości: źródłowego MKV nie ma na dysku. Jego zmiana na styku to kolor i rozmiar, więc obejmuje ją W2.
