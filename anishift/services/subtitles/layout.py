@@ -160,7 +160,7 @@ _TOP_ROW: Final[int] = 2
 _BLOCK_SCALE_STEP: Final[float] = 0.05
 """Horizontal scale step at which candidate bounds of text blocks are proposed for the core to score."""
 
-_PART_SCALES: Final[tuple[Scale, ...]] = tuple(Scale(step / 100, step / 100) for step in range(100, 48, -2))
+_PART_SCALES: Final[tuple[Scale, ...]] = tuple(Scale(step / 100, step / 100) for step in range(100, 48, -4))
 """Common scales tried for a sign of many parts, whose letters keep their relative sizes."""
 
 _WHOLE_SIGN_HARMS: Final[tuple[str, ...]] = ("squeeze", "shrink", "squeeze_deep", "shrink_deep", "small")
