@@ -55,7 +55,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   mieści, ucina się od końca, czyli od gatunków. W niskim oknie najpierw znikają linie opisu, a filtry i co najmniej
   jeden wiersz tabeli zostają.
 - **W6. Okładka** jak w Bibliotece: jedna, przy tabeli, idzie za kursorem i myszą. Okładka z MAL wypełnia ramkę przez
-  przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli.
+  przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
+  najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
   ostatnio zmienione. Domyślna to: najpierw wpisy, w których `Pobrane` jest większe od liczby obejrzanych, potem wpisy z
   subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po tytule i remisy używają nazwy, którą
@@ -72,8 +73,8 @@ wierszu pod kursorem.
 - **W10. `+` i `−`** zmieniają liczbę odcinków o jeden. Ostatni odcinek ustawia Obejrzane. `+` na Planowanym, Odłożonym i
   Porzuconym ustawia Oglądam, bo obejrzany odcinek znaczy, że właściciel wrócił do tytułu. `−` z Obejrzanych wraca do
   Oglądam, także przy nieznanej liczbie odcinków. Każda zmiana statusu jest nazwana w komunikacie.
-- **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat podaje ją słowami właściciela: 10 arcydzieło, 9 ma fajny
-  pomysł, 8 coś ją wyróżnia, 7 normalna, 6 przeciętniak, 5 i niżej szkoda czasu.
+- **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat i formularz podają samą liczbę, bez opisu, bo ocena jest
+  właściciela.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
 - **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. `↑↓` wybiera wiersz, `Enter` zapisuje,
   `Esc` wychodzi bez zmian. Klawisze całego panelu (`Tab`, `O`, `K`, `L`, `M`, `U`) w formularzu nie działają.

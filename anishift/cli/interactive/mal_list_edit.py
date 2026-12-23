@@ -7,7 +7,6 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
-from types import MappingProxyType
 from typing import Final
 
 from rich.cells import cell_len
@@ -75,18 +74,6 @@ RATE_HINT: Final[str] = "oceń cyfrą 1\u20130"
 
 _TITLE_CELLS: Final[int] = 10
 """Fewest cells a title keeps in a message; a longer sentence is cut at its end instead."""
-
-_SCORE_WORDS: Final[Mapping[int, str]] = MappingProxyType(
-    {
-        10: "arcydzieło",
-        9: "ma fajny pomysł",
-        8: "coś ją wyróżnia",
-        7: "normalna",
-        6: "przeciętniak",
-        **dict.fromkeys(range(1, 6), "szkoda czasu"),
-    }
-)
-"""The owner's own meaning of every score."""
 
 _BEST_SCORE: Final[int] = 10
 """Score the key 0 gives."""
@@ -449,8 +436,8 @@ class Speech:
 
 
 def score_text(score: int) -> str:
-    """Return *score* with the owner's word for it."""
-    return f"ocena {score}: {_SCORE_WORDS[score]}" if score else "bez oceny"
+    """Return the sentence part about *score*."""
+    return f"ocena {score}" if score else "bez oceny"
 
 
 def entries_text(count: int) -> str:
@@ -654,7 +641,7 @@ class EntryForm:
             status = _label(self.kind, self.status)
         score: str = _UNCHANGED if self._score is None else "brak"
         if self._score:
-            score = f"{self._score}: {_SCORE_WORDS[self._score]}"
+            score = str(self._score)
         return ("Status", status), ("Ocena", score), *((count.label, self._shown(count)) for count in self._counts)
 
     def _shown(self, count: _Count) -> str:

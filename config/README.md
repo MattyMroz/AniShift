@@ -37,7 +37,8 @@ the code:
   `anishift list logout` removes the sign-in, the copy, the queue and the numbers.
 - `mal-covers/` caches the MyAnimeList cover images of the titles shown in the Lista tab, apart from `covers/`
   because MyAnimeList and AniList numbers overlap. `mal-manga-covers/` does the same for manga, whose numbers overlap
-  with those of the anime. The panel keeps each under 64 MB, oldest first.
+  with those of the anime. The panel fetches the covers of the whole list ahead and keeps each folder under
+  320 MB, oldest first.
 
 `ANISHIFT_CONFIG_DIR` replaces this directory entirely, so a test or a second
 account can keep its own preferences and watch state elsewhere.

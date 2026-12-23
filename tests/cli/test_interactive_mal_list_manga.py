@@ -183,7 +183,7 @@ def test_manga_values_without_room_stand_in_the_description(panel: StateControll
         ),
         ("Tokei", "text:c", {"status": "completed"}, (MalStatus.COMPLETED, 7, 0), "Tokei · Przeczytane"),
         ("Neko", "text:-", {"step": -1}, (MalStatus.CURRENT, 99, 2), "Neko · 99/100 · Czytam"),
-        ("Umi", "text:8", {"score": 8}, (MalStatus.CURRENT, 3, 1), "Umi · ocena 8: coś ją wyróżnia"),
+        ("Umi", "text:8", {"score": 8}, (MalStatus.CURRENT, 3, 1), "Umi · ocena 8"),
     ],
 )
 def test_keys_change_chapters_of_the_manga_and_ctrl_z_takes_them_back(  # noqa: PLR0913, PLR0917
@@ -259,7 +259,7 @@ def test_manga_keys_without_effect_answer_with_words_of_reading(
             ("Czytam", "brak", "100/100", "9/10"),
             {"status": "current", "progress": 100, "volumes": 9},
         ),
-        ("Neko", ("down", "text:7"), ("Przeczytane", "7: normalna", "100/100", "2/10"), {"score": 7}),
+        ("Neko", ("down", "text:7"), ("Przeczytane", "7", "100/100", "2/10"), {"score": 7}),
     ],
 )
 def test_the_manga_form_has_chapters_and_volumes_and_saves_only_what_changed(  # noqa: PLR0913, PLR0917

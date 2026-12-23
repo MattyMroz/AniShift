@@ -1209,7 +1209,7 @@ class _Covers:
         self.prepared.extend(mal_ids)
 
 
-def test_covers_are_fetched_only_around_the_cursor_and_once(tmp_path: Path) -> None:
+def test_covers_around_the_cursor_are_fetched_first_and_then_the_whole_list_once(tmp_path: Path) -> None:
     entries: tuple[ListRow, ...] = tuple(
         _entry(number, f"Title {number:03}", updated=number, picture_url=f"https://cdn.myanimelist.net/{number}.jpg")
         for number in range(1, 101)
@@ -1233,8 +1233,8 @@ def test_covers_are_fetched_only_around_the_cursor_and_once(tmp_path: Path) -> N
     tab.body(120, 32, None)
     tab.body(120, 32, None)
 
-    assert len(fetched) == 4
-    assert sorted(path.name for path in tmp_path.glob("*.jpg")) == ["1.jpg", "3.jpg", "4.jpg"]
+    assert [address.rpartition("/")[2] for address in fetched] == [f"{number}.jpg" for number in range(1, 101)]
+    assert len(list(tmp_path.glob("*.jpg"))) == 99
     assert set(covers.prepared) == {1, 3, 4}
     assert "" in tab.body(120, 32, None).plain
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -149,7 +149,7 @@ _COVER_NEIGHBOURS: Final[int] = 3
 _COVER_BYTES: Final[int] = 2 * 1024 * 1024
 """Largest cover file accepted."""
 
-_COVER_STORE_BYTES: Final[int] = 64 * 1024 * 1024
+_COVER_STORE_BYTES: Final[int] = 320 * 1024 * 1024
 """Room of the stored covers and their SIXEL payloads; the oldest go first."""
 
 _COVER_TIMEOUT_S: Final[float] = 15.0
@@ -389,7 +389,7 @@ def _trim(directory: Path, room: int) -> frozenset[int]:
 
 
 class _Fetcher:
-    """Fetch the wanted covers on one thread, newest wish first, keeping the directory inside its room."""
+    """Fetch covers on one thread, the ones by the cursor first and the rest of the list after them."""
 
     def __init__(
         self,
@@ -404,6 +404,7 @@ class _Fetcher:
         self._changed: Callable[[], None] = changed
         self._lock: threading.Lock = threading.Lock()
         self._wanted: dict[int, str] = {}
+        self._later: dict[int, str] = {}
         self._failed: set[int] = set()
         self._busy: bool = False
         self._stored: set[int] | None = None
@@ -418,13 +419,27 @@ class _Fetcher:
         with self._lock:
             self._failed.clear()
 
-    def want(self, addresses: Sequence[tuple[int, str]]) -> None:
+    def want(self, addresses: Iterable[tuple[int, str]]) -> None:
+        missing: dict[int, str] = self._missing(addresses)
+        with self._lock:
+            self._wanted = missing
+        self._start()
+
+    def fill(self, addresses: Iterable[tuple[int, str]]) -> None:
+        """Fetch the covers of the whole list in this order whenever none is wanted by the cursor."""
+        missing: dict[int, str] = self._missing(addresses)
+        with self._lock:
+            self._later = missing
+        self._start()
+
+    def _missing(self, addresses: Iterable[tuple[int, str]]) -> dict[int, str]:
         stored: frozenset[int] = self.stored()
         with self._lock:
-            self._wanted = {
-                mal_id: url for mal_id, url in addresses if mal_id not in stored and mal_id not in self._failed
-            }
-            if not self._wanted or self._busy:
+            return {mal_id: url for mal_id, url in addresses if mal_id not in stored and mal_id not in self._failed}
+
+    def _start(self) -> None:
+        with self._lock:
+            if self._busy or not (self._wanted or self._later):
                 return
             self._busy = True
         self._run_job(self._work)
@@ -432,11 +447,14 @@ class _Fetcher:
     def _work(self) -> None:
         while True:
             with self._lock:
-                if not self._wanted:
+                source: dict[int, str] = self._wanted or self._later
+                if not source:
                     self._busy = False
                     return
-                mal_id: int = next(iter(self._wanted))
-                url: str = self._wanted.pop(mal_id)
+                mal_id: int = next(iter(source))
+                url: str = source[mal_id]
+                self._wanted.pop(mal_id, None)
+                self._later.pop(mal_id, None)
             self._fetch(mal_id, url)
 
     def _fetch(self, mal_id: int, url: str) -> None:
@@ -460,6 +478,10 @@ class _Fetcher:
 
 
 # ── Tab ───────────────────────────────────────────────────────────────────────
+
+
+def _addresses(titles: Iterable[MalTitle]) -> list[tuple[int, str]]:
+    return [(title.mal_id, title.picture_url) for title in titles if title.picture_url]
 
 
 def _gone(view: KindView, lost: Set[int]) -> str:
@@ -509,6 +531,8 @@ class MalListTab:
         self._seen: int | None = None
         self._pressed: tuple[str, float] = ("", 0.0)
         self._cover_id: int | None = None
+        self._filled_filter: ListFilter | None = None
+        self._filled_rows: Mapping[int, ListRow] | None = None
         self._working: bool = False
         self._dirty: bool = False
         self._revision: int = 0
@@ -1426,7 +1450,10 @@ class MalListTab:
         )
         titles: list[MalTitle] = [view.shown[index].title for index in near]
         fetcher: _Fetcher = self._fetchers[view.kind]
-        fetcher.want([(title.mal_id, title.picture_url) for title in titles if title.picture_url])
+        fetcher.want(_addresses(titles))
+        if self._filled_filter is not view.filter or self._filled_rows is not view.rows:
+            self._filled_filter, self._filled_rows = view.filter, view.rows
+            fetcher.fill(_addresses([*(row.title for row in view.shown), *(row.title for row in view.rows.values())]))
         stored: frozenset[int] = fetcher.stored()
         store.images.prepare(title.mal_id for title in titles if title.mal_id in stored)
 

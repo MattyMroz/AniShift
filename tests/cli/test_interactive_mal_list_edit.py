@@ -236,12 +236,12 @@ def _edits(owner: _Editing) -> list[dict[str, object]]:
         ("Hotel", "text:+", {"step": 1}, "5/12", "Hotel · 5/12 · Oglądam"),
         ("Foxtrot", "text:+", {"step": 1}, "1/1", "Foxtrot · 1/1 · Obejrzane · oceń cyfrą 1\u20130"),
         ("Golf", "text:-", {"step": -1}, "39/?", "Golf · 39/? · Oglądam"),
-        ("Alpha", "text:0", {"score": 10}, "10", "Alpha · ocena 10: arcydzieło"),
-        ("Alpha", "text:9", {"score": 9}, "9", "Alpha · ocena 9: ma fajny pomysł"),
-        ("Bravo", "text:8", {"score": 8}, "8", "Bravo · ocena 8: coś ją wyróżnia"),
-        ("Alpha", "text:7", {"score": 7}, "7", "Alpha · ocena 7: normalna"),
-        ("Alpha", "text:6", {"score": 6}, "6", "Alpha · ocena 6: przeciętniak"),
-        *(("Alpha", f"text:{n}", {"score": n}, str(n), f"Alpha · ocena {n}: szkoda czasu") for n in range(1, 6)),
+        ("Alpha", "text:0", {"score": 10}, "10", "Alpha · ocena 10"),
+        ("Alpha", "text:9", {"score": 9}, "9", "Alpha · ocena 9"),
+        ("Bravo", "text:8", {"score": 8}, "8", "Bravo · ocena 8"),
+        ("Alpha", "text:7", {"score": 7}, "7", "Alpha · ocena 7"),
+        ("Alpha", "text:6", {"score": 6}, "6", "Alpha · ocena 6"),
+        *(("Alpha", f"text:{n}", {"score": n}, str(n), f"Alpha · ocena {n}") for n in range(1, 6)),
         ("Alpha", "text:c", {"status": "completed"}, "13/13", "Alpha · 13/13 · Obejrzane"),
         ("Alpha", "text:C", {"status": "completed"}, "13/13", "Alpha · 13/13 · Obejrzane"),
         ("Echo", "text:c", {"status": "completed"}, "12/12", "Echo · 12/12 · Obejrzane · oceń cyfrą 1\u20130"),
@@ -375,7 +375,7 @@ def test_space_and_a_mark_entries_and_a_key_changes_only_those(panel: StateContr
     ]
     assert _said(panel).startswith(f"Zmieniono 2 wpisy · Obejrzane 1 · {_UNDO}")
     _keys(panel, "text:c", "text:0")
-    assert _said(panel).startswith(f"Zmieniono 2 wpisy · ocena 10: arcydzieło · {_UNDO}")
+    assert _said(panel).startswith(f"Zmieniono 2 wpisy · ocena 10 · {_UNDO}")
     assert [owner.listed(name) for name in ("Alpha", "Charlie", "Delta")] == [
         (MalStatus.COMPLETED, 10, 13),
         (MalStatus.COMPLETED, 10, 12),
@@ -450,7 +450,7 @@ def test_20_entries_change_without_a_question(monkeypatch: pytest.MonkeyPatch) -
     _keys(panel, "text:a", "text:8")
 
     assert {owner.listed(row.title.name)[1] for row in owner.entries} == {8}
-    assert _said(panel).startswith(f"Zmieniono 20 wpisów · ocena 8: coś ją wyróżnia · {_UNDO}")
+    assert _said(panel).startswith(f"Zmieniono 20 wpisów · ocena 8 · {_UNDO}")
     panel.close()
 
 
@@ -741,7 +741,7 @@ def test_the_form_shows_the_entry_in_the_rows_of_the_settings(panel: StateContro
     panel.handle_key("enter")
     lines: list[str] = [line.strip() for line in _frame(panel).splitlines() if line.strip()]
 
-    assert lines[2:6] == ["Alpha", f"{POINTER} Status · Oglądam", "Ocena · 8: coś ją wyróżnia", "Odcinki · 2/13"]
+    assert lines[2:6] == ["Alpha", f"{POINTER} Status · Oglądam", "Ocena · 8", "Odcinki · 2/13"]
     assert lines[6] == "↑↓ wybierz · ←→ zmień · Enter zapisz · Esc anuluj"
     assert panel.cover() is None
 
@@ -749,23 +749,23 @@ def test_the_form_shows_the_entry_in_the_rows_of_the_settings(panel: StateContro
 @pytest.mark.parametrize(
     ("name", "keys", "values", "edit"),
     [
-        ("Alpha", ("down", "text:9"), ("Oglądam", "9: ma fajny pomysł", "2/13"), {"score": 9}),
-        ("Alpha", ("down", "text:0"), ("Oglądam", "10: arcydzieło", "2/13"), {"score": 10}),
+        ("Alpha", ("down", "text:9"), ("Oglądam", "9", "2/13"), {"score": 9}),
+        ("Alpha", ("down", "text:0"), ("Oglądam", "10", "2/13"), {"score": 10}),
         ("Alpha", ("down", *["left"] * 12), ("Oglądam", "brak", "2/13"), {"score": 0}),
-        ("Alpha", ("down", *["right"] * 9), ("Oglądam", "10: arcydzieło", "2/13"), {"score": 10}),
-        ("Alpha", ("right",), ("Obejrzane", "8: coś ją wyróżnia", "13/13"), {"status": "completed", "progress": 13}),
-        ("Alpha", ("right", "right"), ("Odłożone", "8: coś ją wyróżnia", "2/13"), {"status": "on_hold"}),
-        ("Alpha", ("down", "down", "right"), ("Oglądam", "8: coś ją wyróżnia", "3/13"), {"status": 1, "progress": 3}),
-        ("Alpha", ("down", "down", "text:1", "text:3"), ("Oglądam", "8: coś ją wyróżnia", "13/13"), {"progress": 13}),
-        ("Alpha", ("down", "down", "text:9", "text:9"), ("Oglądam", "8: coś ją wyróżnia", "13/13"), {"progress": 13}),
-        ("Alpha", ("down", "down", "text:1", "text:0", "backspace"), ("Oglądam", "8: coś ją wyróżnia", "1/13"), {}),
+        ("Alpha", ("down", *["right"] * 9), ("Oglądam", "10", "2/13"), {"score": 10}),
+        ("Alpha", ("right",), ("Obejrzane", "8", "13/13"), {"status": "completed", "progress": 13}),
+        ("Alpha", ("right", "right"), ("Odłożone", "8", "2/13"), {"status": "on_hold"}),
+        ("Alpha", ("down", "down", "right"), ("Oglądam", "8", "3/13"), {"status": 1, "progress": 3}),
+        ("Alpha", ("down", "down", "text:1", "text:3"), ("Oglądam", "8", "13/13"), {"progress": 13}),
+        ("Alpha", ("down", "down", "text:9", "text:9"), ("Oglądam", "8", "13/13"), {"progress": 13}),
+        ("Alpha", ("down", "down", "text:1", "text:0", "backspace"), ("Oglądam", "8", "1/13"), {}),
         ("Alpha", ("down", "down", "text:1", "up", "down", "text:2", "text:4"), ("Oglądam", "", "13/13"), {}),
-        ("Golf", ("down", "down", "left"), ("Oglądam", "9: ma fajny pomysł", "39/?"), {"progress": 39}),
+        ("Golf", ("down", "down", "left"), ("Oglądam", "9", "39/?"), {"progress": 39}),
         ("Delta", ("down", "down", "text:0"), ("Oglądam", "brak", "0/1"), {"status": 1, "progress": 0}),
         ("Delta", ("down", "down", "text:0", "text:1"), ("Obejrzane", "brak", "1/1"), None),
         ("Bravo", ("right",), ("Obejrzane", "brak", "1/?"), {"status": "completed"}),
-        ("Alpha", ("right", "left"), ("Oglądam", "8: coś ją wyróżnia", "2/13"), None),
-        ("Alpha", (), ("Oglądam", "8: coś ją wyróżnia", "2/13"), None),
+        ("Alpha", ("right", "left"), ("Oglądam", "8", "2/13"), None),
+        ("Alpha", (), ("Oglądam", "8", "2/13"), None),
     ],
 )
 def test_the_form_shows_every_step_and_saves_only_what_changed(  # noqa: PLR0913, PLR0917
@@ -816,7 +816,7 @@ def test_a_score_from_the_form_never_moves_the_episodes_marked_on_the_phone(
     panel._mal.changed()
     _keys(panel, "enter")
     assert owner.sent() == []
-    assert tuple(_form(panel).values()) == ("Oglądam", "9: ma fajny pomysł", "9/13")
+    assert tuple(_form(panel).values()) == ("Oglądam", "9", "9/13")
     _keys(panel, "enter")
 
     assert owner.listed("Alpha") == (MalStatus.CURRENT, 9, 9)
@@ -832,7 +832,7 @@ def test_a_form_of_an_entry_changed_meanwhile_saves_nothing_and_shows_the_new_va
     _keys(panel, "enter")
 
     assert owner.sent() == []
-    assert tuple(_form(panel).values()) == ("Obejrzane", "8: coś ją wyróżnia", "13/13")
+    assert tuple(_form(panel).values()) == ("Obejrzane", "8", "13/13")
     assert "Alpha · zmieniono na MAL, nic nie zapisano · Enter zapisuje to, co widać" in _frame(panel)
     _keys(panel, "enter")
     assert owner.sent() == []
@@ -849,7 +849,7 @@ def test_a_form_of_marked_entries_keeps_its_choices_when_one_of_them_changed_mea
     _keys(panel, "enter")
     assert owner.sent() == []
     assert "Bravo · zmieniono na MAL" in _frame(panel)
-    assert _form(panel)["Ocena"] == "7: normalna"
+    assert _form(panel)["Ocena"] == "7"
     _keys(panel, "enter")
 
     assert (owner.listed("Alpha"), owner.listed("Bravo")) == ((MalStatus.CURRENT, 7, 2), (MalStatus.CURRENT, 7, 5))
@@ -1108,7 +1108,7 @@ def test_marked_entries_open_a_form_where_every_row_starts_unchanged(panel: Stat
             ("down", "right", "right"),
             (MalStatus.CURRENT, 1, 2),
             (MalStatus.COMPLETED, 1, 1),
-            ("bez zmian", "1: szkoda czasu", "bez zmian"),
+            ("bez zmian", "1", "bez zmian"),
         ),
     ],
 )
@@ -1134,7 +1134,7 @@ def test_the_form_of_more_than_20_entries_asks_before_it_saves(monkeypatch: pyte
     _keys(panel, "text:a", "enter", "down", "text:7", "enter")
     assert "Zmienić 25 wpisów? Enter jeszcze raz" in _frame(panel)
     panel.handle_key("escape")
-    assert _form(panel)["Ocena"] == "7: normalna"
+    assert _form(panel)["Ocena"] == "7"
     _keys(panel, "enter", "right", "enter")
     assert owner.sent() == []
     _keys(panel, "enter")
@@ -1188,7 +1188,7 @@ def test_n_searches_mal_and_adds_a_title_only_after_the_form_is_saved(panel: Sta
             },
         )
     ]
-    assert _said(panel).startswith(f"Dodano Kuroi Tokei · Planowane · ocena 8: coś ją wyróżnia · {_UNDO}")
+    assert _said(panel).startswith(f"Dodano Kuroi Tokei · Planowane · ocena 8 · {_UNDO}")
     assert "Planowane" in _line(panel, "Kuroi Tokei")
     _keys(panel, "undo")
     assert _said(panel).startswith("Cofnięto dodanie: Kuroi Tokei")
