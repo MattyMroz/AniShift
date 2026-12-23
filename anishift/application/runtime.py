@@ -606,6 +606,13 @@ def _palantir_translation_config(settings: Settings, snapshot: RunSettingsSnapsh
 
 
 def _tts_config(settings: Settings, snapshot: RunSettingsSnapshot) -> TtsConfig:
+    if snapshot.tts_voice_missing:
+        context = ErrorContext(
+            code=ErrorCode.TTS_CONFIG_INVALID,
+            message="Nie wybrano głosu ElevenLabs",
+            suggestion="Wybierz głos w Ustawienia → Lektor → Głos",
+        )
+        raise ConfigError(context=context)
     concurrency: int = snapshot.tts_request_concurrency
     config: TtsConfig = TtsConfig(
         engine_id=snapshot.tts_profile_id,

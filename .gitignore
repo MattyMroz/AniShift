@@ -291,6 +291,7 @@ workspace/**
 external/bin/*
 external/fonts/
 config/settings.json
+config/settings.json.lock
 config/presets.json
 config/watch/
 config/qbittorrent/

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,14 +23,16 @@ def _prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, settings: UserSett
             font.write_bytes(b"font")
         return subprocess.CompletedProcess(command, code, b"", b"")
 
-    def _save(value: UserSettings) -> None:
-        seen["saved"] = value
+    def _update(current: UserSettings, change: Callable[[UserSettings], None]) -> UserSettings:
+        change(settings)
+        seen["saved"] = settings
+        return settings
 
     monkeypatch.setattr(fonts, "external_dir", lambda: tmp_path)
     monkeypatch.setattr(shutil, "which", lambda name: f"C:/tools/{name}.exe")
     monkeypatch.setattr(subprocess, "run", _run)
     monkeypatch.setattr(fonts, "load_user_settings", lambda: settings)
-    monkeypatch.setattr(fonts, "save_user_settings", _save)
+    monkeypatch.setattr(fonts, "update_user_settings", _update)
     return seen
 
 

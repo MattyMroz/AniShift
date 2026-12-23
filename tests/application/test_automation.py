@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import requires_binaries
+from conftest import memory_settings_store, requires_binaries
 from fakes import (
     CollectingRunSink,
     FakeMediaProbe,
@@ -146,6 +146,7 @@ from anishift.paths import (
 from anishift.platform.binaries import Binary
 from anishift.platform.directory_watch import DirectoryChange
 from anishift.platform.local_control import (
+    MAX_FRAME_BYTES,
     ControlClient,
     ControlError,
     ControlErrorCode,
@@ -155,7 +156,14 @@ from anishift.platform.local_control import (
     control_endpoint,
 )
 from anishift.platform.recycle_worker import RecycleResult
-from anishift.services.catalog import AniListCatalog, AniZipCatalog
+from anishift.services.catalog import (
+    AniListCatalog,
+    AniZipCatalog,
+    BroadcastSeason,
+    EpisodeAiring,
+    SeasonName,
+    SeasonTitle,
+)
 from anishift.services.http_requests import RequestControl
 from anishift.services.media import DefaultMediaProbe
 from anishift.services.torrents import (
@@ -1037,6 +1045,76 @@ def test_download_failure_and_dedup_cross_owner_ipc_and_qbittorrent_http(  # noq
 
 
 @pytest.mark.integration
+def test_season_titles_cross_the_resident_channel_and_fit_one_frame(tmp_path: Path) -> None:
+    pages: list[int] = []
+    broken: list[bool] = [False]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        page: int = json.loads(request.content)["variables"]["page"]
+        pages.append(page)
+        if broken[0] and page == 2:
+            return httpx.Response(503)
+        media: list[dict[str, object]] = [
+            {
+                "id": number,
+                "title": {"romaji": "R" * 90, "english": "E" * 90, "native": "作" * 40},
+                "synonyms": ["S" * 60] * 4,
+                "startDate": {"year": 2027, "month": 1, "day": 9},
+                "season": "WINTER",
+                "format": "TV",
+                "status": "NOT_YET_RELEASED",
+                "coverImage": {"extraLarge": "https://s4.anilist.co/" + "c" * 80},
+                "idMal": number,
+                "genres": ["Action", "Adventure", "Comedy", "Fantasy"],
+                "trailer": {"id": "dQw4w9WgXcQ", "site": "youtube"},
+                "studios": {"nodes": [{"name": "Studio"}]},
+                "nextAiringEpisode": {"airingAt": 1_799_500_000, "episode": 1},
+            }
+            for number in range((page - 1) * 50 + 1, page * 50 + 1)
+        ]
+        return httpx.Response(200, json={"data": {"Page": {"pageInfo": {"hasNextPage": page < 3}, "media": media}}})
+
+    season: BroadcastSeason = BroadcastSeason(2027, SeasonName.WINTER)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        network: _TorrentNetwork = _TorrentNetwork()
+        acquisition: AcquisitionService = AcquisitionService(
+            source=network,
+            client=cast("TorrentClient", network),
+            workspace_root=tmp_path,
+            parse_name=parse_release_name,
+            title_catalog=AniListCatalog(http),
+        )
+        service: AppService = _real_service(tmp_path, acquisition=acquisition)
+        owner: AutomationOwner = _owner(service, WatchStateStore(tmp_path / "control" / WATCH_STATE_FILE_NAME))
+        thread: threading.Thread = _serving(owner)
+        key: bytes = os.urandom(32)
+        endpoint: str = control_endpoint(tmp_path)
+        server: ControlServer = ControlServer(endpoint, key, owner.handle, on_disconnect=owner.disconnect)
+        session: ResidentSession = ResidentSession(tmp_path, lambda: ControlClient(endpoint, key))
+        try:
+            titles: tuple[SeasonTitle, ...] = session.season_titles(season)
+            assert [title.candidate.anilist_id for title in titles] == list(range(1, 151))
+            assert titles[0].next_airing == EpisodeAiring(1, datetime.fromtimestamp(1_799_500_000, tz=UTC))
+            assert titles[0].trailer_url() == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            answer: bytes = json.dumps([encode_view(title) for title in titles], ensure_ascii=False).encode()
+            assert len(answer) < MAX_FRAME_BYTES // 2
+            assert session.season_titles(season) == titles
+            assert pages == [1, 2, 3]
+            broken[0] = True
+            with pytest.raises(ControlError):
+                session.season_titles(season, refresh=True)
+            assert pages == [1, 2, 3, 1, 2]
+            assert session.season_titles(season) == titles
+        finally:
+            session.close()
+            server.close()
+            owner.request_shutdown()
+            thread.join(_TIMEOUT_S)
+            service.close()
+        assert not thread.is_alive()
+
+
+@pytest.mark.integration
 def test_panel_search_and_download_use_the_resident_and_durable_receipts(tmp_path: Path) -> None:
     network: _TorrentNetwork = _TorrentNetwork()
     acquisition: AcquisitionService = AcquisitionService(
@@ -1491,7 +1569,7 @@ def _real_service(
         handler_factory=unused if handler_factory is None else handler_factory,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         acquisition=acquisition,
     )
 

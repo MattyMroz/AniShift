@@ -7,7 +7,7 @@ import pytest
 from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
 from anishift.services.subtitles.errors import SubtitleError
-from anishift.services.subtitles.geometry import RenderProfile
+from anishift.services.subtitles.geometry import RenderProfile, measure_text, wrap_text
 from anishift.services.subtitles.layout import Flag
 from anishift.services.subtitles.linebreak import (
     MAX_DIALOGUE_WORDS,
@@ -28,9 +28,9 @@ _TRANSLATION = "Wczoraj widziałem ogromnego smoka daleko stąd, a potem jeszcze
 _LAID_OUT = r"Wczoraj widziałem ogromnego smoka daleko\Nstąd, a potem jeszcze dwa inne smoki."
 
 
-def _profile(*, margin: int = 0, size: float = 50.0) -> RenderProfile:
+def _profile(*, margin: int = 0, size: float = 50.0, wrap: int = 0) -> RenderProfile:
     subs: SSAFile = SSAFile()
-    subs.info.update({"PlayResX": "1920", "PlayResY": "1080", "WrapStyle": "0"})
+    subs.info.update({"PlayResX": "1920", "PlayResY": "1080", "WrapStyle": str(wrap)})
     subs.styles["Default"] = SSAStyle(fontname="Arial", fontsize=size, marginl=margin, marginr=margin)
     return RenderProfile.from_subs(subs, None)
 
@@ -215,6 +215,35 @@ def test_layout_dialogue_leaves_a_line_far_over_the_word_limit_unbroken_quickly(
     assert "\\N" not in layout.text
     assert NO_WRAP not in layout.text
     assert visible_text(layout.text) == text.strip()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wrap", [0, 2])
+@pytest.mark.parametrize("tags", ["", r"{\q2}"])
+def test_layout_dialogue_leaves_a_line_no_layout_can_hold_to_the_wrapping_of_the_player(wrap: int, tags: str) -> None:
+    text: str = " ".join([_TRANSLATION] * 3)
+    profile: RenderProfile = _profile(size=110.0, wrap=wrap)
+    event: SSAEvent = SSAEvent(text=tags + "x")
+
+    layout: DialogueLayout = layout_dialogue(event, text, profile)
+
+    shown: str = wrap_text(event, layout.text, profile)
+    assert visible_text(layout.text) == text
+    assert Flag.OUTSIDE in layout.flags
+    assert max(measure_text(event, shown, profile).line_widths) <= profile.play_res_x
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("speakers", [(_TRANSLATION * 2, "Tak."), ("Tak.", _TRANSLATION * 2)])
+def test_layout_dialogue_keeps_each_speaker_on_an_own_line_when_the_player_wraps(speakers: tuple[str, str]) -> None:
+    profile: RenderProfile = _profile(size=110.0)
+    event: SSAEvent = SSAEvent(text="x")
+
+    layout: DialogueLayout = layout_dialogue(event, " ".join(f"– {line}" for line in speakers), profile)
+
+    shown: str = wrap_text(event, layout.text, profile)
+    assert layout.text.split(r"\N") == [f"– {line}" for line in speakers]
+    assert max(measure_text(event, shown, profile).line_widths) <= profile.play_res_x
 
 
 @pytest.mark.unit

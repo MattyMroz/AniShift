@@ -193,6 +193,7 @@ class RunSettingsSnapshot:
     voice_mix_offset_db: float = 0.0
     original_gain_db: float = 0.0
     sign_narration: str = "off"
+    tts_voice_missing: bool = False
 
     def __post_init__(self) -> None:
         _validate_profile_settings(self)
