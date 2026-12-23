@@ -1325,7 +1325,10 @@ class StateController:
 
     def _show_removal(self, batch: str, tabs: tuple[int, ...]) -> None:
         removal: Removal = self._removals[batch]
-        if self._tab not in tabs or self._stop.is_set():
+        if self._stop.is_set():
+            return
+        if self._tab not in tabs:
+            self._show_standing()
             return
         self._notify(self._deletes.notice(removal))
         self._notice_persistent = True
@@ -1377,7 +1380,9 @@ class StateController:
         rows: Mapping[tuple[str, str], tuple[str, ...]],
     ) -> None:
         self._cancelled.update(targets)
-        self._ended.update((row, target) for target, covered in rows.items() for row in covered)
+        self._ended.update(
+            (row, target) for target, covered in rows.items() if target[0] == "info_hash" for row in covered
+        )
         self._marks.clear()
         self._selected = min(self._selected, max(len(self._processing_rows()) - 1, 0))
         self._notify("")

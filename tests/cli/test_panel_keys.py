@@ -1351,6 +1351,32 @@ def test_a_cancelled_episode_that_was_already_published_comes_back_with_a_senten
     assert probe.panel._notice == ""
 
 
+def test_a_cancelled_run_of_a_downloaded_episode_is_not_called_ready(
+    build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe: _Probe = build("processing_run")
+    session: ResidentSession = cast("ResidentSession", _Library())
+    row: dict[str, object] = {**_run(), "admission_id": "a-1", "handed_off": True, "info_hash": "hash"}
+    probe.panel._snapshot = {**probe.panel._snapshot, "materials": [row]}
+    monkeypatch.setattr(probe.panel, "_cancel_hidden", lambda *_: None)
+    probe.panel.handle_key("delete")
+    assert probe.panel._cancelled == {("run_id", "run")}
+    ended: dict[str, object] = {**row, "stage": "waiting", "reason": "processing_failed", "state": "cancelled"}
+    probe.panel._receive(session, {"event": "state_changed", "payload": {"materials": [ended]}})
+    assert "gotowy" not in probe.panel._notice
+
+
+def test_a_cancel_refused_after_leaving_processing_is_named_in_the_library(build: Callable[[str], _Probe]) -> None:
+    probe: _Probe = build("processing_download")
+    target: tuple[str, str] = ("info_hash", "hash")
+    probe.panel._parent = cast("ResidentSession", _RefusingOwner())
+    probe.panel._cancelled.add(target)
+    probe.panel._removals["del"] = Removal(single=True)
+    probe.panel._switch_tab(_Tab.FILES)
+    StateController._cancel_hidden(probe.panel, (target,), "del", {target: ("one",)})
+    assert probe.panel._notice == probe.panel._deletes.refusals["one"]
+
+
 def test_a_ready_episode_of_a_partly_cancelled_pack_brings_no_sentence(build: Callable[[str], _Probe]) -> None:
     probe: _Probe = build("processing_download")
     session: ResidentSession = cast("ResidentSession", _Library())
