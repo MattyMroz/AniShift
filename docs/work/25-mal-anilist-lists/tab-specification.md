@@ -99,6 +99,8 @@ wierszu pod kursorem.
     miniętych po drodze MAL nie dostaje, bo samo przejście przez Obejrzane ustawiłoby pełną liczbę i datę końca.
     Komunikat po wyjściu mówi, co zapisano, i podpowiada `Ctrl+Z`. Wyjątkiem jest koniec procesu w tle, który od tej
     chwili nie przyjmuje zmian listy.
+  - Zmiana konta MAL albo wylogowanie zamyka otwarty formularz bez zapisu, a panel to mówi, bo wpisy należą do
+    poprzedniego konta.
   - Wyjście bez żadnej zmiany niczego nie wysyła. Tytuł spoza listy wchodzi na nią po `Enter` albo gdy właściciel coś
     w formularzu zmienił; `Esc` bez zmian go nie dodaje i mówi to.
   - Status: `←→` po pięciu statusach. Wybranie Obejrzane wpisuje pełną liczbę odcinków.

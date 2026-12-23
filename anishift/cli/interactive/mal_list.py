@@ -171,6 +171,9 @@ _LEAVE_KEYS: Final[frozenset[str]] = frozenset({"escape", "interrupt"})
 _FORM_WAITS: Final[str] = "Nic nie zapisano · formularz czeka na Enter"
 """Sentence of a form that stayed open behind another tab, because nobody answered its question."""
 
+_OTHER_ACCOUNT: Final[str] = "Zmieniono konto MyAnimeList · formularz zamknięty, nic nie zapisano"
+"""News of a form closed because its entries belong to the account signed in before."""
+
 _ALL_LEFT: Final[str] = "Zaznaczonych wpisów nie ma już na liście"
 """Answer to a form of marked entries that all left the list."""
 
@@ -749,6 +752,9 @@ class MalListTab:
         if self._account is not None and status.account != self._account:
             self._undo.clear()
             self._sending.clear()
+            if self._form is not None:
+                self._form = self._speech.question = None
+                self._speech.warn(Message(_OTHER_ACCOUNT))
         self._account = status.account
 
     def _overlay(self, kind: MalKind) -> None:

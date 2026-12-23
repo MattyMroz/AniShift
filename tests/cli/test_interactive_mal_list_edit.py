@@ -1018,6 +1018,22 @@ def test_marked_entries_that_left_the_list_are_counted_in_the_answer(
     assert said in _frame(panel)
 
 
+def test_a_change_of_the_account_closes_the_form_without_sending_and_says_so(
+    panel: StateController, owner: _Editing
+) -> None:
+    owner.account = 1
+    panel._mal.changed()
+    _on(panel, "Alpha")
+    _keys(panel, "enter", "down", "text:9")
+    owner.account = 2
+    panel._mal.changed()
+
+    assert panel._mal._form is None
+    assert _said(panel) == "Zmieniono konto MyAnimeList · formularz zamknięty, nic nie zapisano"
+    _keys(panel, "down", "up", "escape")
+    assert owner.sent() == []
+
+
 def test_a_held_escape_never_saves_values_nobody_has_read(
     panel: StateController, owner: _Editing, moments: list[float]
 ) -> None:
