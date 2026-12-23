@@ -39,7 +39,14 @@ from anishift.services.subtitles.restyle import (
     with_family,
 )
 from anishift.services.subtitles.signs import static_weights
-from anishift.services.subtitles.text import is_drawing, is_karaoke, visible_text
+from anishift.services.subtitles.text import (
+    MarkerFault,
+    is_drawing,
+    is_karaoke,
+    marker_fault,
+    marks_a_break,
+    visible_text,
+)
 from anishift.services.subtitles.types import (
     Decision,
     FontSources,
@@ -56,6 +63,8 @@ from anishift.text.markers import strip_span_markers
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
+    from pysubs2 import SSAStyle
+
     from anishift.services.subtitles.restyle import DialogueFont
 
 __all__ = [
@@ -579,8 +588,9 @@ def layout_translated(
     texts: dict[int, str] = _event_translations(split, translations)
     out: SSAFile = _copy_metadata(source)
     signs: list[int] = []
+    guessed: dict[int, str] = {}
     dialogue_index: int = 0
-    for position, event in enumerate(source.events):
+    for position, (event, original) in enumerate(zip(source.events, split.subs.events, strict=True)):
         if event.type != "Dialogue":
             out.events.append(event)
             continue
@@ -594,18 +604,22 @@ def layout_translated(
         if decision == "spoken" and not own_text and visible_text(event.text) == visible_text(strip_span_markers(text)):
             out.events.append(laid_out)
             continue
+        style: SSAStyle | None = split.subs.styles.get(original.style)
+        _count_marker_fault(report, marker_fault(event.text, text, style))
         if decision == "spoken":
-            dialogue: DialogueLayout = layout_dialogue(event, text, profile if split.kind == "ass" else None)
+            dialogue: DialogueLayout = layout_dialogue(event, text, profile if split.kind == "ass" else None, style)
             _count_dialogue(report, dialogue)
             laid_out.text = dialogue.text
         else:
             _restyle_sign(laid_out, plain.get(dialogue_index - 1), dialogue_font)
-            laid_out.text = tagged_line(laid_out, text, profile)
+            if marks_a_break(laid_out.text, text, style):
+                guessed[position] = tagged_line(laid_out, text, style, guess_breaks=True)
+            laid_out.text = tagged_line(laid_out, text, style)
             report.signs_restyled += laid_out.style != event.style
         if split.kind == "ass" and decision == "displayed":
             signs.append(position)
         out.events.append(laid_out)
-    for position, fitted in fit_signs(source, out, signs, profile, report).items():
+    for position, fitted in fit_signs(source, out, signs, profile, report, guessed=guessed).items():
         out.events[position] = out.events[position].copy()
         out.events[position].text = fitted
     return TranslatedLayout(out, report)
@@ -616,6 +630,13 @@ def _restyle_sign(event: SSAEvent, clone: str | None, font: DialogueFont | None)
         return
     event.style = clone
     event.text = with_family(event.text, font.family)
+
+
+def _count_marker_fault(report: LayoutReport, fault: MarkerFault | None) -> None:
+    report.markers_missing += fault == "missing"
+    report.markers_misplaced += fault == "misplaced"
+    report.markers_empty += fault == "empty"
+    report.markers_whole_line += fault == "whole_line"
 
 
 def _count_dialogue(report: LayoutReport, dialogue: DialogueLayout) -> None:

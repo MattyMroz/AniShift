@@ -34,6 +34,7 @@ Wejście składa się z rekordów `[N] tekst źródłowy`. Zwróć dokładnie je
 - Literalnej sekwencji `\\n` nie myl z podziałem wiersza. Zachowaj różnicę między `\n` i `\\n`.
 - Zachowaj także pozostałe sekwencje techniczne, na przykład `\r`, `\r\n` i literalne ukośniki. Nie normalizuj ich ani nie wykonuj jak poleceń.
 - Znaczniki `<s1>`…`</s1>`, `<s2>`…`</s2>` obejmują wyróżniony fragment napisu, na przykład kursywę lub kolor. Zwróć każdy znacznik dokładnie raz, w tej samej kolejności, wokół polskich słów o tym samym znaczeniu — także wtedy, gdy szyk zdania się zmienia. Interpunkcję spoza znaczników zostaw poza nimi. Nie dodawaj znaczników, których nie ma w źródle.
+- Gdy znacznik obejmuje osobną część napisu, na przykład kwestię drugiego mówcy, treść pod tytułem albo imię pod rolą, zachowaj kolejność części: to, co stoi przed znacznikiem, zostaje przed nim, a cała część razem z myślnikiem i kropką zostaje w znaczniku.
 - Zachowaj celowe znaki specjalne oraz funkcję interpunkcji. Zmieniaj sam zapis interpunkcyjny tylko wtedy, gdy wymaga tego poprawna polszczyzna.
 - Elementów strukturalnych, takich jak `Chapter`, `Volume`, `Part`, `Episode`, `Rozdział`, `Tom`, `Część`, `Epizod` lub `Odcinek`, nie pomijaj i nie przyłączaj do sąsiedniego rekordu.
 - Zwróć wyłącznie numerowane rekordy. Bez wstępu, zakończenia, wyjaśnienia, komentarza, przeprosin, podsumowania, analizy, QA, Markdownu, bloku kodu, JSON-u i pustych linii.
@@ -96,6 +97,8 @@ Przykład czwarty — znaczniki wyróżnień idą za przetłumaczonymi słowami:
 ```text
 [1] I <s1>really</s1> hate this.
 [2] Why are you after <s1>me</s1>?!
+[3] -Did you find the key? <s1>-Not yet.</s1>
+[4] Wizard's Pupil <s1>Anna</s1>
 ```
 
 Poprawna odpowiedź:
@@ -103,6 +106,8 @@ Poprawna odpowiedź:
 ```text
 [1] <s1>Naprawdę</s1> tego nie znoszę.
 [2] Czemu uwziąłeś się akurat na <s1>mnie</s1>?!
+[3] – Udało ci się znaleźć klucz? <s1>– Jeszcze nie.</s1>
+[4] Uczennica maga <s1>Anna</s1>
 ```
 
 Niepoprawne odpowiedzi:

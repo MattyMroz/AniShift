@@ -111,7 +111,7 @@ class FontSources:
 
 @dataclass(slots=True)
 class LayoutReport:
-    """Counters of one laid-out file: fitted signs, rescue layouts, approximate measurements and restyled styles."""
+    """Counters of one laid-out file: signs, rescue layouts, approximate measurements, styles and refused markers."""
 
     signs_fitted: int = 0
     signs_fallback_screen: int = 0
@@ -130,6 +130,11 @@ class LayoutReport:
     restyled_styles: int = 0
     signs_restyled: int = 0
     sign_sets_scaled: int = 0
+    markers_missing: int = 0
+    markers_misplaced: int = 0
+    markers_empty: int = 0
+    markers_whole_line: int = 0
+    markers_crowding: int = 0
 
 
 @dataclass(frozen=True, slots=True)

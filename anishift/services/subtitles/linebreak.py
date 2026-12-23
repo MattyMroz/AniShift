@@ -68,9 +68,11 @@ class DialogueLayout:
     too_long: bool = False
 
 
-def layout_dialogue(event: SSAEvent, text: str, profile: RenderProfile | None) -> DialogueLayout:
-    """Lay out the unbroken translation ``text`` of a dialogue event with the layout core and place its tags."""
-    tagged: str = tagged_line(event, text, profile)
+def layout_dialogue(
+    event: SSAEvent, text: str, profile: RenderProfile | None, style: SSAStyle | None = None
+) -> DialogueLayout:
+    """Lay out the unbroken translation ``text`` of a dialogue event and place its tags as marked over ``style``."""
+    tagged: str = tagged_line(event, text, style)
     plain: str = visible_text(tagged, preserve_hard_spaces=True)
     words: tuple[str, ...] = tuple(word for word in BREAKABLE_SPACES.split(plain) if word)
     if len(words) > MAX_DIALOGUE_WORDS:
@@ -105,13 +107,12 @@ def _speaker_turns(lines: Sequence[str]) -> tuple[str, ...]:
     return tuple(turns)
 
 
-def tagged_line(event: SSAEvent, text: str, profile: RenderProfile | None) -> str:
-    """Return the event text with the unbroken translation ``text`` in place of its visible text, tags kept."""
+def tagged_line(event: SSAEvent, text: str, style: SSAStyle | None, *, guess_breaks: bool = False) -> str:
+    """Return the event text with the translation ``text``, its span markers read over the ``style`` they came from."""
     plain: str = strip_span_markers(text)
     if visible_text(event.text) == visible_text(plain):
         return event.text
-    style: SSAStyle | None = profile.styles.get(event.style) if profile is not None else None
-    return replace_visible_text(event.text, restore_markers(text, (plain,))[0], style)
+    return replace_visible_text(event.text, restore_markers(text, (plain,))[0], style, guess_breaks=guess_breaks)
 
 
 def tagged_measure(event: SSAEvent, tagged: str, profile: RenderProfile) -> Measure:

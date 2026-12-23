@@ -5,11 +5,14 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from copy import copy
+from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from anishift.services.subtitles.classifier import sung
+from anishift.services.subtitles.fuzzy import fall, rise
 from anishift.services.subtitles.geometry import (
     Rect,
     alignment,
@@ -24,6 +27,7 @@ from anishift.services.subtitles.geometry import (
 from anishift.services.subtitles.layout import MIN_SCALE, Flag, Scale, heading_break, ranked, sign_field
 from anishift.services.subtitles.linebreak import NO_WRAP, tagged_measure, tagged_words, without_wrap
 from anishift.services.subtitles.text import RE_TAG_BLOCK, is_drawing, reflow_visible_text, visible_text, visible_verses
+from anishift.services.subtitles.types import LayoutReport
 from anishift.text.boundaries import BREAKABLE_SPACES
 from anishift.text.gaps import DASHES, gaps
 from anishift.text.morphology import modifies, verb
@@ -35,7 +39,6 @@ if TYPE_CHECKING:
 
     from anishift.services.subtitles.geometry import RenderProfile
     from anishift.services.subtitles.layout import Field, Layout, Measure
-    from anishift.services.subtitles.types import LayoutReport
 
 __all__ = ["fit_signs", "sign_input"]
 
@@ -64,6 +67,9 @@ _LIST_ITEMS: Final[int] = 2
 
 _RECT_COORDINATES: Final[int] = 4
 """Coordinates of a rectangular clip."""
+
+_SMALLER_LETTERS: Final[tuple[float, float]] = (0.01, 0.03)
+"""Share of the letter size a marked break may cost: up to the first unseen, from the second clearly smaller."""
 
 _BUCKET_MS: Final[int] = 10_000
 """Length of the time buckets that find the events shown together with a sign."""
@@ -177,19 +183,26 @@ class _Scene:
     buckets: Mapping[int, Sequence[int]]
     fitted: dict[int, str]
     boxes: dict[int, tuple[Rect, ...]]
+    guessed: Mapping[int, str]
 
 
 # ── Public functions ──────────────────────────────────────────────────────────
 
 
-def fit_signs(
-    source: SSAFile, target: SSAFile, signs: Sequence[int], profile: RenderProfile, report: LayoutReport
+def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure them and where to count
+    source: SSAFile,
+    target: SSAFile,
+    signs: Sequence[int],
+    profile: RenderProfile,
+    report: LayoutReport,
+    *,
+    guessed: Mapping[int, str] = MappingProxyType({}),
 ) -> dict[int, str]:
-    """Lay out the one-line translated signs at event positions ``signs`` and return their new texts."""
-    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {})
+    """Return new texts of the one-line ``signs``; ``guessed`` has those with break markers as they are without them."""
+    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, guessed)
     objects: list[_Fitted] = []
     for group in _objects(source, target, signs):
-        fitted: _Fitted | None = _fit_object(group, scene, report)
+        fitted: _Fitted | None = _fit_uncrowded(group, scene, report)
         if fitted is not None:
             objects.append(fitted)
             scene.fitted.update(fitted.texts)
@@ -345,14 +358,16 @@ def _area(rect: Rect) -> float:
 def sign_input(source: SSAEvent, event: SSAEvent, profile: RenderProfile) -> tuple[str, Field, Measure]:
     """Return the translated words of a sign, the field the layout core places them in and their line measure."""
     words: tuple[str, ...] = _words(event.text)
-    prepared: _Prepared = _prepared(source, event, words, profile)
+    prepared: _Prepared = _prepared(source, event, words, profile, marked=False)
     return " ".join(words), prepared.field, prepared.measure
 
 
-def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile) -> _Prepared:
+def _prepared(
+    source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile, *, marked: bool
+) -> _Prepared:
     reveal: Callable[[str], str] = _reveal(source, profile)
     shown: str = wrap_text(source, reveal(source.text), profile)
-    moves, forced = _structure(source, shown, event, words, profile)
+    moves, forced = _structure(source, shown, event, words, profile, marked=marked)
     tagged: str = reveal(_moved(event.text, words, moves))
     revealed: SSAEvent = _with_text(event, reveal(event.text))
     field: Field = _field(_with_text(source, reveal(source.text)), shown, revealed, tagged, forced, profile)
@@ -436,6 +451,34 @@ def _kits(objects: Sequence[_Fitted]) -> list[list[_Fitted]]:
     return [kit for kit in kits if len(kit) > 1]
 
 
+def _fit_uncrowded(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> _Fitted | None:
+    if group[0] not in scene.guessed:
+        return _fit_object(group, scene, report)
+    plain: SSAFile = copy(scene.target)
+    plain.events = list(scene.target)
+    for index in group:
+        plain.events[index] = scene.target[index].copy()
+        plain.events[index].text = scene.guessed.get(index, scene.target[index].text)
+    counted, plain_counted = LayoutReport(), LayoutReport()
+    fitted: _Fitted | None = _fit_object(group, scene, counted)
+    plain_fitted: _Fitted | None = _fit_object(group, replace(scene, target=plain, guessed={}), plain_counted)
+    first: SSAEvent = scene.source[group[0]]
+    source_lines: int = sum(map(bool, visible_verses(wrap_text(first, first.text, scene.profile))))
+    if fitted is not None and plain_fitted is not None and _crowds(fitted.layout, plain_fitted.layout, source_lines):
+        fitted, counted = plain_fitted, plain_counted
+        report.markers_crowding += 1
+    for name, count in asdict(counted).items():
+        setattr(report, name, getattr(report, name) + count)
+    return fitted
+
+
+def _crowds(marked: Layout, plain: Layout, source_lines: int) -> bool:
+    if len(marked.lines) > max(source_lines, len(plain.lines)):
+        return True
+    lost: float = 1.0 - min(marked.scale.fx, marked.scale.fy) / min(plain.scale.fx, plain.scale.fy)
+    return rise(lost, *_SMALLER_LETTERS) > fall(lost, *_SMALLER_LETTERS)
+
+
 def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> _Fitted | None:
     first: int = group[0]
     source: SSAEvent = scene.source[first]
@@ -444,7 +487,7 @@ def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> 
     words: tuple[str, ...] = _words(event.text)
     if style is None or not words or visible_text(source.text) == visible_text(event.text):
         return None
-    prepared: _Prepared = _prepared(source, event, words, scene.profile)
+    prepared: _Prepared = _prepared(source, event, words, scene.profile, marked=first in scene.guessed)
     shown, moves = prepared.shown, prepared.moves
     layouts: list[Layout] = ranked(" ".join(words), prepared.field, prepared.measure)
     spacing: tuple[int, ...] = _spacing(visible_verses(shown))
@@ -558,8 +601,8 @@ def _blocks(verses: Sequence[str]) -> tuple[tuple[int, ...], tuple[int, ...]]:
     return tuple(blocks), tuple(runs)
 
 
-def _structure(
-    source: SSAEvent, shown: str, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile
+def _structure(  # noqa: PLR0913 - the source as shown, its translation and whether markers placed the tags
+    source: SSAEvent, shown: str, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile, *, marked: bool
 ) -> tuple[dict[int, int], frozenset[int]]:
     """Return where authored size changes at source line ends move in the translation, and its forced breaks."""
     heading: int | None = heading_break(words)
@@ -574,7 +617,7 @@ def _structure(
     if len(changes) != len(words) - 1 or len(at_end) != len(found):
         return {}, authored
     edges: list[int] = [gap for gap, end in zip(found, at_end, strict=True) if end]
-    if structural and len(edges) == len(structural):
+    if structural and len(edges) == len(structural) and not marked:
         return dict(zip(edges, structural, strict=True)), frozenset(structural)
     return {}, authored | frozenset(edges)
 
