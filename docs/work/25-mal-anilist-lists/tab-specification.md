@@ -1,6 +1,6 @@
 # Zakładka Lista: specyfikacja kompletnej wersji
 
-Stan: w toku, poprawiona po pierwszej ocenie recenzenta. Zastępuje pierwszą wersję zakładki, którą właściciel odrzucił
+Stan: w toku, poprawiona po dwóch ocenach recenzenta. Zastępuje pierwszą wersję zakładki, którą właściciel odrzucił
 2026-12-23. Dane, zgodność z MAL i bezpieczeństwo opisuje [specification.md](specification.md); tu stoi tylko to, co
 właściciel widzi i naciska.
 
@@ -39,8 +39,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   - `MAL`: średnia z dwoma miejscami, do prawej;
   - `Ocena`: ocena właściciela, sama liczba, do prawej;
   - `Odcinki`: `2/13`, zapis jak w Subskrypcjach; nieznana liczba to `2/?`;
-  - `Pobrane`: najwyższy numer odcinka tego wpisu, który AniShift pobrał, także gdy plik już usunięto, bo właściciel ma
-    zobaczyć różnicę wobec obejrzanych również po posprzątaniu Biblioteki;
+  - `Pobrane`: najwyższy numer odcinka tego wpisu, który AniShift pobrał i odłożył gotowy do Biblioteki, także gdy plik
+    już usunięto, bo właściciel ma zobaczyć różnicę wobec obejrzanych również po posprzątaniu Biblioteki;
   - `Sezon`: `Lato 2023`;
   - `Typ`: `TV`, `Movie`, `OVA`, `ONA`, `Special`.
   Brak wartości to `–`. Kolumny mają stałą szerokość dla całego filtra, więc przewijanie niczym nie rusza.
@@ -49,8 +49,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
 - **W5. Pod tabelą** są dwa osobne miejsca. Pierwsza linia należy do komunikatu, pytania o drugie naciśnięcie i stanu
   połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Następne linie opisują wybrany wiersz: ucięty tytuł w
-  całości, nazwa z MAL, gdy tabela pokazuje angielską, ukryte kolumny, emisja od–do i gatunki. Opis łamie się na tyle
-  linii, ile potrzebuje, najwyżej trzy, i ma stałą wysokość, więc ruch kursora nie przesuwa tabeli.
+  całości, nazwa z MAL, gdy tabela pokazuje angielską, ukryte kolumny, emisja od–do i gatunki. Opis ma zawsze trzy linie,
+  więc ruch kursora nie przesuwa tabeli; gdy się nie mieści, ucina się od końca, czyli od gatunków.
 - **W6. Okładka** jak w Bibliotece: jedna, przy tabeli, idzie za kursorem i myszą. Okładka z MAL wypełnia ramkę przez
   przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
@@ -78,7 +78,9 @@ wierszu pod kursorem.
   - Ocena: `←→` od „brak” przez 1 do 10, z opisem słownym; cyfry jak poza formularzem (`0` to 10). „Brak” kasuje ocenę.
   - Odcinki: `←→` o jeden; pierwsza cyfra zastępuje liczbę, następne dopisują, `Backspace` kasuje ostatnią. Liczba
     większa niż długość serii zatrzymuje się na długości.
-  - Zapis wysyła dokładnie to, co widać, także pełną liczbę odcinków ze statusem Oglądam.
+  - Zmniejszenie odcinków przy statusie Obejrzane przełącza go w formularzu na Oglądam.
+  - Zapis wysyła tylko to, co właściciel zmienił, żeby sama ocena nie cofnęła odcinków zaznaczonych na telefonie. Pełna
+    liczba odcinków ze statusem Oglądam zostaje dokładnie taka.
 - **W14. `Space` i `A`** zaznaczają wiersze jak w Anime i Bibliotece (`[x]`). Zmiana więcej niż 20 wpisów naraz pyta o
   drugie naciśnięcie i podaje liczbę. Zmiana wielu wpisów wchodzi w całości albo wcale. `Esc` najpierw odznacza, potem
   czyści szukanie, potem wraca. `Enter` przy zaznaczeniu otwiera formularz, w którym każdy wiersz zaczyna od „bez zmian”.
@@ -94,8 +96,9 @@ wierszu pod kursorem.
 
 - **W18. `E` „obejrzane”** na odcinku w Bibliotece i w odcinkach subskrypcji ustawia na MAL liczbę obejrzanych na numer
   tego odcinka w obrębie wpisu; przy zaznaczeniu kilku liczy się najwyższy. Nigdy jej nie obniża, także gdy na telefonie
-  zaznaczono więcej, a AniShift jeszcze o tym nie wie. Status zmienia jak `+`. Gdy wpisu nie ma na liście, dodaje go jako
-  Oglądam. Komunikat podaje tytuł i liczbę. Odcinek bez numeru w obrębie wpisu (plik dodany ręcznie) daje jedno zdanie, że
+  zaznaczono więcej, a AniShift jeszcze o tym nie wie: wtedy odpada cała zmiana, a panel mówi „MAL ma już N · nic nie
+  zmieniono”. Status zmienia jak `+`. Gdy wpisu nie ma na liście, dodaje go jako Oglądam. Komunikat podaje tytuł i liczbę.
+  Odcinek bez numeru w obrębie wpisu (plik dodany ręcznie) daje jedno zdanie, że
   trzeba go zaznaczyć na Liście.
 - **W19. `D` „pobierz”** otwiera odcinki wpisu w zakładce Anime z zaznaczonymi trzema następnymi do obejrzenia; `A`
   zaznacza wszystkie, `D` pobiera. `Esc` wraca na Listę do tego samego wiersza.
@@ -105,8 +108,10 @@ wierszu pod kursorem.
   Pobranie i usunięcie pliku nigdy nie zmienia listy na MAL.
 - **W22.** Tytuł, który AniShift pobierał, a którego nie ma na liście MAL, stoi we „Wszystko” i „Oglądam” z oceną i
   odcinkami `–` i liczy się w obu liczbach. W kolejności domyślnej jest na górze, w innych tam, gdzie wypada. `+` dodaje
-  go jako Oglądam z jednym odcinkiem, `Enter` otwiera formularz ze statusem Oglądam. Bez sieci i przed odczytaniem jego
-  danych z MAL pokazuje nazwę z AniShift i `–`.
+  go jako Oglądam z jednym odcinkiem (serię jednoodcinkową jako Obejrzaną), `Enter` otwiera formularz ze statusem Oglądam.
+  `Del` ukrywa go na Liście, a `Ctrl+Z` przywraca. Wpis usunięty z MAL też nie wraca jako tytuł spoza listy. `Space` i `A`
+  takich tytułów nie zaznaczają, a `C` i cyfry mówią, że najpierw trzeba je dodać. Tytuł, dla którego nie znaleziono pary
+  z MAL, nie ma wiersza; stan pod tabelą podaje, ile ich jest, a `anishift list status` wymienia je z nazwy.
 
 ## Wymagania: manga, manhwa i nowelki
 

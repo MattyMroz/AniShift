@@ -41,32 +41,45 @@ do właściciela jako całość.
   requeście.
 - **D2.** Tabela Listy zostaje ekranem `render_anime`. Różnice idą do `_spec`, a nie do osobnego malowania.
 - **D3.** `MalTitle` dostaje pole `english: str | None = None`; nazwa zostaje też w `other_names`, więc szukanie jej nie
-  gubi. Kopia `list.json` dostaje nową wersję schematu, a starą rezydent czyta z MAL od nowa, bo kopię zawsze da się
+  gubi. Pole `airing: bool = False` pochodzi z `status` MAL, którego zapytanie dziś nie prosi; bierze je kolejność z W7.
+  Kopia `list.json` dostaje nową wersję schematu, a starą rezydent czyta z MAL od nowa, bo kopię zawsze da się
   odtworzyć. Kolejka zostaje w tej samej wersji, bo stare wpisy czytają się z domyślną wartością.
 - **D4.** Pary numerów trzyma rezydent w `config/mal/ids.json` (`application/mal_list/ids.py`): dla wpisów, które AniShift
   pobierał albo subskrybuje, i dla wpisu, z którego właściciel właśnie pobiera. `null` z ARM to brak pary, nie awaria;
   brak pary jest pamiętany tydzień. Dwa wpisy AniList z tym samym numerem MAL dają jeden wiersz Listy z wyższym numerem
-  pobranym, a `D` i `S` otwierają wpis pobierany ostatnio. Zapytania idą na wątku listy, pojedynczo i po zmianach
-  czekających w kolejce; na odpowiedź czeka tylko klawisz `D`, `S` albo `E`.
-- **D5.** `ListRow` dostaje jedno pole `local: LocalFacts | None` z najwyższym pobranym numerem, numerem AniList i
-  informacją o subskrypcji. Fakty podaje owner jedną funkcją wstrzykniętą do `MalList`; `automation.py` nie dostaje logiki.
-  Zmiana faktów (pobranie, subskrypcja) publikuje to samo `list_changed`.
-- **D6.** Tytuły pobierane, a nieobecne na liście, `show` dokłada jako wiersze z `listed=None`. Dane tytułu rezydent czyta z
-  MAL raz i trzyma w `ids.json` obok pary; przed odczytem wiersz ma nazwę z AniShift.
+  pobranym, a `D` i `S` otwierają wpis pobierany ostatnio. Zapytania w tle idą na wątku listy, pojedynczo i po zmianach
+  czekających w kolejce. Zapytanie wywołane klawiszem (`D`, `S`, `E`) idzie od razu, z terminem kilku sekund, i nie czeka
+  na kolejkę, także wstrzymaną.
+- **D5.** `ListRow` dostaje jedno pole `local: LocalFacts | None` z nazwą w AniShift, najwyższym pobranym numerem, numerem
+  AniList i informacją o subskrypcji. Fakty podaje owner jedną funkcją wstrzykniętą do `MalList`; czyta ona niemutowalny
+  stan i nie czeka na wątek ownera, bo `show` działa pod blokadą listy. `automation.py` nie dostaje logiki. Zmiana faktów
+  (gotowy odcinek, subskrypcja) publikuje to samo `list_changed`.
+- **D6.** Tytuły pobierane, a nieobecne na liście, `show` dokłada jako wiersze z `listed=None`, gdy para jest znana. Dane
+  tytułu rezydent czyta z MAL raz i trzyma w `ids.json` obok pary; przed odczytem wiersz ma nazwę z AniShift. `list_add`
+  bierze te dane bez sieci. Ukryte tytuły pamięta znacznik w `ids.json`; stawia go `list_remove_many`, zdejmuje dodanie
+  albo cofnięcie. Tytuły bez pary liczy `ListPage`, a wymienia `list_status`; brak pary ma wpis w logu.
 - **D7.** `list_change_many` i `list_remove_many` sprawdzają wszystkie wpisy, a potem zapisują kolejkę jednym zapisem; jeden
   zły wpis odrzuca całość z jego tytułem. Każdy wpis niesie własną zmianę, więc to samo polecenie służy cofaniu. Oba i
   `list_watched` należą do `_CHANGE_KINDS`, bo powtórzone polecenie nie może policzyć się dwa razy.
-- **D8.** `list_watched` („co najmniej N”) to osobna operacja dla `E`. Zmiana w kolejce niesie znacznik, że podnosi liczbę;
-  porównanie z MAL przed wysyłką porzuca ją bez komunikatu, gdy MAL ma tyle samo albo więcej. Bez przeczytanej listy
-  polecenie najpierw odczytuje wpis; bez sieci odmawia zdaniem, że trzeba ponowić, gdy listy nigdy nie czytano.
+- **D8.** `list_watched` („co najmniej N”) to osobna operacja dla `E`. Zmiana w kolejce niesie znacznik, że tylko podnosi
+  liczbę, a `with_edit` go zachowuje. `merge.compared` sprawdza go przed wszystkimi innymi gałęziami: gdy MAL ma tyle samo
+  albo więcej, odpada cała zmiana, liczba i status, z wpisem w logu i komunikatem. Równa liczba to cichy sukces. Bez
+  przeczytanej listy polecenie najpierw odczytuje wpis; bez sieci odmawia zdaniem, że trzeba ponowić, gdy listy nigdy nie
+  czytano.
 - **D9.** Regułę statusu z W10 trzyma `rules.edited` dla dodatniego kroku i `list_watched`, więc komendy `anishift list`
-  zachowują się tak samo jak panel.
-- **D10.** Cofanie żyje w panelu: wartości wpisów sprzed zmiany, w kolejności; cofnięcie to `list_change_many` albo
-  `list_add`. Rezydent pamięta tytuły wpisów usuniętych od swojego startu, więc dodanie z powrotem nie pyta MAL.
-- **D11.** `list_notices_seen` niesie największy pokazany numer komunikatu; rezydent kasuje komunikaty do tego numeru.
+  zachowują się tak samo jak panel. Dodanie tytułu dodatnim krokiem daje Oglądam, a przy ostatnim odcinku Obejrzane;
+  dodanie bez kroku zostaje przy Planowanych.
+- **D10.** Cofanie żyje w panelu: wartości wpisów sprzed zmiany, w kolejności. `list_watched` i zmiany zbiorowe oddają stan
+  wpisów sprzed zmiany, bo Biblioteka i odcinki go nie znają. Cofnięcie zmiany to `list_change_many`, dodania
+  `list_remove_many`, usunięcia `list_add`. Zmiany, która nic nie zmieniła, się nie cofa. Rezydent pamięta tytuły wpisów
+  usuniętych od swojego startu, więc dodanie z powrotem nie pyta MAL.
+- **D11.** `Notice` dostaje `number: int = 0`, nadawany rosnąco przez kolejkę, która zostaje w tej samej wersji.
+  `list_notices_seen` niesie największy pokazany numer; rezydent kasuje komunikaty do tego numeru.
 - **D12.** Formularz to ekran wewnątrz zakładki w układzie wierszy Ustawień (`←→` zmienia wartość), bez okna na wierzchu.
-  Zawsze wysyła status, bo inaczej pełna liczba odcinków ustawiłaby Obejrzane.
-- **D13.** Komunikat i opis wiersza to dwa osobne miejsca renderera tylko dla ekranu Listy; inne ekrany zostają bez zmian.
+  Wysyła tylko zmienione pola; gdy zmienił się status albo odcinki, wysyła oba, bo sama pełna liczba ustawiłaby
+  Obejrzane. Przy zaznaczeniu „bez zmian” znaczy obecny status każdego wpisu.
+- **D13.** Komunikat i opis wiersza to dwa osobne miejsca renderera, a nagłówek z filtrami może mieć dwie linie; oba tylko
+  dla ekranu Listy, inne ekrany zostają bez zmian.
 
 ## Kroki
 

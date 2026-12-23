@@ -52,7 +52,8 @@ Wygląd, klawisze i połączenie z Biblioteką, subskrypcjami i pobieraniem opis
 ### Zgodność z MAL
 
 - Zmiana jest widoczna od razu i czeka w kolejce, aż MAL ją przyjmie; kolejka przeżywa brak sieci i restart.
-- Gdy ten sam wpis zmieniono na MAL i w AniShift, wygrywa nowsza zmiana, a panel o tym mówi.
+- Gdy ten sam wpis zmieniono na MAL i w AniShift, wygrywa nowsza zmiana, a panel o tym mówi. Wyjątek: „obejrzane” na
+  odcinku tylko podnosi liczbę i ustępuje wyższej liczbie na MAL.
 - Wpis usunięty na MAL znika z Listy. Niepełny odczyt listy niczego nie zmienia, bo brak strony wyglądałby jak usunięcie.
 - AniShift zapisuje tylko status, ocenę i postęp; powtórek, notatek, tagów i dat nie zmienia.
 - Listę czyta tylko otwarty panel albo komenda. Czekające zmiany wysyłają się zawsze, gdy działa AniShift. Zapytania idą pojedynczo, najwyżej jedno na sekundę, a odmowa MAL wstrzymuje
