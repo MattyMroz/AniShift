@@ -36,7 +36,6 @@ class MalToken:
     access: str = field(repr=False)
     refresh: str = field(repr=False)
     expires_at: float
-    """Epoch time at which MAL stops accepting the access token."""
 
     def __post_init__(self) -> None:
         """Refuse a token that cannot stand in an HTTP header."""

@@ -373,7 +373,6 @@ def _sizes(directory: Path) -> dict[int, tuple[float, int]]:
 
 
 def _trim(directory: Path, room: int) -> frozenset[int]:
-    """Delete the oldest covers above *room* bytes and return the numbers of the deleted ones."""
     sizes: dict[int, tuple[float, int]] = _sizes(directory)
     used: int = sum(size for _moment, size in sizes.values())
     if used <= room:
@@ -569,10 +568,7 @@ class MalListTab:
             self._speech.question = None
 
     def known(self) -> Mapping[int, ListRow] | None:
-        """Return the anime entries by their MyAnimeList number, or None before the first reading of the list.
-
-        The first call starts the reading, and from then on the entries stay fresh while the tab is closed.
-        """
+        """Return the anime entries by their MyAnimeList number and keep them fresh from the first call on."""
         with self._lock:
             first: bool = not self._followed
             self._followed = True
@@ -618,8 +614,6 @@ class MalListTab:
 
     # ── Data ──────────────────────────────────────────────────────────────────
 
-    # Commands go one after another from one worker, so a page read between two of them never lacks an answered change.
-
     def _reload(self) -> None:
         with self._lock:
             self._dirty = True
@@ -646,7 +640,6 @@ class MalListTab:
                     self._read(line)
                 self._invalidate()
         except Exception:
-            # The thread ends here, so nothing may stay on the screen as if it was still on its way.
             with self._lock:
                 self._working = self._dirty = self._known_old = False
                 self._drop_sending("Polecenie listy nie powiodło się")
@@ -712,14 +705,12 @@ class MalListTab:
         self._overlay(page.kind)
 
     def _follow_account(self, status: ListStatus) -> None:
-        """Forget the changes made on an account that is signed out, so Ctrl+Z never writes them to another one."""
         if self._account is not None and status.account != self._account:
             self._undo.clear()
             self._sending.clear()
         self._account = status.account
 
     def _overlay(self, kind: MalKind) -> None:
-        """Show the list of *kind* as the resident has it with the changes on their way."""
         view: KindView = self._views[kind]
         pointed: ListRow | None = view.pointed()
         self._tell_lost(view, view.overlay(self._sending))
@@ -733,12 +724,10 @@ class MalListTab:
         view.lost_cursor = True
 
     def _look_anew(self) -> None:
-        """Let the changed entries of the opened list move to their places."""
         self._view.held.clear()
         self._tell_lost(self._view, self._view.arrange())
 
     def _tell_lost(self, view: KindView, lost: frozenset[int]) -> None:
-        """Say that marks went away without a key."""
         if not lost:
             return
         rows: list[ListRow] = [view.rows[mal_id] for mal_id in lost if mal_id in view.rows]
@@ -748,7 +737,6 @@ class MalListTab:
         self._warn_lost(view, told)
 
     def _warn_lost(self, view: KindView, told: Message) -> None:
-        """Say what went away, and keep the next change from reaching the row under the cursor."""
         view.lost_marks = told
         view.lost_told = view.lost_cursor = False
         self._speech.add(told)
@@ -764,7 +752,6 @@ class MalListTab:
         return None if self._view.page is None else self._view.page.read_at
 
     def _paused(self) -> bool:
-        """Answer whether MyAnimeList still holds the requests; the resident announces no end of a pause."""
         status: ListStatus | None = self._status
         if status is None or status.connection is not ListConnection.PAUSED:
             return False
@@ -820,7 +807,6 @@ class MalListTab:
     # ── Sending ───────────────────────────────────────────────────────────────
 
     def _push(self, operation: Operation) -> None:
-        """Show *operation* at once and hand it to the worker; the entries keep their places on the screen."""
         view: KindView = self._views[operation.kind]
         operation.expect(view.rows)
         view.hold(operation.edits)
@@ -874,7 +860,6 @@ class MalListTab:
                 base[mal_id] = operation.after[mal_id]
             else:
                 base.pop(mal_id, None)
-        # Any other step of the number means a change made elsewhere, which this answer does not bring.
         self._dirty |= answer.revision != self._revision + 1
         self._revision = answer.revision
         if self._status is not None:
@@ -904,7 +889,6 @@ class MalListTab:
             self._dirty = True
 
     def _check_lost(self, line: _Line, operation: Operation) -> None:
-        """Ask the resident what became of a change whose answer was lost, and never send it a second time."""
         try:
             status, page = self._fetch(line, operation.kind)
         except AniShiftError, OSError, ValueError:
@@ -938,7 +922,6 @@ class MalListTab:
         self._speech.warn(Message(f"{reason} · {words}"))
 
     def _fail(self, operation: Operation) -> None:
-        """Take a change that did not enter off the screen, with everything that was to take it back."""
         self._sending = [item for item in self._sending if item is not operation and item.undoes is not operation]
         self._undo = [item for item in self._undo if item is not operation]
         operation.failed = True
@@ -978,14 +961,12 @@ class MalListTab:
             return True
 
     def _repeats(self, key: str) -> bool:
-        """Answer whether *key* came as fast as the one before it, as it does while the owner holds it down."""
         last, at = self._pressed
         now: float = time.monotonic()
         self._pressed = (key, now)
         return key == last and now - at < HELD_KEY_S
 
     def _holds(self, key: str, *, repeated: bool) -> bool:
-        """Answer whether a held key does nothing, because a removal, an undo, a save and a big change need a press."""
         if not repeated:
             return False
         if key == "undo" and self._speech.question is None:
@@ -997,7 +978,6 @@ class MalListTab:
         return many and key.casefold() in _CHANGE_KEYS
 
     def _misses(self, key: str, *, repeated: bool) -> bool:
-        """Answer whether this change was meant for entries that went away without a key; it then only says so."""
         view: KindView = self._view
         elsewhere: bool = self._form is not None or view.found is not None
         if view.lost_marks is None or elsewhere or key.casefold() not in _CHANGE_KEYS:
@@ -1121,7 +1101,6 @@ class MalListTab:
         question: Question | None,
         idle: str,
     ) -> bool:
-        """Push one change of all *targets*, or say why there is none; ask first when it touches many entries."""
         if not targets:
             return True
         name: str = safe_text(shown_name(targets[0].title))
@@ -1158,7 +1137,6 @@ class MalListTab:
             return
         operation: Operation = removal(targets, self._clock())
         if outside:
-            # Nothing on MyAnimeList is lost, so one press is enough.
             self._push(operation)
             return
         warning: str = "? Daty i notatki z MAL przepadną · Del jeszcze raz"
@@ -1170,7 +1148,6 @@ class MalListTab:
             self._push(operation)
 
     def _take_back(self, question: Question | None) -> None:
-        """Take the newest change back, also one of the kind that is not shown, such as an episode marked by E."""
         view: KindView | None = self._views[self._undo[-1].kind] if self._undo else None
         if view is None or view.page is None:
             self._speech.say(Message(_NOTHING_TO_UNDO if view is None else _CONNECTING))
@@ -1230,7 +1207,6 @@ class MalListTab:
     # ── Other tabs ────────────────────────────────────────────────────────────
 
     def _open_entry(self, *, subscribes: bool) -> None:
-        """Open the entry under the cursor in the Anime tab, asking the resident first when its number is unknown."""
         if not self._view.shown:
             return
         row: ListRow = self._view.shown[self._view.cursor]
@@ -1256,7 +1232,6 @@ class MalListTab:
         finally:
             line.close()
         with self._lock:
-            # Another key was pressed meanwhile, so the owner does not wait for this entry any more.
             if self._opening is not opening:
                 return
             self._opening = None

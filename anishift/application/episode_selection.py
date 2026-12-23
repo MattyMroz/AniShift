@@ -269,7 +269,6 @@ class FranchiseEntry:
     relation: str
     group: EntryGroup
     mal_id: int | None = None
-    """MyAnimeList number of the same title."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,7 +289,6 @@ class Franchise:
     relations: tuple[FranchiseRelation, ...]
     complete: bool
     as_of: datetime | None = None
-    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,7 +300,6 @@ class FranchiseGraph:
     queried: frozenset[int]
     complete: bool
     as_of: datetime | None = None
-    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +309,6 @@ class LibraryGraph:
     nodes: Mapping[int, JsonObject]
     queried: frozenset[int]
     as_of: datetime | None = None
-    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,7 +377,6 @@ class EpisodeListing:
     schedule_warning: str | None
     schedule_retry_at: datetime | None
     catalog_as_of: datetime | None = None
-    """Moment the saved AniList answers behind this list were read, None when AniList answered now."""
 
 
 @dataclass(frozen=True, slots=True)

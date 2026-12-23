@@ -52,19 +52,15 @@ class MalTitle:
     name: str = field(repr=False)
     other_names: tuple[str, ...] = field(default=(), repr=False)
     english: str | None = field(default=None, repr=False)
-    """English name, which *other_names* keeps too."""
     media_type: str | None = None
     parts: int | None = None
-    """Number of episodes or chapters; ``None`` while MAL does not know it."""
     volumes: int | None = None
     mean: float | None = None
     genres: tuple[str, ...] = ()
     season: MalSeason | None = None
     start_date: str | None = None
-    """Date as MAL writes it, sometimes only a year or a year and a month."""
     end_date: str | None = None
     airing: bool = False
-    """Whether new episodes or chapters still come out."""
     picture_url: str | None = field(default=None, repr=False)
 
 
@@ -74,9 +70,7 @@ class MalListed:
 
     status: MalStatus | None = None
     score: int | None = None
-    """Owner's rating from 1 to 10; 0 means no rating."""
     progress: int | None = None
-    """Number of watched episodes or read chapters."""
     volumes: int | None = None
     repeating: bool | None = None
     updated_at: datetime | None = None
@@ -104,6 +98,5 @@ class MalChange:
 
     status: MalStatus | None = None
     score: int | None = None
-    """Rating from 1 to 10; 0 removes it."""
     progress: int | None = None
     volumes: int | None = None

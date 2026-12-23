@@ -47,7 +47,6 @@ class SeasonAiring:
     episodes: tuple[EpisodeAiring, ...]
     start_date: date | None = None
     as_of: datetime | None = None
-    """Moment the saved answers were read from AniList, None for a live answer."""
 
 
 def is_cour_title(*names: str | None) -> bool:
@@ -82,9 +81,7 @@ class TitleCandidate:
     country: str | None = None
     cover_url: str | None = None
     as_of: datetime | None = None
-    """Moment the saved answers were read from AniList, None for a live answer."""
     mal_id: int | None = None
-    """MyAnimeList number of the same title."""
 
     def aliases(self) -> tuple[str, ...]:
         """Return the Latin-script names of this title, in catalog order, without repeats."""
@@ -150,7 +147,6 @@ class SeasonTitle:
     studios: tuple[str, ...]
     next_airing: EpisodeAiring | None
     trailer_id: str | None
-    """YouTube video ID of the trailer, already checked to be eleven safe characters."""
 
     def trailer_url(self) -> str | None:
         """Return the YouTube address of the trailer, or ``None`` without one."""

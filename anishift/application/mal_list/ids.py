@@ -36,13 +36,9 @@ class Ids:
     """Known pairs of numbers, the data of downloaded titles outside the list and the titles hidden from the tab."""
 
     entries: Mapping[int, Pair] = field(default_factory=dict)
-    """Pair of each AniList entry by its number."""
     unpaired: Mapping[int, datetime] = field(default_factory=dict)
-    """MyAnimeList numbers without an AniList entry, with the moment of the answer."""
     titles: Mapping[int, MalTitle] = field(default_factory=dict, repr=False)
-    """Data read once from MyAnimeList for a downloaded title outside the list."""
     hidden: frozenset[int] = frozenset()
-    """MyAnimeList numbers the owner removed, so a download does not bring them back to the tab."""
     schema_version: Literal[1] = 1
 
     # ── Pairs ─────────────────────────────────────────────────────────────────

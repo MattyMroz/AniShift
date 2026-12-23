@@ -30,7 +30,6 @@ class Comparison:
     """What stays to be sent after one look at MAL, and what the owner has to know about it."""
 
     item: Pending | None
-    """Change still to be sent, based on the current entry; ``None`` closes it."""
     notice: NoticeCode | None = None
 
 
@@ -48,7 +47,6 @@ def compared(item: Pending, current: MalEntry, clock_error: timedelta) -> Compar
 
 
 def _allowed(item: Pending, current: MalEntry) -> tuple[tuple[Edit, ...], NoticeCode | None]:
-    """Return the edits whose condition the *current* entry meets, and what to say about the dropped ones."""
     if current.listed is None:
         return item.edits, None
     progress: int = current.listed.progress or 0

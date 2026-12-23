@@ -134,7 +134,6 @@ class EntryChange:
     mal_id: int
     edit: EntryEdit
     seen: MalListed | None = None
-    """State left by the change that this one takes back; any other state refuses it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,11 +158,8 @@ class Edit:
 
     change: MalChange | None
     at: datetime
-    """Moment of the edit by the clock of this computer."""
     at_least: int | None = None
-    """Progress this edit only raises to; MAL with as much or more drops it whole."""
     guarded: bool = False
-    """Whether another value on MAL than the owner saw, in the fields this edit writes, drops it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +168,6 @@ class Attempt:
 
     target: MalChange | None
     sent_at: datetime
-    """Moment just before the request by the clock of this computer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,11 +175,8 @@ class Pending:
     """One entry whose change MAL has not confirmed yet."""
 
     revision: int
-    """Grows with each edit of the waiting entry, so an accepted older edit does not close a newer one."""
     edits: tuple[Edit, ...]
-    """Edits from the oldest to the newest, where every field stands only in the last edit that set it."""
     before: MalEntry
-    """Entry as MAL last had it, with its own ``updated_at``; a title outside the list has no list state."""
     attempt: Attempt | None = None
 
     @property
@@ -222,9 +214,7 @@ class Notice:
     at: datetime
     title: MalTitle | None = None
     number: int = 0
-    """Grows with every notice, so a panel can say up to which one the owner has seen them."""
     progress: int = 0
-    """Progress MAL had at that moment."""
 
 
 # ── Views ─────────────────────────────────────────────────────────────────────
@@ -235,10 +225,8 @@ class LocalFacts:
     """What AniShift itself knows about one title."""
 
     downloaded: int | None = None
-    """Highest episode number finished for the Library, also after its file was deleted."""
     subscribed: bool = False
     anilist_id: int | None = None
-    """AniList entry that opens for this title, the one downloaded last when two share its number."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,7 +252,6 @@ class ListPage:
     stale: bool
     entries: tuple[ListRow, ...] = field(repr=False)
     unpaired: int = 0
-    """Number of downloaded titles that MyAnimeList has no number for, so they have no row."""
 
 
 class ListConnection(StrEnum):
@@ -311,6 +298,4 @@ class ListStatus:
     lists: tuple[KindStatus, ...]
     notices: tuple[Notice, ...]
     unpaired: tuple[str, ...] = field(default=(), repr=False)
-    """Names in AniShift of the downloaded titles that MyAnimeList has no number for."""
     account: int | None = field(default=None, repr=False)
-    """MyAnimeList number of the account the list belongs to, so a panel notices another one."""

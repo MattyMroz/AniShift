@@ -113,17 +113,12 @@ class KindView:
         self.query: str = ""
         self.found: Found | None = None
         self.base: dict[int, ListRow] = {}
-        """Entries as the resident last answered them."""
         self.rows: dict[int, ListRow] = {}
-        """Entries with every change that still waits for an answer."""
         self.held: dict[int, ListRow] = {}
-        """Changed entries as they were before, which keep their old place until the owner looks at the list anew."""
         self.marks: set[int] = set()
         self.lost_marks: Message | None = None
-        """What the owner has to know before the next change, when its entries went away without a key."""
         self.lost_told: bool = False
         self.lost_cursor: bool = False
-        """Whether only the entry under the cursor went away, so any other choice of a row ends the warning."""
         self.matched: list[ListRow] = []
         self.counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
         self.shown: list[ListRow] = []
@@ -163,10 +158,7 @@ class KindView:
                 self.held.setdefault(mal_id, self.rows[mal_id])
 
     def arrange(self) -> frozenset[int]:
-        """Filter and sort the list and return the marks lost by it.
-
-        The cursor stays on its title and screen line, and waits while no row is shown.
-        """
+        """Filter and sort the list around the title under the cursor and return the marks lost by it."""
         before: int = self.cursor
         lost: frozenset[int] = frozenset()
         if self.found is None:
@@ -186,7 +178,6 @@ class KindView:
         return lost
 
     def _arrange_list(self) -> frozenset[int]:
-        """Order the list with a changed entry at its old place, so a repeated key never lands on its neighbour."""
         entries: Iterable[ListRow] = self.rows.values()
         self.matched = [row for row in entries if title_matches(row.title, self.query)] if self.query else list(entries)
         self.counts = _counted(self.matched)

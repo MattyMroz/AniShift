@@ -99,7 +99,6 @@ class Queue:
 
     def with_notice(self, notice: Notice) -> Queue:
         """Return the queue with one more notice, dropping the oldest above the limit."""
-        # The moment keeps the numbers growing after a cleared or damaged queue, which forgets the last one.
         moment: int = int(notice.at.timestamp() * 1000)
         number: int = max(moment, *(other.number + 1 for other in self.notices), 1)
         return replace(self, notices=(*self.notices, replace(notice, number=number))[-_NOTICE_LIMIT:])

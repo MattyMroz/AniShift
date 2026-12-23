@@ -107,7 +107,6 @@ class ScreenActions:
     footer: tuple[Action, ...] = ()
     more: tuple[Action, ...] = ()
     descriptions: Mapping[Action, str] = _NO_DESCRIPTIONS
-    """Sentences of the help that differ from the shared ones on this screen."""
 
     @property
     def listed(self) -> tuple[Action, ...]:

@@ -1976,7 +1976,6 @@ class AnimeController:
         self._invalidate()
 
     def _mark_missing(self, ahead: Sequence[ListedEpisode]) -> None:
-        """Mark the first episodes *ahead* that the owner neither has nor waits for, or say why there are none."""
         self._episode_marks = set([item.number for item in ahead if self._missing(item)][:_NEXT_EPISODES])
         if self._episode_marks:
             return
@@ -2383,7 +2382,6 @@ class AnimeController:
         if acquisition is None:
             self._fail(generation, UNAVAILABLE, "", _Screen.QUERY)
             return
-        # The list is read during the search, so its columns stand in the first picture of the results.
         self._known_list()
         try:
             candidates: tuple[TitleCandidate, ...] = acquisition.find_titles(title)

@@ -66,11 +66,7 @@ def added(title: MalTitle, edit: EntryEdit) -> MalChange:
 
 
 def queued(asked: EntryEdit, change: MalChange, at: datetime, *, adding: bool = False, undoing: bool = False) -> Edit:
-    """Return *change* with the condition under which MAL may still get it.
-
-    A step up and a watched episode only raise the progress. A step down, a new entry and a change taken back stand on
-    what the owner saw. Values given outright have no condition.
-    """
+    """Return *change* with the condition under which MAL may still get it."""
     raises: bool = asked.watched is not None or (asked.step > 0 and not adding)
     return Edit(
         change,
@@ -87,7 +83,6 @@ def raised(edit: Edit, current: MalEntry) -> Edit:
     try:
         return replace(edit, change=edited(current, EntryEdit(watched=edit.at_least)))
     except MalListError:
-        # MAL shortened the title since, and it cuts the progress to its new length by itself.
         return edit
 
 
@@ -97,7 +92,6 @@ def with_edit(edits: tuple[Edit, ...], newest: Edit) -> tuple[Edit, ...]:
     if change is None:
         return (newest,)
     if newest.at_least is not None and any(edit.change is None or _sets_progress(edit) for edit in edits):
-        # The number stands on a waiting one or on a removal that MAL does not have, so it is not compared with MAL.
         newest = replace(newest, at_least=None, guarded=True)
     taken: dict[str, None] = dict.fromkeys(written(change))
     older: list[Edit] = []
@@ -149,7 +143,6 @@ def _goes_on(listed: MalListed, edit: EntryEdit, change: MalChange) -> bool:
 
 
 def _goes_back(title: MalTitle, listed: MalListed, edit: EntryEdit, change: MalChange) -> bool:
-    # MAL raises the progress of a completed entry to its full number, so a lower one has to leave that status.
     lowered: bool = edit.step < 0 and change.progress is not None
     return listed.status is MalStatus.COMPLETED and (lowered or _partial(title, change))
 

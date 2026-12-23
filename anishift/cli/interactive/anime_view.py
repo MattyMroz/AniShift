@@ -159,7 +159,6 @@ class _Table:
     right: tuple[int, ...] = ()
     floor: int = _TITLE_FLOOR
     drops_empty: bool = False
-    """Whether an optional column without any value is left out."""
 
 
 class _Canvas:
@@ -284,7 +283,6 @@ def _notice_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
 
 
 def _mal_notice_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
-    """Return the rows under a MyAnimeList table, fewer in a low terminal so the filters and one entry stay above."""
     if not snapshot.fill:
         return _LIST_NOTICE_ROWS
     above: int = _context_rows(snapshot) + 2
@@ -793,7 +791,6 @@ def _footer(  # noqa: PLR0913, PLR0917
 
 
 def _description(snapshot: AnimeSnapshot, canvas: _Canvas, now: float, visible: int, room: int) -> list[str]:
-    """Return exactly *room* lines about the described row: hidden values, which stand nowhere else, go first."""
     item: AnimeRow | None = snapshot.described
     if item is None or room < 1:
         return [""] * room

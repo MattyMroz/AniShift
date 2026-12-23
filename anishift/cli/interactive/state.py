@@ -464,7 +464,6 @@ class StateController:
         self._invalidate()
 
     def _open_from_list(self, opening: Opening) -> None:
-        """Open an entry of the Lista tab in the Anime tab, unless the owner has left the list since."""
         with self._lock:
             anime: AnimeController | None = self._anime
             if self._stop.is_set() or self._tab != _Tab.LIST or anime is None:
@@ -498,7 +497,6 @@ class StateController:
         self._mal.watch(anilist_id, episode, partial(self._tell_watched, self._tab))
 
     def _tell_watched(self, tab: int, answer: WatchedAnswer) -> None:
-        """Show what became of E on the tab it was pressed on, or a failure on the Lista tab after a change of tabs."""
         with self._lock:
             shown: bool = self._tab == tab and not self._stop.is_set()
             if shown and tab == _Tab.FILES:

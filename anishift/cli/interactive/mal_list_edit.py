@@ -150,18 +150,12 @@ class Operation:
     at: datetime
     edits: Mapping[int, EntryEdit]
     before: dict[int, ListRow] = field(default_factory=dict, repr=False)
-    """Entries before the change; a title that was outside the list is missing."""
     after: dict[int, ListRow] = field(default_factory=dict, repr=False)
-    """Entries after the change; a removed one is missing."""
     outside: Mapping[int, ListRow] = field(default_factory=dict, repr=False)
-    """Rows without a list state: titles to be added, or the ones a removal leaves visible outside the list."""
     hides: bool = False
-    """Whether a removal also keeps the titles out of the tab."""
     undoes: Operation | None = field(default=None, repr=False)
     left: int = 0
-    """Entries of the undone change that something newer has changed since, so they stay."""
     failed: bool = False
-    """Whether the change never entered, so there is nothing to take back."""
 
     def put_on(self, rows: MutableMapping[int, ListRow]) -> None:
         """Show this operation on *rows* before the resident answered."""
@@ -204,7 +198,6 @@ class Operation:
         return {"kind": self.kind.value, "changes": changes}
 
     def _seen(self) -> dict[int, dict[str, object]]:
-        """Return the state the undone operation left, because only that one may be taken back."""
         left: Mapping[int, ListRow] = {} if self.undoes is None else self.undoes.after
         return {
             mal_id: encode_view(listed)
@@ -230,7 +223,6 @@ def _applied(operation: Operation, rows: Mapping[int, ListRow], mal_id: int, edi
             else entry_edited(MalEntry(row.title, row.listed), edit)
         )
     except MalListError:
-        # The entry changed under a waiting operation; the resident refuses it and the refusal is told then.
         return None
     return None if written == MalChange() else entry_changed(row, written, operation.at)
 
@@ -288,7 +280,6 @@ def undo(done: Operation, rows: Mapping[int, ListRow], at: datetime) -> Operatio
 
 
 def _hid_outside(operation: Operation) -> bool:
-    """Return whether *operation* only hid titles that were outside the list anyway."""
     return operation.hides and bool(operation.before) and all(row.listed is None for row in operation.before.values())
 
 
@@ -359,13 +350,10 @@ def _restoring(done: Operation, mal_id: int) -> EntryEdit:
 
 
 def _allowed(number: int | None, limit: int | None, *, status: MalStatus | None) -> int | None:
-    """Return the old *number* as far as MAL takes it back, none when the status alone decides it."""
     if limit is None:
         return number or 0
     if status is MalStatus.COMPLETED and (number or 0) < limit:
-        # MAL gives a completed entry its full number, so the smaller one that was there cannot come back.
         return None
-    # A title that MAL shortened since keeps more episodes than it has, and the resident refuses that number.
     return min(number or 0, limit)
 
 
@@ -608,7 +596,6 @@ class EntryForm:
 
     def __init__(self, rows: Sequence[ListRow], *, marked: bool = False, status: MalStatus = MalStatus.PLANNED) -> None:
         self.rows: tuple[ListRow, ...] = tuple(rows)
-        """Entries as they were when the form opened."""
         self.marked: bool = marked
         self.adding: bool = not marked and rows[0].listed is None
         self.row: int = 0
@@ -694,7 +681,6 @@ class EntryForm:
         if self.adding:
             edit: EntryEdit = _written(self.status, self._score, [count.number for count in self._counts])
         else:
-            # The full number alone would complete the entry, so episodes always go with the status beside them.
             moved: bool = any(count.moved for count in self._counts)
             edit = _written(
                 self.status if moved or self.status is not status else None,
@@ -738,13 +724,11 @@ class EntryForm:
             if status is MalStatus.COMPLETED:
                 count.fill(marked=self.marked)
             else:
-                # Passing by Obejrzane on the way to another status must not leave the full number behind.
                 count.restore()
         self._chosen = status
 
 
 def _written(status: MalStatus | None, score: int | None, numbers: Sequence[int | None]) -> EntryEdit:
-    """Return the edit of the form rows, where only manga have a second number, the volumes."""
     return EntryEdit(status, score, numbers[0], numbers[1] if len(numbers) > 1 else None)
 
 

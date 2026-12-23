@@ -976,7 +976,6 @@ class _Preview:
     session_id: str | None
     rebuild: RebuildRequest | None
     shape: tuple[object, ...]
-    """Settings that shaped the graph, read before it was planned."""
     automatic: bool = False
     file_version: int = 0
     resume_run_id: str | None = None
@@ -984,10 +983,8 @@ class _Preview:
     retry: bool = True
     recipe: RecipePreferences = field(default_factory=RecipePreferences)
     fresh: ExecutionPlan | None = None
-    """Plan of a resumed run under the current settings, rebased onto its checkpoint again at admission."""
     interruptions: int = 0
     idle: frozenset[str] = frozenset()
-    """Finished groups of a resumed run that stay in its request but not in the plan handed to the coordinator."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -997,9 +994,7 @@ class _ResumeScope:
     groups: tuple[InspectedSourceGroup, ...]
     unfinished: frozenset[str]
     idle: frozenset[str]
-    """Finished groups that are gone, busy or taken over by a newer request."""
     left: frozenset[str]
-    """Unfinished groups that are gone, changed or taken over by a newer request."""
     changed: tuple[str, ...]
 
 

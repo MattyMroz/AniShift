@@ -386,11 +386,7 @@ class MalList:
         outside: Collection[int] = (),
         hide: bool = True,
     ) -> ListChanged:
-        """Remove every entry in one saved step; one unknown title or one not as *seen* leaves all of them.
-
-        A downloaded title stays visible outside the list unless *hide* keeps it out of the tab as well. A title the
-        owner saw *outside* the list is only hidden, so one that is on it by now refuses the step.
-        """
+        """Remove every entry in one saved step; one unknown title or one not as *seen* leaves all of them."""
         with self._wake:
             self._check_changes()
             before: list[ListRow] = []
@@ -414,7 +410,6 @@ class MalList:
                     edit: Edit = Edit(None, self._clock(), guarded=seen is not None)
                     items.append(self._pending(self._before(key, row), edit))
             self._enqueue(self._queue.without(never_sent), items)
-            # A removed title stays known, so putting it back needs no network.
             self._seen |= {(kind, row.title.mal_id): MalEntry(row.title, None) for row in before}
             if kind is MalKind.ANIME:
                 self._know(self._ids.with_hidden(mal_ids) if hide else self._ids.with_shown(mal_ids))
@@ -516,7 +511,6 @@ class MalList:
         return ListRow(entry.title, entry.listed, local=self._facts((entry.title.kind, entry.title.mal_id)))
 
     def _visible(self, key: EntryKey) -> ListRow | None:
-        """Return the row the list shows for one title, also a downloaded one outside the list."""
         return self._row(key) or self._outside(key)
 
     def _visible_many(self, kind: MalKind, mal_ids: Iterable[int]) -> tuple[ListRow, ...]:
@@ -534,7 +528,6 @@ class MalList:
         )
 
     def _outside(self, key: EntryKey) -> ListRow | None:
-        # Before the first reading every downloaded title would look like one missing from the list.
         name: str | None = self._local.finished.get(key[1])
         if name is None or key[0] is not MalKind.ANIME or key[1] in self._ids.hidden or self._read_at(key[0]) is None:
             return None
@@ -542,7 +535,6 @@ class MalList:
         return ListRow(title, None, local=self._facts(key))
 
     def _known(self, key: EntryKey) -> MalEntry | None:
-        """Return the entry a change can start from without a network, with its list state when it has one."""
         row: ListRow | None = self._row(key)
         if row is not None:
             return MalEntry(row.title, row.listed)
@@ -878,7 +870,6 @@ class MalList:
             self._changed()
 
     def _hide_gone(self, keys: Iterable[EntryKey]) -> None:
-        """Keep entries removed on MyAnimeList out of the tab, where a download would bring them back."""
         self._know(self._ids.with_hidden(mal_id for kind, mal_id in keys if kind is MalKind.ANIME))
 
     def _notices(self, result: Comparison, entry: MalEntry) -> tuple[Notice, ...]:
@@ -964,7 +955,6 @@ class MalList:
             older: Mapping[int, MalEntry] = {} if self._copy is None else self._copy.entries(kind)
             self._copy = copy
             self._hide_gone({(kind, mal_id) for mal_id in older.keys() - read.entries.keys()})
-            # The complete list says that every other known title of this kind is outside it.
             self._seen = {
                 key: known if key[0] is not kind else MalEntry(known.title, None) for key, known in self._seen.items()
             }
@@ -1003,7 +993,6 @@ class MalList:
     # ── Facts about downloads ─────────────────────────────────────────────────
 
     def _wanted_fact(self) -> _Fact | None:
-        """Return the next question: new pairs, old pairs, titles outside the list, and last what failed before."""
         if not self._loaded or self._connection in _BLOCKED:
             return None
         now: datetime = self._clock()
@@ -1040,10 +1029,8 @@ class MalList:
         except (MalError, MalListError, TitleCatalogError) as error:
             logger.info("Questions about downloaded titles postponed", error_class=type(error).__name__)
             if fact is not None:
-                # The failed question goes last, so one that keeps failing does not hold back the others.
                 self._failed_facts[fact] = max(self._failed_facts.values(), default=0) + 1
         with self._wake:
-            # One announcement for all answers, because the panel reads the whole list after each.
             if self._ids != before:
                 self._save_ids()
 

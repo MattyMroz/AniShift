@@ -205,18 +205,13 @@ class KindWords:
     name: str
     filters: Mapping[ListFilter, str]
     orders: Mapping[ListOrder, str]
-    """Name of every order this kind has; manga have no season."""
     parts: str
-    """What the progress counts, as in the form."""
     released: str
     finding: str
     asking: str
     all_seen: str
-    """Answer to a step up at the last episode or chapter."""
     none_seen: str
-    """Answer to a step down at none."""
     entry_actions: tuple[Action, ...]
-    """Actions on the entry under the cursor or on the marked ones."""
     other_kind: Action
     descriptions: Mapping[Action, str]
 
@@ -245,9 +240,7 @@ class ListModel:
     stored: frozenset[int] = frozenset()
     marked: frozenset[int] = frozenset()
     found: str | None = None
-    """Text searched for in all of MyAnimeList, whose results replace the owner's list."""
     asking: bool = False
-    """Whether the open field takes a title to look for in all of MyAnimeList."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -589,7 +582,6 @@ def state_parts(  # noqa: PLR0913 - one parameter for each fact
 
 
 def _notice(message: str, state: Sequence[str], width: int) -> str:
-    """Return the *message* and the *state* on one line, or below each other when they do not fit beside each other."""
     beside: str = " · ".join(part for part in (message, *state) if part)
     if cell_len(beside) <= width:
         return beside

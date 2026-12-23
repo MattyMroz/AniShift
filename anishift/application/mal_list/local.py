@@ -22,11 +22,8 @@ class LocalEntry:
 
     anilist_id: int
     name: str = field(default="", repr=False)
-    """Name of the entry in AniShift, empty while only an order knows it."""
     finished: bool = False
-    """Whether any episode was put ready into the Library, also when its file is gone."""
     downloaded: int | None = None
-    """Highest finished episode number inside the entry, ``None`` when no finished file has one."""
     subscribed: bool = False
 
 
@@ -66,9 +63,7 @@ class LocalTitles:
 
     facts: Mapping[int, LocalFacts] = field(default_factory=dict)
     finished: Mapping[int, str] = field(default_factory=dict, repr=False)
-    """Name in AniShift of every title with a finished episode."""
     unpaired: tuple[str, ...] = field(default=(), repr=False)
-    """Names of finished entries MyAnimeList has no number for."""
 
 
 def local_titles(entries: tuple[LocalEntry, ...], ids: Ids) -> LocalTitles:
