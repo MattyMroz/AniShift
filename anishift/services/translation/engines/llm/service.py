@@ -142,7 +142,7 @@ class LlmTranslateService:
         """Preserve dialogue occurrences and deduplicate displayed signs."""
         return "preserve" if stream == "spoken" else "deduplicate"
 
-    def translate_batch(
+    def translate_batch(  # noqa: PLR0913 - the engine protocol
         self,
         texts: list[str],
         *,
@@ -150,8 +150,9 @@ class LlmTranslateService:
         target_lang: str,
         observer: TranslationObserver | None = None,
         cancel: TranslationCancellation | None = None,
+        tied: frozenset[int] = frozenset(),
     ) -> list[BatchedLine]:
-        """Translate lines with bounded batches and deterministic recovery."""
+        """Translate lines with bounded batches, cut only before an index outside ``tied``, and recover from faults."""
         del source_lang
         if target_lang != TARGET_LANG:
             context = ErrorContext(
@@ -172,17 +173,17 @@ class LlmTranslateService:
         translated: list[BatchedLine] = []
         limit: int = self._config.max_batch_lines or len(texts)
         done: int = 0
-        for start in range(0, len(texts), limit):
+        while done < len(texts):
             raise_if_cancelled(cancel)
-            batch = texts[start : start + limit]
+            batch = texts[done : _batch_end(done, limit, len(texts), tied)]
             reporter = _StreamProgress(observer, self.engine_id, done=done, total=len(texts))
-            translated.extend(self._translate_batch(batch, reporter))
+            translated.extend(self._translate_batch(batch, reporter, _shifted(tied, done)))
             done += len(batch)
             if observer is not None:
                 observer.progress(self.engine_id, done, len(texts))
         return translated
 
-    def _translate_batch(self, texts: list[str], reporter: _StreamProgress) -> list[BatchedLine]:
+    def _translate_batch(self, texts: list[str], reporter: _StreamProgress, tied: frozenset[int]) -> list[BatchedLine]:
         """Translate one bounded batch, repairing only the numbers that failed."""
         expected: tuple[int, ...] = tuple(range(len(texts)))
         results: dict[int, str] = {}
@@ -195,7 +196,7 @@ class LlmTranslateService:
             reporter.restart(len(results), pending)
             response = self._try_complete(request_body, reporter, validation_error=validation_error)
             if response is None or self._hit_output_limit(response):
-                return self._split(texts, reporter)
+                return self._split(texts, reporter, tied)
             parsed = parse_response(response.text, pending)
             results.update(parsed.entries)
             pending = tuple(number for number in expected if number not in results)
@@ -225,8 +226,8 @@ class LlmTranslateService:
         except TranslationContextLengthError:
             return None
 
-    def _split(self, texts: list[str], reporter: _StreamProgress) -> list[BatchedLine]:
-        """Split a size-limited batch into stable halves or fail one line."""
+    def _split(self, texts: list[str], reporter: _StreamProgress, tied: frozenset[int]) -> list[BatchedLine]:
+        """Split a size-limited batch into halves, inside a sign only when nothing else is left, or fail one line."""
         if len(texts) == 1:
             context = ErrorContext(
                 code=ErrorCode.TRANSLATION_FAILED,
@@ -234,9 +235,11 @@ class LlmTranslateService:
                 suggestion="Check the selected model and translation prompt.",
             )
             raise TranslationEngineError(context=context)
-        mid = len(texts) // 2
-        left = self._translate_batch(texts[:mid], reporter.branch(0))
-        right = self._translate_batch(texts[mid:], reporter.branch(mid))
+        half: int = len(texts) // 2
+        cuts: list[int] = [index for index in range(1, len(texts)) if index not in tied]
+        mid: int = min(cuts, key=lambda index: abs(index - half), default=half)
+        left = self._translate_batch(texts[:mid], reporter.branch(0), tied)
+        right = self._translate_batch(texts[mid:], reporter.branch(mid), _shifted(tied, mid))
         return left + right
 
     def _complete(
@@ -270,6 +273,22 @@ class LlmTranslateService:
     def _hit_output_limit(response: LlmCompletionResult) -> bool:
         """Return whether the provider stopped because of an output limit."""
         return response.finish_reason.strip().lower() in _OUTPUT_LIMIT_REASONS
+
+
+def _batch_end(start: int, limit: int, count: int, tied: frozenset[int]) -> int:
+    end: int = min(start + limit, count)
+    while end in tied:
+        end -= 1
+    if end > start:
+        return end
+    end = start + 1
+    while end in tied:
+        end += 1
+    return end
+
+
+def _shifted(tied: frozenset[int], start: int) -> frozenset[int]:
+    return frozenset(index - start for index in tied if index > start)
 
 
 __all__ = ["LlmTranslateService"]

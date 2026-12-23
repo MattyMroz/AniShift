@@ -32,6 +32,7 @@ from anishift.services.subtitles.fitting import fit_signs
 from anishift.services.subtitles.geometry import RenderProfile, TextBox, measure_text
 from anishift.services.subtitles.layout import Flag
 from anishift.services.subtitles.linebreak import DialogueLayout, layout_dialogue, tagged_line
+from anishift.services.subtitles.parts import PART_SEPARATOR, SignPart, sign_parts
 from anishift.services.subtitles.restyle import (
     clone_source,
     restyle_dialogue,
@@ -576,7 +577,7 @@ def layout_translated(
     dialogue_font: DialogueFont | None,
     own_text: bool = False,
 ) -> TranslatedLayout:
-    """Lay out unbroken translations, keyed by Dialogue index, on a copy of the split file."""
+    """Lay out unbroken translations, keyed by Dialogue index with sign parts separated, on a copy of the split file."""
     report: LayoutReport = LayoutReport()
     source: SSAFile = split.subs
     plain: dict[int, str] = {}
@@ -589,6 +590,7 @@ def layout_translated(
     out: SSAFile = _copy_metadata(source)
     signs: list[int] = []
     guessed: dict[int, str] = {}
+    parted: dict[int, tuple[tuple[str, str], ...]] = {}
     dialogue_index: int = 0
     for position, (event, original) in enumerate(zip(source.events, split.subs.events, strict=True)):
         if event.type != "Dialogue":
@@ -605,21 +607,24 @@ def layout_translated(
             out.events.append(laid_out)
             continue
         style: SSAStyle | None = split.subs.styles.get(original.style)
-        _count_marker_fault(report, marker_fault(event.text, text, style))
         if decision == "spoken":
+            _count_marker_fault(report, marker_fault(event.text, text, style))
             dialogue: DialogueLayout = layout_dialogue(event, text, profile if split.kind == "ass" else None, style)
             _count_dialogue(report, dialogue)
             laid_out.text = dialogue.text
         else:
             _restyle_sign(laid_out, plain.get(dialogue_index - 1), dialogue_font)
-            if marks_a_break(laid_out.text, text, style):
-                guessed[position] = tagged_line(laid_out, text, style, guess_breaks=True)
-            laid_out.text = tagged_line(laid_out, text, style)
+            pieces: list[tuple[SignPart, str]] = _tagged_parts(original, laid_out, text, style, report)
+            if len(pieces) > 1:
+                parted[position] = tuple((part.text, tagged) for part, tagged in pieces)
+            elif marks_a_break(laid_out.text, text, style):
+                guessed[position] = tagged_line(laid_out.text, text, style, guess_breaks=True)
+            laid_out.text = "".join(part.indent + tagged + part.closing for part, tagged in pieces)
             report.signs_restyled += laid_out.style != event.style
         if split.kind == "ass" and decision == "displayed":
             signs.append(position)
         out.events.append(laid_out)
-    for position, fitted in fit_signs(source, out, signs, profile, report, guessed=guessed).items():
+    for position, fitted in fit_signs(source, out, signs, profile, report, guessed=guessed, parted=parted).items():
         out.events[position] = out.events[position].copy()
         out.events[position].text = fitted
     return TranslatedLayout(out, report)
@@ -630,6 +635,37 @@ def _restyle_sign(event: SSAEvent, clone: str | None, font: DialogueFont | None)
         return
     event.style = clone
     event.text = with_family(event.text, font.family)
+
+
+def _tagged_parts(
+    original: SSAEvent, event: SSAEvent, text: str, style: SSAStyle | None, report: LayoutReport
+) -> list[tuple[SignPart, str]]:
+    parts: tuple[SignPart, ...] = sign_parts(original, style, restyled=event.text)
+    texts: list[str] = text.split(PART_SEPARATOR)
+    if len(parts) == 1 or visible_text(event.text) == visible_text(strip_span_markers(text)):
+        parts, texts = (SignPart(event.text, style),), [text]
+    elif len(texts) == len(parts):
+        report.signs_in_parts += 1
+    else:
+        report.sign_parts_lost += len(parts)
+        logger.warning("Sign parts lost in translation", expected=len(parts), received=len(texts))
+        parts, texts = (replace(parts[0], closing=""),), [strip_span_markers(" ".join(texts))]
+    tagged: list[str] = []
+    for part, piece in zip(parts, texts, strict=True):
+        if len(parts) > 1 and not _shows_text(piece):
+            report.sign_parts_lost += 1
+            logger.warning(
+                "Sign part came back empty and keeps its source text", part=len(tagged) + 1, parts=len(parts)
+            )
+            tagged.append(part.text)
+            continue
+        _count_marker_fault(report, marker_fault(part.text, piece, part.style))
+        tagged.append(tagged_line(part.text, piece, part.style))
+    return list(zip(parts, tagged, strict=True))
+
+
+def _shows_text(piece: str) -> bool:
+    return any(letter.isprintable() and not letter.isspace() for letter in visible_text(strip_span_markers(piece)))
 
 
 def _count_marker_fault(report: LayoutReport, fault: MarkerFault | None) -> None:

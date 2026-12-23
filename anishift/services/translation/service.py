@@ -34,6 +34,7 @@ class _TranslationUnit:
     source_index: int
     order: int
     text: str
+    identity: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +42,7 @@ class _PreparedFile:
     """Provider texts and maps back onto the two output streams."""
 
     texts: tuple[str, ...]
+    tied: frozenset[int]
     spoken_map: tuple[int, ...]
     displayed_map: tuple[int, ...]
 
@@ -185,6 +187,7 @@ class TranslationService:
                 target_lang=target_lang,
                 observer=observer,
                 cancel=cancel,
+                tied=prepared.tied,
             )
             if prepared.texts
             else []
@@ -210,8 +213,11 @@ def _prepare_file(
 ) -> _PreparedFile:
     """Prepare one chronological input while applying per-stream deduplication."""
     units = [
-        *(_TranslationUnit("spoken", index, line.order, line.text) for index, line in enumerate(spoken)),
-        *(_TranslationUnit("displayed", index, line.order, line.text) for index, line in enumerate(displayed)),
+        *(_TranslationUnit("spoken", index, line.order, line.text, line.text) for index, line in enumerate(spoken)),
+        *(
+            _TranslationUnit("displayed", index, line.order, line.text, line.identity or line.text)
+            for index, line in enumerate(displayed)
+        ),
     ]
     units.sort(key=lambda unit: (unit.order, unit.source_index))
     maps: dict[TranslationStream, list[int]] = {
@@ -223,20 +229,25 @@ def _prepare_file(
         "displayed": engine.input_policy("displayed"),
     }
     texts: list[str] = []
+    tied: set[int] = set()
+    before: _TranslationUnit | None = None
     seen: dict[tuple[TranslationStream, str], int] = {}
     for unit in units:
         if not unit.text.strip():
             continue
-        key = (unit.stream, unit.text)
+        key = (unit.stream, unit.identity)
         if policies[unit.stream] == "deduplicate" and key in seen:
             maps[unit.stream][unit.source_index] = seen[key]
             continue
         position = len(texts)
+        if unit.stream == "displayed" and before and (before.stream, before.order) == (unit.stream, unit.order):
+            tied.add(position)
+        before = unit
         texts.append(unit.text)
         maps[unit.stream][unit.source_index] = position
         if policies[unit.stream] == "deduplicate":
             seen[key] = position
-    return _PreparedFile(tuple(texts), tuple(maps["spoken"]), tuple(maps["displayed"]))
+    return _PreparedFile(tuple(texts), frozenset(tied), tuple(maps["spoken"]), tuple(maps["displayed"]))
 
 
 def _translated_spoken(

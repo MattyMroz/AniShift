@@ -119,7 +119,7 @@ class DeeplService:
 
         self._client = deepl.Translator(self._config.api_key)
 
-    def translate_batch(
+    def translate_batch(  # noqa: PLR0913 - the engine protocol
         self,
         texts: list[str],
         *,
@@ -127,8 +127,10 @@ class DeeplService:
         target_lang: str,
         observer: TranslationObserver | None = None,
         cancel: TranslationCancellation | None = None,
+        tied: frozenset[int] = frozenset(),
     ) -> list[BatchedLine]:
-        """Translate one batch via the SDK; retry transient rate-limits."""
+        """Translate one batch via the SDK and retry transient rate limits; ``tied`` changes nothing here."""
+        del tied
         if not texts:
             return []
         self._ensure_client()

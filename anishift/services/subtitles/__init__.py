@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from anishift.services.subtitles.classifier import Category, StyleVerdict, classify_styles, dedup_animation
 from anishift.services.subtitles.errors import SubtitleError
+from anishift.services.subtitles.parts import PART_SEPARATOR, SignPart, sign_parts
 from anishift.services.subtitles.service import (
     collapse_fbf,
     inherit_split,
@@ -45,12 +46,14 @@ from anishift.services.subtitles.types import (
 )
 
 __all__ = [
+    "PART_SEPARATOR",
     "Category",
     "Decision",
     "DisplayedLine",
     "FontSources",
     "LayoutReport",
     "SignCandidate",
+    "SignPart",
     "SignWeight",
     "SplitStats",
     "SpokenLine",
@@ -73,6 +76,7 @@ __all__ = [
     "replace_visible_text",
     "restore_markers",
     "sign_candidates",
+    "sign_parts",
     "split_subtitles",
     "spoken_groups",
     "spoken_to_srt",
