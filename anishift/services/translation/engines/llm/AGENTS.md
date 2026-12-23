@@ -12,9 +12,16 @@ Rejestrowany pod `engine_id = "llm"`.
   źródłowy nie jest wysyłany do modelu.
 - Nie odzyskuje fragmentów odpowiedzi i nie traktuje tekstu źródłowego jako
   udanego tłumaczenia.
-- Naruszenie kontraktu uruchamia naprawę zawężoną do numerów, ale nigdy podziału
-  partii. Podział na stabilne połowy dotyczy wyłącznie limitu kontekstu lub
-  wyjścia.
+- Numer powtórzony, bez tłumaczenia albo z urwaną linią uruchamia naprawę
+  zawężoną do tych numerów.
+- Zły zestaw numerów (brakujący, nieproszony, zła kolejność) odrzuca całą
+  odpowiedź i partia idzie jeszcze raz, bo model, który pominie treść jednej
+  linii i numeruje dalej, zostawia każdy następny przekład pod numerem sąsiada.
+- Podział na stabilne połowy następuje przy limicie kontekstu lub wyjścia i po
+  drugiej odpowiedzi ze złym zestawem numerów. Po `_MAX_MISNUMBERED` takich
+  odpowiedziach na partię i jej połowy tłumaczenie kończy się błędem.
+- Przesunięcie, po którym zestaw numerów jest pełny (pominięta treść i linia
+  rozbita na dwa numery w jednej odpowiedzi), przechodzi bez śladu.
 - Porażka pojedynczej linii rzuca `TranslationEngineError`.
 - `max_batch_lines=None` (default) wysyła cały plik w jednym żądaniu. Wartość
   dodatnia tnie partię; `runtime.py` podaje tu surową preferencję użytkownika, nie
@@ -35,8 +42,8 @@ Rejestrowany pod `engine_id = "llm"`.
   jedno naruszenie z numerami do powtórzenia, bo pętla naprawy potrzebuje obu.
 - Linia niepasująca do wzorca unieważnia numer, który poprzedza — a gdy nie ma
   otwartego numeru, całą partię. Nigdy nie jest cicho pomijana.
-- Numer spoza żądania unieważnia poprzedni numer; powtórzony i z pustym
-  tłumaczeniem unieważnia siebie; zła kolejność unieważnia całą partię.
+- Numer powtórzony i z pustym tłumaczeniem unieważnia siebie; numer brakujący,
+  spoza żądania i zła kolejność (`NUMBERING_KINDS`) unieważniają całą partię.
 - Kolejność sprawdza się po POZYCJI w żądaniu, nie po wielkości numeru — inaczej
   naprawa podzbioru (`[12]` przed `[7]` w kolejnym żądaniu) odrzucałaby poprawną
   odpowiedź.

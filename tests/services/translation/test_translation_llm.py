@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Iterable
 from typing import cast
 
 import pytest
+from loguru import logger as loguru_logger
 
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.services.translation.config import TranslationConfig
@@ -13,16 +15,19 @@ from anishift.services.translation.errors import (
     TranslationConfigError,
     TranslationContextLengthError,
     TranslationEngineError,
+    TranslationError,
 )
 from anishift.services.translation.protocols import LlmCompletionRequest, LlmCompletionResult
+
+type _Lines = list[tuple[int, str]]
 
 
 class _FakeCompleter:
     def __init__(
         self,
-        responses: Iterable[LlmCompletionResult | TranslationEngineError],
+        responses: Iterable[LlmCompletionResult | TranslationError],
     ) -> None:
-        self.responses: list[LlmCompletionResult | TranslationEngineError] = list(responses)
+        self.responses: list[LlmCompletionResult | TranslationError] = list(responses)
         self.requests: list[LlmCompletionRequest] = []
 
     def complete(
@@ -36,7 +41,7 @@ class _FakeCompleter:
             on_start()
         self.requests.append(request)
         response = self.responses.pop(0)
-        if isinstance(response, TranslationEngineError):
+        if isinstance(response, TranslationError):
             raise response
         if on_text is not None:
             on_text(response.text)
@@ -63,6 +68,54 @@ class _ChunkedCompleter:
             for start in range(0, len(self.text), self.chunk):
                 on_text(self.text[start : start + self.chunk])
         return _result(self.text)
+
+
+class _MisnumberingCompleter:
+    def __init__(self, damage: Callable[[_Lines], _Lines], *, answers: float = math.inf, above: int = 0) -> None:
+        self.damage: Callable[[_Lines], _Lines] = damage
+        self.answers: float = answers
+        self.above: int = above
+        self.sizes: list[int] = []
+
+    def complete(
+        self,
+        request: LlmCompletionRequest,
+        *,
+        on_text: Callable[[str], None] | None = None,
+        on_start: Callable[[], None] | None = None,
+    ) -> LlmCompletionResult:
+        lines: _Lines = []
+        for line in request.user_parts[2].split("\n"):
+            number, _, text = line.partition("] ")
+            lines.append((int(number[1:]), f"pl {text}"))
+        if len(self.sizes) < self.answers and len(lines) > self.above:
+            answer: str = _lines(*self.damage(lines))
+        else:
+            answer = _lines(*lines)
+        self.sizes.append(len(lines))
+        if on_start is not None:
+            on_start()
+        if on_text is not None:
+            on_text(answer)
+        return _result(answer)
+
+
+def _skip_a_text(lines: _Lines) -> _Lines:
+    numbers, texts = zip(*lines, strict=True)
+    return list(zip(numbers, (*texts[:1], *texts[2:]), strict=False))
+
+
+def _skip_a_text_and_a_later_number(lines: _Lines) -> _Lines:
+    return [line for index, line in enumerate(_skip_a_text([*lines, lines[-1]])) if index != 3]
+
+
+def _give_a_text_two_numbers(lines: _Lines) -> _Lines:
+    numbers, texts = zip(*lines, strict=True)
+    return list(zip((*numbers, numbers[-1] + 1), (*texts[:2], *texts[1:]), strict=True))
+
+
+def _drop_the_last_line(lines: _Lines) -> _Lines:
+    return lines[:-1]
 
 
 class _Observer:
@@ -139,10 +192,10 @@ def test_translate_batch_round_trips_a_line_break_inside_a_subtitle() -> None:
     assert [line.text for line in result] == ["pierwszy\ndrugi"]
 
 
-def test_translate_batch_repairs_only_the_missing_number() -> None:
+def test_translate_batch_repairs_only_the_number_without_a_translation() -> None:
     completer = _FakeCompleter(
         [
-            _result(_lines((0, "jeden"), (2, "trzy"))),
+            _result(_lines((0, "jeden"), (1, ""), (2, "trzy"))),
             _result(_lines((1, "dwa"))),
         ]
     )
@@ -153,6 +206,102 @@ def test_translate_batch_repairs_only_the_missing_number() -> None:
     assert [line.text for line in result] == ["jeden", "dwa", "trzy"]
     assert len(completer.requests) == 2
     assert completer.requests[1].user_parts[2] == "[1] two"
+
+
+@pytest.mark.parametrize("damage", [_skip_a_text, _skip_a_text_and_a_later_number, _give_a_text_two_numbers])
+def test_translate_batch_discards_a_shifted_answer_and_asks_for_every_line_again(
+    damage: Callable[[_Lines], _Lines],
+) -> None:
+    completer = _MisnumberingCompleter(damage, answers=1)
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    result = engine.translate_batch(list("abcde"), source_lang="auto", target_lang="pl")
+
+    assert [line.text for line in result] == ["pl a", "pl b", "pl c", "pl d", "pl e"]
+    assert completer.sizes == [5, 5]
+
+
+def test_translate_batch_splits_after_a_second_shifted_answer() -> None:
+    completer = _MisnumberingCompleter(_skip_a_text, above=2)
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    result = engine.translate_batch(list("abcdefgh"), source_lang="auto", target_lang="pl")
+
+    assert [line.text for line in result] == [f"pl {text}" for text in "abcdefgh"]
+    assert completer.sizes == [8, 8, 4, 4, 2, 2, 4, 4, 2, 2]
+
+
+def test_translate_batch_keeps_trusted_lines_when_a_repair_answer_is_shifted() -> None:
+    completer = _FakeCompleter(
+        [
+            _result(_lines((0, "jeden"), (1, ""), (2, ""), (3, "cztery"))),
+            _result(_lines((1, "trzy"))),
+            _result(_lines((1, "dwa"), (2, "trzy"))),
+        ]
+    )
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    result = engine.translate_batch(["one", "two", "three", "four"], source_lang="auto", target_lang="pl")
+
+    assert [line.text for line in result] == ["jeden", "dwa", "trzy", "cztery"]
+    assert [request.user_parts[2] for request in completer.requests[1:]] == ["[1] two\n[2] three"] * 2
+
+
+def test_translate_batch_fails_after_few_requests_when_every_answer_is_incomplete() -> None:
+    completer = _MisnumberingCompleter(_drop_the_last_line)
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    with pytest.raises(TranslationEngineError, match="numbered translation lines"):
+        engine.translate_batch([f"source {index}" for index in range(400)], source_lang="auto", target_lang="pl")
+
+    assert completer.sizes == [400, 400, 200, 200, 100, 100, 50, 50, 25, 25, 12, 12, 6, 6, 3, 3, 1, 1, 1, 1]
+
+
+def test_translate_batch_stops_at_the_limit_of_incomplete_answers() -> None:
+    completer = _MisnumberingCompleter(_drop_the_last_line, above=1)
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    with pytest.raises(TranslationEngineError, match="numbered translation lines"):
+        engine.translate_batch([f"source {index}" for index in range(400)], source_lang="auto", target_lang="pl")
+
+    assert sum(size > 1 for size in completer.sizes) == 50
+    assert len(completer.sizes) < 100
+
+
+def test_a_cancel_during_the_split_stops_before_the_next_request() -> None:
+    cancelled = TranslationError(context=ErrorContext(code=ErrorCode.CANCELLED, message="cancelled"))
+    completer = _FakeCompleter([_result("[0] jeden"), _result("[0] jeden"), cancelled])
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=completer)
+
+    with pytest.raises(TranslationError) as raised:
+        engine.translate_batch(["one", "two"], source_lang="auto", target_lang="pl")
+
+    assert raised.value is cancelled
+    assert len(completer.requests) == 3
+
+
+def test_a_shifted_answer_restarts_the_reported_progress() -> None:
+    observer = _Observer()
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=_MisnumberingCompleter(_skip_a_text, answers=1))
+
+    engine.translate_batch(list("abcde"), source_lang="auto", target_lang="pl", observer=observer)
+
+    assert [value for _, value, _ in observer.progress_updates] == [0, 1, 2, 3, 0, 1, 2, 3, 4, 5]
+
+
+def test_a_shifted_answer_leaves_a_log_entry_without_subtitle_text() -> None:
+    logged: list[str] = []
+    handler: int = loguru_logger.add(logged.append, format="{message} {extra}", level="WARNING")
+    engine = LlmTranslateService(LlmTranslateConfig(), completer=_MisnumberingCompleter(_skip_a_text, above=2))
+    try:
+        engine.translate_batch(["secret"] * 4, source_lang="auto", target_lang="pl")
+    finally:
+        loguru_logger.remove(handler)
+
+    assert len(logged) == 3
+    assert all("missing_number" in entry for entry in logged[:2])
+    assert "split" in logged[2]
+    assert "secret" not in "".join(logged)
 
 
 def test_translate_batch_repairs_the_number_a_stray_line_invalidated() -> None:
@@ -173,7 +322,7 @@ def test_translate_batch_repairs_the_number_a_stray_line_invalidated() -> None:
 def test_translate_batch_retry_part_carries_a_safe_diagnosis() -> None:
     completer = _FakeCompleter(
         [
-            _result(_lines((0, "zażółcona"))),
+            _result(_lines((0, "zażółcona"), (1, ""))),
             _result(_lines((1, "gęślą"))),
         ]
     )
