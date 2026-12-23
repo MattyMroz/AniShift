@@ -31,7 +31,10 @@ the code:
   encrypted for the current Windows account. `list.json` is a copy of both lists; deleting it only makes the
   resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and up to 20 notices the
   panel has not shown yet; deleting it loses those changes. A damaged queue is renamed to
-  `queue-damaged-<number>.json`, never overwritten. `anishift list logout` removes the sign-in, the copy and the queue.
+  `queue-damaged-<number>.json`, never overwritten. `ids.json` holds the AniList and MyAnimeList numbers of the
+  downloaded and followed titles, the data of downloaded titles outside the list and the titles hidden from the Lista
+  tab; deleting it makes the resident ask for the numbers again and brings the hidden titles back.
+  `anishift list logout` removes the sign-in, the copy, the queue and the numbers.
 - `mal-covers/` caches the MyAnimeList cover images of the titles shown in the Lista tab, apart from `covers/`
   because MyAnimeList and AniList numbers overlap. The panel keeps it under 64 MB, oldest first.
 

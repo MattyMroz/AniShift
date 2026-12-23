@@ -122,7 +122,15 @@ once and reaches MyAnimeList by itself, also after a break without a network.
 - A title you changed on your phone in the meantime keeps the state from the phone: **+** never lowers its number, and
   **−**, **Ctrl+Z** and a newly added title give way to it. The panel says so. A score, **C** and the numbers from the
   form replace an older change.
+- **D** opens the episodes of the title in the Anime tab with the next three to watch marked; **D** there downloads them.
+  **S** opens the choice that adds a subscription. **Esc** comes back to the same title.
 - **F** switches the status, **T** the order, **/** searches your list and **R** reads it from MyAnimeList again.
+
+The Pobrane column shows the highest episode AniShift has downloaded, also after its file is deleted, and titles with
+more downloaded than watched stand on top. A downloaded title that is not on your list stands above them with dashes:
+**+** or **Enter** adds it and **Del** hides it. **E** on an episode in Biblioteka or in the episodes of a subscription
+marks it as watched on MyAnimeList. It never lowers the number, adds a title outside the list, and **Ctrl+Z** in Lista
+takes it back. Downloading or deleting a file never changes the list by itself.
 
 A changed title keeps its place until you switch the filter or the order, search or open the tab again.
 

@@ -37,6 +37,14 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Zmieniony wpis zostaje na swoim miejscu (`_held`) do następnego filtra, sortowania, szukania, `R` albo wejścia na
     zakładkę, bo po ostatnim odcinku następne `+` trafiłoby w sąsiada.
   - Zaznaczenia (`_marks`) trzymają numery MAL i obejmują tylko wpisy widoczne w bieżącym filtrze i szukaniu.
+  - `D` i `S` oddają wpis przez `open_anime` (`Opening`) do `StateController._open_from_list`; bez znanego numeru AniList
+    pytają rezydenta poza wątkiem interfejsu, a każdy inny klawisz odwołuje to otwarcie (`_opening`). `AnimeController`
+    pamięta wpis w `_from_list` i wraca przez `AnimeResult.LIST`; zapis i odmowa szkicu wracają przez `link_list`.
+  - `E` w Bibliotece i w odcinkach subskrypcji idzie przez `MalListTab.watch` na własnym połączeniu. Cofnięcie trafia na
+    stos Listy (`_undo`), bo `Ctrl+Z` na innych zakładkach cofa to, co dotąd. Odmowę po zmianie zakładki mówi Lista.
+  - Tytuł spoza listy (`listed=None`) liczy się w Wszystko i Oglądam i stoi na górze kolejności domyślnej; `Del` ukrywa go
+    od razu, bo niczego nie usuwa z MAL.
+  - Testy przejść między zakładkami: `test_interactive_mal_list_links.py`.
   - Opisy klawiszy Listy leżą w `mal_list_view._DESCRIPTIONS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
     co innego w innych zakładkach.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` → `anime_rows`/`anime_releases`

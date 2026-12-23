@@ -121,7 +121,15 @@ razu, a na MyAnimeList trafia sama, także po przerwie bez sieci.
 - Tytuł zmieniony w międzyczasie na telefonie zachowuje stan z telefonu: **+** nigdy nie obniża liczby, a **−**,
   **Ctrl+Z** i dodanie nowego tytułu ustępują. Panel o tym mówi. Ocena, **C** i liczby z formularza zastępują starszą
   zmianę.
+- **D** otwiera odcinki tytułu w zakładce Anime z zaznaczonymi trzema następnymi do obejrzenia; tam **D** je pobiera.
+  **S** otwiera wybór, który dodaje subskrypcję. **Esc** wraca do tego samego tytułu.
 - **F** przełącza status, **T** kolejność, **/** szuka na twojej liście, a **R** czyta ją z MyAnimeList od nowa.
+
+Kolumna Pobrane pokazuje najwyższy odcinek pobrany przez AniShift, także po usunięciu pliku, a tytuły, w których pobrano
+więcej, niż obejrzano, stoją na górze. Nad nimi stoi z kreskami pobrany tytuł, którego nie ma na liście: **+** albo
+**Enter** go dodaje, a **Del** ukrywa. **E** na odcinku w Bibliotece i w odcinkach subskrypcji zaznacza go na
+MyAnimeList jako obejrzany. Nigdy nie obniża liczby, tytuł spoza listy dodaje, a cofa go **Ctrl+Z** na Liście. Samo
+pobranie ani usunięcie pliku nie zmienia listy.
 
 Zmieniony tytuł zostaje na swoim miejscu, dopóki nie zmienisz filtra albo kolejności, nie zaczniesz szukać albo nie
 wejdziesz na zakładkę ponownie.

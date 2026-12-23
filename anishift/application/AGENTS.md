@@ -121,6 +121,17 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   (`Edit.at_least`), a `−`, cofnięcie i dodanie tytułu działają tylko na stanie, który widział właściciel (`Edit.guarded`),
   bo bez warunku panel z listą sprzed kilku minut kasował to, co właściciel zmienił na telefonie. Warunek sprawdza tylko
   `merge.compared`.
+- Co AniShift pobrał i subskrybuje, owner podaje liście jednym `MalList.follow(local_entries(...))` przy publikacji stanu;
+  lista tylko to pokazuje i nigdy nie zmienia przez to wpisów. `local_entries` (`mal_list/local.py`) trzyma numery
+  odcinków w obrębie wpisu AniList, bo sezon i numer z Biblioteki to numeracja serii; Biblioteka niesie ten sam numer
+  w `LibrarySet.entry_episode` (brak = plik dodany ręcznie).
+- Pary numerów AniList i MyAnimeList zna tylko `mal_list/ids.py` (`config/mal/ids.json`), a pyta o nie ARM. Pytania w tle
+  idą na wątku listy po czekających zmianach i ogłaszają się raz na serię (`_read_facts`); pytanie wywołane klawiszem
+  (`list_pair`, `list_watched`) biegnie na wątku połączenia z terminem `_KEY_WAIT_S`, żeby wstrzymana kolejka nie trzymała
+  klawisza.
+- Tytuł spoza listy to `ListRow` z `listed=None`: dokłada go `_outside` dopiero po pierwszym odczycie listy, bo wcześniej
+  każdy pobrany tytuł wyglądałby na brakujący. Usunięcie wpisu, także na stronie MAL, stawia znacznik `Ids.hidden`, a
+  `hide=False` w `list_remove_many` (cofnięcie dodania albo ukrycia) go zdejmuje.
 - Nowe polecenie, które zmienia listę, dopisujesz do `_CHANGE_KINDS`, bo tylko one zapamiętują odpowiedź i powtórzone
   nie liczą się drugi raz.
 

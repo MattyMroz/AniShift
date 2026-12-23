@@ -50,14 +50,14 @@ do właściciela jako całość.
   pobranym, a `D` i `S` otwierają wpis pobierany ostatnio. Zapytania w tle idą na wątku listy, pojedynczo i po zmianach
   czekających w kolejce. Zapytanie wywołane klawiszem (`D`, `S`, `E`) idzie od razu, z terminem kilku sekund, i nie czeka
   na kolejkę, także wstrzymaną.
-- **D5.** `ListRow` dostaje jedno pole `local: LocalFacts | None` z nazwą w AniShift, najwyższym pobranym numerem, numerem
-  AniList i informacją o subskrypcji. Fakty podaje owner jedną funkcją wstrzykniętą do `MalList`; czyta ona niemutowalny
-  stan i nie czeka na wątek ownera, bo `show` działa pod blokadą listy. `automation.py` nie dostaje logiki. Zmiana faktów
-  (gotowy odcinek, subskrypcja) publikuje to samo `list_changed`.
+- **D5.** `ListRow` dostaje jedno pole `local: LocalFacts | None` z najwyższym pobranym numerem, numerem AniList i
+  informacją o subskrypcji. Fakty podaje owner jednym wywołaniem `MalList.follow` przy publikacji swojego stanu, więc
+  `show` nigdy nie czeka na wątek ownera. `automation.py` nie dostaje logiki. Zmiana faktów (gotowy odcinek,
+  subskrypcja) publikuje to samo `list_changed`.
 - **D6.** Tytuły pobierane, a nieobecne na liście, `show` dokłada jako wiersze z `listed=None`, gdy para jest znana. Dane
   tytułu rezydent czyta z MAL raz i trzyma w `ids.json` obok pary; przed odczytem wiersz ma nazwę z AniShift. `list_add`
-  bierze te dane bez sieci. Ukryte tytuły pamięta znacznik w `ids.json`; stawia go `list_remove_many`, zdejmuje dodanie
-  albo cofnięcie. Tytuły bez pary liczy `ListPage`, a wymienia `list_status`; brak pary ma wpis w logu.
+  bierze te dane bez sieci. Ukryte tytuły pamięta znacznik w `ids.json`; stawia go `list_remove_many` i zniknięcie wpisu
+  z MAL, zdejmuje dodanie albo cofnięcie (`list_remove_many` z `hide: false`). Tytuły bez pary liczy `ListPage`, a wymienia `list_status`; brak pary ma wpis w logu.
 - **D7.** `list_change_many` i `list_remove_many` sprawdzają wszystkie wpisy, a potem zapisują kolejkę jednym zapisem; jeden
   zły wpis odrzuca całość z jego tytułem. Każdy wpis niesie własną zmianę, więc to samo polecenie służy cofaniu. Oba i
   `list_watched` należą do `_CHANGE_KINDS`, bo powtórzone polecenie nie może policzyć się dwa razy.
