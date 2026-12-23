@@ -873,6 +873,19 @@ def test_the_form_shows_every_step_and_saves_only_what_changed(  # noqa: PLR0913
         assert sent == edit
 
 
+def test_watching_chosen_on_a_finished_title_never_turns_back_into_completed(
+    panel: StateController, owner: _Editing
+) -> None:
+    _on(panel, "Delta")
+    _keys(panel, "enter", "down", "down", "left")
+    _click(panel, "Status", "Oglądam")
+    _click(panel, "Odcinki", "+")
+    assert tuple(_form(panel).values()) == ("Oglądam", "brak", "1/1")
+    _keys(panel, "escape")
+
+    assert owner.listed("Delta") == (MalStatus.CURRENT, None, 1)
+
+
 def test_the_form_keeps_13_of_13_with_watching_and_clears_a_score(panel: StateController, owner: _Editing) -> None:
     _on(panel, "Alpha")
     _keys(panel, "enter", "down", *["left"] * 8, "down", "text:1", "text:3", "enter")

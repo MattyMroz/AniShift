@@ -105,7 +105,8 @@ wierszu pod kursorem.
     które kasuje ocenę.
   - Odcinki: `←→` o jeden; pierwsza cyfra zastępuje liczbę, następne dopisują, `Backspace` kasuje ostatnią. Liczba
     większa niż długość serii zatrzymuje się na długości.
-  - Zmniejszenie odcinków przy statusie Obejrzane przełącza go w formularzu na Oglądam.
+  - Zmniejszenie odcinków przy statusie Obejrzane przełącza go w formularzu na Oglądam, a powrót do pełnej liczby
+    przywraca Obejrzane, chyba że właściciel sam wybrał Oglądam.
   - Zapis wysyła tylko to, co właściciel zmienił, żeby sama ocena nie cofnęła odcinków zaznaczonych na telefonie, a same
     odcinki statusu. Razem z odcinkami status idzie tylko wtedy, gdy od nich zależy: przy zejściu z Obejrzane i przy
     pełnej liczbie, bo inaczej pełna liczba ze statusem Oglądam zmieniłaby się w Obejrzane, a ma zostać dokładnie taka.

@@ -777,9 +777,7 @@ class EntryForm:
             self._choose(_neighbour(self._statuses, self.status, direction))
 
     def _choose(self, status: MalStatus | None) -> None:
-        if status is self.status:
-            return
-        for count in self._counts:
+        for count in self._counts if status is not self.status else ():
             if status is MalStatus.COMPLETED:
                 count.fill(marked=self.marked)
             else:
