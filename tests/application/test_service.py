@@ -34,7 +34,7 @@ import anishift.application.service as service_module
 import anishift.application.watch as watch_module
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
-from anishift.application.cancellation import CancellationToken, EventCancellationToken
+from anishift.application.cancellation import CancellationToken, EventCancellationToken, NeverCancelledToken
 from anishift.application.control import AcquisitionConfirmation, ProcessingRequest, ReadyGroup, RequestState
 from anishift.application.control_views import (
     DeletionPreview,
@@ -44,7 +44,7 @@ from anishift.application.control_views import (
     decode_view,
     encode_view,
 )
-from anishift.application.discovery import DiscoveryResult
+from anishift.application.discovery import DiscoveryResult, discover_groups
 from anishift.application.handlers import (
     ExecutionHandlers,
     ExtractionTaskHandler,
@@ -85,7 +85,7 @@ from anishift.application.service import AppService, AutoPresetDraft
 from anishift.application.tts_handler import TtsExecutor
 from anishift.application.watch_state import WATCH_STATE_FILE_NAME, WatchStateStore
 from anishift.application.workflows import WorkflowTarget
-from anishift.bootstrap import AppContext, bootstrap, create_app_service
+from anishift.bootstrap import AppContext, _prepare_workspace_binaries, bootstrap, create_app_service
 from anishift.cli.interactive.app import _InteractiveApplication, _ViewMode
 from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun
 from anishift.cli.interactive.state import StateController, StateResult
@@ -1749,6 +1749,25 @@ def test_engine_availability_reports_the_palantir_token_in_both_directions(
     assert ready["llm", "palantir"].is_available
     assert ready["llm", "palantir"].reason == "ready"
     assert _PALANTIR_TOKEN not in str(ready["llm", "palantir"])
+
+
+@pytest.mark.parametrize(
+    ("place", "tools"),
+    [("audiobook", {"ffmpeg", "ffprobe"}), (".", {"ffmpeg", "ffprobe"}), ("translate", set()), ("ready", set())],
+)
+def test_a_document_that_may_be_read_aloud_gets_ffmpeg_before_its_work_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str, tools: set[str]
+) -> None:
+    (tmp_path / place).mkdir(exist_ok=True)
+    write_text_source(tmp_path / place / "Book.txt", "Zdanie do przeczytania.")
+    prepared: list[str] = []
+    monkeypatch.setattr(
+        "anishift.setup.installer.ensure_binary", lambda binary, **_options: prepared.append(binary.value)
+    )
+
+    _prepare_workspace_binaries(discover_groups(tmp_path), NeverCancelledToken())
+
+    assert set(prepared) == tools
 
 
 def test_bootstrap_builds_the_shared_service_without_creating_provider_clients(tmp_path: Path) -> None:

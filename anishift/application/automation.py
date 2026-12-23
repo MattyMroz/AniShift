@@ -223,7 +223,7 @@ from anishift.application.owner_actions import (
     of_processing,
 )
 from anishift.application.planner import auto_group_products
-from anishift.application.planning import MISSING_KEY_PROBLEMS, ExecutionPlan, PlanTask, TaskState
+from anishift.application.planning import MISSING_KEY_PROBLEMS, ExecutionPlan, PlanTask, TaskKind, TaskState
 from anishift.application.products import AUDIO_PRODUCT_PROFILES, main_product, product_suffix
 from anishift.application.ready import ReadyMove, ReadyStore, in_ready
 from anishift.application.recovery import CHECKPOINT_VERSION, RunJournal, read_checkpoint, without_groups
@@ -298,7 +298,13 @@ from anishift.application.transfers import (
     reserved_stem,
     video_sidecars,
 )
-from anishift.application.watch import SCAN_INTERVAL_S, WatchLedger, snapshot_sources, source_fingerprint
+from anishift.application.watch import (
+    SCAN_INTERVAL_S,
+    WatchLedger,
+    misses_product,
+    snapshot_sources,
+    source_fingerprint,
+)
 from anishift.application.watch_state import load_recognized, save_recognized
 from anishift.application.workflows import WorkflowRoute, WorkflowTarget, resolve_route
 from anishift.config.workspace import cleanup_orphaned_tmp, run_tmp_dir
@@ -727,13 +733,21 @@ NAME_NOTICE_S: Final[float] = 1800.0
 """Time a downloaded episode may wait for its catalogue title before the owner is told."""
 
 _NAME_WAITING: Final[str] = "name_waiting"
-"""Notice reason of a downloaded episode the catalogue keeps leaving without a title."""
+"""Reason of a downloaded episode whose wait for a title one notice about the silent catalogue already covers."""
 
 _NAME_UNUSABLE: Final[str] = "name_unusable"
 """Notice reason of a downloaded episode whose title leaves nothing a file name accepts."""
 
+_NAMES_OUTAGE: Final[NotificationKey] = ("catalogue", "titles_silent", "")
+"""Notification key of a catalogue that keeps leaving downloaded episodes without a title, held until it answers."""
+
 _TOOLS_OUTAGE: Final[NotificationKey] = ("tools", "unavailable", "")
-"""Notification key of media tools that keep being missing or refused, held until one library read succeeds."""
+"""Notification key of media tools that keep being missing or refused, held until one whole library read succeeds."""
+
+_TOOLLESS_KINDS: Final[frozenset[TaskKind]] = frozenset(
+    {TaskKind.NORMALIZE_SUBTITLES, TaskKind.SPLIT_SUBTITLES, TaskKind.TRANSLATE_SUBTITLES}
+)
+"""Steps an outage of the media tools does not stop."""
 
 _KEY_OUTAGES: Final[Mapping[str, NotificationKey]] = MappingProxyType(
     {problem: ("settings", problem, "") for problem in MISSING_KEY_PROBLEMS.values()}
@@ -759,6 +773,7 @@ _OUTAGES: Final[Mapping[NotificationKey, str]] = MappingProxyType(
     {
         _LIBRARY_OUTAGE: "Biblioteka: nie da się odczytać plików, próbuję dalej co 5 min",
         _CLIENT_OUTAGE: "Pobieranie stoi: qBittorrent nie odpowiada od 30 min, próbuję dalej co 5 min",
+        _NAMES_OUTAGE: "Pobrane odcinki czekają na nazwę: AniList od 30 min nie podaje tytułu, próbuję dalej",
         _TOOLS_OUTAGE: "Praca stoi: nie da się uruchomić FFmpeg albo MKVToolNix, próbuję dalej co 5 min",
         _KEY_OUTAGES["translation_key_missing"]: (
             "Praca stoi: brak klucza usługi tłumaczenia, dodaj go w Ustawienia → Połączenia"
@@ -1692,12 +1707,13 @@ class AutomationOwner:
             )
         self._subtitles_missing = missing
 
-    def _await_subtitles(self, eligible: Sequence[InspectedSourceGroup]) -> None:
-        """Give every new video Auto would take if it had subtitles time to get them before the owner is told."""
+    def _await_subtitles(self, eligible: Sequence[InspectedSourceGroup], preset: AutoPreset) -> None:
+        """Give every new video that still misses a product time to get its subtitles before the owner is told."""
+        present: frozenset[ArtifactState] = frozenset({ArtifactState.READY, ArtifactState.CANDIDATE})
         found: dict[NotificationKey, str] = {
             _source_key(group, _NO_SUBTITLES): _source_name(group)
             for group in eligible
-            if group.group_id in self._subtitles_missing
+            if group.group_id in self._subtitles_missing and misses_product(group, preset, self._state.recipes, present)
         }
         waiting: dict[NotificationKey, str] = {
             key: name for key, name in found.items() if key not in self._state.notified
@@ -1903,11 +1919,13 @@ class AutomationOwner:
             if code not in missing:
                 self._settle_outage(_KEY_OUTAGES[code])
 
-    def _report_outage(self, outage: NotificationKey) -> None:
-        """Tell the owner once about one outage, also when a refused state write delays the notice."""
-        if outage in self._state.notified:
+    def _report_outage(self, outage: NotificationKey, covered: frozenset[NotificationKey] = frozenset()) -> None:
+        """Tell the owner once about one outage, recording the *covered* episodes its notice speaks for."""
+        known: bool = outage in self._state.notified
+        keys: frozenset[NotificationKey] = covered | {outage}
+        if keys <= self._state.notified:
             return
-        if not self._save(replace(self._state, notified=self._state.notified | {outage})):
+        if not self._save(replace(self._state, notified=self._state.notified | keys)) or known:
             return
         logger.warning("A lasting outage was reported", outage=outage[0])
         self._publish_notification(_ATTENTION_TITLE, _OUTAGES[outage], None)
@@ -1971,7 +1989,9 @@ class AutomationOwner:
         if groups is None:
             self._retry_inspection()
         else:
-            self._settle_inspection()
+            if self._inspection_failures:
+                self._inspection_failures = 0
+                self._settle_outage(_LIBRARY_OUTAGE)
             self._project_ready(groups)
             self._publish_state()
         self._inspect_changes()
@@ -1990,7 +2010,7 @@ class AutomationOwner:
             if workspace.groups:
                 self._admit_library(workspace)
             else:
-                self._await_subtitles(())
+                self._unsubtitled = {}
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("Automatic library admission failed", error_class=type(problem).__name__)
 
@@ -2023,7 +2043,7 @@ class AutomationOwner:
     def _admit_library(self, workspace: InspectedWorkspace) -> None:
         preset: AutoPreset = self._service.get_preset(self._service.default_preset_id())
         eligible: tuple[InspectedSourceGroup, ...] = self._eligible_groups(workspace, preset)
-        self._await_subtitles(eligible)
+        self._await_subtitles(eligible, preset)
         ready: tuple[str, ...] = self._ledger.candidates(
             InspectedWorkspace(eligible, ()),
             preset,
@@ -4237,7 +4257,7 @@ class AutomationOwner:
                     selected[group.group_id] for group in journal.plan.groups
                 )
                 fresh: ExecutionPlan = self._service.replan(
-                    resumed, journal.plan, rebuild=rebuild, published=self._published_products()
+                    resumed, journal.plan, done=journal.done, rebuild=rebuild, published=self._published_products()
                 )
                 journal.rebase(fresh)
                 return journal.plan, resumed, rebuild, fresh
@@ -4664,7 +4684,7 @@ class AutomationOwner:
 
     def _schedule_work_retries(self) -> None:
         self._work_retry_at = None
-        if self._shutting_down or not self._state.policy.auto_enabled or _TOOLS_OUTAGE in self._state.notified:
+        if self._shutting_down or not self._state.policy.auto_enabled:
             return
         now: datetime = self._clock()
         waits: tuple[float, ...] = tuple(
@@ -4672,7 +4692,7 @@ class AutomationOwner:
             if groups
             else 0.0
             for item, due, groups in self._work_retries()
-            if item.request_id not in self._held_runs
+            if not self._stands(item)
         )
         if waits:
             self._work_retry_at = time.monotonic() + max(0.0, min(waits))
@@ -4687,7 +4707,7 @@ class AutomationOwner:
         due: tuple[ProcessingRequest, ...] = tuple(
             item
             for item, moment, groups in self._work_retries()
-            if item.request_id not in self._held_runs
+            if not self._stands(item)
             and (not groups or (moment <= now and not self._blocked(groups, self._instance_id)))
         )
         if not due:
@@ -4696,6 +4716,14 @@ class AutomationOwner:
         self._recovering = True
         self._active_io += 1
         self._pool.submit(self._repeat_runs, due)
+
+    def _stands(self, request: ProcessingRequest) -> bool:
+        """Whether a repeat of *request* would only meet the missing key or the missing tool that stopped it."""
+        if request.request_id in self._held_runs:
+            return True
+        return _TOOLS_OUTAGE in self._state.notified and any(
+            task.kind not in _TOOLLESS_KINDS for task in self._stopped_tasks_of(request).values()
+        )
 
     def _resume_scope(self, request: ProcessingRequest, plan: ExecutionPlan) -> _ResumeScope:
         """Divide the groups of *request* by what its saved *plan* still owes them and what the library holds."""
@@ -8303,6 +8331,8 @@ class AutomationOwner:
         if assignment is None or assignment.publication is not None:
             return None
         name, failure = self._catalogue_name(assignment)
+        if failure is None:
+            self._owned(partial(self._settle_outage, _NAMES_OUTAGE))
         core: str | None = None
         if name is not None:
             try:
@@ -8353,12 +8383,14 @@ class AutomationOwner:
         since: float = self._unnamed.get(assignment.admission_id, time.monotonic())
         if usable and time.monotonic() - since < NAME_NOTICE_S:
             return
-        reason: str = _NAME_WAITING if usable else _NAME_UNUSABLE
-        key: NotificationKey = (assignment.admission_id, reason, "")
+        key: NotificationKey = (assignment.admission_id, _NAME_WAITING if usable else _NAME_UNUSABLE, "")
         if key in self._state.notified:
             return
-        if self._save(replace(self._state, notified=self._state.notified | {key})):
-            self._notify_stop(assignment, reason)
+        if usable:
+            waiting: frozenset[NotificationKey] = frozenset((item, _NAME_WAITING, "") for item in self._unnamed)
+            self._report_outage(_NAMES_OUTAGE, waiting | {key})
+        elif self._save(replace(self._state, notified=self._state.notified | {key})):
+            self._notify_stop(assignment, _NAME_UNUSABLE)
 
     def _followed_title(self, assignment: EpisodeAssignment) -> str | None:
         records: tuple[SubscriptionRecord, ...] = (
@@ -9053,7 +9085,11 @@ class AutomationOwner:
         shape: tuple[object, ...] = _graph_shape(self._service.run_settings())
         try:
             fresh: ExecutionPlan = self._service.replan(
-                groups, journal.plan, rebuild=request.rebuild, published=self._published_products()
+                groups,
+                journal.plan,
+                done=journal.done,
+                rebuild=request.rebuild,
+                published=self._published_products(),
             )
         except AniShiftError, ValueError:
             self._failed_recovery(request, "The saved run cannot be planned again; explicitly resume it from Manual")

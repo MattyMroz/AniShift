@@ -44,7 +44,6 @@ _NOTICES: Final[Mapping[str, str]] = MappingProxyType(
         "client_silent": "klient pobierania nie odpowiada, próbuję dalej co 5 min",
         "computer_fault": "błąd plików na tym komputerze, próbuję dalej co 5 min",
         "unconfirmed": "klient pobierania nie potwierdza wydania, sprawdzam dalej",
-        "name_waiting": "AniList od 30 min nie podaje tytułu, odcinek czeka na nazwę, próbuję dalej",
         "name_unusable": "z tytułu na AniList nie da się ułożyć nazwy pliku, odcinek czeka w folderze pobierania",
     }
 )

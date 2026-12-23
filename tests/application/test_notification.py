@@ -87,7 +87,7 @@ from anishift.cli.interactive.state import StateController, _Tab
 from anishift.cli.interactive.state_library import library_rows
 from anishift.cli.interactive.state_processing import download_progress, failure_reason
 from anishift.cli.resident import ResidentSession
-from anishift.config.presets import AutoPresetFile
+from anishift.config.presets import PRESET_SCHEMA_VERSION, AutoPresetFile
 from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
@@ -1043,6 +1043,34 @@ def test_videos_without_subtitles_share_one_notice_also_across_a_restart(
     assert heard == [expected]
 
 
+@pytest.mark.parametrize("complete", [False, True])
+def test_a_video_without_subtitles_is_reported_only_while_an_ordered_product_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, complete: bool
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    monkeypatch.setattr(automation_module, "SUBTITLE_NOTICE_S", 3600.0)
+    (tmp_path / "One.mkv").write_bytes(b"fake media")
+    write_text_source(tmp_path / "One.pl.srt", "1\n00:00:01,000 --> 00:00:02,000\nCześć\n")
+    if complete:
+        (tmp_path / "One.pl.mkv").write_bytes(b"finished film")
+    ordered: AutoPreset = AutoPreset(
+        "ordered", "Ordered", ProductIntent(frozenset({ProductKind.FULL_PL, ProductKind.MKV}))
+    )
+    service: AppService = _service(
+        tmp_path,
+        FakeTranslationService(),
+        inspector=WorkspaceInspector(FakeMediaProbe()),
+        preset_store=[AutoPresetFile(PRESET_SCHEMA_VERSION, (ordered,), "ordered")],
+    )
+    with _notifications(service, _auto_store(tmp_path)) as (owner, _frames, _opened):
+        _reconcile_automatic(owner)
+        missing: int = owner._on_owner(lambda: len(owner._subtitles_missing))
+        waiting: int = owner._on_owner(lambda: len(owner._unsubtitled))
+
+    assert missing == 1
+    assert waiting == (0 if complete else 1)
+
+
 @pytest.mark.parametrize("change", ["subtitled", "removed", "paused"])
 def test_a_video_that_got_its_subtitles_vanished_or_waits_for_auto_is_not_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
@@ -1183,6 +1211,39 @@ def test_work_that_never_gets_its_tool_back_is_reported_with_the_tool_to_install
     assert work.spoken == 4
 
 
+def test_an_outage_of_the_tools_holds_no_repeat_that_only_translates(tmp_path: Path) -> None:
+    books: _TwoBooks = _TwoBooks(tmp_path)
+    with books.running() as (owner, service, _frames):
+        _after_one_book_failed(books, owner, service)
+        books.refusing = False
+        owner._on_owner(lambda: owner._report_outage(automation_module._TOOLS_OUTAGE))
+        books.now += timedelta(minutes=10)
+        owner._on_owner(owner._schedule_work_retries)
+        assert _await((tmp_path / "ready" / "Two.txt").is_file)
+
+    assert books.calls.count("Two") == 2
+
+
+@pytest.mark.usefixtures("quick_scans")
+@pytest.mark.parametrize("tools", [False, True])
+def test_a_read_of_the_ready_folder_never_ends_an_outage_of_the_other_files(tmp_path: Path, *, tools: bool) -> None:
+    (tmp_path / "ready").mkdir()
+    finished: Path = tmp_path / "ready" / "Old.txt"
+    write_text_source(finished, "Finished")
+    outage: tuple[str, str, str] = automation_module._TOOLS_OUTAGE if tools else automation_module._LIBRARY_OUTAGE
+    store: WatchStateStore = _auto_store(tmp_path)
+    store.save(replace(store.load(), notified=frozenset({outage})))
+    service: AppService = _service(tmp_path, FakeTranslationService())
+    with _notifications(service, store) as (owner, _frames, _opened):
+        owner.files_changed(DirectoryChange(paths=(finished,)))
+        assert _await(lambda: owner._on_owner(lambda: bool(owner._ready_groups) and not owner._inspecting))
+        kept: bool = outage in owner.state.notified
+        owner.files_changed(DirectoryChange(reconcile=True))
+        assert _await(lambda: outage not in owner.state.notified)
+
+    assert kept
+
+
 _VOICE_KEY_NOTICE: str = "Praca stoi: brak klucza ElevenLabs, dodaj go w Ustawienia → Połączenia"
 
 _TRANSLATION_KEY_NOTICE: str = "Praca stoi: brak klucza usługi tłumaczenia, dodaj go w Ustawienia → Połączenia"
@@ -1319,18 +1380,52 @@ def test_an_interrupted_run_its_new_plan_refuses_keeps_its_paid_steps_and_is_rep
     assert heard == ["Book.txt: ustawienia albo pliki nie pozwalają dokończyć pracy, popraw je i naciśnij P"]
 
 
+def _cut_after_translation(work: _Narration, *, repeated: bool) -> str:
+    if not repeated:
+        return _interrupted_after_translation(work)
+    with work.running() as (owner, _frames):
+        run_id: str = work.failed(owner, 1).request_id
+    work.now += timedelta(minutes=10)
+    return run_id
+
+
+@pytest.mark.parametrize("way", ["restart", "repeat", "resume"])
+def test_a_lost_translation_key_does_not_stop_work_that_is_already_translated(
+    narration: Callable[..., _Narration], way: str
+) -> None:
+    failure: list[ErrorCode] = {
+        "restart": [],
+        "repeat": [ErrorCode.TIMEOUT],
+        "resume": [ErrorCode.TTS_AUTH_FAILED],
+    }[way]
+    work: _Narration = narration(*failure)
+    _cut_after_translation(work, repeated=way != "restart")
+    service: AppService = _real_service(work.root, handler_factory=work.voice)
+    _use(service, UserSettings(translation_engine="deepl", tts_engine="edge"), {})
+    with _notifications(service, work.store, ready=False, clock=lambda: work.now) as (owner, frames, _opened):
+        _reconcile_automatic(owner)
+        if way == "resume":
+            groups: list[str] = list(owner.state.requests[0].group_ids)
+            preview: ControlResponse = owner.handle(
+                _request("resume_preview", {"client_id": "p", "group_ids": groups}, command_id="resume")
+            )
+            assert preview.result["can_execute"]
+            assert owner.handle(
+                _request("start", {"client_id": "p", "preview_id": preview.result["preview_id"]}, command_id="start")
+            ).ok
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+        heard: list[object] = _attention(frames)
+
+    assert heard == []
+    assert _until_published(work, TaskKind.TRANSLATE_SUBTITLES) == 1
+
+
 @pytest.mark.parametrize("repeated", [False, True])
 def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_paying_again(
     narration: Callable[..., _Narration], *, repeated: bool
 ) -> None:
     work: _Narration = narration(*([ErrorCode.TIMEOUT] if repeated else []))
-    run_id: str
-    if repeated:
-        with work.running() as (owner, _frames):
-            run_id = work.failed(owner, 1).request_id
-        work.now += timedelta(minutes=10)
-    else:
-        run_id = _interrupted_after_translation(work)
+    run_id: str = _cut_after_translation(work, repeated=repeated)
     done: list[object] = _finished_steps(work, run_id)
     preferences: UserSettings = UserSettings(tts_engine="elevenlabs", tts_voice_id="chosen")
     service: AppService = _real_service(work.root, handler_factory=work.voice)

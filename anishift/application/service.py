@@ -35,7 +35,13 @@ from anishift.application.intents import (
 from anishift.application.planner import plan_auto as build_auto_plan
 from anishift.application.planner import plan_manual as build_manual_plan
 from anishift.application.planner import replan as build_replan
-from anishift.application.planning import ExecutionPlan, ProcessingOrderPolicy, RunSettingsSnapshot, TaskKind
+from anishift.application.planning import (
+    ExecutionPlan,
+    PlanTask,
+    ProcessingOrderPolicy,
+    RunSettingsSnapshot,
+    TaskKind,
+)
 from anishift.application.results import RunResult
 from anishift.application.scheduler import GraphCoordinator, RunHandle
 from anishift.application.scheduler_contracts import RunRequest, TaskHandler
@@ -463,15 +469,17 @@ class AppService:
         groups: Sequence[InspectedSourceGroup],
         saved: ExecutionPlan,
         *,
+        done: tuple[PlanTask, ...] = (),
         rebuild: RebuildRequest | None = None,
         published: frozenset[Path] | None = None,
     ) -> ExecutionPlan:
-        """Plan the saved intents of an unfinished run again under the current settings."""
+        """Plan the saved intents of an unfinished run again under the current settings, knowing its *done* steps."""
         settings: RunSettingsSnapshot = self.run_settings()
         return build_replan(
             groups,
             saved,
             settings,
+            done=done,
             rebuild=rebuild,
             published=published,
             dialogue_font_unusable=_dialogue_font_error(settings.dialogue_font_file) is not None,

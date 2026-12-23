@@ -63,6 +63,27 @@ def test_rebasing_onto_unchanged_settings_keeps_the_saved_remaining_graph() -> N
     assert kept == done
 
 
+def test_a_missing_key_blocks_only_the_steps_a_saved_run_still_owes() -> None:
+    keyless: RunSettingsSnapshot = replace(
+        _settings(), missing_keys=frozenset({TaskKind.TRANSLATE_SUBTITLES, TaskKind.SYNTHESIZE_SPEECH})
+    )
+    blocked: dict[str, list[str]] = {}
+    for name, kinds in {
+        "mix": _BEFORE_MIX,
+        "speech": _BEFORE_MIX - {TaskKind.SYNTHESIZE_SPEECH},
+        "nothing": frozenset[TaskKind](),
+    }.items():
+        saved, done = _accepted(kinds)
+        fresh: ExecutionPlan = replan((_episode(),), saved, keyless, done=done)
+        blocked[name] = [problem.code for problem in fresh.problems if problem.is_blocking]
+
+    assert blocked == {
+        "mix": [],
+        "speech": ["tts_key_missing"],
+        "nothing": ["translation_key_missing", "tts_key_missing"],
+    }
+
+
 def test_a_new_model_or_engine_invalidates_nothing_already_made() -> None:
     saved, done = _accepted(_BEFORE_MIX)
     changed: RunSettingsSnapshot = replace(_settings(), translation_profile_id="llm", tts_profile_id="elevenreader")

@@ -399,10 +399,11 @@ class _Service:
         groups: Sequence[InspectedSourceGroup],
         saved: ExecutionPlan,
         *,
+        done: tuple[PlanTask, ...] = (),
         rebuild: RebuildRequest | None = None,
         published: frozenset[Path] | None = None,
     ) -> ExecutionPlan:
-        del groups, saved, rebuild, published
+        del groups, saved, done, rebuild, published
         return self._plan
 
     def pause_run(self, run_id: str) -> None:

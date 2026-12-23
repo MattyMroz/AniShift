@@ -15,7 +15,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Rdzeń nazwy pobranego odcinka składa wyłącznie `library.episode_file_stem` (`products.episode_stem`) z faktów
   `AcquisitionService.episode_name`, raz przy rezerwacji publikacji na puli transferów; nazwy z torrenta nie nazywają
   zestawu z kluczem odcinka, a zarezerwowana nazwa się nie zmienia. Odcinek bez nazwy czeka w stagingu: tytuł, z którego
-  nic nie zostaje, zgłasza się od razu, a milczenie katalogu po `NAME_NOTICE_S` (`_report_unnamed`).
+  nic nie zostaje, zgłasza się od razu, a milczenie katalogu po `NAME_NOTICE_S` to jedna awaria wszystkich czekających
+  odcinków, do pierwszej odpowiedzi (`_report_unnamed`).
 - Nazwy trwałych produktów pochodzą wyłącznie z `products.py`; nikt inny nie zapisuje literałów `.pl`, `.spoken.pl`,
   `.displayed.pl`, `.pl.mkv`, `.pl.mp4` ani `.m4a`.
 - CLI używa publicznej fasady `anishift.application`, nie wewnętrznych helperów I/O ani schedulera.
@@ -57,14 +58,17 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
   odczytu, a przy kluczu usługi do jego dodania albo zmiany silnika, więc restart w trakcie awarii go nie powtarza.
 - `ToolsUnavailableError` znaczy, że zawiodło narzędzie, nie plik: FFmpeg albo MKVToolNix nie dało się pobrać ani
   uruchomić. Krok z `BINARY_NOT_FOUND` czeka na samoczynną powtórkę, a owner od razu czyta bibliotekę ponownie, bo ten
-  odczyt instaluje brakujące narzędzie; w czasie awarii narzędzi powtórki stoją i nie zużywają prób.
+  odczyt instaluje brakujące narzędzie; w czasie awarii narzędzi powtórka, której następny krok ich potrzebuje, stoi i
+  nie zużywa prób. Awarię kończy tylko pełny odczyt, nie odczyt samego `ready/`.
 - Brak klucza usługi to blokujący `PlanProblem` (`MISSING_KEY_PROBLEMS`, z `RunSettingsSnapshot.missing_keys`), więc
   odmowa przychodzi przed płatnym krokiem. Zlecenie niedokończone czeka wtedy jako `PAUSED` albo na swojej powtórce
   (`_held_runs`) i rusza samo po `reload_settings`.
+- Problem usługi (klucz) dopisuje `_with_service_problems` dopiero do gotowego grafu i tylko dla kroków, których dziennik
+  nie ma w `done` (`replan(done=...)`, `planning.finished_steps`), bo odmowa za krok już opłacony zatrzymywała pracę.
 - Wznowienie, którego nowy plan jest zablokowany, nie zapisuje dziennika: `journal.persist()` z takim planem kasuje
   listę `done`, czyli opłacone kroki, i zlecenia nie da się już dokończyć.
-- Wideo, które Auto wzięłoby, gdyby miało napisy, daje jedno zbiorcze powiadomienie po `SUBTITLE_NOTICE_S` bez
-  kolejnego takiego pliku; czas liczy się od nowa, bo kopiowanie serii i napisów trwa.
+- Wideo, które Auto wzięłoby, gdyby miało napisy, i któremu brakuje zamówionego produktu, daje jedno zbiorcze
+  powiadomienie po `SUBTITLE_NOTICE_S` bez kolejnego takiego pliku; czas liczy się od nowa, bo kopiowanie trwa.
 - Ponowienie (P) i wznowienie po restarcie to jedna droga: `AppService.replan` planuje zapisane intencje
   niedokończonych grup na bieżących ustawieniach (tylko z plików przyjętych w checkpoincie; grupa skończona zostaje z
   checkpointu), a `RunJournal.rebase` (`recovery.rebase_plan`) zostawia z listy `done` checkpointu tylko krok, który
@@ -335,7 +339,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - `AppService.discover()` jest serializowane (`_discover_lock`), oczekiwanie sprawdza anulowanie. `WorkspaceInspector`
   trzyma cache niezmienionych grup — nie dodawaj cache w UI; równoległa inspekcja zachowuje kolejność discovery.
   Produkcyjne `discover()` cicho instaluje brakujące narzędzia przez callback z `bootstrap.py` (MKV: MKVToolNix i
-  FFmpeg; MP4/audio: FFmpeg; TXT i napisy: nic); konstruktory i renderer nie pobierają plików.
+  FFmpeg; MP4, audio, audiobook, okładka i TXT poza `translate/`: FFmpeg; `translate/` i napisy: nic); konstruktory i
+  renderer nie pobierają plików.
 - Polecenie IPC `discover` idzie stronami (`workspace_page`, najwyżej pół ramki grup) z rewizją całego workspace;
   owner koduje workspace raz na wersję (`encode_workspace`), a `ResidentSession.discover` składa tylko strony jednej
   rewizji i czyta od nowa najwyżej 3 razy. Nie wracaj do jednej ramki: odpowiedź rośnie z biblioteką.

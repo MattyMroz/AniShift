@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
@@ -331,6 +331,27 @@ class ExecutionPlan:
         if referenced_task_ids != set(task_by_id):
             msg = "Every execution task must belong to exactly one group plan"
             raise PlanningError(msg)
+
+
+def finished_steps(saved: ExecutionPlan, done: Sequence[PlanTask], planned: Sequence[PlanTask]) -> dict[str, PlanTask]:
+    """Return the *done* steps of *saved* that *planned* repeats identically over sources or other kept steps."""
+    finished: dict[str, PlanTask] = {task.task_id: task for task in done}
+    results: dict[str, Artifact] = {artifact.artifact_id: artifact for artifact in saved.artifacts}
+    producers: dict[str, str] = {artifact_id: task.task_id for task in planned for artifact_id in task.produces}
+    kept: dict[str, PlanTask] = {}
+    for task in planned:
+        if finished.get(task.task_id) != replace(task, depends_on=()):
+            continue
+        made: bool = all(
+            artifact_id in results and results[artifact_id].state in {ArtifactState.READY, ArtifactState.ABSENT}
+            for artifact_id in task.produces
+        )
+        kept_inputs: bool = all(
+            producers.get(artifact_id) is None or producers[artifact_id] in kept for artifact_id in task.requires
+        )
+        if made and kept_inputs:
+            kept[task.task_id] = finished[task.task_id]
+    return kept
 
 
 def stable_topological_order(tasks: Sequence[PlanTask]) -> tuple[PlanTask, ...]:
