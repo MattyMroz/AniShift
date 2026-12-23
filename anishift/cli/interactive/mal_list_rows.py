@@ -123,6 +123,7 @@ class KindView:
         self.counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
         self.shown: list[ListRow] = []
         self.widths: tuple[int, ...] = ()
+        self._list_widths: tuple[int, ...] = ()
         self.chosen_id: int | None = None
         self.cursor: int = 0
         self.offset: int = 0
@@ -146,6 +147,7 @@ class KindView:
         if rows == self.rows:
             return frozenset()
         self.rows = rows
+        self._list_widths = column_widths(tuple(rows.values()))
         names: set[str] = {shown_name(row.title) for row in rows.values()}
         if names != self._places.keys():
             self._places = {name: place for place, name in enumerate(sorted(names, key=_NAME_KEY))}
@@ -163,10 +165,11 @@ class KindView:
         lost: frozenset[int] = frozenset()
         if self.found is None:
             lost = self._arrange_list()
+            self.widths = self._list_widths
         else:
             titles: tuple[MalTitle, ...] = self.found.titles or ()
             self.shown = [self.rows.get(title.mal_id) or ListRow(title, None) for title in titles]
-        self.widths = column_widths(self.shown, found=self.found is not None)
+            self.widths = column_widths(self.shown, found=True)
         if not self.shown:
             return lost
         found: int | None = self.place(self.chosen_id)

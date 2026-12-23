@@ -599,7 +599,7 @@ def test_a_list_longer_than_the_screen_keeps_its_filters_and_order_above_the_tab
         ("2025", "2025-04", "emisja 2025–04.2025"),
         ("2025-01-10", "2025-01-10", "emisja 10.01.2025 ·"),
         (None, "2025-04", "emisja do 04.2025"),
-        (None, None, "Aoi Umi · 💢 Drama · School"),
+        (None, None, "Aoi Umi · 💢 Drama · 🏷️ School"),
     ],
 )
 def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
@@ -617,7 +617,7 @@ def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
 
     assert notice == ""
     assert first.startswith("Aoi Umi")
-    assert first.endswith("💢 Drama · School")
+    assert first.endswith("💢 Drama · 🏷️ School")
     assert text in first
     panel.handle_key("down")
     assert _under_the_table(_frame(panel)) == ["", "", "", ""]
@@ -1195,6 +1195,25 @@ def test_filters_order_and_footer_hints_answer_the_mouse(panel: StateController,
     click: Click = _click(panel, fragment)
 
     assert (click.kind, click.key) == (ClickKind.KEY, key)
+
+
+def test_no_filter_order_or_search_moves_a_column(panel: StateController, owner: _Owner) -> None:
+    owner.entries = (
+        _entry(1, "Short", parts=1, updated=1),
+        _entry(2, "The Longest Title of All " * 3, status=MalStatus.COMPLETED, parts=1100, progress=1100, updated=2),
+        _entry(3, "Special", status=MalStatus.PLANNED, media_type="tv_special", season=MalSeason(2025, "spring")),
+    )
+    panel._mal.changed()
+    headers: set[str] = {_header(_frame(panel, 160))}
+    for chosen in (ListFilter.COMPLETED, ListFilter.PLANNED):
+        _keys(panel, f"mal_filter:{chosen.value}")
+        headers.add(_header(_frame(panel, 160)))
+    _keys(panel, "mal_filter:all", "text:t")
+    headers.add(_header(_frame(panel, 160)))
+    _keys(panel, "text:/", "text:S", "text:h", "text:o", "enter")
+    headers.add(_header(_frame(panel, 160)))
+
+    assert len(headers) == 1
 
 
 def test_the_wheel_moves_the_window_without_the_cursor(panel: StateController, owner: _Owner) -> None:

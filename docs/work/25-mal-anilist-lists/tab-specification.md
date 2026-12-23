@@ -44,7 +44,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
     zielona, gdy jest większa od liczby obejrzanych;
   - `Sezon`: `Lato 2023`;
   - `Typ`: `TV`, `Movie`, `OVA`, `ONA`, `Special`.
-  Brak wartości to `–`. Kolumny mają stałą szerokość dla całego filtra, więc przewijanie niczym nie rusza.
+  Brak wartości to `–`. Kolumny mają jedną szerokość dla całej listy danego rodzaju, więc ani przewijanie, ani zmiana
+  filtra, sortowania czy szukanego tekstu nie rusza tabeli.
 - **W4. Szerokość.** Przy 120 kolumnach z okładką widać wszystkie kolumny, a tytuł ma co najmniej 28 znaków. Gdy tytuł
   miałby mniej, znikają kolejno: Typ, Sezon, MAL, Pobrane, Ocena, a dopiero po nich okładka. Tytuł i Odcinki zostają
   zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
@@ -52,7 +53,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Gdy komunikat i stan nie mieszczą się obok siebie, stan
   zajmuje następną linię, a opis ma o jedną mniej. Następne linie opisują wybrany wiersz: ukryte kolumny, bo ich wartości
   nie ma nigdzie indziej, ucięty tytuł w całości, nazwa z MAL, gdy tabela pokazuje angielską, emisja od–do i gatunki.
-  Przy gatunku stoi ikonka ze skórki MAL właściciela; motywy i grupy odbiorców jej tam nie mają, więc są samą nazwą.
+  Przy każdym gatunku stoi ikonka ze skórki MAL właściciela (`M-Clari.css` w `MyAnimeListCosplay`); motywy i grupy
+  odbiorców mają tam jedną wspólną, etykietę 🏷️.
   Oba miejsca mają razem zawsze cztery linie, więc ruch kursora ani komunikat nie przesuwa tabeli; gdy opis się nie
   mieści, ucina się od końca, czyli od gatunków. W niskim oknie najpierw znikają linie opisu, a filtry i co najmniej
   jeden wiersz tabeli zostają.

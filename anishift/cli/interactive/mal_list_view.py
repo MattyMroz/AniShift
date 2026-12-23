@@ -105,7 +105,7 @@ _TYPES: Final[Mapping[str, str]] = MappingProxyType(
 _GENRE_ICONS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "Action": "⚔️",
-        "Adventure": "📌",
+        "Adventure": "🧭",
         "Avant Garde": "🎨",
         "Award Winning": "🏆",
         "Boys Love": "🍆",
@@ -113,21 +113,24 @@ _GENRE_ICONS: Final[Mapping[str, str]] = MappingProxyType(
         "Drama": "💢",
         "Ecchi": "💦",
         "Erotica": "💦",
-        "Fantasy": "🌈",
+        "Fantasy": "🐉",
         "Girls Love": "🍑",
-        "Gourmet": "🍉",
-        "Hentai": "💋",
+        "Gourmet": "🍰",
+        "Hentai": "🔞",
         "Horror": "😱",
-        "Mystery": "❔",
-        "Romance": "💙",
-        "Sci-Fi": "🛰️",
-        "Slice of Life": "🍕",
-        "Sports": "⚽",
+        "Mystery": "🗝️",
+        "Romance": "💘",
+        "Sci-Fi": "🤖",
+        "Slice of Life": "☕",
+        "Sports": "🏀",
         "Supernatural": "👻",
         "Suspense": "⏳",
     }
 )
-"""Genre icons of the owner's MyAnimeList skin; themes and demographics have none there."""
+"""Genre icons of the owner's MyAnimeList skin."""
+
+_OTHER_GENRE_ICON: Final[str] = "🏷️"
+"""Tag that the skin gives to every theme and demographic without its own icon."""
 
 _UNKNOWN_TYPE: Final[str] = "unknown"
 """Media type with which MAL says that it has none."""
@@ -408,7 +411,7 @@ def _type(title: MalTitle) -> str:
 
 
 def _genres(title: MalTitle) -> str:
-    return " · ".join(f"{_GENRE_ICONS.get(genre, '')} {safe_text(genre)}".strip() for genre in title.genres)
+    return " · ".join(f"{_GENRE_ICONS.get(genre, _OTHER_GENRE_ICON)} {safe_text(genre)}" for genre in title.genres)
 
 
 def _released(title: MalTitle) -> str:
@@ -443,7 +446,7 @@ def _cells(row: ListRow, *, found: bool = False) -> tuple[str, ...]:
 
 
 def column_widths(entries: Sequence[ListRow], *, found: bool = False) -> tuple[int, ...]:
-    """Return the cells each column needs over all *entries*, so scrolling never moves a column."""
+    """Return the cells each column needs over all *entries*."""
     cells: tuple[tuple[str, ...], ...] = tuple(_cells(row, found=found) for row in entries)
     return tuple(max(map(cell_len, column)) for column in zip(*cells, strict=True))
 
