@@ -107,9 +107,15 @@ from anishift.services.translation.engines.deepl.config import DeeplConfig
 from anishift.services.translation.engines.deepl.service import DeeplService
 from anishift.services.translation.engines.google.api_backend import MobileTranslateClient
 from anishift.services.translation.engines.google.service import GoogleService
-from anishift.services.translation.protocols import TranslationCancellation, TranslationEngine, TranslationObserver
+from anishift.services.translation.protocols import (
+    TranslationCancellation,
+    TranslationEngine,
+    TranslationInputPolicy,
+    TranslationObserver,
+    TranslationStream,
+)
 from anishift.services.translation.service import TranslationService
-from anishift.services.translation.types import FileTranslation, TranslatedLine
+from anishift.services.translation.types import BatchedLine, FileTranslation, TranslatedLine
 from anishift.services.tts import (
     AudioFormat,
     SpeechBatch,
@@ -1027,6 +1033,53 @@ def test_displayed_lines_send_every_part_of_a_sign_and_translated_texts_join_the
     assert translated_texts(split, FileTranslation(displayed=answers)) == {
         0: "Nocna Sowa\n<s1>Naprawdę</s1> pukałem.",
         1: "Jeden szyld",
+    }
+
+
+def test_a_part_shared_by_two_signs_is_sent_with_each_and_a_repeated_sign_once() -> None:
+    sent: list[str] = []
+
+    class _Engine:
+        engine_id: str = "fake"
+        is_available: bool = True
+
+        def input_policy(self, stream: TranslationStream) -> TranslationInputPolicy:
+            del stream
+            return "deduplicate"
+
+        def close(self) -> None: ...
+
+        def translate_batch(
+            self,
+            texts: list[str],
+            *,
+            source_lang: str,
+            target_lang: str,
+            observer: TranslationObserver | None = None,
+            cancel: TranslationCancellation | None = None,
+        ) -> list[BatchedLine]:
+            del source_lang, target_lang, observer, cancel
+            sent.extend(texts)
+            return [BatchedLine(f"{number} {text}") for number, text in enumerate(texts)]
+
+    first, second = r"{\fs12}Gardener\N{\fs20}Aldo", r"{\fs12}Gardener\N{\fs20}Mira"
+    split: SubtitleSplit = _ass_split(
+        [
+            SSAEvent(start=number * 1000, end=number * 1000 + 900, style="Sign", text=r"{\pos(1,2)}" + text)
+            for number, text in enumerate((first, second, first, "Gate", "Gate"))
+        ]
+    )
+    service = TranslationService(TranslationConfig(engine="google"), engine_factory=lambda _id, _config: _Engine())
+
+    result = service.translate_file([], list(displayed_lines(split)))
+
+    assert sent == ["Gardener", "Aldo", "Gardener", "Mira", "Gate"]
+    assert translated_texts(split, result) == {
+        0: "0 Gardener\n1 Aldo",
+        1: "2 Gardener\n3 Mira",
+        2: "0 Gardener\n1 Aldo",
+        3: "4 Gate",
+        4: "4 Gate",
     }
 
 

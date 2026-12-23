@@ -42,7 +42,7 @@ from anishift.services.translation.types import FileTranslation, TranslatedLine
 from anishift.text.markers import SPAN_MARKER, strip_span_markers
 
 if TYPE_CHECKING:
-    from pysubs2 import SSAEvent
+    from pysubs2 import SSAEvent, SSAStyle
 
     from anishift.services.subtitles.restyle import DialogueFont
 
@@ -425,16 +425,22 @@ def displayed_lines(split: SubtitleSplit) -> tuple[DisplayedLine, ...]:
     """Return every part of the translatable displayed events in source-file order, with style range markers."""
     dialogue: list[SSAEvent] = [event for event in split.subs.events if event.type == "Dialogue"]
     return tuple(
-        DisplayedLine(
-            start=event.start,
-            end=event.end,
-            text=marked_text(part.text, part.style),
-            order=order,
-        )
+        line
         for order, (event, decision) in enumerate(zip(dialogue, split.decisions, strict=True))
         if decision == "displayed" and not is_drawing(event.text)
-        for part in sign_parts(event, split.subs.styles.get(event.style))
+        for line in _part_lines(event, order, split.subs.styles.get(event.style))
     )
+
+
+def _part_lines(event: SSAEvent, order: int, style: SSAStyle | None) -> list[DisplayedLine]:
+    texts: list[str] = [marked_text(part.text, part.style) for part in sign_parts(event, style)]
+    whole: str = PART_SEPARATOR.join(texts)
+    return [
+        DisplayedLine(
+            event.start, event.end, text, order, text if len(texts) == 1 else f"{number}{PART_SEPARATOR}{whole}"
+        )
+        for number, text in enumerate(texts)
+    ]
 
 
 def _marked(event: SSAEvent, split: SubtitleSplit) -> str:

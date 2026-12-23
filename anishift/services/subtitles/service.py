@@ -650,9 +650,22 @@ def _tagged_parts(
         report.sign_parts_lost += 1
         logger.warning("Sign parts lost in translation", expected=len(parts), received=len(texts))
         parts, texts = (replace(parts[0], closing=""),), [strip_span_markers(" ".join(texts))]
+    tagged: list[str] = []
     for part, piece in zip(parts, texts, strict=True):
+        if len(parts) > 1 and not _shows_text(piece):
+            report.sign_parts_lost += 1
+            logger.warning(
+                "Sign part came back empty and keeps its source text", part=len(tagged) + 1, parts=len(parts)
+            )
+            tagged.append(part.text)
+            continue
         _count_marker_fault(report, marker_fault(part.text, piece, part.style))
-    return [(part, tagged_line(part.text, piece, part.style)) for part, piece in zip(parts, texts, strict=True)]
+        tagged.append(tagged_line(part.text, piece, part.style))
+    return list(zip(parts, tagged, strict=True))
+
+
+def _shows_text(piece: str) -> bool:
+    return any(letter.isprintable() and not letter.isspace() for letter in visible_text(strip_span_markers(piece)))
 
 
 def _count_marker_fault(report: LayoutReport, fault: MarkerFault | None) -> None:

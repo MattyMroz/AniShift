@@ -526,7 +526,7 @@ def test_layout_translated_breaks_a_sign_where_its_parts_start(
         ),
     ],
 )
-def test_layout_translated_moves_a_title_break_to_its_colon_when_only_a_stress_is_marked(
+def test_layout_translated_breaks_a_one_sentence_sign_after_the_colon_of_its_translation(
     source: str, translation: str, title: str
 ) -> None:
     event, _ = _laid_out_line(source, translation, spoken=False)
@@ -612,6 +612,18 @@ def test_layout_translated_draws_a_sign_that_lost_a_part_in_its_first_look_and_c
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("empty", ["{}", r"{\i1}", "<s1></s1>", "\u200b"])
+def test_layout_translated_keeps_the_source_text_of_a_part_that_came_back_empty(empty: str) -> None:
+    event, report = _laid_out_line(
+        r"{\pos(320,60)\fs20}Harbour News\N{\fs12}The ferry is late\N{\fs20}Mira",
+        f"Wieści z portu\n{empty}\nMira",
+        spoken=False,
+    )
+    assert visible_verses(event.text) == ("Wieści z portu", "The ferry is late", "Mira")
+    assert report.sign_parts_lost == 1
+
+
+@pytest.mark.unit
 def test_layout_translated_marks_a_stressed_word_inside_one_part_of_a_sign() -> None:
     event, _ = _laid_out_line(
         r"{\pos(320,60)\c&H82EB86&}Night Owl\N{\c&HB8B7B9&}I {\i1}really{\i0} like it",
@@ -636,7 +648,7 @@ def test_layout_translated_keeps_a_bold_label_beside_its_words_inside_one_part()
 @pytest.mark.unit
 def test_layout_translated_measures_an_indented_part_in_its_own_size() -> None:
     event, _ = _laid_out_line(
-        r"{\an4\pos(20,180)\fs8}Help us once a month\N{\c&H82EB86&}Tea and cakes\N\h\h\h\h (fairy tales, chess)",
+        r"{\an4\pos(20,180)\fs8}Help us once a month\N{\c&H82EB86&}Tea and cakes\N\h\h\h\h (Fairy tales, chess)",
         "Pomóż nam raz w miesiącu\nHerbata i ciastka\n(bajki, szachy)",
         spoken=False,
     )

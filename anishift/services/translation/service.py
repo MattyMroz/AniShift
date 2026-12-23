@@ -34,6 +34,7 @@ class _TranslationUnit:
     source_index: int
     order: int
     text: str
+    identity: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,8 +211,11 @@ def _prepare_file(
 ) -> _PreparedFile:
     """Prepare one chronological input while applying per-stream deduplication."""
     units = [
-        *(_TranslationUnit("spoken", index, line.order, line.text) for index, line in enumerate(spoken)),
-        *(_TranslationUnit("displayed", index, line.order, line.text) for index, line in enumerate(displayed)),
+        *(_TranslationUnit("spoken", index, line.order, line.text, line.text) for index, line in enumerate(spoken)),
+        *(
+            _TranslationUnit("displayed", index, line.order, line.text, line.identity or line.text)
+            for index, line in enumerate(displayed)
+        ),
     ]
     units.sort(key=lambda unit: (unit.order, unit.source_index))
     maps: dict[TranslationStream, list[int]] = {
@@ -227,7 +231,7 @@ def _prepare_file(
     for unit in units:
         if not unit.text.strip():
             continue
-        key = (unit.stream, unit.text)
+        key = (unit.stream, unit.identity)
         if policies[unit.stream] == "deduplicate" and key in seen:
             maps[unit.stream][unit.source_index] = seen[key]
             continue

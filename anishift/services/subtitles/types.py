@@ -46,12 +46,13 @@ class SpokenLine:
 
 @dataclass(frozen=True, slots=True)
 class DisplayedLine:
-    """One translatable on-screen event in source-file order."""
+    """One translatable on-screen event, or part of one, in source-file order; ``identity`` tells which text repeats."""
 
     start: int
     end: int
     text: str
     order: int
+    identity: str = ""
 
 
 @dataclass(frozen=True, slots=True)
