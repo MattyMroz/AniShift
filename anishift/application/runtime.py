@@ -217,6 +217,7 @@ class RunServices:
             reads_document=is_document_engine(settings.tts_profile_id),
             tempo=settings.tts_postprocess_tempo,
             sign_narration=settings.sign_narration,
+            sign_speed_up_percent=settings.sign_speed_up_percent,
         )
 
     def audio(self, settings: RunSettingsSnapshot) -> AudioTaskHandler:

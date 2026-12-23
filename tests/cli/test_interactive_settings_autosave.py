@@ -1158,6 +1158,29 @@ def test_the_dialogue_font_row_shows_the_file_name_or_none(
     assert (empty, chosen) == ("brak", "ITC Officina Sans Std PL - Bold.ttf")
 
 
+def test_the_sign_speed_up_row_steps_in_percent_up_to_20_and_shows_only_when_signs_are_read(
+    panel: SettingsController,
+    service: FakeSettingsService,
+) -> None:
+    _activate(panel, "category:subtitles")
+    keys: list[str] = [item.key for item in panel._items]
+    panel._selected = keys.index("setting:sign_speed_up_percent")
+
+    shown: list[str] = [panel._items[panel._selected].current]
+    for _ in range(6):
+        panel.handle_key("right")
+        shown.append(panel._items[panel._selected].current)
+    _idle(panel)
+    service.settings.sign_narration = "off"
+    panel.handle_key("escape")
+    _activate(panel, "category:subtitles")
+
+    assert keys.index("setting:sign_speed_up_percent") == keys.index("setting:sign_narration") + 1
+    assert shown == ["15%", "16%", "17%", "18%", "19%", "20%", "20%"]
+    assert service.settings.sign_speed_up_percent == 20
+    assert "setting:sign_speed_up_percent" not in [item.key for item in panel._items]
+
+
 def test_an_unusable_dialogue_font_keeps_the_editor_open_with_a_polish_reason(
     panel: SettingsController,
     service: FakeSettingsService,

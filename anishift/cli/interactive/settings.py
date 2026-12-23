@@ -127,8 +127,9 @@ _VALUE_SUFFIXES: Final[dict[str, str]] = {
     "tts_profile.voice_mix_offset_db": " LU",
     "narrator_over_source_lu": " LU",
     "original_gain_db": " dB",
+    "sign_speed_up_percent": "%",
 }
-"""Unit appended to a decimal setting value, keyed by setting id."""
+"""Unit appended to a numeric setting value, keyed by setting id."""
 
 _BACK_KEY: Final[str] = "back"
 """Stable action key returning to the parent menu."""
@@ -215,6 +216,7 @@ _GENERAL_FIELDS: Final[tuple[_SettingField, ...]] = (
 _SUBTITLE_FIELDS: Final[tuple[_SettingField, ...]] = (
     ("dialogue_font_file", "Plik czcionki dialogów", "CZCIONKA"),
     ("sign_narration", "Lektor a napisy ekranowe", "LEKTOR"),
+    ("sign_speed_up_percent", "Najwyższe przyspieszenie napisów", "LEKTOR"),
 )
 """Persisted subtitle layout fields exposed by the product."""
 
@@ -2192,9 +2194,9 @@ def _format_value(spec: SettingSpec, value: SettingValue) -> str:
         return "domyślnie"
     if isinstance(value, bool):
         return "tak" if value else "nie"
-    if isinstance(value, float):
-        suffix: str = _VALUE_SUFFIXES.get(setting_id, "")
-        return f"{value:g}{suffix}"
+    if isinstance(value, int | float):
+        number: str = f"{value:g}" if isinstance(value, float) else str(value)
+        return f"{number}{_VALUE_SUFFIXES.get(setting_id, '')}"
     if isinstance(value, str):
         return _format_text(spec, value)
     if isinstance(value, frozenset):

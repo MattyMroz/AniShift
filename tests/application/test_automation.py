@@ -2795,6 +2795,9 @@ class _RateLimitedVoice:
         return _MadeStep(run_root, self.calls)
 
 
+_EMPTY_MANIFEST: bytes = b'{"scope_id": "group-1", "timeline": "continuous", "tempo": 1.0, "clips": []}'
+
+
 class _MadeStep:
     def __init__(self, run_root: Path, calls: list[tuple[TaskKind, str]]) -> None:
         self.run_root: Path = run_root
@@ -2818,7 +2821,7 @@ class _MadeStep:
             suffix: str = output.planned_destination.suffix if output.planned_destination is not None else ".bin"
             path: Path = task_staging_path(self.run_root, task, output, suffix)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"made")
+            path.write_bytes(_EMPTY_MANIFEST if output.kind is ArtifactKind.TTS_MANIFEST else b"made")
             produced.append(ProducedArtifact(artifact_id, path, {"validated": True}))
         return TaskResult(task.task_id, tuple(produced))
 

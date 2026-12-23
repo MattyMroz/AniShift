@@ -22,6 +22,9 @@ _MAX_LLM_TEMPERATURE: Final[float] = 2.0
 SIGN_NARRATION_MODES: Final[tuple[str, ...]] = ("off", "smart", "always")
 """Whether the narrator skips on-screen signs, reads those that fit and matter, or reads every one that fits."""
 
+SIGN_SPEED_UP_RANGE: Final[tuple[int, int]] = (0, 20)
+"""Allowed inclusive range for the largest percent a sign is sped up to fit its pause; more is audible."""
+
 
 class TaskKind(StrEnum):
     """Operations that can appear in an AniShift execution graph."""
@@ -211,6 +214,7 @@ class RunSettingsSnapshot:
     voice_mix_offset_db: float = 0.0
     original_gain_db: float = 0.0
     sign_narration: str = "off"
+    sign_speed_up_percent: int = 0
     missing_keys: frozenset[TaskKind] = frozenset()
     tts_voice_missing: bool = False
 
@@ -294,6 +298,7 @@ def _validate_runtime_settings(settings: RunSettingsSnapshot) -> None:
     if settings.sign_narration not in SIGN_NARRATION_MODES:
         msg = "Sign narration mode is unsupported"
         raise ValueError(msg)
+    _require_range(settings.sign_speed_up_percent, *SIGN_SPEED_UP_RANGE, "sign speed-up")
 
 
 @dataclass(frozen=True, slots=True)

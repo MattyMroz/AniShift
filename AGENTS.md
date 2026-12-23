@@ -102,6 +102,7 @@ Specyfika AniShift:
 - Heurystyki napisów projektujesz jak logikę rozmytą: kryteria jako wartości językowe (mało, średnio, dużo) i wybór najmniejszego zła, bez ostrych progów liczbowych; liczby stoją tylko w definicjach przynależności.
 - Przed kodem nowej heurystyki napisów powstaje specyfikacja ze wszystkimi przypadkami brzegowymi i oczekiwanym wynikiem, przyjęta przez właściciela, bo cztery rundy strojenia podziału wierszy bez niej dawały naprzemienne skrajności.
 - Lektor czyta napis na ekranie (ustawienie `sign_narration`, domyślnie `smart`) tylko wtedy, gdy w jego oknie nikt nie mówi, odczyt mieści się w wolnym czasie i nie jest powtórką, piosenką, karaoke, `*SFX*` ani drobnym tekstem w tle; każdy napis poboczny zostaje wyświetlony, bo właściciel chce słyszeć ważne napisy, ale nie znosi przerywania i za długich odczytów.
+- Napis, któremu do pauzy brakuje niewiele, lektor czyta szybciej, najwyżej o `sign_speed_up_percent` (sufit 20%), w jednym tempie dla całej serii; tempa dialogu nie zmieniasz nigdy, bo większe przyspieszenie i skoki tempa słychać.
 - Animowany tekst efektów typesettera (karaoke, tekst OP i ED pocięty na fragmenty po 2 do 3 liter) jest tylko wyświetlany, nigdy czytany; tę regułę zmieniasz zachowawczo i sprawdzasz na korpusie jakości napisów, bo wyprowadzono ją z jednego odcinka, którego fragmenty zepsuły nagranie ElevenReadera.
 - Czcionkę Officina bierzesz z prywatnego repozytorium fontów, które `uv run anishift setup` klonuje do ignorowanego `external/fonts/`; nie kopiujesz jej do śledzonych plików repozytorium.
 

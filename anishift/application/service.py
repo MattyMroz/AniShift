@@ -1270,6 +1270,7 @@ def _run_settings_snapshot(preferences: UserSettings) -> RunSettingsSnapshot:
         tts_is_network=preferences.tts_engine != "sapi",
         dialogue_font_file=preferences.dialogue_font_file,
         sign_narration=preferences.sign_narration,
+        sign_speed_up_percent=preferences.sign_speed_up_percent,
         llm_credential_mode=preferences.api_key_mode,
         palantir_enrollment_base_url=preferences.palantir_enrollment_base_url,
         palantir_fallback_enrollment_base_url=preferences.palantir_fallback_enrollment_base_url,
