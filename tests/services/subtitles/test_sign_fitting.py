@@ -524,15 +524,31 @@ def test_a_sign_that_fades_in_is_laid_out_like_the_same_sign_shown_from_the_star
 
 
 @pytest.mark.integration
-def test_a_sign_that_fades_in_keeps_the_height_of_its_clip_frame() -> None:
+@pytest.mark.parametrize(
+    "fade", [r"\alpha&HFF&\t(200,500,\alpha&H00&)", r"\alpha&HFF&\t(200,500,\alpha&H00&)\t(4500,4800,\alpha&HFF&)"]
+)
+def test_a_sign_that_fades_in_keeps_the_height_of_its_clip_frame(fade: str) -> None:
     style: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
     place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
-    fade: str = r"\alpha&HFF&\t(200,500,\alpha&H00&)"
     target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
     plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", style)
     faded: str = _fit_measured(f"{{{place}{fade}}}Beware of\\Nthe dog", f"{{{place}{fade}}}{target}", style)
     assert _scales(plain)
     assert faded.replace(fade, "") == plain
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("show", [r"\alpha&H00&\t(0,100,\fscx100)", r"\t(200,500,\alpha&H00&)"])
+def test_a_sign_shown_against_its_transparent_style_keeps_the_height_of_its_clip_frame(show: str) -> None:
+    clear: Color = Color(255, 255, 255, 255)
+    visible: SSAStyle = SSAStyle(fontname="Arial", fontsize=60)
+    hidden: SSAStyle = SSAStyle(fontname="Arial", fontsize=60, primarycolor=clear, outlinecolor=clear, backcolor=clear)
+    place: str = r"\an5\pos(960,540)\clip(660,460,1260,620)"
+    target: str = "Uwaga, bardzo groźny pies biega luzem po całym podwórku i gryzie"
+    plain: str = _fit_measured(f"{{{place}}}Beware of\\Nthe dog", f"{{{place}}}{target}", visible)
+    shown: str = _fit_measured(f"{{{place}{show}}}Beware of\\Nthe dog", f"{{{place}{show}}}{target}", hidden)
+    assert _scales(plain)
+    assert set(_scales(shown)) == set(_scales(plain))
 
 
 @pytest.mark.integration

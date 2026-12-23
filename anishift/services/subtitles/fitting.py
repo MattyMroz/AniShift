@@ -29,7 +29,7 @@ from anishift.text.gaps import DASHES, gaps
 from anishift.text.morphology import modifies, verb
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
@@ -109,7 +109,13 @@ _RE_INK: Final[re.Pattern[str]] = re.compile(
 """Overrides deciding whether a character draws any ink: alphas, border and shadow sizes and resets."""
 
 _RE_ALPHA_TAG: Final[re.Pattern[str]] = re.compile(r"\\(?:alpha|[1-4]a)(?![a-z])\s*&?H?[0-9A-Fa-f]*&?")
-"""Override setting how transparent a part of the text is; a sign with a line that fades in is measured without it."""
+"""Override setting how transparent a part of the text is."""
+
+_RE_RESET: Final[re.Pattern[str]] = re.compile(r"\\r[^\\}()]*")
+"""Return to the style of the event or to a named one, with its transparency."""
+
+_OPAQUE: Final[str] = r"\alpha&H00&"
+"""Override that shows every part of the text."""
 
 _TRANSPARENT: Final[int] = 0xFF
 """ASS alpha of a fully transparent part."""
@@ -340,15 +346,37 @@ def sign_input(source: SSAEvent, event: SSAEvent, profile: RenderProfile) -> tup
 
 
 def _prepared(source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile) -> _Prepared:
-    shown: str = wrap_text(source, source.text, profile)
+    reveal: Callable[[str], str] = _reveal(source, profile)
+    shown: str = wrap_text(source, reveal(source.text), profile)
     moves, forced = _structure(source, shown, event, words, profile)
-    tagged: str = _moved(event.text, words, moves)
-    drawn: str = shown
-    widths: tuple[float, ...] = measure_text(source, shown, profile).line_widths
-    if any(verse and not width for verse, width in zip(visible_verses(shown), widths, strict=False)):
-        drawn, tagged = _RE_ALPHA_TAG.sub("", shown), _RE_ALPHA_TAG.sub("", tagged)
-    field: Field = _field(source, drawn, event, tagged, forced, profile)
+    tagged: str = reveal(_moved(event.text, words, moves))
+    revealed: SSAEvent = _with_text(event, reveal(event.text))
+    field: Field = _field(_with_text(source, reveal(source.text)), shown, revealed, tagged, forced, profile)
     return _Prepared(shown, moves, field, tagged_measure(event, tagged, profile))
+
+
+def _reveal(source: SSAEvent, profile: RenderProfile) -> Callable[[str], str]:
+    for change in (str, _without_alpha, _opaque):
+        shown: str = wrap_text(source, change(source.text), profile)
+        widths: tuple[float, ...] = measure_text(source, shown, profile).line_widths
+        if all(width or not verse for verse, width in zip(visible_verses(shown), widths, strict=False)):
+            return change
+    return str
+
+
+def _without_alpha(text: str) -> str:
+    return _RE_ALPHA_TAG.sub("", text)
+
+
+def _opaque(text: str) -> str:
+    kept: str = _RE_RESET.sub(lambda reset: reset[0] + _OPAQUE, _without_alpha(text))
+    return f"{{{_OPAQUE}}}{kept}"
+
+
+def _with_text(event: SSAEvent, text: str) -> SSAEvent:
+    copied: SSAEvent = event.copy()
+    copied.text = text
+    return copied
 
 
 def _buckets(target: SSAFile) -> dict[int, list[int]]:
@@ -570,7 +598,7 @@ def _height_lines(event: SSAEvent, rects: tuple[Rect, ...], region: Rect, profil
         return None
     if any(rect.top < region.top - _PIXEL or rect.bottom > region.bottom + _PIXEL for rect in rects):
         return None
-    prefix: str = _RE_ALPHA_TAG.sub("", _prefix(event.text))
+    prefix: str = _prefix(event.text)
     one: float = measure_text(event, prefix + _PROBE, profile).height
     pitch: float = measure_text(event, prefix + _PROBE + _BREAK + _PROBE, profile).height - one
     return (region.bottom - region.top) / pitch if pitch > 0 else None
