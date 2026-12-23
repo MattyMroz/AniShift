@@ -44,7 +44,7 @@ _SEARCH_LIMIT: Final[str] = "25"
 _NOT_FOUND: Final[int] = 404
 """Status with which MAL may answer the removal of an entry that is not on the list."""
 
-_COMMON_FIELDS: Final[str] = "mean,genres,start_date,end_date,media_type,alternative_titles,main_picture"
+_COMMON_FIELDS: Final[str] = "mean,genres,start_date,end_date,media_type,status,alternative_titles,main_picture"
 """Title fields that both kinds have."""
 
 
@@ -56,6 +56,7 @@ class _Names:
     title_fields: str
     list_fields: str
     parts: str
+    airing: str
     progress: str
     written_progress: str
     repeating: str
@@ -68,6 +69,7 @@ _NAMES: Final[Mapping[MalKind, _Names]] = MappingProxyType(
             title_fields=f"num_episodes,start_season,{_COMMON_FIELDS}",
             list_fields="list_status{status,score,num_episodes_watched,is_rewatching,updated_at}",
             parts="num_episodes",
+            airing="currently_airing",
             progress="num_episodes_watched",
             written_progress="num_watched_episodes",
             repeating="is_rewatching",
@@ -83,6 +85,7 @@ _NAMES: Final[Mapping[MalKind, _Names]] = MappingProxyType(
             title_fields=f"num_chapters,num_volumes,{_COMMON_FIELDS}",
             list_fields="list_status",
             parts="num_chapters",
+            airing="currently_publishing",
             progress="num_chapters_read",
             written_progress="num_chapters_read",
             repeating="is_rereading",
@@ -245,6 +248,7 @@ def _entry(kind: MalKind, node: Mapping[str, object], listed: object) -> MalEntr
         mal_id=_identifier(node.get("id")),
         name=name,
         other_names=_other_names(node.get("alternative_titles")),
+        english=_english(node.get("alternative_titles")),
         media_type=_text(node.get("media_type")),
         parts=_number(node.get(names.parts)) or None,
         volumes=_number(node.get("num_volumes")) or None,
@@ -253,6 +257,7 @@ def _entry(kind: MalKind, node: Mapping[str, object], listed: object) -> MalEntr
         season=_season(node.get("start_season")),
         start_date=_text(node.get("start_date")),
         end_date=_text(node.get("end_date")),
+        airing=node.get("status") == names.airing,
         picture_url=_picture(node.get("main_picture")),
     )
     return MalEntry(title, _listed(names, listed))
@@ -299,6 +304,10 @@ def _other_names(value: object) -> tuple[str, ...]:
     synonyms: object = value.get("synonyms")
     names: list[object] = [value.get("en"), value.get("ja"), *(synonyms if isinstance(synonyms, list) else ())]
     return tuple(dict.fromkeys(name for name in names if isinstance(name, str) and name))
+
+
+def _english(value: object) -> str | None:
+    return _text(value.get("en")) if isinstance(value, Mapping) else None
 
 
 def _genres(value: object) -> tuple[str, ...]:

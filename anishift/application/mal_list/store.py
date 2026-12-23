@@ -49,7 +49,7 @@ class ListCopy:
 
     account: int
     lists: Mapping[MalKind, KindCopy]
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
 
     def entries(self, kind: MalKind) -> Mapping[int, MalEntry]:
         """Return the entries of *kind*, none before its first reading."""

@@ -23,6 +23,7 @@ __all__ = [
     "ListRefusal",
     "ListRow",
     "ListStatus",
+    "LocalFacts",
     "MalListError",
     "Notice",
     "NoticeCode",
@@ -187,12 +188,22 @@ class Notice:
 
 
 @dataclass(frozen=True, slots=True)
+class LocalFacts:
+    """What AniShift itself knows about one title."""
+
+    downloaded: int | None = None
+    """Highest episode number finished for the Library, also after its file was deleted."""
+    subscribed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ListRow:
     """One title as the owner sees it, with its waiting change applied."""
 
     title: MalTitle
     listed: MalListed | None
     waiting: bool = False
+    local: LocalFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)

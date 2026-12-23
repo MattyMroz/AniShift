@@ -59,6 +59,7 @@ _FULL_NODE: Final[dict[str, object]] = {
     "start_date": "2021-01-09",
     "end_date": "2021-04",
     "media_type": "tv",
+    "status": "currently_airing",
 }
 
 _LISTED: Final[dict[str, object]] = {
@@ -95,6 +96,7 @@ def test_entries_full_row_keeps_every_field() -> None:
                     mal_id=11,
                     name="Kuroi Tokei",
                     other_names=("Black Clock", "黒い時計", "KT"),
+                    english="Black Clock",
                     media_type="tv",
                     parts=13,
                     mean=7.41,
@@ -102,6 +104,7 @@ def test_entries_full_row_keeps_every_field() -> None:
                     season=MalSeason(2021, "winter"),
                     start_date="2021-01-09",
                     end_date="2021-04",
+                    airing=True,
                     picture_url="https://cdn.myanimelist.net/l.jpg",
                 ),
                 MalListed(
@@ -130,6 +133,7 @@ def test_entries_manga_reads_chapters_and_volumes() -> None:
         "num_chapters": 80,
         "num_volumes": 9,
         "media_type": "manhwa",
+        "status": "currently_publishing",
     }
     listed: dict[str, object] = {
         "status": "reading",
@@ -141,7 +145,9 @@ def test_entries_manga_reads_chapters_and_volumes() -> None:
     mal: FakeMal = FakeMal(scripted(_page((node, listed))))
     entry: MalEntry = mal.client.entries(MalKind.MANGA).value[0]
     assert (entry.title.parts, entry.title.volumes, entry.title.media_type) == (80, 9, "manhwa")
+    assert (entry.title.english, entry.title.airing) == (None, True)
     assert entry.listed == MalListed(MalStatus.CURRENT, 9, 30, 3, repeating=True)
+    assert "status" in mal.sent[0].url.params["fields"].split(",")
     assert mal.sent[0].url.path == "/v2/users/@me/mangalist"
     assert mal.sent[0].url.params["sort"] == "manga_title"
 

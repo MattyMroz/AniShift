@@ -51,6 +51,8 @@ class MalTitle:
     mal_id: int
     name: str = field(repr=False)
     other_names: tuple[str, ...] = field(default=(), repr=False)
+    english: str | None = field(default=None, repr=False)
+    """English name, which *other_names* keeps too."""
     media_type: str | None = None
     parts: int | None = None
     """Number of episodes or chapters; ``None`` while MAL does not know it."""
@@ -61,6 +63,8 @@ class MalTitle:
     start_date: str | None = None
     """Date as MAL writes it, sometimes only a year or a year and a month."""
     end_date: str | None = None
+    airing: bool = False
+    """Whether new episodes or chapters still come out."""
     picture_url: str | None = field(default=None, repr=False)
 
 

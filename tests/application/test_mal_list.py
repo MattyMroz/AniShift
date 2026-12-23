@@ -14,6 +14,7 @@ from anishift.application.mal_list.types import (
     EntryEdit,
     ListConnection,
     ListRefusal,
+    ListRow,
     ListStatus,
     MalListError,
     NoticeCode,
@@ -813,6 +814,28 @@ def test_damaged_copy_is_read_again_and_keeps_waiting_changes(world: World, cont
     world.read()
     assert world.progress(OTHER) == 3
     assert world.settled().notices == ()
+    assert world.server.progress(SHOW) == 6
+
+
+def test_a_copy_of_an_older_version_is_read_from_mal_again_and_keeps_waiting_changes(world: World) -> None:
+    world.server.titles[SHOW] |= {"alternative_titles": {"en": "Black Clock"}, "status": "currently_airing"}
+    world.read()
+    world.server.down = True
+    world.list.change(SHOW, _NEXT)
+    world.list.close()
+    path: Path = world.directory / "list.json"
+    stored: dict[str, object] = json.loads(path.read_bytes())
+    assert stored["schema_version"] == 2
+    path.write_text(json.dumps({**stored, "schema_version": 1}))
+    world.open()
+    assert world.list.status().lists[0].read_at is None
+    assert world.progress(SHOW) == 6
+    world.server.down = False
+    world.read()
+    row: ListRow | None = world.row(SHOW)
+    assert row is not None
+    assert (row.title.english, row.title.airing) == ("Black Clock", True)
+    world.settled()
     assert world.server.progress(SHOW) == 6
 
 
