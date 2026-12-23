@@ -26,7 +26,15 @@ from anishift.application import (
 )
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions, footer_segments
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
-from anishift.cli.interactive.anime_view import AnimeFrame, fit, highlighted_row, notice_lines, render_anime, shown_rows
+from anishift.cli.interactive.anime_view import (
+    NO_BREAK,
+    AnimeFrame,
+    fit,
+    highlighted_row,
+    notice_lines,
+    render_anime,
+    shown_rows,
+)
 from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_inert, mark_target
@@ -469,7 +477,8 @@ def _type(title: MalTitle) -> str:
 
 
 def _genres(title: MalTitle) -> str:
-    return " · ".join(f"{_GENRE_ICONS.get(genre, _OTHER_GENRE_ICON)} {safe_text(genre)}" for genre in title.genres)
+    labels: list[str] = [f"{_GENRE_ICONS.get(genre, _OTHER_GENRE_ICON)} {safe_text(genre)}" for genre in title.genres]
+    return " · ".join(label.replace(" ", NO_BREAK) for label in labels)
 
 
 def _released(title: MalTitle) -> str:

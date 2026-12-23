@@ -120,6 +120,12 @@ _MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
 )
 """Tables of MyAnimeList entries: the owner's list and the titles found in a search."""
 
+NO_BREAK: Final[str] = "\u00a0"
+"""Space that keeps the words beside it on one line of a notice or description."""
+
+_GLUE: Final[str] = "\ue000"
+"""Stand-in for the no-break space while Rich wraps, because Rich breaks a line at every kind of space."""
+
 _DOWNLOADED_COLUMN: Final[int] = 4
 """Position of the Pobrane column in the anime list, green while it holds unwatched episodes."""
 
@@ -837,13 +843,14 @@ def _unshown(snapshot: AnimeSnapshot, item: AnimeRow, canvas: _Canvas, now: floa
 
 
 def notice_lines(notice: str, width: int, *, maximum: int = _NOTICE_ROWS) -> list[str]:
-    """Wrap *notice* into at most *maximum* lines without a separator at their ends."""
+    """Wrap *notice* into at most *maximum* lines without a separator at their ends, never at a no-break space."""
     if not notice:
         return []
-    lines: list[str] = [line.plain for line in Text(notice).wrap(Console(width=width), width)]
+    glued: Text = Text(notice.replace(NO_BREAK, _GLUE))
+    lines: list[str] = [line.plain for line in glued.wrap(Console(width=width), width)]
     if len(lines) > maximum:
         lines = [*lines[: maximum - 1], fit(" ".join(line.strip() for line in lines[maximum - 1 :]), width)]
-    return [line.strip().removeprefix("· ").removesuffix(" ·") for line in lines]
+    return [line.strip().removeprefix("· ").removesuffix(" ·").replace(_GLUE, " ") for line in lines]
 
 
 def _key_lines(snapshot: AnimeSnapshot, width: int) -> tuple[str, ...]:

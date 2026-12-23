@@ -629,6 +629,16 @@ def test_the_description_gives_the_mal_name_then_the_airing_then_the_genres(
     assert _under_the_table(_frame(panel)) == ["", "", "", ""]
 
 
+@pytest.mark.parametrize("columns", range(60, 140, 3))
+def test_an_icon_and_the_name_of_its_genre_never_part(panel: StateController, owner: _Owner, columns: int) -> None:
+    labels: tuple[str, ...] = ("⚔️ Action", "🏆 Award Winning", "☕ Slice of Life", "🎰 High Stakes Game", "🏫 School")
+    owner.entries = (_entry(1, "Aoi Umi", genres=tuple(label.partition(" ")[2] for label in labels), updated=1),)
+    panel._mal.changed()
+    lines: list[str] = _under_the_table(_frame(panel, columns))
+
+    assert all(any(label in line for line in lines) for label in labels)
+
+
 def test_the_downloaded_number_is_green_only_with_unwatched_episodes(panel: StateController, owner: _Owner) -> None:
     owner.entries = (
         _entry(1, "Behind", progress=2, updated=1, local=LocalFacts(downloaded=57)),

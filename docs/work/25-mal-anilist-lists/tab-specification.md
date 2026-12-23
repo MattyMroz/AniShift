@@ -54,7 +54,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   zajmuje następną linię, a opis ma o jedną mniej. Następne linie opisują wybrany wiersz: ukryte kolumny, bo ich wartości
   nie ma nigdzie indziej, ucięty tytuł w całości, nazwa z MAL, gdy tabela pokazuje angielską, emisja od–do i gatunki.
   Przy każdym gatunku stoi ikonka ze skórki MAL właściciela (`M-Clari.css` w `MyAnimeListCosplay`); motywy i grupy
-  odbiorców, których skórka nie wyróżnia, mają własne ikonki dobrane w AniShift, a nieznany gatunek etykietę 🏷️.
+  odbiorców, których skórka nie wyróżnia, mają własne ikonki dobrane w AniShift, a nieznany gatunek etykietę 🏷️. Ikonka i
+  nazwa to jedna etykieta, której złamanie linii nigdy nie dzieli.
   Oba miejsca mają razem zawsze cztery linie, więc ruch kursora ani komunikat nie przesuwa tabeli; gdy opis się nie
   mieści, ucina się od końca, czyli od gatunków. W niskim oknie najpierw znikają linie opisu, a filtry i co najmniej
   jeden wiersz tabeli zostają.
