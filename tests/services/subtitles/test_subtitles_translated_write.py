@@ -25,6 +25,7 @@ from anishift.services.subtitles.service import (
 )
 from anishift.services.subtitles.text import visible_text, visible_verses
 from anishift.services.subtitles.types import LayoutReport, SubtitleKind, SubtitleSplit, TranslatedLayout
+from anishift.text.markers import strip_span_markers
 
 if TYPE_CHECKING:
     from loguru import Record
@@ -490,6 +491,11 @@ def test_layout_translated_keeps_each_speaker_style_on_the_line_of_that_speaker(
             ("Ogłoszenie gildii", "Nagrody: pięć złotych monet"),
         ),
         (
+            r"{\pos(320,60)\fs34}Helpers wanted!!\N{\fs18}Do you like work?\N- Bakers Guild",
+            "Pomocnicy potrzebni!! <s1>Lubisz pracę? – Gildia Piekarzy</s1>",
+            ("Pomocnicy potrzebni!!", "Lubisz pracę? – Gildia Piekarzy"),
+        ),
+        (
             r"{\pos(320,60)\fs34}Autumn Fair\N- Cakes and tea\N{\fs20}Bring your friends",
             "Jesienny kiermasz – ciasta i herbata <s1>Zabierz przyjaciół</s1>",
             ("Jesienny kiermasz – ciasta i herbata", "Zabierz przyjaciół"),
@@ -502,6 +508,53 @@ def test_layout_translated_breaks_a_sign_where_its_marked_part_starts(
     event, _ = _laid_out_line(source, translation, spoken=False)
     title, body = event.text.split(r"\N{\fs18}" if r"\fs18" in source else r"\N{\fs20}")
     assert (visible_text(title), visible_text(body)) == lines
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "title"),
+    [
+        (
+            r"{\pos(320,60)\fs34}Notice:\N{\fs18}Do {\i1}not{\i0} ever {\i1}run{\i0} here",
+            "Ogłoszenie dla uczniów: <s1>nie</s1> wolno tu nigdy <s2>biegać</s2>",
+            "Ogłoszenie dla uczniów:",
+        ),
+        (
+            r"{\pos(320,60)\fs34}Big warning:\N{\fs34\fscx70}Keep {\i1}out{\i0} of this room",
+            "Ostrzeżenie dla uczniów: nie <s1>wchodzić</s1> do tego pokoju",
+            "Ostrzeżenie dla uczniów:",
+        ),
+    ],
+)
+def test_layout_translated_moves_a_title_break_to_its_colon_when_only_a_stress_is_marked(
+    source: str, translation: str, title: str
+) -> None:
+    event, _ = _laid_out_line(source, translation, spoken=False)
+    assert visible_verses(event.text)[0] == title
+    assert event.text.split(r"\N")[1].startswith("{")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        (r"{\pos(320,200)\fs28}Wizard's Pupil\N{\fs18}Anna", "<s1>Anna</s1>, najzdolniejsza uczennica wielkiego maga"),
+        (
+            r"{\pos(320,200)\fs34}Note\N{\fs18}Do not run",
+            "Uwaga <s1>Pod żadnym pozorem nie wolno biegać po korytarzach szkoły ani po schodach w czasie przerwy</s1>",
+        ),
+        (
+            r"{\pos(520,200)\fs28}Head of the Guild\N{\fs18}Anna",
+            "Przewodnicząca Gildii Poszukiwaczy Przygód <s1>Anna</s1>",
+        ),
+    ],
+)
+def test_layout_translated_drops_a_break_marker_that_crowds_the_sign(source: str, translation: str) -> None:
+    marked, marked_report = _laid_out_line(source, translation, spoken=False)
+    unmarked, unmarked_report = _laid_out_line(source, strip_span_markers(translation), spoken=False)
+    assert marked.text == unmarked.text
+    assert marked_report.markers_crowding == 1
+    assert replace(marked_report, markers_crowding=0, markers_missing=1) == unmarked_report
 
 
 @pytest.mark.unit

@@ -93,10 +93,11 @@ Trzy wnioski:
 - **W5. Początek linii zostaje na miejscu.** Z bloku na początku linii rusza się tylko polecenie wyróżnienia, które otwiera fragment. Pozycja, wyrównanie, rozmiar, kolor i reszta zostają.
 - **W6. Ten sam styl przy odczycie.** Granice liczy się przy zapisie na tym samym stylu źródłowym co przy wysyłce, a nie na kopii „(dialog)”.
 - **W7. Żadna linia nie traci znaczników przez nowe granice.** Gdy nowa granica nie mieści się w limicie, linia dostaje znaczniki jak dziś. Gdy drugi mówca ma w swojej kwestii akcent, oba fragmenty stoją obok siebie: `-Who did it? <s1>-It was</s1> <s2>you</s2>!`.
-- **W8. Zamieniona kolejność części.** Model dostaje w prompcie jedno zdanie: części z osobnych wersów zostają w kolejności źródła. Gdy mimo to zamieni dwie części, granica staje między nimi: pierwsza część bierze pierwszy styl, druga drugi.
-- **W9. Szyld nie rusza granicy ze znacznika.** Dwukropek ani myślnik w szyldzie nie przesuwa granicy, którą ustawił znacznik.
+- **W8. Zamieniona kolejność części.** Model dostaje w prompcie jedno zdanie: części z osobnych wersów zostają w kolejności źródła. Gdy mimo to zamieni dwie części, granica staje między nimi, przed myślnikiem drugiej: pierwsza część bierze pierwszy styl, druga drugi. Przy trzech i więcej częściach zamiana to zły znacznik.
+- **W9. Szyld nie rusza granicy ze znacznika.** Dwukropek ani myślnik w szyldzie nie przesuwa granicy wierszy, którą ustawił znacznik. Gdy znacznik ma tylko wyróżnienie w środku wiersza, tytuł przechodzi na dwukropek jak dotąd.
+- **W13. Znacznik nie pogarsza szyldu.** Szyld ze znacznikiem na styku wersów układa się także z granicą wyliczoną z długości. Ten drugi układ wygrywa, gdy znacznik daje więcej wierszy niż źródło i drugi układ albo wyraźnie mniejsze litery. „Wyraźnie” zaczyna się od straty 1% i jest pełne przy 3%. Log liczy takie szyldy (`markers_crowding`).
 - **W10. SRT.** `<i>`, `<b>` i `<u>` podlegają tym samym regułom co `\i`, `\b` i `\u`.
-- **W11. Ślad.** Podsumowanie układu pliku w logu liczy linie, w których znaczniki odpadły, z podziałem na powody: brak (`markers_missing`), zły zestaw albo kolejność (`markers_misplaced`), pusty fragment (`markers_empty`), cały tekst w znaczniku (`markers_whole_line`). Treści napisu w logu nie ma. Google i DeepL nie oddają znaczników, więc u nich liczba braków mówi, ile linii ustawiła proporcja.
+- **W11. Ślad.** Podsumowanie układu pliku w logu liczy linie, w których znaczniki odpadły, z podziałem na powody: brak (`markers_missing`), zły zestaw, kolejność albo znacznik w środku słowa (`markers_misplaced`), pusty fragment (`markers_empty`), cały tekst w znaczniku (`markers_whole_line`). Treści napisu w logu nie ma. Google i DeepL nie oddają znaczników, więc u nich liczba braków mówi, ile linii ustawiła proporcja.
 - **W12. Bez znaczników jak dziś.** Gdy przekład nie ma całych znaczników, wynik jest bajtowo taki jak dziś.
 
 ### Niezmienne
@@ -136,6 +137,10 @@ Przykłady są zmyślone. `[A]` i `[B]` to tagi dwóch różnych stylów, `|` to
 | 13 | `{\fs34}Helpers wanted!!\N{\fs18}Do you like work?` | `Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>` | cały tytuł duży, treść mała, podział wiersza na granicy | tytuł zostaje tytułem (#129, punkt trzeci) | nie |
 | 14 | `{\fs34}Magic Beast\N{\fs20}Zork` | `Magiczna bestia <s1>Zork</s1>` | `Magiczna bestia` duże, `Zork` małe | zmienia się tylko rozmiar | przypadkiem, zależnie od długości słów |
 | 15 | `{\fs34}Wizard's Pupil\N{\fs20}Anna` | `<s1>Anna</s1>, uczennica maga` | `{\fs34}Anna, \| {\fs20}uczennica maga` | W8: części zamienione, więc granica stoi między nimi, a nie w środku frazy | nie (`Anna, uczennica \| maga`) |
+| 15a | jak 15 | `<s1>Anna</s1>, najzdolniejsza uczennica wielkiego maga` | jak dziś: `Anna, najzdolniejsza uczennica \| wielkiego maga` | W13: trzeci wiersz rozepchnąłby tabliczkę | tak |
+| 15b | `[A]-Do you have the key?\N[B]-No.` | `<s1>– Nie.</s1> – Masz klucz?` | `[A]– Nie. \| [B]– Masz klucz?` | myślnik należy do swojego mówcy | nie |
+| 15c | `[A]-Go!\N[B]-Now?\N[C]-Yes!` | `<s1>– Teraz?</s1> – Ruszaj! – Tak!` | jak dziś, wpis w logu | pierwszy mówca nie miałby żadnego słowa w swoim stylu | tak, bez logu |
+| 15d | `-Ready?\N{\i1}-No.{\i0}` | `– Gotowy? – Ni<s1>e.</s1>` | jak dziś, wpis w logu | znacznik nie może rozciąć słowa | – |
 | 16 | `{\fs34}Guild Notice\N{\fs20}Rewards: five coins` | `Ogłoszenie gildii <s1>Nagrody: pięć monet</s1>` | `Ogłoszenie gildii \| Nagrody: pięć monet` | W9: dwukropek nie zabiera słowa treści | nie |
 | 17 | szyld z 6 wersami w 6 kolorach | bez znaczników | jak dziś | 5 granic, ponad limit | – |
 | 18 | jeden mówca z dwoma akcentami i drugi mówca w innym stylu | znaczniki na obu akcentach | akcenty na swoich słowach, mówca według proporcji | W7: lepiej stracić jedną granicę niż wszystkie | tak |
@@ -215,5 +220,5 @@ Niesprawdzone:
 
 Zostaje słabe:
 
-- Zachowanie awaryjne W8 (model zamienił części mimo polecenia) przy długiej drugiej części potrafi dać trzy wiersze i rozepchnąć tabliczkę pod szyldem.
+- Gdy znacznik przegrywa według W13, tytuł bywa rozcięty w połowie jak dotąd, także wtedy, gdy trzeci wiersz dałby większe litery.
 - Zmiana samego koloru nie wymusza podziału wiersza w szyldzie, więc krótki przekład dwóch wierszy może stanąć w jednym, jak przed zmianą.

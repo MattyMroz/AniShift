@@ -39,7 +39,14 @@ from anishift.services.subtitles.restyle import (
     with_family,
 )
 from anishift.services.subtitles.signs import static_weights
-from anishift.services.subtitles.text import MarkerFault, is_drawing, is_karaoke, marker_fault, visible_text
+from anishift.services.subtitles.text import (
+    MarkerFault,
+    is_drawing,
+    is_karaoke,
+    marker_fault,
+    marks_a_break,
+    visible_text,
+)
 from anishift.services.subtitles.types import (
     Decision,
     FontSources,
@@ -52,7 +59,7 @@ from anishift.services.subtitles.types import (
     SubtitleSplit,
     TranslatedLayout,
 )
-from anishift.text.markers import SPAN_MARKER, strip_span_markers
+from anishift.text.markers import strip_span_markers
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -581,7 +588,7 @@ def layout_translated(
     texts: dict[int, str] = _event_translations(split, translations)
     out: SSAFile = _copy_metadata(source)
     signs: list[int] = []
-    marked: set[int] = set()
+    guessed: dict[int, str] = {}
     dialogue_index: int = 0
     for position, (event, original) in enumerate(zip(source.events, split.subs.events, strict=True)):
         if event.type != "Dialogue":
@@ -598,22 +605,21 @@ def layout_translated(
             out.events.append(laid_out)
             continue
         style: SSAStyle | None = split.subs.styles.get(original.style)
-        fault: MarkerFault | None = marker_fault(event.text, text, style)
-        _count_marker_fault(report, fault)
-        if fault is None and SPAN_MARKER.search(text):
-            marked.add(position)
+        _count_marker_fault(report, marker_fault(event.text, text, style))
         if decision == "spoken":
             dialogue: DialogueLayout = layout_dialogue(event, text, profile if split.kind == "ass" else None, style)
             _count_dialogue(report, dialogue)
             laid_out.text = dialogue.text
         else:
             _restyle_sign(laid_out, plain.get(dialogue_index - 1), dialogue_font)
+            if marks_a_break(laid_out.text, text, style):
+                guessed[position] = tagged_line(laid_out, text, style, guess_breaks=True)
             laid_out.text = tagged_line(laid_out, text, style)
             report.signs_restyled += laid_out.style != event.style
         if split.kind == "ass" and decision == "displayed":
             signs.append(position)
         out.events.append(laid_out)
-    for position, fitted in fit_signs(source, out, signs, profile, report, marked=frozenset(marked)).items():
+    for position, fitted in fit_signs(source, out, signs, profile, report, guessed=guessed).items():
         out.events[position] = out.events[position].copy()
         out.events[position].text = fitted
     return TranslatedLayout(out, report)

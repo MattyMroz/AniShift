@@ -5,11 +5,14 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from copy import copy
+from dataclasses import asdict, dataclass, replace
 from itertools import pairwise
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from anishift.services.subtitles.classifier import sung
+from anishift.services.subtitles.fuzzy import fall, rise
 from anishift.services.subtitles.geometry import (
     Rect,
     alignment,
@@ -24,6 +27,7 @@ from anishift.services.subtitles.geometry import (
 from anishift.services.subtitles.layout import MIN_SCALE, Flag, Scale, heading_break, ranked, sign_field
 from anishift.services.subtitles.linebreak import NO_WRAP, tagged_measure, tagged_words, without_wrap
 from anishift.services.subtitles.text import RE_TAG_BLOCK, is_drawing, reflow_visible_text, visible_text, visible_verses
+from anishift.services.subtitles.types import LayoutReport
 from anishift.text.boundaries import BREAKABLE_SPACES
 from anishift.text.gaps import DASHES, gaps
 from anishift.text.morphology import modifies, verb
@@ -35,7 +39,6 @@ if TYPE_CHECKING:
 
     from anishift.services.subtitles.geometry import RenderProfile
     from anishift.services.subtitles.layout import Field, Layout, Measure
-    from anishift.services.subtitles.types import LayoutReport
 
 __all__ = ["fit_signs", "sign_input"]
 
@@ -64,6 +67,9 @@ _LIST_ITEMS: Final[int] = 2
 
 _RECT_COORDINATES: Final[int] = 4
 """Coordinates of a rectangular clip."""
+
+_SMALLER_LETTERS: Final[tuple[float, float]] = (0.01, 0.03)
+"""Share of the letter size a marked break may cost: up to the first unseen, from the second clearly smaller."""
 
 _BUCKET_MS: Final[int] = 10_000
 """Length of the time buckets that find the events shown together with a sign."""
@@ -164,7 +170,7 @@ class _Scene:
     buckets: Mapping[int, Sequence[int]]
     fitted: dict[int, str]
     boxes: dict[int, tuple[Rect, ...]]
-    marked: frozenset[int]
+    guessed: Mapping[int, str]
 
 
 # ── Public functions ──────────────────────────────────────────────────────────
@@ -177,13 +183,13 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
     profile: RenderProfile,
     report: LayoutReport,
     *,
-    marked: frozenset[int] = frozenset(),
+    guessed: Mapping[int, str] = MappingProxyType({}),
 ) -> dict[int, str]:
-    """Return new texts of the one-line translated ``signs``; size changes of ``marked`` ones stay where they are."""
-    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, marked)
+    """Return new texts of the one-line ``signs``; ``guessed`` has those with break markers as they are without them."""
+    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, guessed)
     objects: list[_Fitted] = []
     for group in _objects(source, target, signs):
-        fitted: _Fitted | None = _fit_object(group, scene, report)
+        fitted: _Fitted | None = _fit_uncrowded(group, scene, report)
         if fitted is not None:
             objects.append(fitted)
             scene.fitted.update(fitted.texts)
@@ -402,6 +408,34 @@ def _kits(objects: Sequence[_Fitted]) -> list[list[_Fitted]]:
     return [kit for kit in kits if len(kit) > 1]
 
 
+def _fit_uncrowded(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> _Fitted | None:
+    if group[0] not in scene.guessed:
+        return _fit_object(group, scene, report)
+    plain: SSAFile = copy(scene.target)
+    plain.events = list(scene.target)
+    for index in group:
+        plain.events[index] = scene.target[index].copy()
+        plain.events[index].text = scene.guessed.get(index, scene.target[index].text)
+    counted, plain_counted = LayoutReport(), LayoutReport()
+    fitted: _Fitted | None = _fit_object(group, scene, counted)
+    plain_fitted: _Fitted | None = _fit_object(group, replace(scene, target=plain, guessed={}), plain_counted)
+    first: SSAEvent = scene.source[group[0]]
+    source_lines: int = sum(map(bool, visible_verses(wrap_text(first, first.text, scene.profile))))
+    if fitted is not None and plain_fitted is not None and _crowds(fitted.layout, plain_fitted.layout, source_lines):
+        fitted, counted = plain_fitted, plain_counted
+        report.markers_crowding += 1
+    for name, count in asdict(counted).items():
+        setattr(report, name, getattr(report, name) + count)
+    return fitted
+
+
+def _crowds(marked: Layout, plain: Layout, source_lines: int) -> bool:
+    if len(marked.lines) > max(source_lines, len(plain.lines)):
+        return True
+    lost: float = 1.0 - min(marked.scale.fx, marked.scale.fy) / min(plain.scale.fx, plain.scale.fy)
+    return rise(lost, *_SMALLER_LETTERS) > fall(lost, *_SMALLER_LETTERS)
+
+
 def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> _Fitted | None:
     first: int = group[0]
     source: SSAEvent = scene.source[first]
@@ -410,7 +444,7 @@ def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> 
     words: tuple[str, ...] = _words(event.text)
     if style is None or not words or visible_text(source.text) == visible_text(event.text):
         return None
-    prepared: _Prepared = _prepared(source, event, words, scene.profile, marked=first in scene.marked)
+    prepared: _Prepared = _prepared(source, event, words, scene.profile, marked=first in scene.guessed)
     shown, moves = prepared.shown, prepared.moves
     layouts: list[Layout] = ranked(" ".join(words), prepared.field, prepared.measure)
     spacing: tuple[int, ...] = _spacing(visible_verses(shown))
