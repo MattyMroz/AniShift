@@ -158,6 +158,8 @@ class _Table:
     optional: tuple[int, ...] = ()
     right: tuple[int, ...] = ()
     floor: int = _TITLE_FLOOR
+    drops_empty: bool = False
+    """Whether an optional column without any value is left out."""
 
 
 class _Canvas:
@@ -436,7 +438,14 @@ def _list(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int) -> int:
 def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each screen
     if screen in {AnimeScreen.ENTRIES, AnimeScreen.TITLES}:
         return _Table(
-            ("Premiera", "Tytuł", "Typ", "Status"), lambda item: (item.date, item.title, item.kind, item.status), 2, 1
+            ("Premiera", "Tytuł", "Ocena", "Odcinki", "Typ", "Status"),
+            lambda item: (item.date, item.title, item.score, item.progress, item.kind, item.status),
+            2,
+            1,
+            (0,) * 6,
+            optional=(3, 2),
+            right=(2,),
+            drops_empty=True,
         )
     if screen is AnimeScreen.RELEASES:
         return _Table(
@@ -538,17 +547,26 @@ def _widths(  # noqa: PLR0913
         widths[-1] = max([widths[-1], *(Text(_values(snapshot, item, now)[-1]).cell_len for item in snapshot.items)])
     if releases:
         widths[-1] = min(widths[-1], limit - spec.prefix - len("Wydanie") - len("Jakość") - 4)
-    shown: list[int] = list(range(len(widths)))
+    empty: set[int] = _empty_columns(snapshot, spec, now)
+    shown: list[int] = [position for position in range(len(widths)) if position not in empty]
     floor: list[int] = list(widths)
     floor[spec.title] = min(widths[spec.title], spec.floor)
     for position in spec.optional:
         if _table_width(spec, floor, shown) <= limit:
             break
-        shown.remove(position)
+        if position in shown:
+            shown.remove(position)
     total: int = _table_width(spec, widths, shown)
     if total > limit:
         widths[spec.title] = max(widths[spec.title] - (total - limit), Text(spec.labels[spec.title]).cell_len)
     return widths, shown
+
+
+def _empty_columns(snapshot: AnimeSnapshot, spec: _Table, now: float) -> set[int]:
+    if not spec.drops_empty:
+        return set()
+    rows: list[list[str]] = [_values(snapshot, item, now) for item in snapshot.items]
+    return {position for position in spec.optional if not any(row[position] for row in rows)}
 
 
 def _table_width(spec: _Table, widths: list[int], shown: list[int]) -> int:
@@ -791,6 +809,8 @@ def _description(snapshot: AnimeSnapshot, canvas: _Canvas, now: float, visible: 
 def _hidden(spec: _Table, shown: list[int], values: list[str]) -> list[str]:
     parts: list[str] = []
     for position in sorted(set(spec.optional) - set(shown)):
+        if spec.drops_empty and not values[position]:
+            continue
         label: str = spec.labels[position]
         parts.append(f"{label if label.isupper() else label.lower()} {values[position].strip()}")
     return parts

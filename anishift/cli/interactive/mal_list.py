@@ -535,6 +535,8 @@ class MalListTab:
         self._filled_rows: Mapping[int, ListRow] | None = None
         self._working: bool = False
         self._dirty: bool = False
+        self._followed: bool = False
+        self._known_old: bool = False
         self._revision: int = 0
         self._announced: int = 0
         self._refreshing: bool = False
@@ -566,12 +568,28 @@ class MalListTab:
             self.input, self._asking = None, False
             self._speech.question = None
 
+    def known(self) -> Mapping[int, ListRow] | None:
+        """Return the anime entries by their MyAnimeList number, or None before the first reading of the list.
+
+        The first call starts the reading, and from then on the entries stay fresh while the tab is closed.
+        """
+        with self._lock:
+            first: bool = not self._followed
+            self._followed = True
+            self._known_old = self._known_old or first
+        if first:
+            self._work_soon()
+        view: KindView = self._views[MalKind.ANIME]
+        return None if view.page is None or view.page.read_at is None else view.rows
+
     def changed(self, revision: int | None = None) -> None:
         """Read again after the resident announced a change, unless an answer already brought that *revision*."""
         with self._lock:
-            if self._open is None:
+            if self._open is None and not self._followed:
                 return
-            if revision is None:
+            if self._open is None:
+                self._known_old = True
+            elif revision is None:
                 self._dirty = True
             else:
                 self._announced = max(self._announced, revision)
@@ -622,20 +640,22 @@ class MalListTab:
                     self._send(line, job)
                 elif isinstance(job, int):
                     self._tell_seen(line, job)
+                elif job == "known":
+                    self._read_known(line)
                 else:
                     self._read(line)
                 self._invalidate()
         except Exception:
             # The thread ends here, so nothing may stay on the screen as if it was still on its way.
             with self._lock:
-                self._working = self._dirty = False
+                self._working = self._dirty = self._known_old = False
                 self._drop_sending("Polecenie listy nie powiodło się")
             raise
         finally:
             line.close()
         self._reread_old()
 
-    def _next_job(self) -> Operation | int | Literal["read"] | None:
+    def _next_job(self) -> Operation | int | Literal["read", "known"] | None:
         with self._lock:
             if self._sending:
                 return self._sending[0]
@@ -645,6 +665,9 @@ class MalListTab:
             if self._dirty or self._announced > self._revision:
                 self._dirty, self._announced = False, 0
                 return "read"
+            if self._known_old:
+                self._known_old = False
+                return "known"
             self._working = False
             return None
 
@@ -660,10 +683,24 @@ class MalListTab:
         with self._lock:
             self._take(status, page)
 
+    def _read_known(self, line: _Line) -> None:
+        try:
+            page: ListPage = self._page(line.open(), MalKind.ANIME)
+        except (AniShiftError, OSError, ValueError) as problem:
+            line.close()
+            logger.warning("The MAL list was not read for the search", error_class=type(problem).__name__)
+            return
+        with self._lock:
+            self._views[MalKind.ANIME].adopt(page)
+            self._overlay(MalKind.ANIME)
+
     def _fetch(self, line: _Line, kind: MalKind) -> tuple[ListStatus, ListPage]:
         session: ResidentSession = line.open()
         status: ListStatus = _status(session.command("list_status"))
-        return status, decode_view(ListPage, dict(session.command("list_show", {"kind": kind.value})))
+        return status, self._page(session, kind)
+
+    def _page(self, session: ResidentSession, kind: MalKind) -> ListPage:
+        return decode_view(ListPage, dict(session.command("list_show", {"kind": kind.value})))
 
     def _take(self, status: ListStatus, page: ListPage) -> None:
         self._status = status

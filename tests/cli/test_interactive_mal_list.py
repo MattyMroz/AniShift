@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 from rich.text import Text
 
-from anishift.application import AppService, encode_view
+from anishift.application import AppService, EntryGroup, FranchiseEntry, encode_view
 from anishift.application.mal_list import ListCommands, MalList
 from anishift.application.mal_list.types import (
     KindStatus,
@@ -24,6 +24,9 @@ from anishift.application.mal_list.types import (
 )
 from anishift.cli.interactive import mal_list as module
 from anishift.cli.interactive import state as state_module
+from anishift.cli.interactive.anime_rows import entry_rows
+from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
+from anishift.cli.interactive.anime_view import render_anime
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list import CoverStore, MalAccount, MalListTab, download_cover
 from anishift.cli.interactive.mal_list_view import ListFilter, ListModel, ListOrder, ListPainted, render_list
@@ -632,6 +635,66 @@ def test_the_downloaded_number_is_green_only_with_unwatched_episodes(panel: Stat
     assert "68" in text.plain
     assert "57" in green
     assert "68" not in green
+
+
+def test_the_search_knows_the_list_and_hears_its_changes_while_the_tab_is_closed(owner: _Owner) -> None:
+    tab: MalListTab = _tab(owner)
+    tab.changed(1)
+    assert owner.calls == []
+
+    known: Mapping[int, ListRow] | None = tab.known()
+    assert known is not None
+    assert known[2].listed is not None
+    assert known[2].listed.score == 8
+
+    owner.entries = (_entry(2, "Alpha", score=5, progress=3),)
+    tab.changed(2)
+    known = tab.known()
+    assert known is not None
+    assert known[2].listed is not None
+    assert known[2].listed.score == 5
+    assert owner.kinds() == ["list_show", "list_show"]
+
+
+def test_the_search_knows_no_list_before_its_first_reading() -> None:
+    assert _tab(_Owner((), read_at=None)).known() is None
+
+
+def test_the_search_goes_on_when_the_list_cannot_be_read(owner: _Owner) -> None:
+    owner.failures["list_show"] = ControlError("gone", code=ControlErrorCode.REFUSED)
+
+    assert _tab(owner).known() is None
+
+
+@pytest.mark.parametrize("columns", [120, 60])
+def test_search_results_show_the_score_and_episodes_from_the_list(owner: _Owner, columns: int) -> None:
+    entries: tuple[FranchiseEntry, ...] = tuple(
+        FranchiseEntry(number, name, name, None, "TV", "FINISHED", 2025, None, "SELF", EntryGroup.SEASON, mal_id=mal_id)
+        for number, name, mal_id in (
+            (101, "Bravo", 4),
+            (102, "Alpha", 2),
+            (103, "Unlisted", 999),
+            (104, "Unpaired", None),
+        )
+    )
+    rows: tuple[AnimeRow, ...] = entry_rows(entries, _tab(owner).known())
+    frame: str = render_anime(AnimeSnapshot(AnimeScreen.ENTRIES, "", rows), columns, 24, 0).text.plain
+
+    assert _header(frame).split() == ["Premiera", "Tytuł", "Ocena", "Odcinki", "Typ", "Status"]
+    shown: dict[str, list[str]] = {
+        name: next(line for line in frame.splitlines() if name in line).split()[-4:-2]
+        for name in ("Bravo", "Alpha", "Unlisted", "Unpaired")
+    }
+    assert shown == {"Bravo": ["10", "12/12"], "Alpha": ["8", "2/13"], "Unlisted": ["–", "–"], "Unpaired": ["–", "–"]}
+
+
+def test_search_results_have_no_list_columns_without_a_list() -> None:
+    entry: FranchiseEntry = FranchiseEntry(
+        1, "Alpha", "Alpha", None, "TV", "FINISHED", 2025, None, "SELF", EntryGroup.SEASON, mal_id=2
+    )
+    frame: str = render_anime(AnimeSnapshot(AnimeScreen.ENTRIES, "", entry_rows((entry,))), 120, 24, 0).text.plain
+
+    assert _header(frame).split() == ["Premiera", "Tytuł", "Typ", "Status"]
 
 
 def test_the_description_follows_the_cursor_that_the_wheel_left_behind(panel: StateController, owner: _Owner) -> None:

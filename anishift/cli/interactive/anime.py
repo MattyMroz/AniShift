@@ -35,6 +35,7 @@ from anishift.application import (
     FranchiseEntry,
     IdentityVerdict,
     ListedEpisode,
+    ListRow,
     RankedCandidate,
     SearchQuery,
     TitleCandidate,
@@ -229,6 +230,7 @@ class AnimeController:
         self._notify_list: Callable[[str], None] | None = None
         self._show_mal: Callable[[str], None] | None = None
         self._notify_mal: Callable[[str], None] | None = None
+        self._known_list: Callable[[], Mapping[int, ListRow] | None] = lambda: None
         self._from_list: int | None = None
         self._draft_to_list: bool = False
         self._draft_closed: bool = False
@@ -370,11 +372,17 @@ class AnimeController:
         self._leave_subscriptions()
         return AnimeResult.LIST
 
-    def link_list(self, show_list: Callable[[str], None], notify_list: Callable[[str], None]) -> None:
-        """Receive the panel callbacks that return to the Lista tab with a notice and later update that notice."""
+    def link_list(
+        self,
+        show_list: Callable[[str], None],
+        notify_list: Callable[[str], None],
+        known_list: Callable[[], Mapping[int, ListRow] | None],
+    ) -> None:
+        """Receive the panel callbacks that return to the Lista tab, update its notice and give its anime entries."""
         with self._lock:
             self._show_mal = show_list
             self._notify_mal = notify_list
+            self._known_list = known_list
 
     def open_entry(self, anilist_id: int, watched: int) -> None:
         """Show the episodes of one entry of the Lista tab with the next missing ones after *watched* marked."""
@@ -1311,9 +1319,9 @@ class AnimeController:
 
     def _display_rows(self) -> tuple[AnimeRow, ...]:  # noqa: PLR0911
         if self._screen is _Screen.TITLES:
-            return title_rows(self._candidates)
+            return title_rows(self._candidates, self._known_list())
         if self._screen is _Screen.ENTRIES:
-            return entry_rows(self._franchise.entries) if self._franchise else ()
+            return entry_rows(self._franchise.entries, self._known_list()) if self._franchise else ()
         if self._screen is _Screen.EPISODES:
             return self._episode_rows() + self._special_rows()
         if self._screen is _Screen.DRAFT:
@@ -2375,6 +2383,8 @@ class AnimeController:
         if acquisition is None:
             self._fail(generation, UNAVAILABLE, "", _Screen.QUERY)
             return
+        # The list is read during the search, so its columns stand in the first picture of the results.
+        self._known_list()
         try:
             candidates: tuple[TitleCandidate, ...] = acquisition.find_titles(title)
         except (AniShiftError, OSError) as problem:

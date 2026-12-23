@@ -268,6 +268,8 @@ class FranchiseEntry:
     start: date | None
     relation: str
     group: EntryGroup
+    mal_id: int | None = None
+    """MyAnimeList number of the same title."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -908,6 +910,7 @@ def _entry(node: JsonObject, relation: str, *, in_chain: bool) -> FranchiseEntry
         start=_start_date(start),
         relation=relation,
         group=_group(node.get("format"), in_chain=in_chain),
+        mal_id=node.get("idMal"),
     )
 
 

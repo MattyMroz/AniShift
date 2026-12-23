@@ -137,6 +137,8 @@ takes it back. Downloading or deleting a file never changes the list by itself.
 
 A changed title keeps its place until you switch the filter or the order, search or open the tab again.
 
+The search results in Anime show your score and watched episodes beside every season that is on your list.
+
 ### Processing and the library
 
 **Przetwarzanie** shows ordered, downloading, waiting, failed and processed episodes: **W** pauses

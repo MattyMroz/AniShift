@@ -38,6 +38,7 @@ __all__ = [
     "KIND_KEY",
     "LOGIN_PATH",
     "MINUS",
+    "NO_VALUE",
     "WORDS",
     "KindWords",
     "ListFilter",
@@ -49,6 +50,7 @@ __all__ = [
     "list_actions",
     "progress_text",
     "render_list",
+    "score_text",
     "shown_name",
     "state_parts",
     "unwatched",
@@ -75,7 +77,7 @@ _NAMES_KEPT: Final[int] = 8192
 _STATE_KEPT: Final[int] = 2
 """Parts of the state that always stay: the connection with its next step, or with the waiting changes."""
 
-_NONE: Final[str] = "–"
+NO_VALUE: Final[str] = "–"
 """Shown for a value MyAnimeList does not have."""
 
 _SEASONS: Final[Mapping[str, str]] = MappingProxyType(
@@ -368,17 +370,17 @@ def _name_cell(name: str) -> str:
 
 
 def _mean(title: MalTitle) -> str:
-    return _NONE if title.mean is None else f"{title.mean:.2f}"
+    return NO_VALUE if title.mean is None else f"{title.mean:.2f}"
 
 
 def progress_text(title: MalTitle, listed: MalListed | None) -> str:
     """Return the watched episodes or read chapters beside the length of the title."""
-    return _NONE if listed is None else f"{listed.progress or 0}/{title.parts or '?'}"
+    return NO_VALUE if listed is None else f"{listed.progress or 0}/{title.parts or '?'}"
 
 
 def volumes_text(title: MalTitle, listed: MalListed | None) -> str:
     """Return the read volumes beside their number."""
-    return _NONE if listed is None else f"{listed.volumes or 0}/{title.volumes or '?'}"
+    return NO_VALUE if listed is None else f"{listed.volumes or 0}/{title.volumes or '?'}"
 
 
 def unwatched(row: ListRow) -> bool:
@@ -388,26 +390,27 @@ def unwatched(row: ListRow) -> bool:
 
 
 def _downloaded(local: LocalFacts | None) -> str:
-    return _NONE if local is None or local.downloaded is None else str(local.downloaded)
+    return NO_VALUE if local is None or local.downloaded is None else str(local.downloaded)
 
 
-def _score(listed: MalListed | None) -> str:
-    return str(listed.score) if listed is not None and listed.score else _NONE
+def score_text(listed: MalListed | None) -> str:
+    """Return the owner's score, or a dash for a title without one."""
+    return str(listed.score) if listed is not None and listed.score else NO_VALUE
 
 
 def _season(title: MalTitle) -> str:
     if title.season is None:
-        return _NONE
+        return NO_VALUE
     return f"{_SEASONS.get(title.season.name, title.season.name.title())} {title.season.year}"
 
 
 def _start(title: MalTitle) -> str:
-    return _NONE if title.start_date is None else title.start_date.partition("-")[0]
+    return NO_VALUE if title.start_date is None else title.start_date.partition("-")[0]
 
 
 def _type(title: MalTitle) -> str:
     if title.media_type is None or title.media_type == _UNKNOWN_TYPE:
-        return _NONE
+        return NO_VALUE
     return _TYPES.get(title.media_type, title.media_type.replace("_", " ").title())
 
 
@@ -427,7 +430,7 @@ def _released(title: MalTitle) -> str:
 
 def _status(row: ListRow) -> str:
     if row.listed is None or row.listed.status is None:
-        return _NONE
+        return NO_VALUE
     return WORDS[row.title.kind].filters[ListFilter(row.listed.status.value)]
 
 
@@ -438,7 +441,7 @@ def _cells(row: ListRow, *, found: bool = False) -> tuple[str, ...]:
     return (
         _name_cell(shown_name(title)),
         _mean(title),
-        _score(row.listed),
+        score_text(row.listed),
         progress_text(title, row.listed),
         _status(row) if found else owned,
         _season(title) if anime else _start(title),

@@ -83,6 +83,8 @@ class TitleCandidate:
     cover_url: str | None = None
     as_of: datetime | None = None
     """Moment the saved answers were read from AniList, None for a live answer."""
+    mal_id: int | None = None
+    """MyAnimeList number of the same title."""
 
     def aliases(self) -> tuple[str, ...]:
         """Return the Latin-script names of this title, in catalog order, without repeats."""
@@ -144,7 +146,6 @@ class SeasonTitle:
     """One title of a season with the facts the search candidate does not carry."""
 
     candidate: TitleCandidate
-    mal_id: int | None
     genres: tuple[str, ...]
     studios: tuple[str, ...]
     next_airing: EpisodeAiring | None

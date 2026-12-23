@@ -20,7 +20,7 @@ SEASON_QUERY: Final[str] = (
     "query ($page: Int!, $season: MediaSeason!, $year: Int!) { Page(page: $page, perPage: 50) {"
     " pageInfo { hasNextPage }"
     " media(type: ANIME, season: $season, seasonYear: $year, isAdult: false, sort: POPULARITY_DESC) {"
-    f" {_SEARCH_FIELDS} idMal genres trailer {{ id site }} studios(isMain: true) {{ nodes {{ name }} }}"
+    f" {_SEARCH_FIELDS} genres trailer {{ id site }} studios(isMain: true) {{ nodes {{ name }} }}"
     " nextAiringEpisode { airingAt episode } } } }"
 )
 """Request of one page of the titles of one season."""
@@ -86,11 +86,9 @@ def _season_title(node: Mapping[str, Any]) -> SeasonTitle | None:
     candidate: TitleCandidate | None = candidate_from_node(node)
     if candidate is None:
         return None
-    mal_id: object = node.get("idMal")
     genres: object = node.get("genres")
     return SeasonTitle(
         candidate=candidate,
-        mal_id=mal_id if type(mal_id) is int and mal_id > 0 else None,
         genres=tuple(genre for genre in genres if isinstance(genre, str) and genre) if isinstance(genres, list) else (),
         studios=_studios(node.get("studios")),
         next_airing=_next_airing(node.get("nextAiringEpisode")),

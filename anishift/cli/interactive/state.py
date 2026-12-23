@@ -856,7 +856,8 @@ class StateController:
             self._anime = controller
             controller.refresh_provider_locks(rows(self._snapshot.get("provider_locks")))
             controller.link_subscriptions(self._show_subscription_list, self._subscription_notice)
-            controller.link_list(self._return_to_list, self._list_notice)
+            controller.link_list(self._return_to_list, self._list_notice, self._mal.known)
+
             controller.refresh_subscriptions(self._subscriptions, paused=self._automation_paused())
 
     def suspend(self) -> None:

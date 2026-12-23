@@ -153,6 +153,10 @@ wierszu pod kursorem.
 - **W27.** Pomoc `?` opisuje każdy klawisz zakładki słowami Listy (`Del usuń z listy`, nie „usuń pliki”), a stopka mieści
   najważniejsze: `+ − odcinek`, `1–0 ocena`, `C obejrzane`, `Enter edytuj`, `Space zaznacz`, `F`, `T`, `/`. Gdy brak
   miejsca, skraca się jak stopki innych zakładek.
+- **W28. Wyniki wyszukiwarki** w zakładce Anime mają po tytule kolumny `Ocena` i `Odcinki` z listy MAL właściciela, więc
+  jedno wpisanie tytułu pokazuje jego oceny wszystkich sezonów. Tytuł spoza listy ma kreski. Zmiana na liście zmienia
+  otwarte wyniki. Bez odczytanej listy, na przykład bez konta MAL, kolumn nie ma, a w wąskim oknie znikają `Odcinki`,
+  potem `Ocena`. Nieudany odczyt listy nie zatrzymuje wyszukiwania. To wyjątek od Z2 na prośbę właściciela.
 
 ## Klawisze zajęte przez cały panel
 
@@ -167,7 +171,7 @@ klawisz już tak działa; na Liście kopiowanie zostaje pod zaznaczeniem myszą 
 
 ## Warunki przyjęcia
 
-- [ ] Każde wymaganie W1–W27 ma test albo opisaną próbę na działającym panelu.
+- [ ] Każde wymaganie W1–W28 ma test albo opisaną próbę na działającym panelu.
 - [ ] Zrzuty 120×32, 80×24 i 200×40 zestawione z Subskrypcjami i Biblioteką w tych samych rozmiarach: ten sam układ,
   nagłówki, odstępy i podpowiedzi.
 - [ ] Panel przeszedł w prawdziwej konsoli Windows pełną drogę: filtr, szukanie, `+`, `−`, ocena, `C`, formularz,
