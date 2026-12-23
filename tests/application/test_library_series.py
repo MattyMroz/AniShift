@@ -173,6 +173,14 @@ def _set(record: ReadyGroup) -> LibrarySet:
     return LibrarySet(record.set_id, record.group_id, record.stem, record.target, record.main_result, (), True)
 
 
+def test_a_downloaded_set_carries_its_number_inside_the_entry_and_a_hand_added_one_none() -> None:
+    downloaded: ReadyGroup = _ready("a", "Slime - S02E13")
+    added: ReadyGroup = _ready("b", "Slime - S02E14")
+    state: WatchState = WatchState(acquisitions=(_downloaded("a", _SLIME_S2, 1),), ready_groups=(downloaded, added))
+    named: tuple[LibrarySet, ...] = name_series((_set(downloaded), _set(added)), state, {}, {("slime", 2): _SLIME_S2})
+    assert [(item.anilist_id, item.entry_episode) for item in named] == [(_SLIME_S2, 1), (_SLIME_S2, None)]
+
+
 def _sets(
     state: WatchState,
     series: dict[int, LibrarySeries] | None = None,

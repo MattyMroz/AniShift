@@ -26,7 +26,15 @@ LIST_PREFIX: Final[str] = "list_"
 """Beginning of the name of every command about the MyAnimeList list."""
 
 _CHANGE_KINDS: Final[frozenset[str]] = frozenset(
-    {"list_change", "list_add", "list_remove", "list_change_many", "list_add_many", "list_remove_many"}
+    {
+        "list_change",
+        "list_add",
+        "list_remove",
+        "list_change_many",
+        "list_add_many",
+        "list_remove_many",
+        "list_watched",
+    }
 )
 """Commands whose repeated identifier returns the first answer, because a second +1 would count twice."""
 
@@ -86,6 +94,18 @@ class _RemoveMany:
     kind: MalKind
     mal_ids: tuple[int, ...]
     seen: tuple[SeenEntry, ...] | None = None
+    hide: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _Pair:
+    mal_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Watched:
+    anilist_id: int
+    episode: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +172,8 @@ class ListCommands:
             case "list_find":
                 find: _Find = _asked(_Find, request)
                 return {"entries": [encode_view(row) for row in self._list.find(find.kind, find.text)]}
+            case "list_pair":
+                return {"anilist_id": self._list.anilist_id(_asked(_Pair, request).mal_id)}
             case "list_refresh":
                 self._list.refresh(_asked(_Refresh, request).kinds)
                 return self._status()
@@ -196,7 +218,12 @@ class ListCommands:
                 seen: dict[int, MalListed] | None = (
                     None if removals.seen is None else {item.mal_id: item.listed for item in removals.seen}
                 )
-                return encode_view(self._list.remove_many(removals.kind, removals.mal_ids, seen=seen))
+                return encode_view(
+                    self._list.remove_many(removals.kind, removals.mal_ids, seen=seen, hide=removals.hide)
+                )
+            case "list_watched":
+                watched: _Watched = _asked(_Watched, request)
+                return encode_view(self._list.watched(watched.anilist_id, watched.episode))
             case _:
                 return None
 

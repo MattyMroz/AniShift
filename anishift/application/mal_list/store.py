@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from anishift.application.control_views import cached_adapter
+from anishift.application.mal_list.ids import Ids
 from anishift.application.mal_list.types import EntryKey, Notice, Pending
 from anishift.platform.private_dir import PrivateDirectoryError, restrict_directory
 from anishift.services.mal import MalEntry, MalKind
@@ -27,6 +28,9 @@ _COPY_FILE: Final[str] = "list.json"
 
 _QUEUE_FILE: Final[str] = "queue.json"
 """Changes MAL has not confirmed and the last notices."""
+
+_IDS_FILE: Final[str] = "ids.json"
+"""Pairs of MyAnimeList and AniList numbers and the downloaded titles outside the list."""
 
 _NOTICE_LIMIT: Final[int] = 20
 """Notices kept for a panel that was closed when they appeared."""
@@ -138,6 +142,16 @@ class MalListStore:
         safe_replace(path, path.with_name(f"queue-damaged-{path.stat().st_mtime_ns}.json"))
         return None
 
+    def load_ids(self) -> Ids:
+        """Return the stored numbers, or none when there is no usable file, because they can be asked for again."""
+        try:
+            return cached_adapter(Ids).validate_json((self._directory / _IDS_FILE).read_bytes(), strict=True)
+        except FileNotFoundError:
+            return Ids()
+        except (OSError, ValueError) as error:
+            logger.warning("The numbers of downloaded titles are unusable", reason=type(error).__name__)
+            return Ids()
+
     def save_copy(self, copy: ListCopy) -> None:
         """Replace the copy in one step."""
         self._write(_COPY_FILE, cached_adapter(ListCopy).dump_json(copy))
@@ -146,10 +160,14 @@ class MalListStore:
         """Replace the queue in one step."""
         self._write(_QUEUE_FILE, cached_adapter(Queue).dump_json(queue))
 
+    def save_ids(self, ids: Ids) -> None:
+        """Replace the numbers in one step."""
+        self._write(_IDS_FILE, cached_adapter(Ids).dump_json(ids))
+
     def clear(self) -> None:
-        """Remove the queue and the copy."""
-        (self._directory / _QUEUE_FILE).unlink(missing_ok=True)
-        (self._directory / _COPY_FILE).unlink(missing_ok=True)
+        """Remove the queue, the copy and the numbers."""
+        for name in (_QUEUE_FILE, _COPY_FILE, _IDS_FILE):
+            (self._directory / name).unlink(missing_ok=True)
 
     def _write(self, name: str, data: bytes) -> None:
         path: Path = self._directory / name

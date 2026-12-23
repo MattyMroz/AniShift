@@ -64,6 +64,8 @@ class ListRefusal(StrEnum):
     UNAVAILABLE = "unavailable"
     STORAGE = "storage"
     STOPPING = "stopping"
+    NO_PAIR = "no_pair"
+    PAIR_UNAVAILABLE = "pair_unavailable"
 
 
 _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
@@ -88,6 +90,8 @@ _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
         ListRefusal.UNAVAILABLE: "MyAnimeList could not be reached",
         ListRefusal.STORAGE: "The MyAnimeList files on this computer could not be read or saved",
         ListRefusal.STOPPING: "The resident is shutting down",
+        ListRefusal.NO_PAIR: "MyAnimeList and AniList have no common number for this title",
+        ListRefusal.PAIR_UNAVAILABLE: "The common number of MyAnimeList and AniList could not be checked now",
     }
 )
 """One sentence for every refusal."""
@@ -231,11 +235,16 @@ class LocalFacts:
     downloaded: int | None = None
     """Highest episode number finished for the Library, also after its file was deleted."""
     subscribed: bool = False
+    anilist_id: int | None = None
+    """AniList entry that opens for this title, the one downloaded last when two share its number."""
 
 
 @dataclass(frozen=True, slots=True)
 class ListRow:
-    """One title as the owner sees it, with its waiting change applied."""
+    """One title as the owner sees it, with its waiting change applied.
+
+    A title without a list state is outside the list; the list shows it only when AniShift downloaded it.
+    """
 
     title: MalTitle
     listed: MalListed | None
@@ -252,6 +261,8 @@ class ListPage:
     read_at: datetime | None
     stale: bool
     entries: tuple[ListRow, ...] = field(repr=False)
+    unpaired: int = 0
+    """Number of downloaded titles that MyAnimeList has no number for, so they have no row."""
 
 
 class ListConnection(StrEnum):
@@ -267,7 +278,7 @@ class ListConnection(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ListChanged:
-    """Entries around one accepted command; a title is missing from the side on which it was outside the list."""
+    """Entries around one accepted command; a title is missing from the side on which the list did not show it."""
 
     before: tuple[ListRow, ...] = field(repr=False)
     entries: tuple[ListRow, ...] = field(repr=False)
@@ -297,3 +308,5 @@ class ListStatus:
     signing_in: bool
     lists: tuple[KindStatus, ...]
     notices: tuple[Notice, ...]
+    unpaired: tuple[str, ...] = field(default=(), repr=False)
+    """Names in AniShift of the downloaded titles that MyAnimeList has no number for."""

@@ -117,6 +117,8 @@ class LibrarySet:
     anilist_id: int | None = None
     entry_title: str | None = None
     title_source: TitleSource = TitleSource.NAME
+    entry_episode: int | None = None
+    """Episode number inside the AniList entry the set was ordered as; ``None`` for a set added by hand."""
 
 
 @dataclass(frozen=True, slots=True)
