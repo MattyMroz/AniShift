@@ -505,9 +505,8 @@ def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> 
     words: tuple[str, ...] = _words(event.text)
     if style is None or not words or visible_text(source.text) == visible_text(event.text):
         return None
-    prepared: _Prepared = _prepared(
-        source, event, words, scene.profile, marked=first in scene.guessed, parts=scene.parted.get(first, ())
-    )
+    parts: Parts = next((scene.parted[index] for index in group if index in scene.parted), ())
+    prepared: _Prepared = _prepared(source, event, words, scene.profile, marked=first in scene.guessed, parts=parts)
     shown, moves = prepared.shown, prepared.moves
     layouts: list[Layout] = ranked(" ".join(words), prepared.field, prepared.measure)
     spacing: tuple[int, ...] = _spacing(visible_verses(shown))

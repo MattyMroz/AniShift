@@ -152,7 +152,7 @@ def tagged_words(tagged: str, words: tuple[str, ...]) -> tuple[str, ...] | None:
         trailing: str = found.pop()
         found[-1] += trailing
     visible: tuple[str, ...] = tuple(visible_text(word, preserve_hard_spaces=True) for word in found)
-    return tuple(found) if visible == words else None
+    return tuple(found) if visible == tuple(word.strip() for word in words) else None
 
 
 def _measure(event: SSAEvent, profile: RenderProfile, words: tuple[str, ...], tagged: tuple[str, ...]) -> Measure:

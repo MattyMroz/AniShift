@@ -624,6 +624,50 @@ def test_layout_translated_marks_a_stressed_word_inside_one_part_of_a_sign() -> 
 
 
 @pytest.mark.unit
+def test_layout_translated_keeps_a_bold_label_beside_its_words_inside_one_part() -> None:
+    event, _ = _laid_out_line(
+        r"{\an7\pos(20,20)\fs20}Popular\N{\b1}1) {\b0}Paper boats\N{\b1}2) {\b0}Night owls",
+        "Popularne\n<s1>1)</s1> Papierowe łódki\n<s1>2)</s1> Nocne sowy",
+        spoken=False,
+    )
+    assert visible_verses(event.text) == ("Popularne", "1) Papierowe łódki", "2) Nocne sowy")
+
+
+@pytest.mark.unit
+def test_layout_translated_measures_an_indented_part_in_its_own_size() -> None:
+    event, _ = _laid_out_line(
+        r"{\an4\pos(20,180)\fs8}Help us once a month\N{\c&H82EB86&}Tea and cakes\N\h\h\h\h (fairy tales, chess)",
+        "Pomóż nam raz w miesiącu\nHerbata i ciastka\n(bajki, szachy)",
+        spoken=False,
+    )
+    assert event.text == (
+        r"{\an4\pos(20,180)\fs8}Pomóż nam raz w miesiącu\N{\c&H82EB86&}Herbata i ciastka\N\h\h\h\h(bajki, szachy)"
+    )
+
+
+@pytest.mark.unit
+def test_layout_translated_keeps_the_parts_of_a_sign_shown_first_in_one_look() -> None:
+    subs: SSAFile = SSAFile()
+    subs.info.update({"PlayResX": "640", "PlayResY": "360"})
+    subs.styles["Main"] = SSAStyle(fontname="Arial", fontsize=24)
+    subs.events = [
+        SSAEvent(start=0, end=1000, style="Main", text=r"{\pos(320,60)}Leave the harbour?\NYes / No"),
+        SSAEvent(start=1000, end=2000, style="Main", text=r"{\pos(320,60)}Leave the harbour?\N{\c&H82EB86&}Yes / No"),
+    ]
+    split: SubtitleSplit = split_subtitles(subs, kind="ass", spoken_styles=set())
+    laid_out: TranslatedLayout = layout_translated(
+        split,
+        {0: "Opuścić przystań? Tak / Nie", 1: "Opuścić przystań?\nTak / Nie"},
+        fonts=None,
+        dialogue_font=None,
+    )
+    assert [event.text for event in laid_out.subs.events] == [
+        r"{\pos(320,60)}Opuścić przystań?\NTak / Nie",
+        r"{\pos(320,60)}Opuścić przystań?\N{\c&H82EB86&}Tak / Nie",
+    ]
+
+
+@pytest.mark.unit
 def test_layout_translated_shrinks_every_part_of_a_sign_by_the_same_scale() -> None:
     event, _ = _laid_out_line(
         r"{\an5\pos(320,180)\clip(200,150,440,210)\fs24}Guild Notice\N{\fs16}Rewards: five gold coins",

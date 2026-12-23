@@ -833,6 +833,7 @@ def _part_field(field: Field, part: int, start: int, end: int, scale: Scale) -> 
         template=(max(field.template),) * lines,
         max_lines=cap,
         rescue_lines=cap,
+        style_rescue=False,
         fixed_height=False,
         fixed_scale=scale,
     )
