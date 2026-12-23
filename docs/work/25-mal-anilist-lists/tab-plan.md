@@ -85,8 +85,11 @@ do właściciela jako całość.
 - **D12.** Formularz to ekran wewnątrz zakładki w układzie wierszy Ustawień (`←→` zmienia wartość), bez okna na wierzchu.
   Wysyła tylko zmienione pola; gdy zmienił się status albo odcinki, wysyła oba, bo sama pełna liczba ustawiłaby
   Obejrzane. Przy zaznaczeniu „bez zmian” znaczy obecny status każdego wpisu.
+
 - **D13.** Komunikat i opis wiersza to dwa osobne miejsca renderera, a nagłówek z filtrami może mieć dwie linie; oba tylko
   dla ekranu Listy, inne ekrany zostają bez zmian.
+- **D14.** Stan listy jednego rodzaju trzyma `KindView` (`cli/interactive/mal_list_rows.py`), a zmiana niesie swój rodzaj, bo
+  numery anime i mang się powtarzają, a `Ctrl+Z` i `E` działają też na rodzaj, który nie jest pokazany.
 
 ## Kroki
 
@@ -107,7 +110,7 @@ Kroki idą po kolei, bo dzielą te same pliki. Każdy kończy się testami, zrzu
    zbiorowej i usunięcia bez sieci; odmowa jednego wpisu odrzuca całość; powtórzone polecenie liczy się raz; formularz
    zapisuje 13/13 ze statusem Oglądam i kasuje ocenę.
 3. **Połączenie (W18–W22).** `ids.py`, ARM w obie strony, `LocalFacts`, numer w obrębie wpisu w `LibrarySet`, `list_watched`,
-   wejście do odcinków wpisu z zaznaczonymi trzema następnymi, wspólny szkic subskrypcji, `E`. Dowód: testy z parą, bez pary
+   wejście do odcinków wpisu z zaznaczonymi trzema następnymi, których właściciel jeszcze nie ma, wspólny szkic subskrypcji, `E`. Dowód: testy z parą, bez pary
    (`null`), z dwoma wpisami na jeden numer MAL i bez sieci; `E` nie obniża liczby zmienionej na telefonie; tytuł z
    usuniętymi plikami nadal stoi na górze; żadne pobranie ani usunięcie nie zmienia listy.
 4. **Mangi (W23).** Przełącznik `G`, rozdziały i tomy w tabeli, formularzu, `C` i cofaniu; okładki mang w osobnym katalogu i
@@ -128,7 +131,8 @@ anishift/application/mal_list/{types,rules,store,service,commands}.py   MODIFY
 anishift/application/mal_list/ids.py                      CREATE
 anishift/application/automation.py, library.py            MODIFY  samo podanie faktów, numer w obrębie wpisu dla Biblioteki
 anishift/cli/interactive/mal_list.py, mal_list_view.py    MODIFY
-anishift/cli/interactive/mal_list_edit.py                 CREATE  zmiany, zaznaczanie, cofanie, formularz
+anishift/cli/interactive/mal_list_edit.py                 CREATE  zmiany, cofanie, formularz
+anishift/cli/interactive/mal_list_rows.py                 CREATE  wpisy, filtr, kolejność, zaznaczenia i kursor rodzaju
 anishift/cli/interactive/anime_view.py, anime_state.py    MODIFY  _spec ekranu LIST i mang
 anishift/cli/interactive/anime.py                         MODIFY  wejście do odcinków wpisu z zaznaczeniem, E
 anishift/cli/interactive/state.py, state_library.py, actions.py   MODIFY  podłączenie, E, opisy klawiszy Listy

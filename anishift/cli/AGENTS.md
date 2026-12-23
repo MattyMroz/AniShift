@@ -18,15 +18,20 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - `interactive/mal_list.py` — zakładka Lista (`MalListTab`) i logowanie w Ustawieniach (`MalAccount`); render w
   `mal_list_view.py`. Lista idzie poleceniami `list_*` z własnych sesji poza wątkiem interfejsu, nigdy w `status`
   ani w zdarzeniu (`list_changed` niesie tylko rewizję). Tabela dostaje tylko wiersze widocznego okna; szerokości
-  kolumn liczy się raz na filtr, a kolejność alfabetyczną (`_places`) raz na zestaw nazw, więc ruch kursora nie
+  kolumn liczy się raz na filtr, a kolejność alfabetyczną (`KindView._places`) raz na zestaw nazw, więc ruch kursora nie
   przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
-  numer MAL (`_chosen_id`, ustawia go tylko `_point`) i czeka na swój tytuł, gdy lista jest chwilowo pusta. `/`
+  numer MAL (`KindView.chosen_id`, ustawia go tylko `point`) i czeka na swój tytuł, gdy lista jest chwilowo pusta. `/`
   filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `_spec`,
   `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, najpierw komunikat
   i stan połączenia (`_notice`: obok siebie albo stan pod spodem), a w pozostałych opis wpisu pod kursorem
   (`AnimeSnapshot.described`), od ukrytych kolumn (`_description`). W niskim oknie `_mal_notice_rows` oddaje wiersze
   opisu, żeby filtry i wiersz kursora zostały. Wyniki szukania w MAL (`N`) to osobny ekran `AnimeScreen.FOUND` tej
   samej tabeli. Testy: `test_interactive_mal_list.py`.
+  - `G` przełącza anime i mangi. Wszystko, co dotyczy listy jednego rodzaju (wpisy, filtr, kolejność, zaznaczenia, kursor,
+    wyniki `N`), trzyma jego `KindView` w `mal_list_rows.py`, a `MalListTab` wspólne połączenie, kolejkę zmian, cofanie i
+    komunikat. Numery anime i mang się powtarzają, więc zmianę kierujesz według `Operation.kind`, nigdy według pokazanego
+    rodzaju, a okładki mają osobny `CoverStore` na rodzaj. Testy: `test_interactive_mal_list_manga.py`.
+  - Słowa różne dla anime i mang (filtry, kolejności, stopka, pomoc, odpowiedzi) stoją tylko w `mal_list_view.WORDS`.
 - `interactive/mal_list_edit.py` — zmiany z zakładki Lista: `Operation` (jedna zmiana jednego albo wielu wpisów i jej
   cofnięcie), `Speech` (wiersz komunikatu), `EntryForm` (formularz). Testy: `test_interactive_mal_list_edit.py` i na
   prawdziwym rezydencie `tests/application/test_mal_list_panel.py`.
@@ -34,9 +39,16 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
     kolei i czyta listę dopiero po nich, więc strona nie gubi ani nie dubluje zmiany bez odpowiedzi.
   - Po zerwanym połączeniu nie wysyłasz zmiany drugi raz, bo krok policzyłby się dwa razy po restarcie rezydenta;
     `_check_lost` czyta listę i mówi, czy zmiana weszła.
-  - Zmieniony wpis zostaje na swoim miejscu (`_held`) do następnego filtra, sortowania, szukania, `R` albo wejścia na
+  - Zmieniony wpis zostaje na swoim miejscu (`KindView.held`) do następnego filtra, sortowania, szukania, `R` albo wejścia na
     zakładkę, bo po ostatnim odcinku następne `+` trafiłoby w sąsiada.
-  - Zaznaczenia (`_marks`) trzymają numery MAL i obejmują tylko wpisy widoczne w bieżącym filtrze i szukaniu.
+  - Zaznaczenia (`KindView.marks`) trzymają numery MAL i obejmują tylko wpisy z listy widoczne w bieżącym filtrze i
+    szukaniu. Gdy któreś zniknie bez klawisza właściciela, `_tell_lost` mówi to, a `_misses` zatrzymuje najbliższy klawisz
+    zmiany, bo trafiłby w wiersz pod kursorem.
+  - Terminal nie zgłasza puszczenia klawisza, więc ten sam klawisz w odstępie do `actions.HELD_KEY_S` jest przytrzymany:
+    `_holds` nie pozwala mu potwierdzić pytania, usunąć, zapisać formularza ani zmienić ponad 20 wpisów. Test, który
+    naciska klawisz drugi raz osobno, używa `_keys`.
+  - Odpowiedź, której numer wersji nie jest następny po znanym, każe przeczytać listę od nowa, bo między nimi zaszła
+    zmiana skądinąd (`_accept`). Zmiana numeru konta w `list_status` kasuje cofanie (`_follow_account`).
   - `D` i `S` oddają wpis przez `open_anime` (`Opening`) do `StateController._open_from_list`; bez znanego numeru AniList
     pytają rezydenta poza wątkiem interfejsu, a każdy inny klawisz odwołuje to otwarcie (`_opening`). `AnimeController`
     pamięta wpis w `_from_list` i wraca przez `AnimeResult.LIST`; zapis i odmowa szkicu wracają przez `link_list`.
@@ -45,7 +57,7 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Tytuł spoza listy (`listed=None`) liczy się w Wszystko i Oglądam i stoi na górze kolejności domyślnej; `Del` ukrywa go
     od razu, bo niczego nie usuwa z MAL.
   - Testy przejść między zakładkami: `test_interactive_mal_list_links.py`.
-  - Opisy klawiszy Listy leżą w `mal_list_view._DESCRIPTIONS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
+  - Opisy klawiszy Listy leżą w `mal_list_view.WORDS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
     co innego w innych zakładkach.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
@@ -153,7 +165,7 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   Wiersz, którego nie da się zabrać, mówi dlaczego (`delete_refusal`). `_cancelled` chowa wiersze celu do snapshotu bez
   nich, odmowa je przywraca z komunikatem; ile odcinków obejmuje paczka albo zlecenie, mówi `shared_removal`.
 - Del trafia w wiersz, który pokazała ostatnia klatka: wiersz zabrany spod kursora przez ownera pochłania to naciśnięcie
-  (`_row_replaced`), a Del trzymane po ostatnim odcinku tytułu nie przechodzi na listę tytułów (`_DELETE_BURST_S`), bo
+  (`_row_replaced`), a Del trzymane po ostatnim odcinku tytułu nie przechodzi na listę tytułów (`HELD_KEY_S`), bo
   skasowałoby cały następny tytuł.
 - Odmowy i usunięcia, które stanęły, zbiera `DeleteRun` (`_deletes`) do pierwszego klawisza innego niż Del, także przez
   zmianę zakładki; każdy komunikat, który by je zasłonił, dokleja je przez `_show_standing`. Wiersz liczy się raz

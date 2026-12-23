@@ -120,7 +120,10 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Zmiana, która nie jest wartością podaną wprost, niesie warunek (`rules.queued`): `+` i „obejrzane” tylko podnoszą liczbę
   (`Edit.at_least`), a `−`, cofnięcie i dodanie tytułu działają tylko na stanie, który widział właściciel (`Edit.guarded`),
   bo bez warunku panel z listą sprzed kilku minut kasował to, co właściciel zmienił na telefonie. Warunek sprawdza tylko
-  `merge.compared`.
+  `merge.compared`. „Obejrzane” po czekającym usunięciu działa jak dodanie tytułu, bo porównanie liczby z wpisem, który
+  miał zniknąć, po cichu gubiło usunięcie.
+- Ukrycie tytułu spoza listy niesie `outside` w `list_remove_many`: gdy wpis jest już na liście, polecenie odpada, bo
+  zwykłe usunięcie skasowałoby to, co telefon dodał przed chwilą.
 - Co AniShift pobrał i subskrybuje, owner podaje liście jednym `MalList.follow(local_entries(...))` przy publikacji stanu;
   lista tylko to pokazuje i nigdy nie zmienia przez to wpisów. `local_entries` (`mal_list/local.py`) trzyma numery
   odcinków w obrębie wpisu AniList, bo sezon i numer z Biblioteki to numeracja serii; Biblioteka niesie ten sam numer
@@ -128,10 +131,11 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Pary numerów AniList i MyAnimeList zna tylko `mal_list/ids.py` (`config/mal/ids.json`), a pyta o nie ARM. Pytania w tle
   idą na wątku listy po czekających zmianach i ogłaszają się raz na serię (`_read_facts`); pytanie wywołane klawiszem
   (`list_pair`, `list_watched`) biegnie na wątku połączenia z terminem `_KEY_WAIT_S`, żeby wstrzymana kolejka nie trzymała
-  klawisza.
+  klawisza. Nieudane pytanie idzie na koniec (`_failed_facts`), a parę starszą niż 30 dni rezydent sprawdza w tle ponownie.
 - Tytuł spoza listy to `ListRow` z `listed=None`: dokłada go `_outside` dopiero po pierwszym odczycie listy, bo wcześniej
   każdy pobrany tytuł wyglądałby na brakujący. Usunięcie wpisu, także na stronie MAL, stawia znacznik `Ids.hidden`, a
-  `hide=False` w `list_remove_many` (cofnięcie dodania albo ukrycia) go zdejmuje.
+  `hide=False` w `list_remove_many` (cofnięcie dodania albo ukrycia) go zdejmuje. Znaczniki należą do konta i znikają z
+  jego zmianą.
 - Nowe polecenie, które zmienia listę, dopisujesz do `_CHANGE_KINDS`, bo tylko one zapamiętują odpowiedź i powtórzone
   nie liczą się drugi raz.
 

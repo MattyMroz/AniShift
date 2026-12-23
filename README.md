@@ -34,8 +34,8 @@ mismatch warning. See the
 Running `anishift` without a subcommand opens Home with four items:
 
 - **Panel** — the main window with five tabs: Anime, Lista, Subskrypcje, Przetwarzanie and Biblioteka. Lista shows
-  your MyAnimeList anime list (sign in under Ustawienia → Połączenia); `anishift list` reads and changes it from the
-  command line.
+  your MyAnimeList lists of anime and manga (sign in under Ustawienia → Połączenia); `anishift list` reads and changes
+  them from the command line.
 - **Ręczny** — choose sources, output and per-run overrides before execution.
 - **Ustawienia** — edit preferences, engines, models, download sources and connections.
 - **Wyjście** — close the interface; accepted work continues in the resident.
@@ -107,14 +107,16 @@ uv run anishift subs remove ID   # remove one subscription
 ### Lista: your MyAnimeList list
 
 The tab shows your anime with the MyAnimeList mean, your score, episodes, season and type. Every change is visible at
-once and reaches MyAnimeList by itself, also after a break without a network.
+once and reaches MyAnimeList by itself, also after a break without a network. **G** switches to manga, manhwa and light
+novels, where the same keys count chapters and the form also has volumes; the tab opens on anime again with the next
+panel.
 
 - **+** and **−** change the watched episodes by one. The last episode sets Obejrzane (completed), and **+** on a planned,
   on-hold or dropped title sets Oglądam (watching).
 - **1**–**9** set the score and **0** sets 10. **C** sets Obejrzane with the full number of episodes.
 - **Enter** opens the status, score and episodes in a form; **Enter** saves it and **Esc** leaves it unchanged.
 - **Space** marks a title and **A** all shown ones, so one key changes them together. A change of more than 20 titles
-  asks for a second press.
+  asks for a second press. A key held down counts as one press, so it never answers such a question by itself.
 - **N** searches MyAnimeList; **Enter** on a found title opens the form that adds it.
 - **Del** pressed twice removes a title from the list together with its dates and notes on MyAnimeList.
 - **Ctrl+Z** takes back the last change made here, then the earlier ones until the panel closes. It leaves a title that
@@ -122,8 +124,8 @@ once and reaches MyAnimeList by itself, also after a break without a network.
 - A title you changed on your phone in the meantime keeps the state from the phone: **+** never lowers its number, and
   **−**, **Ctrl+Z** and a newly added title give way to it. The panel says so. A score, **C** and the numbers from the
   form replace an older change.
-- **D** opens the episodes of the title in the Anime tab with the next three to watch marked; **D** there downloads them.
-  **S** opens the choice that adds a subscription. **Esc** comes back to the same title.
+- **D** opens the episodes of the title in the Anime tab with the next three you do not have yet marked; **D** there
+  downloads them. **S** opens the choice that adds a subscription. **Esc** comes back to the same title.
 - **F** switches the status, **T** the order, **/** searches your list and **R** reads it from MyAnimeList again.
 
 The Pobrane column shows the highest episode AniShift has downloaded, also after its file is deleted, and titles with

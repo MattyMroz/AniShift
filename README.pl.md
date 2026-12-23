@@ -35,7 +35,7 @@ o niezgodności. Szczegóły:
 `anishift` bez podkomendy otwiera ekran startowy z czterema pozycjami:
 
 - **Panel** — główne okno z pięcioma zakładkami: Anime, Lista, Subskrypcje, Przetwarzanie i Biblioteka. Lista
-  pokazuje twoją listę anime z MyAnimeList (logowanie w Ustawieniach, w Połączeniach), a `anishift list` czyta ją
+  pokazuje twoje listy anime i mang z MyAnimeList (logowanie w Ustawieniach, w Połączeniach), a `anishift list` czyta je
   i zmienia z wiersza poleceń.
 - **Ręczny** — wybór źródeł, wyniku i ustawień jednorazowego przebiegu.
 - **Ustawienia** — preferencje, silniki, modele, źródła pobierania i połączenia.
@@ -106,14 +106,16 @@ uv run anishift subs remove ID   # usuń jedną subskrypcję
 ### Lista: twoja lista MyAnimeList
 
 Zakładka pokazuje twoje anime ze średnią MyAnimeList, twoją oceną, odcinkami, sezonem i typem. Każdą zmianę widać od
-razu, a na MyAnimeList trafia sama, także po przerwie bez sieci.
+razu, a na MyAnimeList trafia sama, także po przerwie bez sieci. **G** przełącza na mangi, manhwy i nowelki, gdzie te same
+klawisze liczą rozdziały, a formularz ma też tomy; następny panel znów otwiera się na anime.
 
 - **+** i **−** zmieniają liczbę obejrzanych odcinków o jeden. Ostatni odcinek ustawia Obejrzane, a **+** na tytule
   planowanym, odłożonym albo porzuconym ustawia Oglądam.
 - **1**–**9** ustawiają ocenę, a **0** ustawia 10. **C** ustawia Obejrzane z pełną liczbą odcinków.
 - **Enter** otwiera formularz ze statusem, oceną i odcinkami; **Enter** zapisuje, a **Esc** wychodzi bez zmian.
 - **Spacja** zaznacza tytuł, a **A** wszystkie pokazane, więc jeden klawisz zmienia je razem. Zmiana więcej niż
-  20 tytułów pyta o drugie naciśnięcie.
+  20 tytułów pyta o drugie naciśnięcie. Przytrzymany klawisz liczy się jak jedno naciśnięcie, więc sam nie odpowiada na
+  takie pytanie.
 - **N** szuka w MyAnimeList; **Enter** na znalezionym tytule otwiera formularz, który go dodaje.
 - **Del** naciśnięte dwa razy usuwa tytuł z listy razem z jego datami i notatkami na MyAnimeList.
 - **Ctrl+Z** cofa ostatnią zmianę zrobioną tutaj, a potem wcześniejsze, do zamknięcia panelu. Tytuł zmieniony od tego
@@ -121,7 +123,8 @@ razu, a na MyAnimeList trafia sama, także po przerwie bez sieci.
 - Tytuł zmieniony w międzyczasie na telefonie zachowuje stan z telefonu: **+** nigdy nie obniża liczby, a **−**,
   **Ctrl+Z** i dodanie nowego tytułu ustępują. Panel o tym mówi. Ocena, **C** i liczby z formularza zastępują starszą
   zmianę.
-- **D** otwiera odcinki tytułu w zakładce Anime z zaznaczonymi trzema następnymi do obejrzenia; tam **D** je pobiera.
+- **D** otwiera odcinki tytułu w zakładce Anime z zaznaczonymi trzema następnymi, których jeszcze nie masz; tam **D** je
+  pobiera.
   **S** otwiera wybór, który dodaje subskrypcję. **Esc** wraca do tego samego tytułu.
 - **F** przełącza status, **T** kolejność, **/** szuka na twojej liście, a **R** czyta ją z MyAnimeList od nowa.
 

@@ -55,7 +55,8 @@ Wygląd, klawisze i połączenie z Biblioteką, subskrypcjami i pobieraniem opis
 - Gdy ten sam wpis zmieniono na MAL i w AniShift, wygrywa nowsza zmiana, a panel o tym mówi. Dotyczy to wartości podanych
   wprost: oceny, `C`, liczby i statusu z formularza oraz `Del`.
 - `+` i `E` tylko podnoszą liczbę: gdy MAL ma już tyle samo albo więcej, odpada cała zmiana, liczba i status. Równa
-  liczba przechodzi po cichu, o wyższej panel mówi „MAL ma już N · nic nie zmieniono”.
+  liczba przechodzi po cichu, o wyższej panel mówi „MAL ma już N · nic nie zmieniono”. `E` po usunięciu, którego MAL
+  jeszcze nie dostał, działa jak dodanie tytułu.
 - `−`, `Ctrl+Z` i dodanie tytułu działają tylko na stanie, który widział właściciel: gdy zmieniane pola mają na MAL inną
   wartość albo dodawany tytuł już tam jest, zostaje stan z MAL, a panel mówi, że tytuł zmieniono na MAL.
 - Wpis usunięty na MAL znika z Listy. Niepełny odczyt listy niczego nie zmienia, bo brak strony wyglądałby jak usunięcie.
