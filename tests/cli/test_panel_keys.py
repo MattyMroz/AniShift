@@ -112,6 +112,7 @@ _U08: Final[tuple[Action, ...]] = (
     ("D", "pobierz"),
     ("B", "Blu-ray"),
     ("W", "wstrzymaj"),
+    ("E", "obejrzane"),
     ("R", "sprawdź teraz"),
     ("Del", "usuń"),
     *_EPISODE_MORE,
@@ -272,6 +273,25 @@ def _entries(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     return probe
 
 
+def _listed_results(monkeypatch: pytest.MonkeyPatch, probe: _Probe) -> _Probe:
+    def handle_found(key: str, *_: object) -> bool:
+        if key == "text:n":
+            probe.work.append(key)
+        return key == "text:n"
+
+    probe.anime._known_list = dict
+    monkeypatch.setattr(probe.panel._mal, "handle_found", handle_found)
+    return probe
+
+
+def _titles_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _titles(monkeypatch))
+
+
+def _entries_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _entries(monkeypatch))
+
+
 def _episodes_at(monkeypatch: pytest.MonkeyPatch, row: int, owner: episodes._ChoiceOwner | None = None) -> _Probe:
     probe: _Probe = _anime_probe(
         monkeypatch, owner or episodes._ChoiceOwner(), "text:/", "text:slime", "enter", "enter"
@@ -321,6 +341,14 @@ def _candidates(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     episodes._settle(probe.anime)
     assert probe.anime._screen is _Screen.CANDIDATES
     return probe
+
+
+def _episodes_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _episodes(monkeypatch))
+
+
+def _u08_listed(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    return _listed_results(monkeypatch, _u08(monkeypatch))
 
 
 def _files(monkeypatch: pytest.MonkeyPatch) -> _Probe:
@@ -517,6 +545,13 @@ def _library_episodes(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     return probe
 
 
+def _library_numbered(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    numbered: dict[str, object] = {"set_id": "set", "name": "Slime", "anilist_id": 5, "entry_episode": 1}
+    probe: _Probe = _list_probe(monkeypatch, _Tab.FILES, {"library": [numbered]})
+    probe.panel._library_title = "entry:5"
+    return probe
+
+
 def _library_details(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     probe: _Probe = _library_episodes(monkeypatch)
     probe.panel._details = _details_view()
@@ -533,6 +568,10 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
     "query": _query,
     "titles": _titles,
     "entries": _entries,
+    "titles_listed": _titles_listed,
+    "entries_listed": _entries_listed,
+    "episodes_listed": _episodes_listed,
+    "u08_listed": _u08_listed,
     "episodes": _episodes,
     "episodes_file": _episodes_file,
     "episodes_ordered": _episodes_ordered,
@@ -558,6 +597,7 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
     "library": _library,
     "library_relocation": _library_relocation,
     "library_episodes": _library_episodes,
+    "library_numbered": _library_numbered,
     "library_details": _library_details,
     "library_empty": _library_empty,
 }
@@ -565,7 +605,20 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
 _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
     "titles": (("Enter", "wybierz"), *_LISTED),
     "entries": (("Enter", "odcinki"), *_LISTED),
+    "titles_listed": (("Enter", "wybierz"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
+    "entries_listed": (("Enter", "odcinki"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
     "episodes": (("Space", "zaznacz"), ("D", "pobierz"), ("B", "Blu-ray"), ("S", "subskrybuj"), *_FRESH_MORE, *_LISTED),
+    "episodes_listed": (
+        ("Space", "zaznacz"),
+        ("D", "pobierz"),
+        ("B", "Blu-ray"),
+        ("S", "subskrybuj"),
+        ("N", "na listę"),
+        *_FRESH_MORE,
+        ("Ctrl+Z", "cofnij"),
+        *_LISTED,
+    ),
+    "u08_listed": (*_U08_FRESH[:5], ("N", "na listę"), *_U08_FRESH[5:-2], ("Ctrl+Z", "cofnij"), *_LISTED),
     "episodes_file": (
         ("Enter", "wskaż plik"),
         ("B", "Blu-ray"),
@@ -589,7 +642,13 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
     "busy": (("C", "kopiuj"),),
     "problem": (("C", "kopiuj"),),
     "u08": _U08_FRESH,
-    "u08_waiting": (*_U08_FRESH[:3], ("T", "pobierz teraz"), *_U08_FRESH[3:]),
+    "u08_waiting": (
+        *_U08_FRESH[:3],
+        ("T", "pobierz teraz"),
+        ("E", "obejrzane"),
+        ("W", "wstrzymaj"),
+        *_U08_FRESH[5:],
+    ),
     "u08_ready": (("Enter", "obejrzyj"), *_U08),
     "u08_extra": (
         ("Enter", "otwórz"),
@@ -625,6 +684,7 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
         ("D", "szczegóły"),
         ("F", "folder"),
         ("Del", "usuń"),
+        ("E", "obejrzane"),
         ("A", "wszystkie"),
         ("Ctrl+Z", "cofnij"),
         *_PANEL,
@@ -636,10 +696,14 @@ _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
 _ALIASES: Final[dict[str, frozenset[str]]] = {
     "titles": frozenset({"text:s"}),
     "entries": frozenset({"text:s"}),
+    "titles_listed": frozenset({"text:s"}),
+    "entries_listed": frozenset({"text:s"}),
     "draft": frozenset({"enter"}),
     "problem": frozenset({"enter"}),
     "episodes_file": frozenset({"text:i"}),
     "episodes": frozenset({"enter"}),
+    "episodes_listed": frozenset({"enter"}),
+    "u08_listed": frozenset({"text:f", "text:x", "enter"}),
     "episodes_failed": frozenset({"text:d", "text:i", "enter"}),
     "u08": frozenset({"text:f", "text:x", "enter"}),
     "u08_waiting": frozenset({"text:f", "text:x", "enter"}),
@@ -651,8 +715,10 @@ _ALIASES: Final[dict[str, frozenset[str]]] = {
 }
 
 _APPLIES: Final[dict[tuple[str, str], str]] = {
+    ("library_episodes", "text:e"): "library_numbered",
     ("episodes", "text:p"): "episodes_ordered",
     ("episodes", "text:s"): "episodes_airing",
+    ("episodes_listed", "text:s"): "episodes_airing",
     ("episodes_failed", "text:s"): "episodes_airing",
     ("episodes_file", "space"): "episodes",
     ("episodes_file", "text:d"): "episodes",
@@ -669,13 +735,18 @@ _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
     "query": ("Enter szukaj · Esc wróć", ()),
     "titles": ("Enter wybierz · ? klawisze · Esc wróć", ()),
     "entries": ("Enter odcinki · ? klawisze · Esc wróć", ()),
+    "titles_listed": ("Enter wybierz · N na listę · ? klawisze · Esc wróć", ()),
+    "entries_listed": ("Enter odcinki · N na listę · ? klawisze · Esc wróć", ()),
     "episodes": ("Space zaznacz · D pobierz · B Blu-ray · S subskrybuj · ? klawisze · Esc wróć", ()),
     "episodes_failed": ("P ponów · B Blu-ray · S subskrybuj · ? klawisze · Esc wróć", ()),
     "candidates": ("Space zaznacz · D pobierz · B Blu-ray · ? klawisze · Esc wróć", ()),
     "files": ("Enter wybierz · ? klawisze · Esc wróć", ()),
     "draft": ("Space zaznacz · ? klawisze · Esc wróć", ()),
-    "u08": ("Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · ? klawisze · Esc wróć", ()),
-    "u08_waiting": ("Space zaznacz · D pobierz · B Blu-ray · T pobierz teraz · ? klawisze · Esc wróć", ()),
+    "u08": ("Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · E obejrzane · ? klawisze · Esc wróć", ()),
+    "u08_waiting": (
+        "Space zaznacz · D pobierz · B Blu-ray · T pobierz teraz · E obejrzane · ? klawisze · Esc wróć",
+        (),
+    ),
     "subscriptions": ("Enter szczegóły · D dodaj · W wstrzymaj · ? klawisze · Esc wróć", ()),
     "subscriptions_empty": ("D dodaj pierwszą · ? klawisze · Esc wróć", ()),
     "processing_download": ("Del usuń · W wstrzymaj · Space zaznacz · H historia · ? klawisze · Esc wróć", ()),
@@ -684,7 +755,7 @@ _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
     "history": ("Enter otwórz · P ponów · / szukaj · ? klawisze · Esc wróć", ()),
     "library": ("Enter odcinki · Del usuń · / szukaj · ? klawisze · Esc wróć", ()),
     "library_episodes": (
-        "Enter obejrzyj · Space zaznacz · D szczegóły · F folder · Del usuń · ? klawisze · Esc wróć",
+        "Enter obejrzyj · Space zaznacz · D szczegóły · F folder · Del usuń · E obejrzane · ? klawisze · Esc wróć",
         (),
     ),
     "library_details": ("Enter otwórz plik · F folder · Del usuń · Esc wróć", ()),
@@ -725,6 +796,8 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
     def make(name: str) -> _Probe:
         base: str = name.removesuffix("_details") if name in {"episodes_details", "u08_details"} else name
         probe: _Probe = _FIXTURES[base.removesuffix("_help")](monkeypatch)
+        monkeypatch.setattr(probe.panel._mal, "watch", lambda *arguments: probe.work.append(arguments))
+        monkeypatch.setattr(probe.panel._mal, "_run", lambda _: None)
         built.append(probe.panel)
         probe.panel.render(80, 24)
         return probe
@@ -829,6 +902,7 @@ def test_footers_match_the_golden_strings_at_80_columns(build: Callable[[str], _
 @pytest.mark.parametrize("name", sorted(_FOOTERS))
 def test_footers_wrap_only_between_hints_at_50_columns(build: Callable[[str], _Probe], name: str) -> None:
     golden, keys = _FOOTERS[name]
+    golden = golden.replace(" · E obejrzane", "")
     probe: _Probe = build(name)
     for key in keys:
         probe.panel.handle_key(key)
@@ -1927,8 +2001,8 @@ def test_an_arriving_retry_proposal_closes_the_help_block(build: Callable[[str],
     assert "Enter przygotuj · Esc wróć" in probe.panel.render(80, 24).plain
 
 
-@pytest.mark.parametrize(("key", "tab"), [("left", _Tab.ANIME), ("right", _Tab.PROGRESS)])
-def test_a_new_panel_opens_on_subscriptions_between_anime_and_processing(
+@pytest.mark.parametrize(("key", "tab"), [("left", _Tab.LIST), ("right", _Tab.PROGRESS)])
+def test_a_new_panel_opens_on_subscriptions_between_the_list_and_processing(
     monkeypatch: pytest.MonkeyPatch, key: str, tab: int
 ) -> None:
     monkeypatch.setattr(StateController, "_watch", lambda self: None)
@@ -2322,9 +2396,9 @@ def test_a_click_on_the_narrow_tab_arrows_moves_to_the_neighbouring_tabs(
 ) -> None:
     probe: _Probe = build("library")
     application: interactive_app._InteractiveApplication = _app(monkeypatch, probe)
-    _click(application, _label_point(application._render_frame(40, 24), "←", "(4/4)"))
+    _click(application, _label_point(application._render_frame(40, 24), "←", "(5/5)"))
     left: int = probe.panel._tab
-    _click(application, _label_point(application._render_frame(40, 24), "→", "(3/4)"))
+    _click(application, _label_point(application._render_frame(40, 24), "→", "(4/5)"))
 
     assert left == _Tab.PROGRESS
     assert probe.panel._tab == _Tab.FILES
@@ -2365,7 +2439,12 @@ def test_a_click_on_an_earlier_crumb_goes_back_by_escape_until_that_level(
 
 @pytest.mark.parametrize(
     ("name", "tab"),
-    [("history", 2), ("library_details", 3), ("candidates", 0), ("u08", 1)],
+    [
+        ("history", _Tab.PROGRESS),
+        ("library_details", _Tab.FILES),
+        ("candidates", _Tab.ANIME),
+        ("u08", _Tab.SUBSCRIPTIONS),
+    ],
 )
 def test_a_click_on_the_shown_tab_below_its_list_goes_back_like_its_first_crumb(
     build: Callable[[str], _Probe], monkeypatch: pytest.MonkeyPatch, name: str, tab: int
@@ -2905,7 +2984,7 @@ def test_a_ready_episode_offers_enter_to_watch_in_the_footer_and_help(build: Cal
     probe.panel.handle_key("text:?")
     help_frame: str = probe.panel.render(100, 30).plain
 
-    assert "Enter obejrzyj · Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · ? klawisze · Esc wróć" in footer
+    assert "Enter obejrzyj · Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · E obejrzane · ? klawisze" in footer
     assert "Enter obejrzyj" in " ".join(help_frame.split())
 
 

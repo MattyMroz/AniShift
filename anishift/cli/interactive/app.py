@@ -6,6 +6,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from time import monotonic
 from typing import Final
 
@@ -17,6 +18,7 @@ from anishift.application import (
     AppService,
     AutoPreset,
     InspectedWorkspace,
+    MalKind,
     PlanPreview,
     PlanProblem,
     RetryProposal,
@@ -30,6 +32,7 @@ from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSE
 from anishift.cli.interactive.anime import AnimeController
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.home import HomeAction, brand_for_geometry, centered_block, working_directory_label
+from anishift.cli.interactive.mal_list import CoverStore
 from anishift.cli.interactive.manual import ManualController, ManualResult, ManualRun, problem_text
 from anishift.cli.interactive.mascot import MascotController, MascotState
 from anishift.cli.interactive.mascot_native import MASCOT_REST_TOP_ROWS
@@ -60,7 +63,7 @@ from anishift.cli.interactive.state import StateController, StateResult, refusal
 from anishift.cli.resident import ResidentSession
 from anishift.cli.run import AutoRunRefusal, PreparedAutoRun, execute_plan, prepare_auto_run
 from anishift.errors import AniShiftError
-from anishift.paths import config_dir, log_path
+from anishift.paths import config_dir, log_path, mal_covers_dir, mal_manga_covers_dir
 from anishift.platform.local_control import ControlError, ControlErrorCode
 from anishift.utils.logger import get_logger
 
@@ -250,8 +253,27 @@ class _InteractiveApplication:
             return state.cover()
         return self._renderer.native_mascot
 
+    def _list_covers(self, directory: Callable[[], Path]) -> CoverStore:
+        images: CoverImages = CoverImages(
+            lambda: self._renderer.native_cell,
+            directory,
+            shown=self._covers_shown,
+            changed=self._renderer.invalidate,
+            cropped=True,
+        )
+        return CoverStore(images, directory)
+
     def _new_state(self, resident: ResidentSession) -> StateController:
-        state: StateController = StateController(resident, self._renderer.invalidate, covers=self._covers)
+        state: StateController = StateController(
+            resident,
+            self._renderer.invalidate,
+            covers=self._covers,
+            list_covers={
+                MalKind.ANIME: self._list_covers(mal_covers_dir),
+                MalKind.MANGA: self._list_covers(mal_manga_covers_dir),
+            },
+            has_client_id=lambda: bool(self._service.current_settings().mal_client_id),
+        )
         state.attach_anime(AnimeController(self._service, self._renderer.invalidate, resident=resident))
         return state
 
@@ -990,8 +1012,8 @@ class _InteractiveApplication:
 
     def _show_home(self) -> None:
         self._close_settings()
-        if self._state is not None:
-            self._state.suspend()
+        if self._state is not None and not self._state.suspend():
+            return
         self._mascot.reset()
         with self._lock:
             self._mode = _ViewMode.HOME

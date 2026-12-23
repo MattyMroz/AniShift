@@ -36,6 +36,7 @@ __all__ = [
     "MAX_OUTBOX_EVENTS",
     "PROTOCOL_VERSION",
     "SOCKET_FILE_NAME",
+    "TOO_MANY_CONNECTIONS",
     "ControlClient",
     "ControlError",
     "ControlErrorCode",
@@ -110,8 +111,11 @@ _SHARED_ACCOUNT_SIDS: Final[tuple[str, ...]] = ("*S-1-5-18", "*S-1-5-32-544", "*
 _TEMPORARY_SUFFIX: Final[str] = ".tmp"
 """Ending of the file an instance record is written to before it replaces the record."""
 
-_TOO_MANY_CONNECTIONS: Final[str] = "The resident already serves its maximum number of clients"
+TOO_MANY_CONNECTIONS: Final[str] = "too_many_connections"
 """Reason returned to a client the server has no connection slot for."""
+
+_MAX_CONNECTIONS: Final[int] = 32
+"""Clients served at once; one open panel holds 3 connections and takes up to 3 more while it works."""
 
 _UNREADABLE_FRAME: Final[str] = "The frame is not a valid control request"
 """Reason returned for a frame that is not the documented request document."""
@@ -197,6 +201,8 @@ class ControlError(AniShiftError):
     @property
     def connection_lost(self) -> bool:
         """Whether the connection that raised this error can no longer carry another command."""
+        if self.reason == TOO_MANY_CONNECTIONS:
+            return True
         return not self.answered and self.reason != _REQUEST_TOO_LARGE_REASON
 
 
@@ -356,7 +362,7 @@ class ControlServer:
         authkey: bytes,
         handler: Callable[[ControlRequest], ControlResponse],
         *,
-        max_connections: int = 8,
+        max_connections: int = _MAX_CONNECTIONS,
         handshake_timeout_s: float = HANDSHAKE_TIMEOUT_S,
         on_disconnect: Callable[[str], None] | None = None,
     ) -> None:
@@ -445,7 +451,8 @@ class ControlServer:
                 self._served.append(served)
         if not admitted:
             logger.warning("Refused a control client over the connection limit")
-            served.send(_error_frame("", ControlErrorCode.REFUSED, _TOO_MANY_CONNECTIONS))
+            message: str = "The resident already serves its maximum number of clients"
+            served.send(_error_frame("", ControlErrorCode.REFUSED, message, TOO_MANY_CONNECTIONS))
             served.close()
             return
         self._serve(served)
@@ -581,8 +588,18 @@ class ControlClient:
         try:
             self._connection.send_bytes(encoded)
         except (OSError, TypeError, ValueError) as problem:
+            self._raise_farewell()
             msg = "The resident closed the control connection"
             raise ControlError(msg, code=ControlErrorCode.REFUSED) from problem
+
+    def _raise_farewell(self) -> None:
+        try:
+            raw: bytes = self._connection.recv_bytes(maxlength=MAX_FRAME_BYTES) if self._connection.poll() else b""
+        except EOFError, OSError, TypeError:
+            return
+        frame: Mapping[str, object] | None = _decode_frame(raw)
+        if frame is not None and frame.get("ok") is False:
+            _accepted_result(frame, "")
 
     def _receive(self, timeout_s: float | None = None) -> Mapping[str, object]:
         frame: Mapping[str, object] = _readable_frame(self._receive_bytes(timeout_s))

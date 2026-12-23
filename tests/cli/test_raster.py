@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from io import StringIO
@@ -278,12 +279,12 @@ def test_a_cover_not_ready_keeps_its_slot_and_appears_in_the_first_frame_after_t
         Image.new("RGB", (460, 636), (anilist_id, 30, 30)).save(tmp_path / f"{anilist_id}.jpg", "JPEG")
     threads: set[str] = set()
     release: threading.Event = threading.Event()
-    encode: Callable[[Path, NativeCell], str | None] = covers_module.cover_payload
+    encode: Callable[..., str | None] = covers_module.cover_payload
 
-    def held(path: Path, cell: NativeCell) -> str | None:
+    def held(path: Path, cell: NativeCell, **options: bool) -> str | None:
         threads.add(threading.current_thread().name)
         release.wait(10)
-        return encode(path, cell)
+        return encode(path, cell, **options)
 
     monkeypatch.setattr(covers_module, "cover_payload", held)
     ready: threading.Event = threading.Event()
@@ -365,6 +366,29 @@ def test_a_zoom_while_the_panel_runs_measures_the_cell_again_and_leaves_no_pixel
     assert terminal.shown is not None
     assert (terminal.shown.image.cell_columns, terminal.shown.image.cell_rows) == cover_box(zoomed.size)
     assert len(probes) == 1
+
+
+@pytest.mark.parametrize("narrow_icons", [False, True])
+def test_lines_with_icons_replacing_each_other_leave_no_shifted_cell(narrow_icons: bool) -> None:
+    lines: tuple[str, ...] = (
+        "emisja 2025 · ⚔️ Action · 📌 Adventure",
+        "emisja 2025 · ⚔️ Action · 🛰️ Sci-Fi · School",
+        "emisja 2025 · 💢 Drama · School",
+        "emisja 2019 · 😆 Comedy · 🏷️ Harem · 🏷️ Otaku Culture · 💘 Romance · 🏷️ School",
+        "日本語 🩺🪄x ☕ Slice of Life",
+        "a ⚔️ Action · 🛰️ Sci-Fi",
+        "⚔️",
+        "",
+    )
+    shown: list[str] = [""]
+    terminal: model.Terminal = model.Terminal(
+        lambda _columns, _rows: Text(f"Lista\n{shown[0]}\nkoniec"), lambda: None, narrow_icons=narrow_icons
+    )
+
+    for first, second in itertools.permutations(lines, 2):
+        for line in (first, second):
+            shown[0] = line
+            terminal.paint()
 
 
 def test_exit_leaves_no_image_pixel_on_the_alternate_screen() -> None:

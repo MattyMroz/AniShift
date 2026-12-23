@@ -84,8 +84,8 @@ klawisz -> polecenie list_change (wpis, zmiana: +1, -1 albo wartość)
 
 ### Odświeżenie
 
-1. Listę czyta tylko otwarty panel albo komenda: po wejściu na Listę, gdy kopia ma ponad 5 minut, potem co 15 minut na
-   otwartej Liście i na klawisz `R`. Sama kolejka wysyła się zawsze, gdy działa rezydent, także po restarcie komputera.
+1. Listę czyta tylko otwarty panel albo komenda: na Liście, gdy kopia ma ponad 15 minut, i na klawisz `R`; w komendzie, gdy
+   ma ponad 5 minut. Sama kolejka wysyła się zawsze, gdy działa rezydent, także po restarcie komputera.
 2. Czyta wszystkie strony z `nsfw=true`, w kolejności tytułów, bo kolejność po dacie zmiany przesuwa się w trakcie
    czytania. Błąd którejkolwiek strony kończy odświeżenie bez zmian w kopii.
 3. Wpis bez pozycji w kolejce przyjmuje wartości z MAL.

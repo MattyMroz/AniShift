@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any, Final, cast
 
 import pytest
+from typer.testing import CliRunner
 
 import anishift.application as application_module
 from anishift.application import (
@@ -31,6 +32,7 @@ from anishift.cli import control as cli_control
 from anishift.cli import watch as watch_module
 from anishift.cli.exit_codes import EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS
 from anishift.cli.interactive.state_texts import refusal_text
+from anishift.cli.mal_list import list_app
 from anishift.cli.resident import ResidentSession
 from anishift.cli.watch import RESIDENT_LOCK_FILE_NAME, run_resident, spawn_resident
 from anishift.config.settings import Settings
@@ -46,11 +48,13 @@ from anishift.platform.local_control import (
     ControlRequest,
     ControlResponse,
     ControlServer,
+    InstanceRecord,
     connect,
     connect_or_start,
     control_endpoint,
     ensure_authkey,
     read_instance,
+    write_instance,
 )
 from anishift.platform.process_lock import ProcessLock
 from anishift.services.torrents.errors import TorrentClientError
@@ -241,8 +245,10 @@ def test_library_result_sends_playback_only_for_confirmed_product_selection(tmp_
         *,
         instance_id: str | None = None,
         command_id: str | None = None,
+        timeout_s: float | None = None,
     ) -> Mapping[str, object]:
         assert kind == "library_open"
+        assert timeout_s is None
         assert command_id is None
         assert instance_id is None
         assert isinstance(payload["client_id"], str)
@@ -651,6 +657,38 @@ def test_a_started_resident_records_itself_and_answers_on_its_endpoint(tmp_path:
     assert recorded.endpoint == control_endpoint(tmp_path)
     assert (tmp_path / KEY_FILE_NAME).is_file()
     assert reported == cli_control.ResidentStatus(running=True, pid=os.getpid())
+
+
+@pytest.mark.parametrize("pause_s", [0.0, 0.3])
+def test_a_resident_at_its_connection_limit_is_reported_as_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pause_s: float
+) -> None:
+    def slowly(state_dir: Path) -> ControlClient | None:
+        client: ControlClient | None = connect(state_dir)
+        time.sleep(pause_s)
+        return client
+
+    monkeypatch.setattr(cli_control, "connect", slowly)
+    monkeypatch.setattr(cli_control, "open_control", slowly)
+    monkeypatch.setattr(watch_module, "watch_state_dir", lambda: tmp_path)
+    key: bytes = ensure_authkey(tmp_path)
+    endpoint: str = control_endpoint(tmp_path)
+    write_instance(tmp_path, InstanceRecord("one", 4321, endpoint, "2026-12-23T12:00:00+00:00"))
+    server: ControlServer = ControlServer(
+        endpoint, key, lambda _request: ControlResponse.succeeded(), max_connections=1
+    )
+    held: ControlClient = ControlClient(endpoint, key)
+    try:
+        held.call("status")
+        reported = cli_control.resident_status(tmp_path)
+        listed = CliRunner().invoke(list_app, ["status"])
+    finally:
+        held.close()
+        server.close()
+
+    assert reported == cli_control.ResidentStatus(running=True, pid=4321)
+    assert listed.exit_code == EXIT_REFUSED
+    assert "The resident already serves its maximum number of clients" in listed.stderr
 
 
 def test_no_resident_answers_before_one_is_started(tmp_path: Path) -> None:

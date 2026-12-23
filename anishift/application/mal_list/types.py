@@ -15,19 +15,23 @@ from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalSt
 __all__ = [
     "Attempt",
     "Edit",
+    "EntryChange",
     "EntryEdit",
     "EntryKey",
     "KindStatus",
+    "ListChanged",
     "ListConnection",
     "ListPage",
     "ListRefusal",
     "ListRow",
     "ListStatus",
+    "LocalFacts",
     "MalListError",
     "Notice",
     "NoticeCode",
     "Pending",
     "PendingAction",
+    "SeenEntry",
 ]
 
 type EntryKey = tuple[MalKind, int]
@@ -48,6 +52,7 @@ class ListRefusal(StrEnum):
     NOT_ON_LIST = "not_on_list"
     ALREADY_ON_LIST = "already_on_list"
     UNKNOWN_TITLE = "unknown_title"
+    CHANGED_ON_MAL = "changed_on_mal"
     REFUSED_BY_MAL = "refused_by_mal"
     SIGNED_OUT = "signed_out"
     LOGIN_REQUIRED = "login_required"
@@ -59,6 +64,9 @@ class ListRefusal(StrEnum):
     UNAVAILABLE = "unavailable"
     STORAGE = "storage"
     STOPPING = "stopping"
+    NO_PAIR = "no_pair"
+    PAIR_UNAVAILABLE = "pair_unavailable"
+    NOT_COUNTED = "not_counted"
 
 
 _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
@@ -71,6 +79,7 @@ _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
         ListRefusal.NOT_ON_LIST: "The title is not on the list",
         ListRefusal.ALREADY_ON_LIST: "The title is already on the list",
         ListRefusal.UNKNOWN_TITLE: "MyAnimeList does not know this title",
+        ListRefusal.CHANGED_ON_MAL: "The title was changed since, so the older change is not taken back",
         ListRefusal.REFUSED_BY_MAL: "MyAnimeList refused the request",
         ListRefusal.SIGNED_OUT: "Not signed in to MyAnimeList",
         ListRefusal.LOGIN_REQUIRED: "The MyAnimeList sign-in is no longer valid",
@@ -82,6 +91,9 @@ _REFUSAL_TEXTS: Final[Mapping[ListRefusal, str]] = MappingProxyType(
         ListRefusal.UNAVAILABLE: "MyAnimeList could not be reached",
         ListRefusal.STORAGE: "The MyAnimeList files on this computer could not be read or saved",
         ListRefusal.STOPPING: "The resident is shutting down",
+        ListRefusal.NO_PAIR: "MyAnimeList and AniList have no common number for this title",
+        ListRefusal.PAIR_UNAVAILABLE: "The common number of MyAnimeList and AniList could not be checked now",
+        ListRefusal.NOT_COUNTED: "MyAnimeList counts episodes from 1",
     }
 )
 """One sentence for every refusal."""
@@ -102,13 +114,34 @@ class MalListError(WorkflowError):
 
 @dataclass(frozen=True, slots=True)
 class EntryEdit:
-    """One edit asked by the owner; ``None`` leaves a field, and *step* moves the progress from its current value."""
+    """One edit asked by the owner; ``None`` leaves a field, and *step* moves the progress from its current value.
+
+    *watched* only raises the progress to that number and leaves an entry that already has it.
+    """
 
     status: MalStatus | None = None
     score: int | None = None
     progress: int | None = None
     volumes: int | None = None
     step: int = 0
+    watched: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class EntryChange:
+    """One entry of a change of many entries, with its own edit."""
+
+    mal_id: int
+    edit: EntryEdit
+    seen: MalListed | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SeenEntry:
+    """State that the owner saw on an entry about to be removed again."""
+
+    mal_id: int
+    listed: MalListed
 
 
 class PendingAction(StrEnum):
@@ -125,7 +158,8 @@ class Edit:
 
     change: MalChange | None
     at: datetime
-    """Moment of the edit by the clock of this computer."""
+    at_least: int | None = None
+    guarded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +168,6 @@ class Attempt:
 
     target: MalChange | None
     sent_at: datetime
-    """Moment just before the request by the clock of this computer."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,11 +175,8 @@ class Pending:
     """One entry whose change MAL has not confirmed yet."""
 
     revision: int
-    """Grows with each edit of the waiting entry, so an accepted older edit does not close a newer one."""
     edits: tuple[Edit, ...]
-    """Edits from the oldest to the newest, where every field stands only in the last edit that set it."""
     before: MalEntry
-    """Entry as MAL last had it, with its own ``updated_at``; a title outside the list has no list state."""
     attempt: Attempt | None = None
 
     @property
@@ -170,6 +200,8 @@ class NoticeCode(StrEnum):
     PARTLY_LOST = "partly_lost"
     YOURS_WON = "yours_won"
     REMOVED_ON_MAL = "removed_on_mal"
+    AHEAD = "ahead"
+    CHANGED_ON_MAL = "changed_on_mal"
     ADJUSTED = "adjusted"
     QUEUE_DAMAGED = "queue_damaged"
 
@@ -181,18 +213,33 @@ class Notice:
     code: NoticeCode
     at: datetime
     title: MalTitle | None = None
+    number: int = 0
+    progress: int = 0
 
 
 # ── Views ─────────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True, slots=True)
+class LocalFacts:
+    """What AniShift itself knows about one title."""
+
+    downloaded: int | None = None
+    subscribed: bool = False
+    anilist_id: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ListRow:
-    """One title as the owner sees it, with its waiting change applied."""
+    """One title as the owner sees it, with its waiting change applied.
+
+    A title without a list state is outside the list; the list shows it only when AniShift downloaded it.
+    """
 
     title: MalTitle
     listed: MalListed | None
     waiting: bool = False
+    local: LocalFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +251,7 @@ class ListPage:
     read_at: datetime | None
     stale: bool
     entries: tuple[ListRow, ...] = field(repr=False)
+    unpaired: int = 0
 
 
 class ListConnection(StrEnum):
@@ -215,6 +263,16 @@ class ListConnection(StrEnum):
     SIGNED_OUT = "signed_out"
     LOGIN_REQUIRED = "login_required"
     OTHER_ACCOUNT = "other_account"
+
+
+@dataclass(frozen=True, slots=True)
+class ListChanged:
+    """Entries around one accepted command; a title is missing from the side on which the list did not show it."""
+
+    before: tuple[ListRow, ...] = field(repr=False)
+    entries: tuple[ListRow, ...] = field(repr=False)
+    revision: int
+    waiting: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,3 +297,5 @@ class ListStatus:
     signing_in: bool
     lists: tuple[KindStatus, ...]
     notices: tuple[Notice, ...]
+    unpaired: tuple[str, ...] = field(default=(), repr=False)
+    account: int | None = field(default=None, repr=False)

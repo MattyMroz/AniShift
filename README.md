@@ -33,7 +33,9 @@ mismatch warning. See the
 
 Running `anishift` without a subcommand opens Home with four items:
 
-- **Panel** — the main window with four tabs: Anime, Subskrypcje, Przetwarzanie and Biblioteka.
+- **Panel** — the main window with five tabs: Anime, Lista, Subskrypcje, Przetwarzanie and Biblioteka. Lista shows
+  your MyAnimeList lists of anime and manga (sign in under Ustawienia → Połączenia); `anishift list` reads and changes
+  them from the command line.
 - **Ręczny** — choose sources, output and per-run overrides before execution.
 - **Ustawienia** — edit preferences, engines, models, download sources and connections.
 - **Wyjście** — close the interface; accepted work continues in the resident.
@@ -101,6 +103,48 @@ uv run anishift subs list        # subscriptions, next episode, last check
 uv run anishift subs check ID    # check one subscription now
 uv run anishift subs remove ID   # remove one subscription
 ```
+
+### Lista: your MyAnimeList list
+
+The tab shows your anime with the MyAnimeList mean, your score, episodes, season and type. Every change is visible at
+once and reaches MyAnimeList by itself, also after a break without a network. **G** switches to manga, manhwa and light
+novels, where the same keys count chapters and the form also has volumes; the tab opens on anime again with the next
+panel.
+
+- **+** and **−** change the watched episodes by one. The last episode sets Obejrzane (completed), and **+** on a planned,
+  on-hold or dropped title sets Oglądam (watching).
+- **1**–**9** set the score and **0** sets 10. **C** sets Obejrzane with the full number of episodes.
+- **Enter** opens the status, score and episodes in a form with every choice in sight; the arrows, the digits and the
+  mouse change it. Leaving the form saves what it shows, with **Esc** as well as **Enter**, as one change that **Ctrl+Z**
+  takes back. When MyAnimeList changed the title in the meantime, the form shows the new values and asks first.
+  **Backspace** clears the score.
+- **Space** marks a title and **A** all shown ones, so one key changes them together. A change of more than 20 titles,
+  also taking it back, asks for a second press. A key held down never answers such a question by itself.
+- **N** searches MyAnimeList; **Enter** on a found title opens the form that adds it. **Esc** in a form you did not
+  change adds nothing.
+- **Del** pressed twice removes a title from the list together with its dates and notes on MyAnimeList.
+- **Ctrl+Z** takes back the last change made here, then the earlier ones until the panel closes. Held down it takes back
+  only one. It leaves a title that you changed elsewhere since, and a completed title always returns with its full
+  number, because MyAnimeList stores no other one there.
+- A title you changed on your phone in the meantime keeps the state from the phone: **+** never lowers its number, and
+  **−**, **Ctrl+Z** and a newly added title give way to it. The panel says so. A score, **C** and the numbers from the
+  form replace an older change.
+- **D** opens the episodes of the title in the Anime tab with the next three you do not have yet marked; **D** there
+  downloads them. **S** opens the choice that adds a subscription. **Esc** comes back to the same title.
+- **F** switches the status, **T** the order, **/** searches your list and **R** reads it from MyAnimeList again.
+
+Titles with a later episode downloaded than watched stand on top, also after its file is deleted. A downloaded title that
+is not on your list stands above them with dashes:
+**+** or **Enter** adds it and **Del** hides it. **E** on an episode in Biblioteka or in the episodes of a subscription
+marks it as watched on MyAnimeList. It never lowers the number, adds a title outside the list, and **Ctrl+Z** in Lista
+takes it back. Downloading or deleting a file never changes the list by itself.
+
+A changed title keeps its place until you switch the filter or the order, search or open the tab again.
+
+The search results in Anime show your score and watched episodes beside every season that is on your list. **N** there
+opens the same form for the title under the cursor, also for one that is not on your list, and leaving it comes back to
+the same results. It works in the list of episodes too, for the title they belong to. **Ctrl+Z** there takes back what
+you changed with **N**.
 
 ### Processing and the library
 

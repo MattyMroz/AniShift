@@ -104,12 +104,13 @@ def _mal_list(context: AppContext, http: httpx.Client, request_control: RequestC
     """Wire the MyAnimeList list, which reads no file and sends nothing until the resident starts it."""
     from anishift.application.mal_list import MalList, MalListStore  # noqa: PLC0415
     from anishift.paths import mal_dir  # noqa: PLC0415
+    from anishift.services.catalog import ArmCatalog  # noqa: PLC0415
     from anishift.services.mal import MalClient, MalConnection, MalSession, MalTokenStore  # noqa: PLC0415
 
     session: MalSession = MalSession(
         MalConnection(http, request_control), context.settings.mal_client_id, MalTokenStore(mal_dir() / "token.bin")
     )
-    return MalList(MalClient(session), session, MalListStore(mal_dir()))
+    return MalList(MalClient(session), session, MalListStore(mal_dir()), ArmCatalog(http))
 
 
 def _acquisition_service(

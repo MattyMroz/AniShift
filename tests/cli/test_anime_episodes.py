@@ -2931,6 +2931,7 @@ def test_episode_batch_survives_navigation_without_late_view_change(
     assert not controller._sending
     assert controller._screen is screen
     assert panel._tab == tab
+    panel.close()
     assert len(owner.batches) == 2
     assert len({command for _, command in owner.batches}) == 1
 
@@ -3010,7 +3011,7 @@ def test_cursor_download_interrupted_batch_preserves_only_unaccepted_marks(monke
 
 @pytest.mark.unit
 @pytest.mark.parametrize("screen", list(_Screen))
-@pytest.mark.parametrize("tab", [0, 2])
+@pytest.mark.parametrize("tab", [0, 3])
 @pytest.mark.parametrize("changed", [False, True])
 @pytest.mark.parametrize("following", [False, True])
 def test_state_event_reads_only_one_visible_episode_page_when_active_and_changed(

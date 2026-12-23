@@ -8,7 +8,7 @@ from typing import Final
 
 from anishift.application.mal_list.types import Notice, NoticeCode
 
-__all__ = ["NOTIFICATION_TITLE", "login_text", "notice_text", "other_account_text"]
+__all__ = ["NOTIFICATION_TITLE", "login_text", "notice_sentence", "notice_text", "other_account_text"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -22,16 +22,23 @@ _NOTICES: Final[Mapping[NoticeCode, str]] = MappingProxyType(
         NoticeCode.PARTLY_LOST: "Nowsza zmiana na MyAnimeList zastąpiła część zmian z AniShift",
         NoticeCode.YOURS_WON: "Nowsza zmiana z AniShift zastąpiła zmianę na MyAnimeList",
         NoticeCode.REMOVED_ON_MAL: "Tytuł usunięto na MyAnimeList · zmiana z AniShift przepadła",
+        NoticeCode.AHEAD: "MAL ma już {progress} · nic nie zmieniono",
+        NoticeCode.CHANGED_ON_MAL: "Tytuł zmieniono na MyAnimeList · zmiana z AniShift nie weszła",
         NoticeCode.ADJUSTED: "MyAnimeList zapisał inną wartość niż wysłana",
-        NoticeCode.QUEUE_DAMAGED: "Plik z czekającymi zmianami był uszkodzony · sprawdź ostatnie zmiany na MyAnimeList",
+        NoticeCode.QUEUE_DAMAGED: "Plik czekających zmian był uszkodzony · sprawdź ostatnie na MyAnimeList",
     }
 )
-"""One sentence for every notice."""
+"""One sentence for every notice, filled with the progress on MAL."""
+
+
+def notice_sentence(notice: Notice) -> str:
+    """Return the sentence of *notice* without the title it concerns."""
+    return _NOTICES[notice.code].format(progress=notice.progress)
 
 
 def notice_text(notice: Notice) -> str:
     """Return the sentence of *notice*, starting with the title it concerns."""
-    sentence: str = _NOTICES[notice.code]
+    sentence: str = notice_sentence(notice)
     return sentence if notice.title is None else f"{notice.title.name} · {sentence}"
 
 

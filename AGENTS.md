@@ -2,7 +2,7 @@
 
 Terminalowy lektor anime po polsku: MKV → napisy → tłumaczenie → TTS → merge. Siostra MangaShift.
 
-Uruchamianie i bieżący interfejs: `README.md`. `docs/work/00-rebuild/masterplan.md` jest historyczną roadmapą; aktualny frontend to Prompt Toolkit w `anishift/cli/interactive/`: Home (Panel, Ręczny, Ustawienia, Wyjście) i Panel z czterema zakładkami — Anime, Subskrypcje, Przetwarzanie, Biblioteka. Pomysły i odłożone etapy: `docs/ideas.md`.
+Uruchamianie i bieżący interfejs: `README.md`. `docs/work/00-rebuild/masterplan.md` jest historyczną roadmapą; aktualny frontend to Prompt Toolkit w `anishift/cli/interactive/`: Home (Panel, Ręczny, Ustawienia, Wyjście) i Panel z pięcioma zakładkami: Anime, Lista, Subskrypcje, Przetwarzanie, Biblioteka. Pomysły i odłożone etapy: `docs/ideas.md`.
 Wzorzec do recyklingu struktury i nazewnictwa: `../MangaShift/mangashift/` — bierz dobre, słabe rób lepiej.
 
 ## Bramki jakości (przed każdym commitem)
@@ -94,7 +94,7 @@ Specyfika AniShift:
 ## Napisy i lektor
 
 - Produkt `.pl.ass` i `.pl.srt` (`FULL_PL`) zawiera wszystkie zdarzenia źródła, także przetłumaczony dialog czytany przez lektora; linii lektora z niego nie usuwasz, bo tylko w pełnym pliku właściciel sprawdza okiem, że przekład zapisano poprawnie.
-- Licznik obejrzanych odcinków w liście MyAnimeList właściciela oznacza następny odcinek do obejrzenia: subskrypcję i nadrabianie zaczynasz od tej liczby, nie od liczby + 1, bo odczyt licznika jako ostatniego obejrzanego pominął jeden odcinek w 13 seriach.
+- Licznik odcinków w liście MyAnimeList właściciela mówi, ile odcinków obejrzał: subskrypcję i nadrabianie zaczynasz od licznika + 1, bo właściciel przeszedł na znaczenie MyAnimeList, a stare liczniki są poprawione od 2026-12-23.
 - Normy napisów (42 znaki w wierszu, 2 wiersze, 17 znaków na sekundę, kształt piramidy) traktujesz jako wskazówki: przy konflikcie wybierasz najmniejsze zło, nie poświęcasz sensu dla kształtu ani limitu, a metryki raportujesz jako trend, nie jako błędy do wyzerowania, bo profesjonalna polska grupa Shisha ma od 45 do 60% piramid i wiele wierszy po 50 do 68 znaków.
 - Jedyną regułą typograficzną końca wiersza jest jednoliterowe słowo (a, i, o, u, w, z), które nie kończy wiersza; „to”, „że” i „się” na końcu wiersza są dopuszczalne.
 - Preferencji czytelności (wiązanie fraz, pasmo kształtu) nie zamieniasz w twarde zakazy, bo takie zakazy w podziale wierszy psuły kształt wierszy i szyldy.

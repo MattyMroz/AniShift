@@ -46,6 +46,23 @@ if TYPE_CHECKING:
         WorkspacePage,
     )
     from anishift.application.library import LibraryLabel, library_label
+    from anishift.application.mal_list.rules import added as entry_added
+    from anishift.application.mal_list.rules import changed as entry_changed
+    from anishift.application.mal_list.rules import edited as entry_edited
+    from anishift.application.mal_list.rules import matches as title_matches
+    from anishift.application.mal_list.texts import notice_sentence as list_notice_sentence
+    from anishift.application.mal_list.types import (
+        EntryEdit,
+        ListChanged,
+        ListConnection,
+        ListPage,
+        ListRefusal,
+        ListRow,
+        ListStatus,
+        LocalFacts,
+        MalListError,
+    )
+    from anishift.application.mal_list.types import Notice as ListNotice
     from anishift.application.ready import ReadyStore
     from anishift.application.scheduler import RunHandle
     from anishift.application.service import (
@@ -77,6 +94,8 @@ if TYPE_CHECKING:
         TitleCatalogError,
         TitleStatus,
     )
+    from anishift.services.catalog.covers import prune_covers, store_cover, stored_covers
+    from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalSeason, MalStatus, MalTitle
     from anishift.services.torrents.names import parse_release_name
     from anishift.services.torrents.query import EpisodeRange, SearchQuery, parse_query
     from anishift.services.tts.engines.elevenreader import VOICES as ELEVENREADER_VOICES
@@ -242,6 +261,7 @@ __all__ = [
     "DiscoveryResult",
     "DiscoveryWarning",
     "DownloadReceipt",
+    "EntryEdit",
     "EntryGroup",
     "EnvironmentSettingStatus",
     "EpisodeBatch",
@@ -281,8 +301,24 @@ __all__ = [
     "LibraryFileIdentity",
     "LibraryLabel",
     "LibrarySet",
+    "ListChanged",
+    "ListConnection",
+    "ListNotice",
+    "ListPage",
+    "ListRefusal",
+    "ListRow",
+    "ListStatus",
     "ListedEpisode",
     "ListedSpecial",
+    "LocalFacts",
+    "MalChange",
+    "MalEntry",
+    "MalKind",
+    "MalListError",
+    "MalListed",
+    "MalSeason",
+    "MalStatus",
+    "MalTitle",
     "ManualHandledMarker",
     "MkvTrackProduct",
     "ModelAvailability",
@@ -366,6 +402,9 @@ __all__ = [
     "cut_point",
     "decode_view",
     "encode_view",
+    "entry_added",
+    "entry_changed",
+    "entry_edited",
     "entry_title",
     "episode_read_timeout_s",
     "group_is_ready",
@@ -373,6 +412,7 @@ __all__ = [
     "legal_narration_timelines",
     "legal_products",
     "library_label",
+    "list_notice_sentence",
     "normalize_series",
     "notice_text",
     "order_groups",
@@ -382,13 +422,17 @@ __all__ = [
     "plan_manual",
     "premiere_order",
     "preview_plan",
+    "prune_covers",
     "quality_text",
     "rank_offer",
     "read_episode",
     "ready_group_ids",
     "resolve_readiness",
     "size_bytes",
+    "store_cover",
+    "stored_covers",
     "subtitles_text",
+    "title_matches",
     "visible",
 ]
 
@@ -402,6 +446,21 @@ _LAZY_EXPORTS: Final[dict[str, tuple[str, str]]] = {
     "LibraryFileIdentity": ("anishift.application.control_views", "LibraryFileIdentity"),
     "LibraryLabel": ("anishift.application.library", "LibraryLabel"),
     "library_label": ("anishift.application.library", "library_label"),
+    "EntryEdit": ("anishift.application.mal_list.types", "EntryEdit"),
+    "ListChanged": ("anishift.application.mal_list.types", "ListChanged"),
+    "ListConnection": ("anishift.application.mal_list.types", "ListConnection"),
+    "ListNotice": ("anishift.application.mal_list.types", "Notice"),
+    "ListPage": ("anishift.application.mal_list.types", "ListPage"),
+    "ListRefusal": ("anishift.application.mal_list.types", "ListRefusal"),
+    "ListRow": ("anishift.application.mal_list.types", "ListRow"),
+    "ListStatus": ("anishift.application.mal_list.types", "ListStatus"),
+    "LocalFacts": ("anishift.application.mal_list.types", "LocalFacts"),
+    "MalListError": ("anishift.application.mal_list.types", "MalListError"),
+    "entry_added": ("anishift.application.mal_list.rules", "added"),
+    "entry_changed": ("anishift.application.mal_list.rules", "changed"),
+    "entry_edited": ("anishift.application.mal_list.rules", "edited"),
+    "title_matches": ("anishift.application.mal_list.rules", "matches"),
+    "list_notice_sentence": ("anishift.application.mal_list.texts", "notice_sentence"),
     "PlanPreview": ("anishift.application.control_views", "PlanPreview"),
     "RunProgressSnapshot": ("anishift.application.control_views", "RunProgressSnapshot"),
     "decode_view": ("anishift.application.control_views", "decode_view"),
@@ -438,6 +497,16 @@ _LAZY_EXPORTS: Final[dict[str, tuple[str, str]]] = {
     "BroadcastSeason": ("anishift.services.catalog", "BroadcastSeason"),
     "SeasonName": ("anishift.services.catalog", "SeasonName"),
     "SeasonTitle": ("anishift.services.catalog", "SeasonTitle"),
+    "prune_covers": ("anishift.services.catalog.covers", "prune_covers"),
+    "store_cover": ("anishift.services.catalog.covers", "store_cover"),
+    "stored_covers": ("anishift.services.catalog.covers", "stored_covers"),
+    "MalChange": ("anishift.services.mal", "MalChange"),
+    "MalEntry": ("anishift.services.mal", "MalEntry"),
+    "MalKind": ("anishift.services.mal", "MalKind"),
+    "MalListed": ("anishift.services.mal", "MalListed"),
+    "MalSeason": ("anishift.services.mal", "MalSeason"),
+    "MalStatus": ("anishift.services.mal", "MalStatus"),
+    "MalTitle": ("anishift.services.mal", "MalTitle"),
     "ELEVENREADER_VOICES": ("anishift.services.tts.engines.elevenreader", "VOICES"),
     "SessionRecord": ("anishift.services.tts.engines.elevenreader", "SessionRecord"),
     "SignInOutcome": ("anishift.services.tts.engines.elevenreader", "SignInOutcome"),

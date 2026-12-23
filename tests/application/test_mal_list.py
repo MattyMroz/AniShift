@@ -11,18 +11,22 @@ import pytest
 from mal_list_support import BOOK, NEW, OTHER, SHOW, WAIT_S, Crash, Steps, World
 
 from anishift.application.mal_list.types import (
+    EntryChange,
     EntryEdit,
+    ListChanged,
     ListConnection,
     ListRefusal,
+    ListRow,
     ListStatus,
     MalListError,
     NoticeCode,
 )
-from anishift.services.mal import MalKind, MalStatus
+from anishift.services.mal import MalKind, MalListed, MalStatus
 
 pytestmark = pytest.mark.integration
 
 _NEXT: Final[EntryEdit] = EntryEdit(step=1)
+_SIX: Final[EntryEdit] = EntryEdit(progress=6)
 _HOUR_S: Final[float] = 3600.0
 
 
@@ -202,7 +206,7 @@ def test_conflict_with_the_phone_goes_to_the_later_change_with_any_clock(
     if not phone_later:
         world.server.phone(SHOW, num_episodes_watched=8, score=7)
         world.server.now += 30
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.server.now += 30
     if phone_later:
         world.server.phone(SHOW, num_episodes_watched=8, score=7)
@@ -260,19 +264,92 @@ def test_step_seconds_after_a_read_does_not_put_a_removed_title_back(world: Worl
     assert (world.row(SHOW), world.server.patches) == (None, [])
 
 
-def test_step_seconds_after_a_phone_change_tells_what_it_replaced(world: World) -> None:
+def test_number_seconds_after_a_phone_change_tells_what_it_replaced(world: World) -> None:
     world.read()
     world.server.phone(SHOW, num_episodes_watched=8)
     world.server.now += 1
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     assert [notice.code for notice in world.settled().notices] == [NoticeCode.YOURS_WON]
     assert world.server.progress(SHOW) == 6
+
+
+@pytest.mark.parametrize(
+    ("steps", "phone", "after", "notices"),
+    [
+        ((1,), 9, 9, [NoticeCode.AHEAD]),
+        ((1,), 6, 6, []),
+        ((1, 1, 1), 7, 8, []),
+        ((-1,), 9, 9, [NoticeCode.CHANGED_ON_MAL]),
+        ((-1, -1, 1), 9, 9, [NoticeCode.CHANGED_ON_MAL]),
+        ((-1, -1, 1), 5, 4, []),
+        ((1, 1, -1), 9, 9, [NoticeCode.CHANGED_ON_MAL]),
+        ((1, 1, -1), 5, 6, []),
+    ],
+)
+def test_steps_never_lower_a_newer_number_from_the_phone(
+    world: World, steps: tuple[int, ...], phone: int, after: int, notices: list[NoticeCode]
+) -> None:
+    world.read()
+    _offline(world)
+    world.server.phone(SHOW, num_episodes_watched=phone)
+    world.server.now += _HOUR_S
+    for step in steps:
+        world.list.change(SHOW, EntryEdit(step=step))
+    world.server.down = False
+    world.restart()
+    assert [notice.code for notice in world.settled().notices] == notices
+    assert world.server.progress(SHOW) == world.progress(SHOW) == after
+
+
+def test_change_taken_back_is_refused_when_the_list_already_has_another_state(world: World) -> None:
+    world.read()
+    seen: MalListed = MalListed(status=MalStatus.CURRENT, score=0, progress=6)
+    undo: EntryChange = EntryChange(SHOW[1], EntryEdit(status=MalStatus.CURRENT, progress=4), seen)
+    assert _refusal(lambda: world.list.change_many(MalKind.ANIME, (undo,))) is ListRefusal.CHANGED_ON_MAL
+    removal: dict[int, MalListed] = {SHOW[1]: seen}
+    assert (
+        _refusal(lambda: world.list.remove_many(MalKind.ANIME, (SHOW[1],), seen=removal)) is ListRefusal.CHANGED_ON_MAL
+    )
+    assert (world.list.waiting, world.server.patches) == (0, [])
+
+
+def test_addition_taken_back_leaves_an_entry_changed_on_the_phone(world: World) -> None:
+    world.read()
+    world.list.find(MalKind.ANIME, "Aoi")
+    row: ListRow = world.list.add(NEW, EntryEdit())
+    world.settled()
+    world.server.phone(NEW, status="watching", num_episodes_watched=2)
+    world.server.now += 1
+    assert row.listed is not None
+    world.list.remove_many(MalKind.ANIME, (NEW[1],), seen={NEW[1]: row.listed})
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.CHANGED_ON_MAL]
+    assert world.server.progress(NEW) == world.progress(NEW) == 2
+
+
+def test_queue_written_before_the_conditions_is_read_and_sent_as_before(world: World) -> None:
+    world.read()
+    _offline(world)
+    world.list.change(SHOW, _NEXT)
+    world.list.close()
+    path: Path = world.directory / "queue.json"
+    queued: dict[str, Any] = json.loads(path.read_bytes())
+    for item in queued["items"]:
+        for edit in item["edits"]:
+            del edit["at_least"], edit["guarded"]
+    path.write_text(json.dumps(queued))
+    world.server.now += _HOUR_S
+    world.server.phone(SHOW, num_episodes_watched=8)
+    world.server.down = False
+    world.open()
+    assert [notice.code for notice in world.settled().notices] == [NoticeCode.MAL_WON]
+    assert world.server.listed[OTHER]["score"] == 1
+    assert world.server.progress(SHOW) == 8
 
 
 def test_search_leaves_the_conflict_of_a_waiting_change_to_the_send(world: World) -> None:
     world.read()
     world.server.refuse["GET", SHOW[1]] = 500
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.wait(lambda: world.list._failures == 1)
     world.server.now += 30
     world.server.phone(SHOW, num_episodes_watched=8)
@@ -285,10 +362,10 @@ def test_search_leaves_the_conflict_of_a_waiting_change_to_the_send(world: World
     assert world.server.progress(SHOW) == world.progress(SHOW) == 8
 
 
-def test_later_score_does_not_make_an_older_step_newer(world: World) -> None:
+def test_later_score_does_not_make_an_older_number_newer(world: World) -> None:
     world.read()
     _offline(world)
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.server.now += _HOUR_S
     world.server.phone(SHOW, num_episodes_watched=8)
     world.server.now += _HOUR_S
@@ -447,7 +524,7 @@ def test_titles_seen_by_one_account_are_forgotten_with_a_new_sign_in(world: Worl
 def test_refresh_settles_a_conflict_the_same_way_as_a_send(world: World) -> None:
     world.read()
     world.server.down = True
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.wait(lambda: world.list.status().connection is ListConnection.OFFLINE)
     world.server.now += 30
     world.server.phone(SHOW, num_episodes_watched=8)
@@ -461,7 +538,7 @@ def test_refresh_settles_a_conflict_the_same_way_as_a_send(world: World) -> None
 def test_refresh_alone_settles_a_conflict_the_send_cannot_reach(world: World) -> None:
     world.read()
     world.server.refuse["GET", SHOW[1]] = 500
-    world.list.change(SHOW, _NEXT)
+    world.list.change(SHOW, _SIX)
     world.wait(lambda: world.list._failures == 1)
     world.server.now += 30
     world.server.phone(SHOW, num_episodes_watched=8)
@@ -590,6 +667,31 @@ def test_add_reads_an_unknown_title_and_refuses_a_listed_or_missing_one(world: W
     assert _refusal(lambda: world.list.add(SHOW, EntryEdit())) is ListRefusal.ALREADY_ON_LIST
     assert _refusal(lambda: world.list.add((MalKind.ANIME, 404), EntryEdit())) is ListRefusal.UNKNOWN_TITLE
     assert _refusal(lambda: world.list.change((MalKind.ANIME, 404), _NEXT)) is ListRefusal.NOT_ON_LIST
+
+
+def test_title_reads_from_mal_only_what_the_list_does_not_know(world: World) -> None:
+    world.read()
+    calls: int = len(world.server.calls)
+    known: ListRow = world.list.title(*SHOW)
+    assert (known.title.name, known.listed is not None) == ("Kuroi Tokei", True)
+    assert len(world.server.calls) == calls
+
+    unlisted: ListRow = world.list.title(*NEW)
+    assert (unlisted.title.name, unlisted.title.parts, unlisted.listed) == ("Aoi Umi", 12, None)
+    world.server.down = True
+    assert world.list.title(*NEW) == unlisted
+    assert world.list.waiting == 0
+    world.server.down = False
+    assert _refusal(lambda: world.list.title(MalKind.ANIME, 404)) is ListRefusal.UNKNOWN_TITLE
+
+
+def test_title_without_an_account_or_a_network_is_refused(world: World) -> None:
+    world.read()
+    world.server.down = True
+    assert _refusal(lambda: world.list.title(*NEW)) is ListRefusal.UNAVAILABLE
+    world.server.down = False
+    world.list.sign_out(0)
+    assert _refusal(lambda: world.list.title(*NEW)) is ListRefusal.SIGNED_OUT
 
 
 def test_permanent_refusal_brings_the_old_value_back(world: World) -> None:
@@ -816,6 +918,28 @@ def test_damaged_copy_is_read_again_and_keeps_waiting_changes(world: World, cont
     assert world.server.progress(SHOW) == 6
 
 
+def test_a_copy_of_an_older_version_is_read_from_mal_again_and_keeps_waiting_changes(world: World) -> None:
+    world.server.titles[SHOW] |= {"alternative_titles": {"en": "Black Clock"}, "status": "currently_airing"}
+    world.read()
+    world.server.down = True
+    world.list.change(SHOW, _NEXT)
+    world.list.close()
+    path: Path = world.directory / "list.json"
+    stored: dict[str, object] = json.loads(path.read_bytes())
+    assert stored["schema_version"] == 2
+    path.write_text(json.dumps({**stored, "schema_version": 1}))
+    world.open()
+    assert world.list.status().lists[0].read_at is None
+    assert world.progress(SHOW) == 6
+    world.server.down = False
+    world.read()
+    row: ListRow | None = world.row(SHOW)
+    assert row is not None
+    assert (row.title.english, row.title.airing) == ("Black Clock", True)
+    world.settled()
+    assert world.server.progress(SHOW) == 6
+
+
 def test_damaged_queue_is_set_aside_with_a_notice(world: World) -> None:
     world.read()
     world.list.close()
@@ -856,6 +980,133 @@ def test_change_that_cannot_be_saved_changes_nothing(world: World) -> None:
     world.store.full = True
     assert _refusal(lambda: world.list.change(SHOW, _NEXT)) is ListRefusal.STORAGE
     assert (world.progress(SHOW), world.list.waiting) == (5, 0)
+
+
+def _offline_after_a_read(world: World) -> None:
+    world.read()
+    _offline(world)
+    world.list.change(OTHER, EntryEdit(score=0))
+
+
+def test_change_of_many_entries_is_one_save_and_returns_both_sides(world: World) -> None:
+    _offline_after_a_read(world)
+    steps: Steps = Steps()
+    world.store.step = steps
+    changed: ListChanged = world.list.change_many(
+        MalKind.ANIME, (EntryChange(SHOW[1], _NEXT), EntryChange(OTHER[1], EntryEdit(score=8)))
+    )
+    assert steps.names == ["before queue.json", "after queue.json"]
+    assert [row.listed.progress for row in (*changed.before, *changed.entries) if row.listed] == [5, 3, 6, 3]
+    assert [row.listed.score for row in changed.entries if row.listed] == [0, 8]
+    assert (changed.waiting, changed.revision) == (2, world.list.revision)
+    world.server.down = False
+    world.restart()
+    assert world.settled().notices == ()
+    assert (world.server.progress(SHOW), world.server.listed[OTHER]["score"]) == (6, 8)
+
+
+@pytest.mark.parametrize(
+    ("wrong", "reason", "mal_id"),
+    [
+        (EntryChange(OTHER[1], EntryEdit(score=11)), ListRefusal.INVALID_SCORE, OTHER[1]),
+        (EntryChange(404, _NEXT), ListRefusal.NOT_ON_LIST, 404),
+    ],
+)
+def test_one_refused_entry_leaves_all_of_them_and_is_named(
+    world: World, wrong: EntryChange, reason: ListRefusal, mal_id: int
+) -> None:
+    world.read()
+    with pytest.raises(MalListError) as refusal:
+        world.list.change_many(MalKind.ANIME, (EntryChange(SHOW[1], _NEXT), wrong))
+    assert (refusal.value.reason, refusal.value.details["mal_id"]) == (reason, mal_id)
+    assert (world.progress(SHOW), world.list.waiting) == (5, 0)
+    with pytest.raises(MalListError):
+        world.list.remove_many(MalKind.ANIME, (SHOW[1], 404))
+    assert (world.progress(SHOW), world.list.waiting) == (5, 0)
+    with pytest.raises(MalListError):
+        world.list.add_many(MalKind.ANIME, (EntryChange(NEW[1], EntryEdit()), EntryChange(SHOW[1], EntryEdit())))
+    assert (world.row(NEW), world.list.waiting) == (None, 0)
+
+
+def test_change_that_gives_the_same_progress_is_not_queued(world: World) -> None:
+    world.read()
+    changed: ListChanged = world.list.change_many(MalKind.ANIME, (EntryChange(SHOW[1], EntryEdit(step=-9)),))
+    again: ListChanged = world.list.change_many(MalKind.ANIME, (EntryChange(SHOW[1], EntryEdit(step=-1)),))
+    assert again.before == again.entries == changed.entries
+    assert again.revision == changed.revision
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_removed_entries_come_back_without_a_network(world: World, *, confirmed: bool) -> None:
+    world.server.listed[SHOW]["score"] = 9
+    world.read()
+    world.server.down = not confirmed
+    removed: ListChanged = world.list.remove_many(MalKind.ANIME, (SHOW[1], OTHER[1]))
+    assert (removed.entries, len(removed.before), world.row(SHOW)) == ((), 2, None)
+    if confirmed:
+        world.settled()
+        world.read()
+        assert SHOW not in world.server.listed
+        world.server.down = True
+    world.list.add_many(
+        MalKind.ANIME,
+        (
+            EntryChange(SHOW[1], EntryEdit(status=MalStatus.CURRENT, score=9, progress=5)),
+            EntryChange(OTHER[1], EntryEdit(status=MalStatus.ON_HOLD, score=0, progress=3)),
+        ),
+    )
+    assert (world.progress(SHOW), world.progress(OTHER)) == (5, 3)
+    world.server.down = False
+    world.restart()
+    assert world.settled().notices == ()
+    assert (world.server.progress(SHOW), world.server.listed[SHOW]["score"]) == (5, 9)
+    assert (world.server.progress(OTHER), world.server.listed[OTHER]["status"]) == (3, "on_hold")
+
+
+def test_removal_of_many_forgets_what_was_never_sent_and_queues_the_rest(world: World) -> None:
+    world.list.find(MalKind.ANIME, "Aoi")
+    _offline_after_a_read(world)
+    world.list.add(NEW, EntryEdit())
+    assert world.list.waiting == 2
+    world.list.remove_many(MalKind.ANIME, (NEW[1], SHOW[1]))
+    assert [item.key for item in world.list._queue.items] == [OTHER, SHOW]
+
+
+def test_notices_have_growing_numbers_and_go_once_they_were_seen(world: World) -> None:
+    world.read()
+    for key in (SHOW, OTHER, SHOW):
+        world.server.refuse["PATCH", key[1]] = 400
+        world.list.change(key, _NEXT)
+        world.settled()
+    first, second, third = (notice.number for notice in world.list.status().notices)
+    assert 0 < first < second < third
+    world.list.notices_seen(second)
+    assert [notice.number for notice in world.list.status().notices] == [third]
+    world.list.notices_seen(third)
+    world.restart()
+    assert world.list.status().notices == ()
+    world.server.refuse["PATCH", SHOW[1]] = 400
+    world.list.change(SHOW, _NEXT)
+    assert world.settled().notices[0].number > third
+
+
+def test_queue_of_an_older_version_keeps_its_changes_and_its_unnumbered_notices(world: World) -> None:
+    world.read()
+    world.server.refuse["PATCH", OTHER[1]] = 400
+    world.list.change(OTHER, _NEXT)
+    world.settled()
+    world.server.down = True
+    world.list.change(SHOW, _NEXT)
+    world.list.close()
+    path: Path = world.directory / "queue.json"
+    stored: dict[str, Any] = json.loads(path.read_bytes())
+    del stored["notices"][0]["number"]
+    path.write_text(json.dumps(stored))
+    world.server.down = False
+    world.open()
+    status: ListStatus = world.settled()
+    assert [(notice.code, notice.number) for notice in status.notices] == [(NoticeCode.REFUSED, 0)]
+    assert world.server.progress(SHOW) == 6
 
 
 def test_two_commands_on_different_entries_both_reach_mal(world: World) -> None:

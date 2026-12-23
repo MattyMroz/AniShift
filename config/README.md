@@ -29,9 +29,16 @@ the code:
   subscriptions or this session's search results, and payloads without their cover or of an older encoding.
 - `mal/` belongs to the MyAnimeList list and is restricted to the current account. `token.bin` holds the sign-in,
   encrypted for the current Windows account. `list.json` is a copy of both lists; deleting it only makes the
-  resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and the last 20 notices;
-  deleting it loses those changes. A damaged queue is renamed to `queue-damaged-<number>.json`, never overwritten.
-  `anishift list logout` removes the sign-in, the copy and the queue.
+  resident read them again. `queue.json` holds the changes MyAnimeList has not confirmed yet and up to 20 notices the
+  panel has not shown yet; deleting it loses those changes. A damaged queue is renamed to
+  `queue-damaged-<number>.json`, never overwritten. `ids.json` holds the AniList and MyAnimeList numbers of the
+  downloaded and followed titles, the data of downloaded titles outside the list and the titles hidden from the Lista
+  tab; deleting it makes the resident ask for the numbers again and brings the hidden titles back.
+  `anishift list logout` removes the sign-in, the copy, the queue and the numbers.
+- `mal-covers/` caches the MyAnimeList cover images of the titles shown in the Lista tab, apart from `covers/`
+  because MyAnimeList and AniList numbers overlap. `mal-manga-covers/` does the same for manga, whose numbers overlap
+  with those of the anime. The panel fetches the covers of the whole list ahead and keeps each folder under
+  320 MB, oldest first.
 
 `ANISHIFT_CONFIG_DIR` replaces this directory entirely, so a test or a second
 account can keep its own preferences and watch state elsewhere.

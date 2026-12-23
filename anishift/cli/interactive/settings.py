@@ -28,6 +28,7 @@ from anishift.application import (
     SignOutOutcome,
     TranslationModelOption,
 )
+from anishift.cli.interactive.mal_list import MalAccount
 from anishift.cli.interactive.menu import with_footer
 from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_row
 from anishift.cli.interactive.settings_editors import format_voice_input, parse_setting_input, parse_voice_input
@@ -563,6 +564,9 @@ _CONNECTIONS: Final[tuple[_Connection, ...]] = (
 )
 """Environment-backed connections that already exist in the backend."""
 
+_MAL_KEY: Final[str] = "mal-account"
+"""Menu key of the MyAnimeList sign-in."""
+
 _PROFILE_BUSY: Final[_Feedback] = _Feedback(
     "✗ Profil przeglądarki jest w użyciu — zamknij okno ElevenReadera albo poczekaj na koniec nagrywania", "error"
 )
@@ -606,6 +610,12 @@ class SettingsController:
         self._category: _Category | None = None
         self._connection: _Connection | None = None
         self._voices_open: bool = False
+        self._mal_open: bool = False
+        self._mal: MalAccount | None = None
+        if resident is not None:
+            self._mal = MalAccount(
+                resident, self._mal_changed, has_client_id=lambda: bool(service.current_settings().mal_client_id)
+            )
         self._items: tuple[_MenuItem, ...] = ()
         self._selected: int = 0
         self._offset: int = 0
@@ -623,7 +633,7 @@ class SettingsController:
         self._lock: threading.Lock = threading.Lock()
         self._refresh_menu()
 
-    def handle_key(self, key: str) -> SettingsResult:
+    def handle_key(self, key: str) -> SettingsResult:  # noqa: PLR0911 - one answer for each mode
         """Apply one normalized terminal key without performing render-time I/O."""
         if key == "interrupt" and self._editor is not None and self._editor.input.selected:
             key = "copy"
@@ -645,6 +655,9 @@ class SettingsController:
             return SettingsResult.STAY
         if self._busy:
             return self._handle_busy_key(key)
+        if self._mal is not None and self._mal.signing_in and key in {"escape", "interrupt"}:
+            self._mal.cancel()
+            return SettingsResult.STAY
         if self._editor is not None:
             self._handle_editor_key(key)
         elif key in {"escape", "interrupt", "backspace"}:
@@ -700,7 +713,14 @@ class SettingsController:
 
     def view_key(self) -> tuple[object, ...]:
         """Identify the painted screen, so a selection never outlives it."""
-        return (self._category, self._connection, self._voices_open, self._recipe, self._editor is not None)
+        return (
+            self._category,
+            self._connection,
+            self._voices_open,
+            self._mal_open,
+            self._recipe,
+            self._editor is not None,
+        )
 
     def _scrollable_length(self) -> int:
         if self._category is _Category.OUTPUT:
@@ -1054,6 +1074,9 @@ class SettingsController:
             "connection-probe": self._start_probe,
             _SIGN_IN_KEY: self._start_sign_in,
             _SIGN_OUT_KEY: self._open_sign_out_confirmation,
+            _MAL_KEY: self._enter_mal,
+            "mal-login": self._mal_sign_in,
+            "mal-logout": self._mal_sign_out,
         }
 
     def _prefixed_actions(self) -> tuple[tuple[str, Callable[[str], None]], ...]:
@@ -1084,15 +1107,41 @@ class SettingsController:
         self._recipe = None
         self._connection = None
         self._voices_open = False
+        self._mal_open = False
         self._selected = 0
         self._offset = 0
         self._preset = None
+        if category is _Category.CONNECTIONS and self._mal is not None:
+            self._mal.load()
         if category is _Category.TRANSLATION:
             self._model_label_cache = None
         if category is _Category.OUTPUT:
             self._load_output()
             return
         self._refresh_menu()
+
+    def _enter_mal(self) -> None:
+        self._mal_open = True
+        self._selected = 0
+        self._offset = 0
+        self._refresh_menu()
+        if self._mal is not None:
+            self._mal.load()
+
+    def _mal_sign_in(self) -> None:
+        if self._mal is not None:
+            self._mal.sign_in()
+
+    def _mal_sign_out(self) -> None:
+        if self._mal is not None:
+            self._mal.sign_out()
+
+    def _mal_changed(self, text: str, style: str) -> None:
+        with self._lock:
+            if text:
+                self._feedback = _Feedback(text, style)
+            self._refresh_menu()
+        self._invalidate()
 
     def _recipe_session(self) -> ResidentSession:
         if self._resident is None:
@@ -1112,7 +1161,7 @@ class SettingsController:
         self._offset = 0
         self._refresh_menu()
 
-    def _go_back(self) -> SettingsResult:
+    def _go_back(self) -> SettingsResult:  # noqa: PLR0911 - one answer for each menu level
         self._feedback = None
         if self._editor is not None:
             self._editor = None
@@ -1132,6 +1181,13 @@ class SettingsController:
             self._offset = 0
             self._refresh_menu()
             self._select_menu_key(key)
+            return SettingsResult.STAY
+        if self._mal_open:
+            self._mal_open = False
+            self._selected = 0
+            self._offset = 0
+            self._refresh_menu()
+            self._select_menu_key(_MAL_KEY)
             return SettingsResult.STAY
         if self._voices_open:
             self._voices_open = False
@@ -1177,6 +1233,9 @@ class SettingsController:
             return self._connection_menu_items(self._connection)
         if self._voices_open:
             return self._voice_menu_items()
+        if self._mal_open and self._mal is not None:
+            rows: tuple[_MenuItem, ...] = tuple(_MenuItem(row.key, row.label, row.current) for row in self._mal.rows())
+            return (*rows, _MenuItem(_BACK_KEY, _BACK_LABEL))
         if self._category is _Category.GENERAL:
             items: tuple[_MenuItem, ...] = self._setting_items(_GENERAL_FIELDS)
         elif self._category is _Category.SUBTITLES:
@@ -1310,6 +1369,8 @@ class SettingsController:
             status: EnvironmentSettingStatus | None = statuses.get(connection.secret_id)
             current: str = _connection_status(status)
             items.append(_MenuItem(f"connection:{connection.key}", connection.label, current))
+        if self._mal is not None:
+            items.append(_MenuItem(_MAL_KEY, "MyAnimeList", self._mal.label()))
         items.extend(self._active_setting_items(self._catalog_snapshot(), _CONNECTION_FIELDS))
         items.append(_MenuItem(_BACK_KEY, _BACK_LABEL))
         return tuple(items)
@@ -1870,6 +1931,8 @@ class SettingsController:
 
     def _render_menu(self, columns: int, rows: int) -> Text:  # noqa: PLR0915
         title: str = _VOICES_TITLE if self._voices_open else _menu_title(self._category, self._connection)
+        if self._mal_open:
+            title = "MYANIMELIST"
         if self._recipe is not None:
             title = f"AUTO · {_RECIPE_LABELS[self._recipe].upper()}"
         back: _MenuItem | None = self._items[-1] if self._items and self._items[-1].key == _BACK_KEY else None

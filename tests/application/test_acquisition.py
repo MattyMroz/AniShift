@@ -165,7 +165,7 @@ class _TitleCatalog:
             raise TitleCatalogError(
                 context=ErrorContext(code=ErrorCode.TITLE_CATALOG_FAILED, message="AniList rejected the request")
             )
-        return (SeasonTitle(_CANDIDATE, len(self.seasons_asked), (), (), None, None),)
+        return (SeasonTitle(replace(_CANDIDATE, mal_id=len(self.seasons_asked)), (), (), None, None),)
 
     def search(self, text: str, *, limit: int = 7) -> tuple[TitleCandidate, ...]:
         self.searched.append(text)
@@ -761,9 +761,9 @@ def test_season_titles_are_remembered_for_an_hour_unless_refreshed(tmp_path: Pat
     assert len(titles.seasons_asked) == 1
 
     now[0] += 1
-    assert service.season_titles(_WINTER)[0].mal_id == 2
-    assert service.season_titles(_WINTER, refresh=True)[0].mal_id == 3
-    assert service.season_titles(_WINTER)[0].mal_id == 3
+    assert service.season_titles(_WINTER)[0].candidate.mal_id == 2
+    assert service.season_titles(_WINTER, refresh=True)[0].candidate.mal_id == 3
+    assert service.season_titles(_WINTER)[0].candidate.mal_id == 3
 
 
 def test_season_titles_memory_keeps_the_four_most_recently_used(tmp_path: Path) -> None:

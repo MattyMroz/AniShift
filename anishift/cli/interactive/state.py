@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 from uuid import uuid4
 
@@ -28,6 +29,7 @@ from anishift.application import (
     LibraryFileIdentity,
     LibraryLabel,
     LibrarySet,
+    MalKind,
     PlanPreview,
     RetryProposal,
     RunProgressSnapshot,
@@ -36,6 +38,7 @@ from anishift.application import (
 from anishift.application.events import RunEvent
 from anishift.cli.interactive.actions import (
     ACTION_NOTICES,
+    HELD_KEY_S,
     ScreenActions,
     footer_segments,
     help_lines,
@@ -58,6 +61,7 @@ from anishift.cli.interactive.anime_view import (
     shown_rows,
 )
 from anishift.cli.interactive.covers import CoverImages
+from anishift.cli.interactive.mal_list import CoverStore, MalListTab, Opening, WatchedAnswer
 from anishift.cli.interactive.menu import (
     append_wrapped_row,
     pack_keys,
@@ -96,6 +100,7 @@ from anishift.cli.interactive.state_library import (
     title_row,
     titles_actions,
     unsettled_deletions,
+    watched_episode,
 )
 from anishift.cli.interactive.state_log import LOG_EMPTY, LogTail
 from anishift.cli.interactive.state_processing import (
@@ -134,6 +139,7 @@ from anishift.cli.interactive.state_subscriptions import (
 )
 from anishift.cli.interactive.state_texts import (
     ALREADY_READY,
+    MARKING_WATCHED,
     REMOVAL_BROKEN,
     UNDO_WAITS,
     DeleteRun,
@@ -162,7 +168,7 @@ __all__ = ["StateController", "StateResult", "refusal_text"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-_TABS: Final[tuple[str, ...]] = ("Anime", "Subskrypcje", "Przetwarzanie", "Biblioteka")
+_TABS: Final[tuple[str, ...]] = ("Anime", "Lista", "Subskrypcje", "Przetwarzanie", "Biblioteka")
 """Views of the same resident snapshot, switched without network requests."""
 
 _MINIMUM_HEADER_ROWS: Final[int] = 16
@@ -235,8 +241,13 @@ _MOVE_KEYS: Final[frozenset[str]] = frozenset({"up", "down", "pageup", "pagedown
 _MARK_COLUMNS: Final[int] = 4
 """Cells the mark takes before a processing row while any row is marked."""
 
-_DELETE_BURST_S: Final[float] = 0.7
-"""Longest gap between presses of one held or hammered Del, longer than the slowest keyboard repeat delay."""
+
+_ALREADY_SUBSCRIBED: Final[str] = "subskrypcja już jest"
+"""Answer to S on a title of the Lista tab that is followed already."""
+
+_NO_ENTRY_EPISODE: Final[str] = "Nie znam numeru odcinka tego pliku · zaznacz go na Liście"
+"""Answer to E on a set added by hand, whose name does not prove its number inside the entry."""
+
 
 _UNDO_RUNS: Final[str] = "Cofanie jeszcze trwa"
 """Notice of a Ctrl+Z pressed before the owner answered the previous one."""
@@ -261,9 +272,10 @@ def _tab_target(current: int, key: str) -> int:
 
 class _Tab(IntEnum):
     ANIME = 0
-    SUBSCRIPTIONS = 1
-    PROGRESS = 2
-    FILES = 3
+    LIST = 1
+    SUBSCRIPTIONS = 2
+    PROGRESS = 3
+    FILES = 4
 
 
 class StateResult(StrEnum):
@@ -279,16 +291,26 @@ class StateResult(StrEnum):
 class StateController:
     """Present resident work through the shared selectable-list interface."""
 
-    def __init__(  # noqa: PLR0915
+    def __init__(  # noqa: PLR0913, PLR0915
         self,
         session: ResidentSession,
         invalidate: Callable[[], None],
         *,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         covers: CoverImages | None = None,
+        list_covers: Mapping[MalKind, CoverStore] = MappingProxyType({}),
+        has_client_id: Callable[[], bool] = lambda: True,
     ) -> None:
         self._parent: ResidentSession = session
         self._covers: CoverImages | None = covers
+        self._mal: MalListTab = MalListTab(
+            session,
+            invalidate,
+            clock=clock,
+            covers=list_covers,
+            has_client_id=has_client_id,
+            open_anime=self._open_from_list,
+        )
         self._cover_id: int | None = None
         self._hovered: int | None = None
         self._clock: Callable[[], datetime] = clock
@@ -367,6 +389,7 @@ class StateController:
     def close(self) -> None:
         """Detach this panel without stopping resident work."""
         self._stop.set()
+        self._mal.close()
         if self._anime is not None:
             self._anime.cancel()
         with self._lock:
@@ -377,8 +400,8 @@ class StateController:
             session.close()
 
     def finished(self) -> bool:
-        """Answer whether the resident announced its end, so this view has to close with it."""
-        return self._finished
+        """Answer whether the resident announced its end and nothing on Lista still waits for the owner's eyes."""
+        return self._finished and not self._mal.holding
 
     def take_open_request(self) -> Mapping[str, object] | None:
         """Consume a tray request on the panel's event loop."""
@@ -397,6 +420,8 @@ class StateController:
     def show_library(self, navigation: Mapping[str, object]) -> None:
         """Open Library and select an owner-validated set once its snapshot arrives."""
         with self._lock:
+            if self._kept_by_form():
+                return
             self._details = None
             self._history_open = False
             self._history_input = None
@@ -428,6 +453,8 @@ class StateController:
     def show_processing(self) -> None:
         """Select current processing after the user starts a run."""
         with self._lock:
+            if self._kept_by_form():
+                return
             self._view_generation += 1
             self._details = None
             self._history_open = False
@@ -438,6 +465,51 @@ class StateController:
         """Show preparation or submission feedback without changing the selected view."""
         with self._lock:
             self._notify(message)
+        self._invalidate()
+
+    def _open_from_list(self, opening: Opening) -> None:
+        with self._lock:
+            anime: AnimeController | None = self._anime
+            if self._stop.is_set() or self._tab != _Tab.LIST or anime is None:
+                return
+            subscribed: bool = any(item.get("anilist_id") == opening.anilist_id for item in self._subscriptions)
+            if opening.subscribes and subscribed:
+                self._mal.tell(f"{safe_text(opening.title)} · {_ALREADY_SUBSCRIBED}")
+                return
+            self._switch_tab(_Tab.ANIME)
+            if opening.subscribes:
+                anime.open_draft(opening.anilist_id, opening.title)
+            else:
+                anime.open_entry(opening.anilist_id, opening.watched)
+        self._invalidate()
+
+    def _return_to_list(self, notice: str) -> None:
+        with self._lock:
+            if self._stop.is_set() or self._tab != _Tab.ANIME:
+                return
+            self._switch_tab(_Tab.LIST)
+            self._notify("")
+            self._mal.tell(notice)
+        self._invalidate()
+
+    def _list_notice(self, notice: str) -> None:
+        if notice:
+            self._mal.tell(notice)
+            self._invalidate()
+
+    def _watch_episode(self, anilist_id: int, episode: int) -> None:
+        self._mal.watch(anilist_id, episode, partial(self._tell_watched, self._tab))
+
+    def _tell_watched(self, tab: int, answer: WatchedAnswer) -> None:
+        with self._lock:
+            shown: bool = self._tab == tab and not self._stop.is_set()
+            if shown and tab == _Tab.FILES:
+                self._notify(answer.sentence)
+                self._notice_persistent = True
+            elif shown and self._anime is not None:
+                self._anime.note(answer.sentence)
+            elif answer.failed:
+                self._mal.tell(answer.sentence)
         self._invalidate()
 
     def _notify(self, message: str) -> None:
@@ -458,8 +530,8 @@ class StateController:
     def handle_key(self, key: str) -> StateResult:  # noqa: PLR0911
         """Navigate the shared list or submit one explicit action."""
         with self._lock:
-            if key == _AUTOMATION_KEY:
-                return self._action_key("o")
+            if self._finished or key == _AUTOMATION_KEY:
+                return self._key_after_end(key) if self._finished else self._action_key("o")
             logged: StateResult | None = None if self._log is None else self._log_key(key)
             if logged is not None:
                 return logged
@@ -481,10 +553,13 @@ class StateController:
                 return StateResult.CONTINUE
             if self._retry is not None:
                 return self._retry_key(key)
-            if self._tab == _Tab.ANIME and self._anime is not None:
+            if self._tab == _Tab.ANIME and self._anime is not None and not self._mal.editing:
                 return self._anime_key(key)
             if self._help:
                 return self._help_key(key)
+            if self._shows_list and self._taken_by_list(key):
+                self._invalidate()
+                return StateResult.CONTINUE
             if key == "undo" and self._acts_on_rows():
                 self._undo_now()
                 self._invalidate()
@@ -509,7 +584,7 @@ class StateController:
         view, pressed_at = self._delete_pressed
         now: float = time.monotonic()
         level: int = self._viewport()
-        if self._tab == _Tab.FILES and now - pressed_at < _DELETE_BURST_S and view != level:
+        if self._tab == _Tab.FILES and now - pressed_at < HELD_KEY_S and view != level:
             self._delete_pressed = (view, now)
             self._notify(_LIST_REPLACED)
             self._notice_persistent = True
@@ -697,7 +772,7 @@ class StateController:
 
     def _show_subscription_list(self, subscription_id: str | None, notice: str) -> None:
         with self._lock:
-            if self._stop.is_set():
+            if self._stop.is_set() or self._kept_by_form():
                 return
             self._switch_tab(_Tab.SUBSCRIPTIONS)
             self._subscription_target = subscription_id
@@ -783,15 +858,50 @@ class StateController:
             self._anime = controller
             controller.refresh_provider_locks(rows(self._snapshot.get("provider_locks")))
             controller.link_subscriptions(self._show_subscription_list, self._subscription_notice)
+            controller.link_list(
+                self._return_to_list,
+                self._list_notice,
+                self._mal.known,
+                self._mal.read_known,
+                self._mal.found_notice,
+            )
+
             controller.refresh_subscriptions(self._subscriptions, paused=self._automation_paused())
 
-    def suspend(self) -> None:
-        """Invalidate child completion navigation when the enclosing panel is hidden."""
+    def _key_after_end(self, key: str) -> StateResult:
+        if self._shows_list:
+            self._taken_by_list(key)
+        else:
+            self._mal.hush()
+        self._invalidate()
+        return StateResult.CONTINUE
+
+    @property
+    def _shows_list(self) -> bool:
+        return self._tab == _Tab.LIST or self._mal.editing
+
+    def _taken_by_list(self, key: str) -> bool:
+        if self._mal.editing and key.startswith(_CLICKED_TAB):
+            return self._kept_by_form()
+        return self._mal.handle(key)
+
+    def _kept_by_form(self) -> bool:
+        kept: bool = not self._mal.leave_form()
+        if kept:
+            self._invalidate()
+        return kept
+
+    def suspend(self) -> bool:
+        """Hide the panel without its pending navigation and answer whether no unsaved change on Lista keeps it."""
         with self._lock:
+            if self._kept_by_form():
+                return False
             self._library_target = None
             self._close_log()
+            self._mal.leave()
             if self._anime is not None:
                 self._anime.cancel()
+            return True
 
     def _switch_tab(self, tab: int) -> None:
         self._library_target = None
@@ -802,11 +912,14 @@ class StateController:
         self._close_log()
         self._view_generation += 1
         if self._tab == _Tab.ANIME and self._anime is not None:
-            if self._anime.in_subscriptions:
+            if self._anime.nested:
                 self._anime.leave_subscriptions()
             self._anime.cancel()
+        self._mal.leave()
         self._positions[self._tab] = self._selected
         self._tab = tab
+        if tab == _Tab.LIST:
+            self._mal.enter()
         self._selected = self._positions.get(tab, 0)
         if tab == _Tab.ANIME and self._anime is not None:
             self._anime.reread_episode_states()
@@ -826,7 +939,8 @@ class StateController:
         with self._lock:
             if event.event_type is MouseEventType.MOUSE_DOWN and not is_copy_press(event):
                 self._frame_press = self._anime is None or not self._anime.covers(event.position.y - self._anime_top)
-            if self._tab != _Tab.ANIME or self._anime is None or self._frame_press or self._log is not None:
+            over: bool = self._frame_press or self._log is not None or self._mal.editing
+            if self._tab != _Tab.ANIME or self._anime is None or over:
                 return None
             click: Click = self._anime.mouse(
                 MouseEvent(
@@ -836,6 +950,8 @@ class StateController:
                     event.modifiers,
                 )
             )
+            if click.kind is not ClickKind.NONE:
+                self._mal.call_off()
         self._invalidate()
         return click
 
@@ -849,6 +965,7 @@ class StateController:
                 self._retry is not None,
                 self._log is not None,
                 self._help,
+                *(self._mal.view_key() if self._shows_list else ()),
             )
 
     def place(self, index: int, anchor: int | None = None) -> None:
@@ -860,6 +977,8 @@ class StateController:
                 self._history_input.place(index, anchor)
             elif self._library_input is not None:
                 self._library_input.place(index, anchor)
+            elif self._tab == _Tab.LIST:
+                self._mal.place(index, anchor)
         self._invalidate()
 
     def select(self, index: int) -> bool:
@@ -867,7 +986,13 @@ class StateController:
         with self._lock:
             if self._log is not None:
                 return False
+            if self._shows_list:
+                if self._help or not self._mal.select(index):
+                    return False
+                self._invalidate()
+                return True
             if self._tab == _Tab.ANIME:
+                self._mal.call_off()
                 return self._anime is not None and self._anime.points_at(index)
             if self._retry is not None or self._help or not 0 <= index < len(self._entries(120)):
                 return False
@@ -888,13 +1013,17 @@ class StateController:
                 self._scroll_log(self._log_position() + direction * 3)
                 self._invalidate()
                 return
-            if self._tab == _Tab.ANIME:
+            if self._tab == _Tab.ANIME and not self._mal.editing:
                 if self._anime is not None:
                     self._anime.scroll(direction)
                 self._invalidate()
                 return
             if self._help:
                 self._help_offset = max(self._help_offset + direction * 3, 0)
+                self._invalidate()
+                return
+            if self._shows_list:
+                self._mal.scroll(direction)
                 self._invalidate()
                 return
             self._offsets[viewport] = max(self._offsets.get(viewport, 0) + direction * 3, 0)
@@ -910,10 +1039,16 @@ class StateController:
             self._invalidate()
             return StateResult.CONTINUE
         if key.casefold() in {"text:o", "text:k", "text:l"} and not anime.accepts_text:
+            self._mal.call_off()
             return self._action_key(key.casefold().removeprefix("text:"))
+        found: tuple[int | None, str] | None = anime.chosen_title()
+        if found is not None and self._mal.handle_found(key, *found):
+            self._invalidate()
+            return StateResult.CONTINUE
         result: AnimeResult = anime.handle_key(key)
         command: tuple[str, Mapping[str, object], int | None] | None = anime.take_subscription_command()
         playback: str | None = anime.take_playback()
+        watched: tuple[int, int] | None = anime.take_watched()
         retry: str | None = anime.take_retry()
         if retry is not None:
             self.show_processing()
@@ -927,6 +1062,11 @@ class StateController:
         if result is AnimeResult.SUBSCRIPTIONS:
             self._switch_tab(_Tab.SUBSCRIPTIONS)
             self._notify("")
+        if result is AnimeResult.LIST:
+            self._switch_tab(_Tab.LIST)
+            self._notify("")
+        if watched is not None:
+            self._watch_episode(*watched)
         if command is not None:
             self._subscription_command(*command)
         if playback is not None:
@@ -1139,7 +1279,10 @@ class StateController:
 
     def _file_action(self, key: str) -> None:
         episodes: list[Mapping[str, object]] = self._episodes()
-        if key not in {"open", "f", "d", "delete", "space", "a"} or self._selected >= len(episodes):
+        if key not in {"open", "e", "f", "d", "delete", "space", "a"} or self._selected >= len(episodes):
+            return
+        if key == "e":
+            self._mark_watched(episodes)
             return
         set_id: str = library_row_id(episodes[self._selected])
         listed: list[str] = [library_row_id(item) for item in episodes]
@@ -1155,6 +1298,14 @@ class StateController:
                 self._work(lambda session: self._show_details(session, set_id, generation))
             return
         self._work(lambda session: _open_episode(session, set_id, show_folder=key == "f"))
+
+    def _mark_watched(self, episodes: list[Mapping[str, object]]) -> None:
+        marked: list[Mapping[str, object]] = [item for item in episodes if library_row_id(item) in self._marks]
+        watched: tuple[int, int] | None = watched_episode(marked or [episodes[self._selected]])
+        self._notify(_NO_ENTRY_EPISODE if watched is None else MARKING_WATCHED)
+        self._notice_persistent = True
+        if watched is not None:
+            self._watch_episode(*watched)
 
     def _library(self, snapshot: Mapping[str, object] | None = None) -> list[Mapping[str, object]]:
         current: Mapping[str, object] = self._snapshot if snapshot is None else snapshot
@@ -1601,6 +1752,10 @@ class StateController:
             return
         if not isinstance(payload, Mapping):
             return
+        if event == "list_changed":
+            revision: object = payload.get("revision")
+            self._mal.changed(revision if isinstance(revision, int) else None)
+            return
         self._forward_anime(event, payload)
         if event == "control_problem":
             with self._lock:
@@ -1610,7 +1765,15 @@ class StateController:
         if event == "subscription_checked":
             self._receive_check(payload)
             return
+        if event == "state_changed" and payload.get("shutting_down"):
+            self._stop.set()
+            self._mal.end()
+            self._finished = True
+            self._invalidate()
+            return
         if event == "state_changed":
+            if not self._connected:
+                self._mal.changed()
             if not self._connected and self._anime is not None:
                 self._anime.refresh_offer()
             listing: Mapping[str, object] = session.command("subscriptions_list")
@@ -1668,9 +1831,6 @@ class StateController:
                 if self._note_stopped(payload) | self._note_ready(payload):
                     self._show_standing()
                 self._cancelled = self._unsettled_cancels(payload)
-                if payload.get("shutting_down"):
-                    self._finished = True
-                    self._stop.set()
         elif event == "run_event":
             self._receive_progress(session, decode_view(RunEvent, payload))
         self._invalidate()
@@ -1830,6 +1990,8 @@ class StateController:
 
     def cover(self) -> NativeImage | None:
         """Return the cover of the row the last frame placed beside its table, or None without a slot."""
+        if self._tab == _Tab.LIST:
+            return None if self._help or self._log is not None else self._mal.cover()
         anilist_id: int | None = self._cover_id
         if self._covers is None or anilist_id is None:
             return None
@@ -1866,6 +2028,11 @@ class StateController:
             return Text("\n").join([*heading, *body.split("\n", allow_blank=True)])
 
     def _table(self, columns: int, rows: int) -> Text | None:
+        if self._shows_list:
+            self._mal.enter()
+            notice: str = self._notice.rstrip(".") if self._tab == _Tab.LIST else ""
+            body: Text = self._mal.body(columns, max(rows - 1, 1), self._hovered, notice)
+            return self._pin_status(body, columns, rows)
         if self._tab == _Tab.SUBSCRIPTIONS:
             return self._subscription_body(columns, rows)
         return self._library_body(columns, rows) if self._tab == _Tab.FILES and self._details is None else None
@@ -2061,7 +2228,8 @@ class StateController:
     def _help_body(self, columns: int, rows: int) -> Text:
         width: int = max(columns - 4, 1)
         intro: tuple[str, ...] = (HISTORY_SPAN,) if self._tab == _Tab.PROGRESS and self._history_open else ()
-        lines: tuple[str, ...] = help_lines(self._actions().listed, width, intro=intro)
+        actions: ScreenActions = self._actions()
+        lines: tuple[str, ...] = help_lines(actions.listed, width, intro=intro, descriptions=actions.descriptions)
         footer: list[Text] = _keys(["Esc wróć", self._global_status(width)])
         area: int = rows - len(footer)
         visible: int = max(area - 2, 1)
@@ -2109,10 +2277,12 @@ class StateController:
             ]
         )
 
-    def _actions(self) -> ScreenActions:
+    def _actions(self) -> ScreenActions:  # noqa: PLR0911 - one answer for each screen
         if self._details is not None:
             chosen: LibraryFile | None = detail_file(self._details, self._selected)
             return detail_actions(openable=chosen is not None and chosen.identity is not None)
+        if self._tab == _Tab.LIST:
+            return self._mal.actions()
         if self._tab == _Tab.SUBSCRIPTIONS:
             return subscription_actions(self._selected_subscription(), loaded=bool(self._snapshot))
         if self._tab == _Tab.PROGRESS and self._history_open:
@@ -2256,7 +2426,9 @@ class StateController:
     def breadcrumb(self) -> tuple[str, ...]:
         """Return the breadcrumb levels above the shown content: only the log's own level over the whole-app log."""
         with self._lock:
-            return self._view_crumbs() if self._log is None else (_LOG_CRUMB,)
+            if self._log is not None:
+                return (_LOG_CRUMB,)
+            return () if self._mal.editing else self._view_crumbs()
 
     def _view_crumbs(self) -> tuple[str, ...]:
         if self._tab == _Tab.ANIME and self._anime is not None:

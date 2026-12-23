@@ -34,7 +34,9 @@ o niezgodności. Szczegóły:
 
 `anishift` bez podkomendy otwiera ekran startowy z czterema pozycjami:
 
-- **Panel** — główne okno z czterema zakładkami: Anime, Subskrypcje, Przetwarzanie i Biblioteka.
+- **Panel** — główne okno z pięcioma zakładkami: Anime, Lista, Subskrypcje, Przetwarzanie i Biblioteka. Lista
+  pokazuje twoje listy anime i mang z MyAnimeList (logowanie w Ustawieniach, w Połączeniach), a `anishift list` czyta je
+  i zmienia z wiersza poleceń.
 - **Ręczny** — wybór źródeł, wyniku i ustawień jednorazowego przebiegu.
 - **Ustawienia** — preferencje, silniki, modele, źródła pobierania i połączenia.
 - **Wyjście** — zamyka interfejs; przyjęta praca trwa dalej w rezydencie.
@@ -100,6 +102,47 @@ uv run anishift subs list        # subskrypcje, następny odcinek, ostatnie spra
 uv run anishift subs check ID    # sprawdź teraz jedną subskrypcję
 uv run anishift subs remove ID   # usuń jedną subskrypcję
 ```
+
+### Lista: twoja lista MyAnimeList
+
+Zakładka pokazuje twoje anime ze średnią MyAnimeList, twoją oceną, odcinkami, sezonem i typem. Każdą zmianę widać od
+razu, a na MyAnimeList trafia sama, także po przerwie bez sieci. **G** przełącza na mangi, manhwy i nowelki, gdzie te same
+klawisze liczą rozdziały, a formularz ma też tomy; następny panel znów otwiera się na anime.
+
+- **+** i **−** zmieniają liczbę obejrzanych odcinków o jeden. Ostatni odcinek ustawia Obejrzane, a **+** na tytule
+  planowanym, odłożonym albo porzuconym ustawia Oglądam.
+- **1**–**9** ustawiają ocenę, a **0** ustawia 10. **C** ustawia Obejrzane z pełną liczbą odcinków.
+- **Enter** otwiera formularz ze statusem, oceną i odcinkami, w którym widać wszystkie możliwości; zmieniają je strzałki,
+  cyfry i mysz. Wyjście z formularza zapisuje to, co widać, klawiszem **Esc** tak samo jak **Enter**, jako jedną zmianę,
+  którą cofa **Ctrl+Z**. Gdy tytuł zmieniono w międzyczasie na MyAnimeList, formularz pokazuje nowe wartości i najpierw
+  pyta. **Backspace** kasuje ocenę.
+- **Spacja** zaznacza tytuł, a **A** wszystkie pokazane, więc jeden klawisz zmienia je razem. Zmiana więcej niż
+  20 tytułów, także jej cofnięcie, pyta o drugie naciśnięcie. Przytrzymany klawisz sam nie odpowiada na takie pytanie.
+- **N** szuka w MyAnimeList; **Enter** na znalezionym tytule otwiera formularz, który go dodaje. **Esc** w formularzu bez
+  zmian niczego nie dodaje.
+- **Del** naciśnięte dwa razy usuwa tytuł z listy razem z jego datami i notatkami na MyAnimeList.
+- **Ctrl+Z** cofa ostatnią zmianę zrobioną tutaj, a potem wcześniejsze, do zamknięcia panelu. Przytrzymane cofa tylko
+  jedną. Tytuł zmieniony od tego czasu gdzie indziej zostaje, a tytuł z Obejrzane wraca zawsze z pełną liczbą, bo
+  innej MyAnimeList tam nie zapisuje.
+- Tytuł zmieniony w międzyczasie na telefonie zachowuje stan z telefonu: **+** nigdy nie obniża liczby, a **−**,
+  **Ctrl+Z** i dodanie nowego tytułu ustępują. Panel o tym mówi. Ocena, **C** i liczby z formularza zastępują starszą
+  zmianę.
+- **D** otwiera odcinki tytułu w zakładce Anime z zaznaczonymi trzema następnymi, których jeszcze nie masz; tam **D** je
+  pobiera.
+  **S** otwiera wybór, który dodaje subskrypcję. **Esc** wraca do tego samego tytułu.
+- **F** przełącza status, **T** kolejność, **/** szuka na twojej liście, a **R** czyta ją z MyAnimeList od nowa.
+
+Tytuły, w których pobrano dalszy odcinek, niż obejrzano, stoją na górze, także po usunięciu pliku. Nad nimi stoi z
+kreskami pobrany tytuł, którego nie ma na liście: **+** albo **Enter** go dodaje, a **Del** ukrywa. **E** na odcinku w
+Bibliotece i w odcinkach subskrypcji zaznacza go na MyAnimeList jako obejrzany. Nigdy nie obniża liczby, tytuł spoza
+listy dodaje, a cofa go **Ctrl+Z** na Liście. Samo pobranie ani usunięcie pliku nie zmienia listy.
+
+Zmieniony tytuł zostaje na swoim miejscu, dopóki nie zmienisz filtra albo kolejności, nie zaczniesz szukać albo nie
+wejdziesz na zakładkę ponownie.
+
+Wyniki wyszukiwania w zakładce Anime pokazują twoją ocenę i obejrzane odcinki przy każdym sezonie, który jest na twojej
+liście. **N** otwiera tam ten sam formularz dla tytułu pod kursorem, także spoza listy, a wyjście z niego wraca do tych
+samych wyników. Działa też na liście odcinków, dla ich tytułu. **Ctrl+Z** cofa tam to, co zmieniono klawiszem **N**.
 
 ### Przetwarzanie i Biblioteka
 

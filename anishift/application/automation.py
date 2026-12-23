@@ -211,7 +211,7 @@ from anishift.application.library import (
     unrecorded_set,
     unrecorded_set_id,
 )
-from anishift.application.mal_list import LIST_PREFIX, ListCommands, MalList
+from anishift.application.mal_list import LIST_PREFIX, ListCommands, MalList, local_entries
 from anishift.application.owner_actions import (
     FAILED_BEFORE,
     UNDONE_BATCH,
@@ -976,7 +976,6 @@ class _Preview:
     session_id: str | None
     rebuild: RebuildRequest | None
     shape: tuple[object, ...]
-    """Settings that shaped the graph, read before it was planned."""
     automatic: bool = False
     file_version: int = 0
     resume_run_id: str | None = None
@@ -984,10 +983,8 @@ class _Preview:
     retry: bool = True
     recipe: RecipePreferences = field(default_factory=RecipePreferences)
     fresh: ExecutionPlan | None = None
-    """Plan of a resumed run under the current settings, rebased onto its checkpoint again at admission."""
     interruptions: int = 0
     idle: frozenset[str] = frozenset()
-    """Finished groups of a resumed run that stay in its request but not in the plan handed to the coordinator."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -997,9 +994,7 @@ class _ResumeScope:
     groups: tuple[InspectedSourceGroup, ...]
     unfinished: frozenset[str]
     idle: frozenset[str]
-    """Finished groups that are gone, busy or taken over by a newer request."""
     left: frozenset[str]
-    """Unfinished groups that are gone, changed or taken over by a newer request."""
     changed: tuple[str, ...]
 
 
@@ -1509,6 +1504,7 @@ class AutomationOwner:
     def _start_mal_list(self) -> None:
         if self._mal_list is None:
             return
+        self._mal_list.follow(local_entries(self._state, self._series))
         self._mal_list.start(
             publish=lambda revision: self._publish(
                 {"event": "list_changed", "payload": {"revision": revision}}, terminal=False
@@ -2561,6 +2557,7 @@ class AutomationOwner:
                     "series": group.series,
                     "season": group.season,
                     "episode": group.episode,
+                    "entry_episode": group.entry_episode,
                     "anilist_id": group.anilist_id,
                     "entry_title": group.entry_title,
                     "title_source": group.title_source.value,
@@ -10204,6 +10201,8 @@ class AutomationOwner:
         self._request_series()
         self._request_covers()
         self._prune_covers()
+        if self._mal_list is not None:
+            self._mal_list.follow(local_entries(self._state, self._series))
         self._publish({"event": "state_changed", "payload": self._status()}, terminal=False)
 
     def _project_ready(self, groups: tuple[SourceGroup, ...]) -> None:

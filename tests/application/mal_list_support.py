@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -13,6 +14,7 @@ import httpx
 
 from anishift.application.mal_list import MalList, MalListStore
 from anishift.application.mal_list.types import EntryKey, ListRow, ListStatus, NoticeCode
+from anishift.services.catalog import ArmCatalog
 from anishift.services.http_requests import RequestControl
 from anishift.services.mal import (
     MalClient,
@@ -121,6 +123,10 @@ class MalServer:
         self.entered: threading.Event = threading.Event()
         self.gate: threading.Event = threading.Event()
         self.gate.set()
+        self.pairs: dict[int, int] = {}
+        self.asked: list[tuple[str, int]] = []
+        self.arm_down: bool = False
+        self.arm_broken: set[int] = set()
 
     def local_now(self) -> datetime:
         return datetime.fromtimestamp(self.now, UTC)
@@ -141,6 +147,8 @@ class MalServer:
         return None if entry is None else entry[_PARTS[key[0]][1]]
 
     def respond(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host == "arm.haglund.dev":
+            return self._pair(request)
         self.calls.append((request.method, request.url.path))
         if self.down:
             raise httpx.ConnectError("offline")
@@ -154,6 +162,17 @@ class MalServer:
             assert self.gate.wait(WAIT_S)
         self.step(f"after {request.method}")
         return response
+
+    def _pair(self, request: httpx.Request) -> httpx.Response:
+        number: int = int(request.url.params["id"])
+        self.asked.append((request.url.params["source"], number))
+        if self.arm_down or number in self.arm_broken:
+            raise httpx.ConnectError("offline")
+        if request.url.params["source"] == "anilist":
+            mal_id: int | None = self.pairs.get(number)
+            return httpx.Response(200, text=json.dumps(None if mal_id is None else {"myanimelist": mal_id}))
+        anilist_id: int | None = next((key for key, value in self.pairs.items() if value == number), None)
+        return httpx.Response(200, text=json.dumps(None if anilist_id is None else {"anilist": anilist_id}))
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         parts: list[str] = request.url.path.removeprefix("/v2/").split("/")
@@ -231,12 +250,18 @@ class World:
         control: RequestControl = RequestControl(
             httpx.MockTransport(self.server.respond), clock=lambda: self.server.now, sleep=self._sleep
         )
+        http: httpx.Client = httpx.Client(transport=control)
         self.session: BrowserSession = BrowserSession(
-            MalConnection(httpx.Client(transport=control), control), self.tokens, lambda: self.server.now
+            MalConnection(http, control), self.tokens, lambda: self.server.now
         )
         self.store: SteppedStore = SteppedStore(self.directory)
         self.list: MalList = MalList(
-            MalClient(self.session), self.session, self.store, clock=self.server.local_now, retry_s=retry_s
+            MalClient(self.session),
+            self.session,
+            self.store,
+            ArmCatalog(http),
+            clock=self.server.local_now,
+            retry_s=retry_s,
         )
         if started:
             self.start()

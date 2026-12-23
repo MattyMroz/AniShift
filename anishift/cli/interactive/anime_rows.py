@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Final
 
@@ -17,11 +17,13 @@ from anishift.application import (
     Franchise,
     FranchiseEntry,
     ListedEpisode,
+    ListRow,
     TitleCandidate,
     entry_title,
 )
 from anishift.cli.interactive.anime_state import AnimeRow
 from anishift.cli.interactive.anime_texts import IN_PROGRESS_HINT, RETRY_HINT, episode_state, safe
+from anishift.cli.interactive.mal_list_view import NO_VALUE, progress_text, score_text
 from anishift.cli.interactive.state_texts import state_word
 from anishift.cli.interactive.subscription_texts import SubscriptionDraft
 
@@ -64,8 +66,17 @@ _ENTRY_STATUSES: Final[dict[str, str]] = {
 """Airing labels referring only to the displayed entry."""
 
 
-def title_rows(candidates: Sequence[TitleCandidate]) -> tuple[AnimeRow, ...]:
-    """Return one row per title search result."""
+def _listed(mal_id: int | None, known: Mapping[int, ListRow] | None) -> tuple[str, str]:
+    if known is None:
+        return "", ""
+    row: ListRow | None = None if mal_id is None else known.get(mal_id)
+    return (NO_VALUE, NO_VALUE) if row is None else (score_text(row.listed), progress_text(row.title, row.listed))
+
+
+def title_rows(
+    candidates: Sequence[TitleCandidate], known: Mapping[int, ListRow] | None = None
+) -> tuple[AnimeRow, ...]:
+    """Return one row per title search result, with the owner's score and episodes when the list is *known*."""
     return tuple(
         AnimeRow(
             str(item.anilist_id),
@@ -73,13 +84,15 @@ def title_rows(candidates: Sequence[TitleCandidate]) -> tuple[AnimeRow, ...]:
             date=_year_label(item.year),
             kind=_format_label(item.format),
             status=_ENTRY_STATUSES.get(item.status.value, ""),
+            score=_listed(item.mal_id, known)[0],
+            progress=_listed(item.mal_id, known)[1],
         )
         for item in candidates
     )
 
 
-def entry_rows(entries: Sequence[FranchiseEntry]) -> tuple[AnimeRow, ...]:
-    """Return one row per franchise entry."""
+def entry_rows(entries: Sequence[FranchiseEntry], known: Mapping[int, ListRow] | None = None) -> tuple[AnimeRow, ...]:
+    """Return one row per franchise entry, with the owner's score and episodes when the list is *known*."""
     return tuple(
         AnimeRow(
             str(item.anilist_id),
@@ -87,6 +100,8 @@ def entry_rows(entries: Sequence[FranchiseEntry]) -> tuple[AnimeRow, ...]:
             date=_year_label(item.year),
             kind=_format_label(item.format),
             status=_ENTRY_STATUSES.get(item.status, ""),
+            score=_listed(item.mal_id, known)[0],
+            progress=_listed(item.mal_id, known)[1],
         )
         for item in entries
     )

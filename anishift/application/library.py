@@ -414,6 +414,7 @@ def name_series(
                 entry_title=entry.entry_title,
                 season=entry.season,
                 episode=entry.episode,
+                entry_episode=episode.number,
             )
         )
     return tuple(named)

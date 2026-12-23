@@ -70,8 +70,8 @@ OFFSET_FORMATS: Final[frozenset[str]] = frozenset({"TV", "TV_SHORT", "ONA"})
 """Formats counted into an episode offset; movies, specials, and OVAs are skipped."""
 
 _SEARCH_FIELDS: Final[str] = (
-    "id title { romaji english native } synonyms seasonYear startDate { year month day } season format episodes status"
-    " countryOfOrigin coverImage { extraLarge } relations { edges { relationType node { id episodes format } } }"
+    "id idMal title { romaji english native } synonyms seasonYear startDate { year month day } season format episodes"
+    " status countryOfOrigin coverImage { extraLarge } relations { edges { relationType node { id episodes format } } }"
 )
 """Candidate fields, the cover address and the direct relation edges read for every searched title."""
 
@@ -135,7 +135,7 @@ MAX_COVER_BYTES: Final[int] = 2 * 1024 * 1024
 """Largest cover file accepted from the CDN."""
 
 _FRANCHISE_FIELDS: Final[str] = (
-    "id type format status episodes countryOfOrigin seasonYear startDate { year month day }"
+    "id idMal type format status episodes countryOfOrigin seasonYear startDate { year month day }"
     " endDate { year month day } title { romaji english native } synonyms"
 )
 """Entry projection preserved at every franchise depth."""
@@ -626,6 +626,7 @@ def candidate_from_node(node: Mapping[str, Any]) -> TitleCandidate | None:
         start=premiere,
         country=_text(node.get("countryOfOrigin")) or None,
         cover_url=_cover_url(node),
+        mal_id=_number(node.get("idMal")),
     )
 
 

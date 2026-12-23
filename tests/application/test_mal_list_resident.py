@@ -10,9 +10,10 @@ from typing import Any, Final, cast, get_args
 import httpx
 import pytest
 from mal_list_support import NEW, SHOW, WAIT_S, World
+from test_library_series import _downloaded, _followed, _ready
 from typer.testing import CliRunner, Result
 
-from anishift.application import AppService, InspectedWorkspace
+from anishift.application import WATCH_STATE_FILE_NAME, AppService, InspectedWorkspace, WatchState, WatchStateStore
 from anishift.application.mal_list import ListCommands
 from anishift.application.mal_list.types import ListConnection
 from anishift.cli import watch as cli_watch
@@ -250,6 +251,45 @@ def test_event_carries_only_the_revision_and_a_lost_change_notifies(resident: _R
     assert all(isinstance(payload, dict) and list(payload) == ["revision"] for payload in changes)
 
 
+def test_downloads_of_the_owner_reach_the_list_also_when_their_files_are_gone(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.server.pairs = {501: NEW[1], 502: SHOW[1]}
+    state_dir: Path = tmp_path / "watch"
+    state_dir.mkdir()
+    WatchStateStore(state_dir / WATCH_STATE_FILE_NAME).save(
+        WatchState(
+            acquisitions=(_downloaded("a", 501, 3), _downloaded("b", 502, 7), _downloaded("c", 503, 1)),
+            ready_groups=(_ready("a", "Aoi - S01E03"), _ready("b", "Kuroi - S01E07"), _ready("c", "Lost - S01E01")),
+            subscriptions=(_followed(502, "Kuroi"),),
+        )
+    )
+    running: _Resident = _Resident(world, tmp_path)
+    monkeypatch.setattr(cli_watch, "watch_state_dir", lambda: running.state_dir)
+    try:
+        running.run("show")
+        world.wait(lambda: len(running.run("status")["unpaired"]) == 1)
+        shown: dict[int, dict[str, Any]] = {entry["title"]["mal_id"]: entry for entry in running.run("show")["entries"]}
+        assert shown[NEW[1]]["listed"] is None
+        assert (shown[NEW[1]]["local"]["downloaded"], shown[NEW[1]]["local"]["anilist_id"]) == (3, 501)
+        assert (shown[SHOW[1]]["local"]["downloaded"], shown[SHOW[1]]["local"]["subscribed"]) == (7, True)
+        assert running.run("status")["unpaired"] == ["Lost"]
+        client: ControlClient = running.client()
+        unlisted: Mapping[str, Any] = client.call("list_title", {"client_id": "panel", "kind": "anime", "mal_id": 13})
+        assert (unlisted["title"]["parts"], unlisted["listed"]) == (12, None)
+        assert client.call("list_pair", {"client_id": "panel", "mal_id": SHOW[1]}) == {"anilist_id": 502}
+        answer: Mapping[str, Any] = client.call("list_watched", {"client_id": "panel", "anilist_id": 501, "episode": 2})
+        assert _progress(answer["entries"][0]) == 2
+        with pytest.raises(ControlError) as refused:
+            client.call("list_watched", {"client_id": "panel", "anilist_id": 503, "episode": 1})
+        assert refused.value.reason == "no_pair"
+        client.close()
+        world.settled()
+        assert (world.server.progress(NEW), world.server.progress(SHOW)) == (2, 5)
+    finally:
+        running.stop()
+
+
 def test_repeated_command_identifier_changes_the_entry_once(world: World) -> None:
     world.start()
     world.read()
@@ -260,12 +300,69 @@ def test_repeated_command_identifier_changes_the_entry_once(world: World) -> Non
     assert world.progress(SHOW) == 6
 
 
+_STEP: Final[dict[str, object]] = {"mal_id": SHOW[1], "edit": {"step": 1}}
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "progress"),
+    [
+        ("list_change_many", {"kind": "anime", "changes": [_STEP]}, (6, None)),
+        ("list_add_many", {"kind": "anime", "changes": [{"mal_id": NEW[1], "edit": {"step": 1}}]}, (5, 1)),
+        ("list_remove_many", {"kind": "anime", "mal_ids": [SHOW[1]]}, (None, None)),
+        ("list_watched", {"anilist_id": 501, "episode": 9}, (9, None)),
+    ],
+)
+def test_repeated_change_of_many_entries_counts_once(
+    world: World, kind: str, payload: Mapping[str, object], progress: tuple[int | None, int | None]
+) -> None:
+    world.server.pairs = {501: SHOW[1]}
+    world.start()
+    world.read()
+    commands: ListCommands = ListCommands(world.list)
+    first: ControlResponse = commands.handle(ControlRequest("same", kind, payload))
+    assert first.ok
+    assert commands.handle(ControlRequest("same", kind, payload)) == first
+    world.settled()
+    assert (world.progress(SHOW), world.progress(NEW)) == progress
+    assert (world.server.progress(SHOW), world.server.progress(NEW)) == progress
+
+
+def test_remembered_answers_never_hold_the_whole_list_many_times(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("anishift.application.mal_list.commands._REMEMBERED_ROWS", 5)
+    world.start()
+    world.read()
+    commands: ListCommands = ListCommands(world.list)
+    for number in range(4):
+        commands.handle(ControlRequest(str(number), "list_change_many", {"kind": "anime", "changes": [_STEP]}))
+    assert list(commands._answers) == ["2", "3"]
+
+
+def test_shown_notices_are_forgotten_through_the_resident(resident: _Resident) -> None:
+    resident.run("show")
+    resident.world.server.refuse["PATCH", SHOW[1]] = 400
+    resident.run("set", "11", "--progress", "+1")
+    resident.world.wait(lambda: bool(resident.world.list.status().notices))
+    client: ControlClient = resident.client()
+    number: int = resident.world.list.status().notices[-1].number
+    assert client.call("list_notices_seen", {"client_id": "panel", "number": number})["notices"] == []
+    client.close()
+
+
 @pytest.mark.parametrize(
     ("kind", "payload", "code"),
     [
+        ("list_change_many", {"kind": "anime", "changes": []}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_change_many", {"kind": "anime", "changes": [_STEP, _STEP]}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_remove_many", {"kind": "anime", "mal_ids": [11, 11]}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_remove_many", {"kind": "anime", "mal_ids": [404]}, ControlErrorCode.REFUSED),
         ("list_change", {"kind": "anime"}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_change", {**_SHOW, "edit": {"status": "watching"}}, ControlErrorCode.INVALID_PAYLOAD),
         ("list_show", {"kind": "books"}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_pair", {}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_title", {"mal_id": 11}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_title", {"kind": "anime", "mal_id": 404}, ControlErrorCode.REFUSED),
+        ("list_watched", {"anilist_id": 501, "episode": "3"}, ControlErrorCode.INVALID_PAYLOAD),
+        ("list_watched", {"anilist_id": 501, "episode": 3}, ControlErrorCode.REFUSED),
         ("list_nothing", {}, ControlErrorCode.UNKNOWN_COMMAND),
         ("list_change", {**_SHOW, "edit": {"score": 11}}, ControlErrorCode.REFUSED),
     ],

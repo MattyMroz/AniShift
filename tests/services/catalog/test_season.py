@@ -74,7 +74,7 @@ def test_season_titles_two_pages_reads_every_title_with_its_fields() -> None:
     assert first.candidate.romaji == "Title 1"
     assert first.candidate.start == date(2027, 1, 9)
     assert first.candidate.cover_url == "https://s4.anilist.co/1.jpg"
-    assert first.mal_id == 1001
+    assert first.candidate.mal_id == 1001
     assert first.genres == ("Action", "Comedy")
     assert first.studios == ("Studio",)
     assert first.next_airing == EpisodeAiring(1, datetime.fromtimestamp(1_799_500_000, tz=UTC))
@@ -110,7 +110,7 @@ def test_season_titles_empty_fields_keeps_the_title(empty: dict[str, object]) ->
 
     assert title.candidate.format is None
     assert title.candidate.start is None
-    assert title.mal_id is None
+    assert title.candidate.mal_id is None
     assert title.genres == ()
     assert title.studios == ()
     assert title.next_airing is None
@@ -167,7 +167,11 @@ def test_season_titles_repeated_id_counts_once() -> None:
         _page([_node(1), _node(2)], more=True), _page([_node(2, idMal=None), _node(3)])
     )
 
-    assert [(title.candidate.anilist_id, title.mal_id) for title in titles] == [(1, 1001), (2, 1002), (3, 1003)]
+    assert [(title.candidate.anilist_id, title.candidate.mal_id) for title in titles] == [
+        (1, 1001),
+        (2, 1002),
+        (3, 1003),
+    ]
 
 
 @pytest.mark.unit

@@ -604,7 +604,7 @@ def _episode_draft(panel: StateController, owner: _Owner) -> None:
     owner.titles = (_title(1, TitleStatus.RELEASING),)
     with panel._lock:
         panel._adopt_subscriptions({}, [])
-    _keys(panel, "left", "text:slime", "enter", "text:s")
+    _keys(panel, "left", "left", "text:slime", "enter", "text:s")
     assert _anime(panel)._screen is _Screen.DRAFT
 
 
@@ -1023,7 +1023,7 @@ def test_enter_opens_the_subscription_details_with_header_targets_and_specials(
     specials: list[str] = [line for line in frame.splitlines() if "Dodatki tego sezonu" in line or "OVA" in line]
     assert len(specials) == 2
     assert all("[ ]" not in line for line in specials)
-    assert "Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · ? klawisze · Esc wróć" in frame
+    assert "Space zaznacz · D pobierz · B Blu-ray · W wstrzymaj · E obejrzane · ? klawisze · Esc wróć" in frame
     assert owner.numbers[-1] == (1, 2, 3, 4, 5, 6)
 
 
@@ -1043,7 +1043,7 @@ def test_the_details_status_row_stays_gray_for_every_state(
 
 def _highlighted(panel: StateController) -> str:
     rendered: Text = panel.render(120, 30)
-    tabs: int = rendered.plain.index("Anime · Subskrypcje")
+    tabs: int = rendered.plain.index("Anime · Lista")
     return next(
         rendered.plain[span.start : span.end]
         for span in rendered.spans
@@ -1063,7 +1063,7 @@ def test_details_opened_from_the_list_highlight_the_subscriptions_tab(panel: Sta
     ("opening", "tab"),
     [
         (("text:d", "text:slime", "enter", "text:s"), "Anime"),
-        (("left", "text:slime", "enter", "text:s"), "Anime"),
+        (("left", "left", "text:slime", "enter", "text:s"), "Anime"),
     ],
 )
 def test_a_draft_highlights_the_tab_it_was_opened_from(
@@ -1080,8 +1080,8 @@ def test_a_draft_highlights_the_tab_it_was_opened_from(
     [
         ("tab", _Tab.PROGRESS, "Przetwarzanie"),
         ("right", _Tab.PROGRESS, "Przetwarzanie"),
-        ("backtab", _Tab.ANIME, "Anime"),
-        ("left", _Tab.ANIME, "Anime"),
+        ("backtab", _Tab.LIST, "Lista"),
+        ("left", _Tab.LIST, "Lista"),
         ("escape", _Tab.SUBSCRIPTIONS, "Subskrypcje"),
     ],
 )
@@ -1331,7 +1331,7 @@ def test_the_draft_description_is_reachable_by_keyboard_in_a_short_terminal(pane
     assert any("jeszcze nieznane" in frame for frame in frames)
 
 
-@pytest.mark.parametrize(("key", "back"), [("backtab", ()), ("tab", ("backtab", "backtab"))])
+@pytest.mark.parametrize(("key", "back"), [("backtab", ("backtab",)), ("tab", ("backtab", "backtab", "backtab"))])
 def test_switching_tabs_from_an_open_range_closes_it_with_the_subscription_context(
     panel: StateController, owner: _Owner, key: str, back: tuple[str, ...]
 ) -> None:

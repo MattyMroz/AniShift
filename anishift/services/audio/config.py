@@ -45,17 +45,14 @@ class AudioConfig:
     narrator_sample_width: int = 2
     narrator_channels: int = 1
     narrator_over_source_lu: float = 7.5
-    """Integrated loudness of the narrator above the original audio while mixing."""
     voice_mix_offset_db: float = 0.0
     original_gain_db: float = 0.0
     timeline_policy: TimelinePolicy = TimelinePolicy.SERIALIZE
     normalization_concurrency: int = 16
     operation_timeout_s: float = 30.0
-    """Deadline for metadata probes and individual clip normalization."""
     shutdown_grace_s: float = 5.0
     flac_compression_level: int = 5
     render_timeout_s: float = 14_400.0
-    """Deadline for full-length rendering, packet scans, and decode validation."""
 
     def __post_init__(self) -> None:
         """Reject settings unsupported by the v1 audio contract."""

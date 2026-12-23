@@ -380,9 +380,11 @@ class ResidentSession:
         """Ask the owner to follow one airing season; a repeated *command_id* returns the first answer."""
         return self._call("subscription_add", {"anilist_id": anilist_id}, command_id=command_id)
 
-    def command(self, kind: str, payload: Mapping[str, object] | None = None) -> Mapping[str, object]:
-        """Send a validated user action through the owner's command boundary."""
-        return self._call(kind, payload)
+    def command(
+        self, kind: str, payload: Mapping[str, object] | None = None, *, timeout_s: float | None = None
+    ) -> Mapping[str, object]:
+        """Send a validated user action through the owner's command boundary, waiting up to *timeout_s*."""
+        return self._call(kind, payload, timeout_s=timeout_s)
 
     def observe(self, *, panel: bool = False) -> Iterator[Mapping[str, object]]:
         """Subscribe before reading the snapshot so concurrent progress is not lost."""
@@ -571,6 +573,7 @@ class ResidentSession:
         *,
         instance_id: str | None = None,
         command_id: str | None = None,
+        timeout_s: float | None = None,
     ) -> Mapping[str, object]:
         with self._lock:
             client: ControlClient = self._command_channel()
@@ -580,6 +583,7 @@ class ResidentSession:
                     {"client_id": self._client_id, **(payload or {})},
                     instance_id=instance_id,
                     command_id=command_id,
+                    timeout_s=timeout_s,
                 )
             except ControlError as error:
                 if error.connection_lost:

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
 from anishift.application.control_views import cached_adapter
+from anishift.application.mal_list.ids import Ids
 from anishift.application.mal_list.types import EntryKey, Notice, Pending
 from anishift.platform.private_dir import PrivateDirectoryError, restrict_directory
 from anishift.services.mal import MalEntry, MalKind
@@ -27,6 +28,9 @@ _COPY_FILE: Final[str] = "list.json"
 
 _QUEUE_FILE: Final[str] = "queue.json"
 """Changes MAL has not confirmed and the last notices."""
+
+_IDS_FILE: Final[str] = "ids.json"
+"""Pairs of MyAnimeList and AniList numbers and the downloaded titles outside the list."""
 
 _NOTICE_LIMIT: Final[int] = 20
 """Notices kept for a panel that was closed when they appeared."""
@@ -49,7 +53,7 @@ class ListCopy:
 
     account: int
     lists: Mapping[MalKind, KindCopy]
-    schema_version: Literal[1] = 1
+    schema_version: Literal[2] = 2
 
     def entries(self, kind: MalKind) -> Mapping[int, MalEntry]:
         """Return the entries of *kind*, none before its first reading."""
@@ -83,19 +87,25 @@ class Queue:
         """Return the waiting change of one entry."""
         return next((item for item in self.items if item.key == key), None)
 
-    def with_item(self, item: Pending) -> Queue:
-        """Return the queue with *item* in the place of the waiting change of the same entry."""
-        if self.find(item.key) is None:
-            return replace(self, items=(*self.items, item))
-        return replace(self, items=tuple(item if other.key == item.key else other for other in self.items))
+    def with_items(self, items: Iterable[Pending]) -> Queue:
+        """Return the queue with each of *items* in the place of the waiting change of the same entry."""
+        merged: dict[EntryKey, Pending] = {item.key: item for item in self.items}
+        merged |= {item.key: item for item in items}
+        return replace(self, items=tuple(merged.values()))
 
-    def without(self, key: EntryKey) -> Queue:
-        """Return the queue without the change of one entry."""
-        return replace(self, items=tuple(item for item in self.items if item.key != key))
+    def without(self, keys: Collection[EntryKey]) -> Queue:
+        """Return the queue without the changes of *keys*."""
+        return replace(self, items=tuple(item for item in self.items if item.key not in keys))
 
     def with_notice(self, notice: Notice) -> Queue:
         """Return the queue with one more notice, dropping the oldest above the limit."""
-        return replace(self, notices=(*self.notices, notice)[-_NOTICE_LIMIT:])
+        moment: int = int(notice.at.timestamp() * 1000)
+        number: int = max(moment, *(other.number + 1 for other in self.notices), 1)
+        return replace(self, notices=(*self.notices, replace(notice, number=number))[-_NOTICE_LIMIT:])
+
+    def seen(self, number: int) -> Queue:
+        """Return the queue without the notices up to *number*."""
+        return replace(self, notices=tuple(notice for notice in self.notices if notice.number > number))
 
 
 # ── Files ─────────────────────────────────────────────────────────────────────
@@ -131,6 +141,16 @@ class MalListStore:
         safe_replace(path, path.with_name(f"queue-damaged-{path.stat().st_mtime_ns}.json"))
         return None
 
+    def load_ids(self) -> Ids:
+        """Return the stored numbers, or none when the file is unusable; only the hidden titles are lost for good."""
+        try:
+            return cached_adapter(Ids).validate_json((self._directory / _IDS_FILE).read_bytes(), strict=True)
+        except FileNotFoundError:
+            return Ids()
+        except (OSError, ValueError) as error:
+            logger.warning("The numbers of downloaded titles are unusable", reason=type(error).__name__)
+            return Ids()
+
     def save_copy(self, copy: ListCopy) -> None:
         """Replace the copy in one step."""
         self._write(_COPY_FILE, cached_adapter(ListCopy).dump_json(copy))
@@ -139,10 +159,14 @@ class MalListStore:
         """Replace the queue in one step."""
         self._write(_QUEUE_FILE, cached_adapter(Queue).dump_json(queue))
 
+    def save_ids(self, ids: Ids) -> None:
+        """Replace the numbers in one step."""
+        self._write(_IDS_FILE, cached_adapter(Ids).dump_json(ids))
+
     def clear(self) -> None:
-        """Remove the queue and the copy."""
-        (self._directory / _QUEUE_FILE).unlink(missing_ok=True)
-        (self._directory / _COPY_FILE).unlink(missing_ok=True)
+        """Remove the queue, the copy and the numbers."""
+        for name in (_QUEUE_FILE, _COPY_FILE, _IDS_FILE):
+            (self._directory / name).unlink(missing_ok=True)
 
     def _write(self, name: str, data: bytes) -> None:
         path: Path = self._directory / name

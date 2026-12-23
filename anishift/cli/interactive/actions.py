@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 from rich.cells import cell_len
@@ -33,6 +34,9 @@ MORE: Final[str] = "? klawisze"
 _DESCRIPTION_MIN: Final[int] = 24
 """Fewest cells the description column keeps beside its key; below that it moves under the key."""
 
+HELD_KEY_S: Final[float] = 0.7
+"""Longest gap between presses of one held or hammered key, longer than the slowest keyboard repeat delay."""
+
 ACTION_NOTICES: Final[frozenset[str]] = frozenset({"Ctrl+Z cofnij", "P pobierz ponownie"})
 """Key hints a notice may end with, clickable like the footer."""
 
@@ -54,6 +58,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("Enter", "pobierz mimo to"): "Pobiera wydanie mimo niepewności, że to właściwy odcinek",
     ("Enter", "sprawdź wynik"): "Sprawdza wynik ostatniej partii pobrań",
     ("Space", "zaznacz"): "Zaznacza wiersz, żeby D, Del albo P objęło kilka naraz",
+    ("E", "obejrzane"): "Zaznacza na liście MyAnimeList odcinek jako obejrzany; liczby nigdy nie obniża",
     ("D", "pobierz"): "Pobiera zaznaczone odcinki albo wybrane wydanie",
     ("D", "szczegóły"): "Pokazuje pliki wybranego odcinka",
     ("B", "Blu-ray"): "Włącza albo wyłącza pierwszeństwo Blu-ray i remux",
@@ -73,7 +78,11 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("P", "pobierz ponownie"): "Otwiera wydania do ponownego pobrania odcinka",
     ("/", "szukaj"): "Otwiera wyszukiwarkę",
     ("F", "folder"): "Pokazuje plik w Eksploratorze",
+    ("F", "filtr"): "Pokazuje następny status listy z liczbą wpisów",
+    ("T", "sortowanie"): "Zmienia kolejność listy",
+    ("R", "odśwież"): "Czyta listę z MyAnimeList od nowa",
     ("I", "wydania"): "Pokazuje wydania wybranego odcinka",
+    ("N", "na listę"): "Otwiera status, ocenę i odcinki tytułu na liście MyAnimeList; tytuł spoza niej dodaje",
     ("Z", "zakres"): "Zaznacza odcinki po numerach, np. 1-5",
     ("A", "wszystkie"): "Zaznacza albo odznacza wszystkie wiersze",
     ("S", "subskrybuj"): "Dodaje subskrypcję tego sezonu",
@@ -88,6 +97,9 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
 }
 """One sentence on what each key does, shown beside it in the ? help."""
 
+_NO_DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType({})
+"""Descriptions of a screen that uses the shared ones."""
+
 
 @dataclass(frozen=True, slots=True)
 class ScreenActions:
@@ -95,6 +107,7 @@ class ScreenActions:
 
     footer: tuple[Action, ...] = ()
     more: tuple[Action, ...] = ()
+    descriptions: Mapping[Action, str] = _NO_DESCRIPTIONS
 
     @property
     def listed(self) -> tuple[Action, ...]:
@@ -119,8 +132,15 @@ def pack_footer(segments: Sequence[str], width: int) -> tuple[str, ...]:
     return pack_keys(segments, width, optional=optional)
 
 
-def help_lines(actions: Sequence[Action], width: int, *, intro: Sequence[str] = ()) -> tuple[str, ...]:
+def help_lines(
+    actions: Sequence[Action],
+    width: int,
+    *,
+    intro: Sequence[str] = (),
+    descriptions: Mapping[Action, str] = _NO_DESCRIPTIONS,
+) -> tuple[str, ...]:
     """List the actions of this screen and of every screen as a table of key, action and what it does."""
+    described: dict[Action, str] = {**_DESCRIPTIONS, **descriptions}
     sections: tuple[tuple[str, Sequence[Action]], ...] = (("Ten ekran", actions), ("Wszędzie", EVERYWHERE))
     keys: int = max(cell_len(key) for _title, rows in sections for key, _label in rows)
     labels: int = max(cell_len(label) for _title, rows in sections for _key, label in rows)
@@ -129,14 +149,14 @@ def help_lines(actions: Sequence[Action], width: int, *, intro: Sequence[str] = 
         if not rows:
             continue
         lines.append(title)
-        for key, label in rows:
-            lines.extend(_help_row(key, label, keys, labels, width))
+        for action in rows:
+            lines.extend(_help_row(action, described.get(action, ""), keys, labels, width))
     return tuple(lines)
 
 
-def _help_row(key: str, label: str, keys: int, labels: int, width: int) -> list[str]:
+def _help_row(action: Action, description: str, keys: int, labels: int, width: int) -> list[str]:
+    key, label = action
     lead: str = f"  {key}{' ' * (keys - cell_len(key))}  {label}{' ' * (labels - cell_len(label))}  "
-    description: str = _DESCRIPTIONS.get((key, label), "")
     room: int = width - cell_len(lead)
     if not description or room < _DESCRIPTION_MIN:
         rows: list[str] = [_cropped(lead.rstrip(), width)]
