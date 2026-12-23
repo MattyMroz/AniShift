@@ -15,6 +15,7 @@ from unittest.mock import Mock
 import pytest
 from loguru import logger as loguru_logger
 
+from anishift.cli.interactive.state_texts import refusal_text
 from anishift.platform import local_control
 from anishift.platform.local_control import (
     INSTANCE_FILE_NAME,
@@ -795,6 +796,7 @@ def test_a_client_over_the_connection_limit_is_refused(tmp_path: Path) -> None:
         server.close()
 
     assert refusal.value.code is ControlErrorCode.REFUSED
+    assert refusal_text(refusal.value) == "Za dużo otwartych okien AniShift · zamknij jedno z nich"
 
 
 def test_a_handler_fault_is_answered_without_dropping_the_channel(tmp_path: Path) -> None:
