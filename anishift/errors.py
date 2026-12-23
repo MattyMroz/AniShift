@@ -17,6 +17,7 @@ __all__ = [
     "MediaProbeError",
     "PlanningError",
     "RunConflictError",
+    "ToolsUnavailableError",
     "TransientError",
     "UnsupportedMediaError",
     "WorkflowError",
@@ -177,6 +178,10 @@ class PlanningError(WorkflowError):
 
 class ExecutionError(WorkflowError):
     """Raised when an execution contract cannot be fulfilled safely."""
+
+
+class ToolsUnavailableError(ExecutionError):
+    """Raised when the media tools every file needs are missing or refused by the system."""
 
 
 class RunConflictError(WorkflowError):

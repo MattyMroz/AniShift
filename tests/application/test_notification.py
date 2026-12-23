@@ -35,7 +35,7 @@ from test_service import _service
 import anishift.application.automation as automation_module
 import anishift.application.episode_fonts as episode_fonts_module
 import anishift.application.watch as watch_module
-from anishift.application.artifacts import SourceGroup
+from anishift.application.artifacts import Artifact, ArtifactLifetime, SourceGroup
 from anishift.application.automation import AutomationOwner, _NotificationTarget
 from anishift.application.cancellation import CancellationToken
 from anishift.application.control import (
@@ -67,7 +67,15 @@ from anishift.application.intents import (
     RunMode,
 )
 from anishift.application.library import file_identity
-from anishift.application.planning import ExecutionPlan, PlanTask, RunSettingsSnapshot, TaskKind, TaskState
+from anishift.application.planning import (
+    ExecutionPlan,
+    GroupPlan,
+    PlanProblem,
+    PlanTask,
+    RunSettingsSnapshot,
+    TaskKind,
+    TaskState,
+)
 from anishift.application.ready import ReadyMove, ReadyStore
 from anishift.application.recovery import RunJournal
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE, ArtifactSnapshot, TaskResult
@@ -80,6 +88,7 @@ from anishift.cli.interactive.state_library import library_rows
 from anishift.cli.interactive.state_processing import download_progress, failure_reason
 from anishift.cli.resident import ResidentSession
 from anishift.config.presets import AutoPresetFile
+from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
 from anishift.errors import ErrorCode, ErrorContext, ExecutionError, MediaProbeError
 from anishift.platform import tray as tray_module
@@ -92,6 +101,8 @@ from anishift.platform.local_control import (
     control_endpoint,
 )
 from anishift.platform.tray import TrayIcon, _Message
+from anishift.services.media._errors import process_probe_error
+from anishift.services.media._process import ProcessExecutionError, ProcessFailureReason
 from anishift.services.media.types import MediaCatalog
 from anishift.services.translation.types import FileTranslation
 
@@ -980,6 +991,368 @@ def test_an_interrupted_run_that_is_not_resumed_is_reported_once_with_its_cause(
 
     assert messages == [("Materiał do sprawdzenia", _NOT_RESUMED[cause])]
     assert [item.state for item in store.load().requests] == [RequestState.FAILED]
+
+
+def _auto_store(root: Path) -> WatchStateStore:
+    store: WatchStateStore = WatchStateStore(root / ".control" / "state.json")
+    store.save(WatchState(policy=AutomationPolicy(auto_enabled=True, retry_delays_s=(0,))))
+    return store
+
+
+def _waits_for(owner: AutomationOwner, videos: int) -> bool:
+    return owner._on_owner(
+        lambda: owner._library is not None and not owner._library.pending_paths and len(owner._unsubtitled) == videos
+    )
+
+
+@pytest.mark.parametrize(
+    ("folder", "count", "expected"),
+    [
+        (".", 1, "01.mkv: brak napisów tekstowych, dołóż plik .ass albo .srt o tej samej nazwie"),
+        ("subs", 1, "01.mkv: brak napisów tekstowych, dołóż plik .ass albo .srt o tej samej nazwie"),
+        (".", 12, "12 filmów bez napisów tekstowych, dołóż do każdego plik .ass albo .srt o tej samej nazwie"),
+    ],
+)
+def test_videos_without_subtitles_share_one_notice_also_across_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str, count: int, expected: str
+) -> None:
+    (tmp_path / folder).mkdir(exist_ok=True)
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    monkeypatch.setattr(automation_module, "SUBTITLE_NOTICE_S", 3600.0)
+    store: WatchStateStore = _auto_store(tmp_path)
+    videos: list[Path] = [tmp_path / folder / f"{index:02d}.mkv" for index in range(1, count + 1)]
+    heard: list[object] = []
+    for attempt in range(2):
+        service: AppService = _service(
+            tmp_path, FakeTranslationService(), inspector=WorkspaceInspector(FakeMediaProbe())
+        )
+        with _notifications(service, store) as (owner, frames, _opened):
+            for video in videos if attempt == 0 else ():
+                video.write_bytes(b"fake media")
+                owner.files_changed(DirectoryChange(paths=(video,)))
+            _reconcile_automatic(owner)
+            assert _await(partial(_waits_for, owner, count if attempt == 0 else 0))
+            assert (owner._on_owner(lambda: owner._unsubtitled_at) is None) is (attempt == 1)
+            if attempt == 0:
+                owner._on_owner(lambda: setattr(owner, "_unsubtitled_at", 0.0))
+            assert _await(lambda: owner._on_owner(lambda: owner._unsubtitled_at is None))
+            _reconcile_automatic(owner)
+            heard.extend(_attention(frames))
+
+    assert len(store.load().notified) == count
+    assert heard == [expected]
+
+
+@pytest.mark.parametrize("change", ["subtitled", "removed", "paused"])
+def test_a_video_that_got_its_subtitles_vanished_or_waits_for_auto_is_not_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    monkeypatch.setattr(automation_module, "SUBTITLE_NOTICE_S", 3600.0)
+    video: Path = tmp_path / "One.mkv"
+    video.write_bytes(b"fake media")
+    service: AppService = _service(tmp_path, FakeTranslationService(), inspector=WorkspaceInspector(FakeMediaProbe()))
+    with _notifications(service, _auto_store(tmp_path)) as (owner, frames, _opened):
+        _reconcile_automatic(owner)
+        assert owner._on_owner(lambda: owner._unsubtitled_at) is not None
+        if change == "subtitled":
+            write_text_source(tmp_path / "One.srt", "1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+        if change == "removed":
+            assert _await(partial(_unlinked, video))
+        if change == "paused":
+            assert owner.handle(_request("set_auto", {"enabled": False}, command_id="pause")).ok
+        else:
+            _reconcile_automatic(owner)
+        owner._on_owner(lambda: setattr(owner, "_unsubtitled_at", 0.0))
+        assert _await(lambda: owner._on_owner(lambda: owner._unsubtitled_at is None))
+
+    assert [message for message in _attention(frames) if "napisów" in str(message)] == []
+
+
+_TOOLS_NOTICE: str = "Praca stoi: nie da się uruchomić FFmpeg albo MKVToolNix, próbuję dalej co 5 min"
+
+
+class _Tools:
+    def __init__(self) -> None:
+        self.broken: threading.Event = threading.Event()
+        self.refused: list[bool] = []
+
+    def read(self) -> bool:
+        self.refused.append(self.broken.is_set())
+        return not self.refused[-1]
+
+    def prepare(self, _discovery: object, _cancel: CancellationToken) -> None:
+        if not self.read():
+            raise ExecutionError(context=ErrorContext(code=ErrorCode.NETWORK_ERROR, message="download failed"))
+
+
+class _BlockedProbe(FakeMediaProbe):
+    def __init__(self, tools: _Tools) -> None:
+        self.tools: _Tools = tools
+
+    def identify(self, path: Path, *, cancel: CancellationToken, timeout_s: float) -> MediaCatalog:
+        if not self.tools.read():
+            raise process_probe_error(path, "mkvmerge", ProcessExecutionError(ProcessFailureReason.START_FAILED))
+        return super().identify(path, cancel=cancel, timeout_s=timeout_s)
+
+
+@pytest.fixture
+def quick_scans(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    defaults: dict[str, Any] = cast("dict[str, Any]", AutomationOwner.__init__.__kwdefaults__)
+    monkeypatch.setitem(defaults, "scan_interval_s", 0.01)
+
+
+@pytest.mark.usefixtures("quick_scans")
+@pytest.mark.parametrize("blocked", [False, True])
+def test_missing_tools_are_reported_once_and_work_starts_by_itself_once_they_are_back(
+    tmp_path: Path, *, blocked: bool
+) -> None:
+    tools: _Tools = _Tools()
+    tools.broken.set()
+    for name in ("One", "Two"):
+        write_media_source(tmp_path / f"{name}.mkv")
+    service: AppService = _service(
+        tmp_path,
+        FakeTranslationService(),
+        inspector=WorkspaceInspector(_BlockedProbe(tools) if blocked else FakeMediaProbe()),
+        prepare_workspace=None if blocked else tools.prepare,
+    )
+    with _notifications(service, _auto_store(tmp_path)) as (owner, frames, _opened):
+        owner.files_changed(DirectoryChange(reconcile=True))
+        assert _await(lambda: len(tools.refused) >= 12)
+        started: int = len(owner.state.requests)
+        heard: list[object] = _attention(frames)
+        tools.broken.clear()
+        assert _await(lambda: len(owner.state.requests) == 2)
+
+    assert started == 0
+    assert heard == [_TOOLS_NOTICE]
+
+
+@pytest.mark.usefixtures("quick_scans")
+def test_work_cut_by_a_missing_tool_waits_for_it_and_then_repeats_only_its_step(
+    narration: Callable[..., _Narration], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work: _Narration = narration(ErrorCode.BINARY_NOT_FOUND)
+    tools: _Tools = _Tools()
+    compose: Callable[..., None] = AppService.__init__
+    execute: Callable[..., TaskResult] = _UnsteadyStep.execute
+
+    def with_tools(service: AppService, **options: Any) -> None:
+        compose(service, prepare_workspace=tools.prepare, **options)
+
+    def losing_the_tool(step: _UnsteadyStep, task: PlanTask, *others: Any) -> TaskResult:
+        if step.voice.failures and task.kind is TaskKind.SYNTHESIZE_SPEECH:
+            tools.broken.set()
+        return execute(step, task, *others)
+
+    monkeypatch.setattr(AppService, "__init__", with_tools)
+    monkeypatch.setattr(_UnsteadyStep, "execute", losing_the_tool)
+    monkeypatch.setattr(AutomationOwner, "_step_delays", lambda _owner: (0.01,))
+    with work.running() as (owner, frames):
+        work.failed(owner, 1)
+        assert _await(lambda: tools.refused[-6:] == [True] * 6)
+        work.pass_time(owner, 600)
+        held: int = work.spoken
+        tools.broken.clear()
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+
+    assert (held, work.spoken) == (1, 2)
+    assert work.voice.calls.count(TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert _attention(frames) == [_TOOLS_NOTICE]
+
+
+def test_work_that_never_gets_its_tool_back_is_reported_with_the_tool_to_install(
+    narration: Callable[..., _Narration],
+) -> None:
+    work: _Narration = narration(*[ErrorCode.BINARY_NOT_FOUND] * 4)
+    with work.running() as (owner, frames):
+        for attempt, minutes in enumerate((10, 30, 60), start=1):
+            work.failed(owner, attempt)
+            work.pass_time(owner, minutes)
+        work.failed(owner, 4)
+        assert _await(
+            lambda: (
+                _attention(frames)
+                == ["Book.txt: brakuje FFmpeg albo MKVToolNix, uruchom „anishift setup” i naciśnij P"]
+            )
+        )
+        work.pass_time(owner, 6000)
+
+    assert work.spoken == 4
+
+
+_VOICE_KEY_NOTICE: str = "Praca stoi: brak klucza ElevenLabs, dodaj go w Ustawienia → Połączenia"
+
+_TRANSLATION_KEY_NOTICE: str = "Praca stoi: brak klucza usługi tłumaczenia, dodaj go w Ustawienia → Połączenia"
+
+
+def _use(service: AppService, preferences: UserSettings, secrets: Mapping[str, Any]) -> None:
+    def reload() -> None:
+        service._settings = Settings(_env_file=None, **secrets)
+        service.save_settings(preferences)
+
+    service.reload_preferences = reload  # type: ignore[method-assign]
+    reload()
+
+
+@pytest.mark.parametrize(
+    ("preferences", "secrets", "expected"),
+    [
+        (
+            UserSettings(tts_engine="elevenlabs", tts_voice_id="chosen"),
+            {"elevenlabs_api_key": "key"},
+            _VOICE_KEY_NOTICE,
+        ),
+        (
+            UserSettings(translation_engine="deepl", tts_engine="edge"),
+            {"deepl_api_key": "key"},
+            _TRANSLATION_KEY_NOTICE,
+        ),
+        (
+            UserSettings(translation_engine="llm", llm_provider="openrouter", tts_engine="edge"),
+            {"openrouter_api_keys": ("key",)},
+            _TRANSLATION_KEY_NOTICE,
+        ),
+    ],
+)
+def test_a_missing_service_key_stops_auto_before_any_paid_step_and_is_reported_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preferences: UserSettings,
+    secrets: Mapping[str, Any],
+    expected: str,
+) -> None:
+    monkeypatch.setattr(watch_module, "QUIET_S", 0.0)
+    (tmp_path / "audiobook").mkdir()
+    for name in ("One", "Two", "Three"):
+        write_text_source(tmp_path / "audiobook" / f"{name}.txt", "Zdanie do przeczytania.")
+    store: WatchStateStore = _auto_store(tmp_path)
+    voice: _UnsteadyVoice = _UnsteadyVoice()
+    heard: list[object] = []
+    for attempt in range(2):
+        service: AppService = _real_service(tmp_path, handler_factory=voice)
+        _use(service, preferences, {})
+        with _notifications(service, store, ready=False) as (owner, frames, _opened):
+            _reconcile_automatic(owner)
+            _reconcile_automatic(owner)
+            assert owner.state.requests == ()
+            assert len(owner.state.notified) == 1
+            heard.extend(_attention(frames))
+            if attempt == 0:
+                continue
+            _use(service, preferences, secrets)
+            assert owner.handle(_request("reload_settings", command_id="key")).ok
+            assert _await(lambda: [item.state for item in owner.state.requests] == [RequestState.SUCCEEDED] * 3)
+            assert not [key for key in owner.state.notified if key[0] == "settings"]
+
+    assert heard == [expected]
+
+
+def _interrupted_after_translation(work: _Narration) -> str:
+    work.voice.held = threading.Event()
+    with work.running() as (owner, _frames):
+        assert work.voice.held.wait(_TIMEOUT_S)
+        dying: WatchState = owner.state
+        run_id: str = dying.requests[0].request_id
+        document: dict[str, object] = json.loads(work.store.run_path(run_id).read_bytes())
+    document["inflight"] = []
+    work.store.run_path(run_id).write_text(json.dumps(document), encoding="utf-8")
+    work.store.save(dying)
+    work.voice.held = None
+    return run_id
+
+
+def _finished_steps(work: _Narration, run_id: str) -> list[object]:
+    document: dict[str, Any] = json.loads(work.store.run_path(run_id).read_bytes())
+    return [item["kind"] for item in document["done"]]
+
+
+def _until_published(work: _Narration, kind: TaskKind) -> int:
+    calls: list[TaskKind] = work.voice.calls
+    return calls[: calls.index(TaskKind.PUBLISH_ARTIFACT)].count(kind)
+
+
+def _blocked(plan: ExecutionPlan) -> ExecutionPlan:
+    group: GroupPlan = plan.groups[0]
+    problem: PlanProblem = PlanProblem("audio_source_missing", "No audio", group.group_id)
+    sources: tuple[Artifact, ...] = tuple(item for item in plan.artifacts if item.lifetime is ArtifactLifetime.SOURCE)
+    identifiers: tuple[str, ...] = tuple(item.artifact_id for item in sources)
+    stopped: GroupPlan = replace(group, artifact_ids=identifiers, task_ids=(), problems=(problem,))
+    return ExecutionPlan((stopped,), sources, (), (problem,))
+
+
+def test_an_interrupted_run_its_new_plan_refuses_keeps_its_paid_steps_and_is_reported_once(
+    narration: Callable[..., _Narration], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work: _Narration = narration()
+    run_id: str = _interrupted_after_translation(work)
+    done: list[object] = _finished_steps(work, run_id)
+    replan: Callable[..., ExecutionPlan] = AppService.replan
+    heard: list[object] = []
+    with monkeypatch.context() as patched:
+        patched.setattr(AppService, "replan", lambda *groups, **options: _blocked(replan(*groups, **options)))
+        for _attempt in range(2):
+            with work.running() as (owner, frames):
+                assert _await(lambda: owner.state.requests[0].state is RequestState.FAILED)
+                _reconcile_automatic(owner)
+                heard.extend(_attention(frames))
+    kept: list[object] = _finished_steps(work, run_id)
+    with work.running() as (owner, _frames):
+        preview: ControlResponse = owner.handle(
+            _request(
+                "resume_preview",
+                {"client_id": "p", "group_ids": list(owner.state.requests[0].group_ids)},
+                command_id="resume",
+            )
+        )
+        assert preview.ok, preview
+        assert owner.handle(
+            _request("start", {"client_id": "p", "preview_id": preview.result["preview_id"]}, command_id="start")
+        ).ok
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+
+    assert TaskKind.TRANSLATE_SUBTITLES in done
+    assert kept == done
+    assert _until_published(work, TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert heard == ["Book.txt: ustawienia albo pliki nie pozwalają dokończyć pracy, popraw je i naciśnij P"]
+
+
+@pytest.mark.parametrize("repeated", [False, True])
+def test_unfinished_work_waits_for_its_missing_key_and_then_finishes_without_paying_again(
+    narration: Callable[..., _Narration], *, repeated: bool
+) -> None:
+    work: _Narration = narration(*([ErrorCode.TIMEOUT] if repeated else []))
+    run_id: str
+    if repeated:
+        with work.running() as (owner, _frames):
+            run_id = work.failed(owner, 1).request_id
+        work.now += timedelta(minutes=10)
+    else:
+        run_id = _interrupted_after_translation(work)
+    done: list[object] = _finished_steps(work, run_id)
+    preferences: UserSettings = UserSettings(tts_engine="elevenlabs", tts_voice_id="chosen")
+    service: AppService = _real_service(work.root, handler_factory=work.voice)
+    _use(service, preferences, {})
+    with _notifications(service, work.store, ready=False, clock=lambda: work.now) as (owner, frames, _opened):
+        _reconcile_automatic(owner)
+        assert _await(lambda: bool(_attention(frames)))
+        _reconcile_automatic(owner)
+        waiting: ProcessingRequest = owner.state.requests[0]
+        kept: list[object] = _finished_steps(work, run_id)
+        spoken: int = work.spoken
+        _use(service, preferences, {"elevenlabs_api_key": "key"})
+        assert owner.handle(_request("reload_settings", command_id="key")).ok
+        assert _await(lambda: owner.state.requests[0].state is RequestState.SUCCEEDED)
+        heard: list[object] = _attention(frames)
+
+    assert waiting.state is (RequestState.FAILED if repeated else RequestState.PAUSED)
+    assert TaskKind.TRANSLATE_SUBTITLES in done
+    assert kept == done
+    assert _until_published(work, TaskKind.TRANSLATE_SUBTITLES) == 1
+    assert _until_published(work, TaskKind.SYNTHESIZE_SPEECH) == spoken + 1
+    assert heard == [_VOICE_KEY_NOTICE]
 
 
 @pytest.mark.parametrize("terminal", [RequestState.FAILED, RequestState.PARTIAL])

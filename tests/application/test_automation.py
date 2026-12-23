@@ -1474,6 +1474,7 @@ def _real_service(
     acquisition: AcquisitionService | None = None,
     polish_wait_h: int = 0,
     handler_factory: ExecutionHandlerFactory | None = None,
+    settings: Settings | None = None,
 ) -> AppService:
     def unused(
         run_root: Path,
@@ -1485,7 +1486,7 @@ def _real_service(
 
     return AppService(
         workspace_root=tmp_path,
-        settings=Settings(_env_file=None),
+        settings=Settings(_env_file=None) if settings is None else settings,
         user_settings=UserSettings(subscription_polish_wait_h=polish_wait_h),
         inspector=WorkspaceInspector(DefaultMediaProbe()),
         handler_factory=unused if handler_factory is None else handler_factory,
@@ -2666,7 +2667,8 @@ class _FailingTranslation:
 def test_a_resumed_run_translates_with_the_engine_chosen_after_it_failed(tmp_path: Path) -> None:
     write_text_source(_library_dir(tmp_path) / "Episode.txt", "Text")
     translation: _FailingTranslation = _FailingTranslation()
-    service: AppService = _real_service(tmp_path, handler_factory=translation)
+    keys: Settings = Settings(_env_file=None, gemini_api_keys=("key",), openrouter_api_keys=("key",))
+    service: AppService = _real_service(tmp_path, handler_factory=translation, settings=keys)
     service.save_settings(UserSettings(translation_engine="llm", llm_provider="gemini", llm_provider_model_id="flash"))
     store: WatchStateStore = WatchStateStore(tmp_path / WATCH_STATE_FILE_NAME)
     owner: AutomationOwner = _owner(service, store)
@@ -2838,7 +2840,9 @@ def test_a_failed_row_names_its_failed_step_and_code_and_keeps_the_step_after_a_
     source.parent.mkdir(exist_ok=True)
     write_text_source(source, "Zdanie do przeczytania.")
     service: AppService = _real_service(
-        tmp_path, handler_factory=lambda run_root, plan, groups: _FailingStep(run_root, kind, code)
+        tmp_path,
+        handler_factory=lambda run_root, plan, groups: _FailingStep(run_root, kind, code),
+        settings=Settings(_env_file=None, gemini_api_keys=("key",)),
     )
     service.save_settings(settings)
     store: WatchStateStore = WatchStateStore(tmp_path / WATCH_STATE_FILE_NAME)

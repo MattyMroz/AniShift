@@ -1093,6 +1093,53 @@ def test_a_series_title_with_nothing_usable_waits_visibly_without_stopping_the_r
     assert _root_files(setup) == set()
 
 
+@pytest.mark.parametrize("down", [False, True])
+def test_an_episode_without_a_usable_name_is_reported_once_also_across_a_restart(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch, *, down: bool
+) -> None:
+    monkeypatch.setattr(automation_module, "NAME_NOTICE_S", 0.0)
+    setup.catalogue.english = "???"
+    setup.catalogue.romaji = "???"
+    setup.catalogue.down = down
+    notices: list[str] = []
+    monkeypatch.setattr(
+        AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
+    )
+    with _running(setup) as owner:
+        _download(setup, owner)
+        _until(lambda: bool(notices))
+    with _running(setup) as owner:
+        _until(lambda: _status(owner)["reason"] == EpisodeReason.EPISODE_NAME_WAITING)
+        polled: int = setup.network.info_calls
+        _until(lambda: setup.network.info_calls > polled + 5)
+
+    reason: str = (
+        "AniList od 30 min nie podaje tytułu, odcinek czeka na nazwę, próbuję dalej"
+        if down
+        else "z tytułu na AniList nie da się ułożyć nazwy pliku, odcinek czeka w folderze pobierania"
+    )
+    assert len(notices) == 1
+    assert notices[0].endswith(f": {reason}")
+    assert _root_files(setup) == set()
+
+
+def test_an_episode_whose_catalogue_answers_soon_is_named_without_a_notice(
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup.catalogue.down = True
+    notices: list[str] = []
+    monkeypatch.setattr(
+        AutomationOwner, "_publish_notification", lambda _owner, _title, message, _target: notices.append(message)
+    )
+    with _running(setup) as owner:
+        _download(setup, owner)
+        _until(lambda: len(setup.catalogue.franchised) > 3)
+        setup.catalogue.down = False
+        _until(lambda: _settled(owner))
+
+    assert notices == []
+
+
 def test_a_name_taken_again_after_an_ordinal_moves_the_set_to_the_next_ordinal(
     setup: _Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:

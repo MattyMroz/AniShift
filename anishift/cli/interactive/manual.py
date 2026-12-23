@@ -133,6 +133,8 @@ _PROBLEM_MESSAGES: Final[dict[str, str]] = {
     "subtitle_selection_invalid": "Wybrane napisy są niedostępne lub nieprawidłowe",
     "subtitle_selection_missing": "Wybrany rodzaj napisów wymaga wskazania źródła",
     "subtitle_source_missing": "Brak zgodnego źródła napisów",
+    "translation_key_missing": "Brak klucza usługi tłumaczenia · Ustawienia → Połączenia",
+    "tts_key_missing": "Brak klucza ElevenLabs · Ustawienia → Połączenia",
     "video_missing": "Brak prawidłowego źródła wideo",
 }
 """Polish presentation of common planner problems."""

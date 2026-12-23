@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final
 
 from anishift.application.artifacts import Artifact, ArtifactLifetime, ArtifactState
@@ -38,6 +39,15 @@ class TaskKind(StrEnum):
     COMPOSE_MP4 = "compose_mp4"
     COMPOSE_COVER = "compose_cover"
     PUBLISH_ARTIFACT = "publish_artifact"
+
+
+MISSING_KEY_PROBLEMS: Final[Mapping[TaskKind, str]] = MappingProxyType(
+    {
+        TaskKind.TRANSLATE_SUBTITLES: "translation_key_missing",
+        TaskKind.SYNTHESIZE_SPEECH: "tts_key_missing",
+    }
+)
+"""Blocking plan problem of each task kind whose chosen service has no key."""
 
 
 def resource_family(kind: TaskKind) -> str:  # noqa: PLR0911 - one return per family keeps the closed mapping visible
@@ -193,6 +203,7 @@ class RunSettingsSnapshot:
     voice_mix_offset_db: float = 0.0
     original_gain_db: float = 0.0
     sign_narration: str = "off"
+    missing_keys: frozenset[TaskKind] = frozenset()
 
     def __post_init__(self) -> None:
         _validate_profile_settings(self)

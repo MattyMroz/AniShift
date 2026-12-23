@@ -44,6 +44,7 @@ from anishift.application.intents import (
     TranslationAction,
 )
 from anishift.application.planning import (
+    MISSING_KEY_PROBLEMS,
     ExecutionPlan,
     GroupPlan,
     PlanProblem,
@@ -1874,6 +1875,8 @@ class _GroupPlanner:
     ) -> None:
         if not produces:
             return
+        if kind in self.settings.missing_keys:
+            self._problem(MISSING_KEY_PROBLEMS[kind], "The chosen service needs a key before this work can start")
         task_id: str = _task_id(self.group.group_id, kind, variant)
         dependencies: tuple[str, ...] = tuple(
             sorted(
