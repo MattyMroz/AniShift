@@ -56,7 +56,8 @@ Czysta warstwa produktu i use case'ów współdzielona przez CLI i testy.
 - Ponowienie (P) i wznowienie po restarcie to jedna droga: `AppService.replan` planuje zapisane intencje
   niedokończonych grup na bieżących ustawieniach (tylko z plików przyjętych w checkpoincie; grupa skończona zostaje z
   checkpointu), a `RunJournal.rebase` (`recovery.rebase_plan`) zostawia z listy `done` checkpointu tylko krok, który
-  świeży plan ma identyczny (bez `depends_on`) i którego wejścia są źródłami albo wynikami zostawionych kroków. Bez
+  świeży plan ma identyczny (bez `depends_on`) i którego wejścia są źródłami albo wynikami zostawionych kroków. Nagranie
+  z manifestem, którego nie da się odczytać, a potrzebuje go pozostały krok, nie jest gotowe i powstaje od nowa. Bez
   zmiany ustawień wynik równa się dziennikowi; zmiana profilu audio robi od nowa MIX i dalej, zmiana języka extract i
   dalej, zmiana modelu czy silnika niczego gotowego nie unieważnia. `_admit` rebazuje dziennik ponownie z
   `_Preview.fresh`, a `STALE_PREVIEW` porównuje tylko taski. Zmiana ustawienia kształtującego graf

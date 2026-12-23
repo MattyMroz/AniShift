@@ -8,15 +8,19 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from anishift.application.artifacts import Artifact, ArtifactLifetime, ArtifactState
+from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState
 from anishift.application.control_views import cached_adapter
 from anishift.application.planning import ExecutionPlan, PlanTask
 from anishift.application.results import ProducedArtifact, TaskResult
+from anishift.application.tts_handler import load_narration_manifest
 from anishift.errors import AniShiftError, ExecutionError
+from anishift.utils.logger import get_logger
 from anishift.utils.safe_fs import safe_replace
 
 if TYPE_CHECKING:
     from anishift.application.ready import ReadyMove
+
+logger = get_logger(__name__)
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -261,8 +265,17 @@ class RunJournal:
             raise
 
     def rebase(self, fresh: ExecutionPlan) -> None:
-        """Take *fresh* as the graph, keeping each finished step it plans identically, until `persist` saves it."""
+        """Take *fresh* as the graph, keeping each finished step it plans identically, until `persist` saves it.
+
+        A finished recording whose manifest a remaining step cannot read is made again.
+        """
         plan, done = rebase_plan(self.plan, self._checkpoint.done, fresh)
+        unreadable: frozenset[str] = _unreadable_recordings(plan)
+        if unreadable:
+            usable: tuple[PlanTask, ...] = tuple(
+                task for task in self._checkpoint.done if unreadable.isdisjoint(task.produces)
+            )
+            plan, done = rebase_plan(self.plan, usable, fresh)
         ready: frozenset[str] = frozenset(
             artifact.artifact_id for artifact in plan.artifacts if artifact.state is ArtifactState.READY
         )
@@ -449,6 +462,26 @@ def rebase_plan(
         ),
     )
     return plan, tuple(kept.values())
+
+
+def _unreadable_recordings(plan: ExecutionPlan) -> frozenset[str]:
+    required: frozenset[str] = frozenset(artifact_id for task in plan.tasks for artifact_id in task.requires)
+    unreadable: set[str] = set()
+    for artifact in plan.artifacts:
+        if artifact.kind is not ArtifactKind.TTS_MANIFEST or artifact.artifact_id not in required:
+            continue
+        if artifact.state is not ArtifactState.READY or artifact.path is None:
+            continue
+        try:
+            load_narration_manifest(artifact.path)
+        except ExecutionError as error:
+            unreadable.add(artifact.artifact_id)
+            logger.warning(
+                "Finished recording has an unreadable manifest and is made again",
+                group_id=artifact.group_id,
+                cause=type(error.__cause__).__name__,
+            )
+    return frozenset(unreadable)
 
 
 def _remaining(plan: ExecutionPlan, result: TaskResult) -> ExecutionPlan:

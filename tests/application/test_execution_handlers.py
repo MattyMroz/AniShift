@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import subprocess
 import threading
@@ -49,7 +50,7 @@ from anishift.application.intents import (
     RequestOrigin,
     RunMode,
 )
-from anishift.application.planner import plan_auto, plan_manual
+from anishift.application.planner import plan_auto, plan_manual, replan
 from anishift.application.planning import (
     ExecutionPlan,
     GroupPlan,
@@ -1610,6 +1611,97 @@ def test_confirmed_absence_restarts_before_real_composition_without_retranslatio
     assert {stream["codec_type"] for stream in json.loads(probe.stdout)["streams"]} == {"video"}
     assert not (tmp_path / "episode.displayed.pl.ass").exists()
     assert not RunJournal.load(journal_path).plan.tasks
+
+
+def _without_speed_up(manifest: Path) -> None:
+    payload: dict[str, list[dict[str, object]]] = json.loads(manifest.read_bytes())
+    for clip in payload["clips"]:
+        del clip["speed_up_percent"]
+    manifest.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _cut_short(manifest: Path) -> None:
+    manifest.write_bytes(manifest.read_bytes()[:40])
+
+
+def _left_alone(manifest: Path) -> None:
+    assert manifest.is_file()
+
+
+@pytest.mark.integration
+@requires_binaries(Binary.FFMPEG, Binary.FFPROBE)
+@pytest.mark.parametrize(("change", "recordings"), [(_without_speed_up, 2), (_cut_short, 2), (_left_alone, 1)])
+def test_a_run_stopped_before_the_mix_records_again_only_when_its_manifest_cannot_be_read(
+    tmp_path: Path, change: Callable[[Path], None], recordings: int
+) -> None:
+    inspected: InspectedSourceGroup = _subtitle_branch_group(tmp_path, "spoken")
+    settings: RunSettingsSnapshot = replace(_settings(), audio_output_profile="wav")
+    preset: AutoPreset = AutoPreset("voice", "Voice", ProductIntent(frozenset({ProductKind.NARRATION_AUDIO})))
+    plan: ExecutionPlan = plan_auto((inspected,), preset, settings)
+    run_root: Path = tmp_path / "tmp" / "stopped"
+    journal_path: Path = tmp_path / "stopped.json"
+    journal: RunJournal = RunJournal.create(journal_path, plan, run_root)
+    with RunSession(run_root) as initial_session:
+        initial_session.preserve()
+    tts: Mock = Mock()
+    tts.synthesize.side_effect = lambda batch, **kwargs: _synthesize_pcm_batch(batch, tmp_path)
+    mixer: Mock = Mock()
+    mixer.render.side_effect = lambda request, **kwargs: _render_pcm_clip(request)
+    handlers: ExecutionHandlers = ExecutionHandlers(
+        ExtractionTaskHandler(_ExtractionService(), run_root=run_root, timeout_s=30.0),
+        lambda _: SubtitleTaskHandler(run_root=run_root),
+        lambda _: TranslationTaskHandler(_TranslationService(), run_root=run_root),
+        tts=lambda _: TtsTaskHandler(tts, run_root=run_root, group_ranks={"group-1": 0}),
+        audio=lambda _: AudioTaskHandler(mixer, Mock(), run_root=run_root),
+        publish=PublishTaskHandler(run_root=run_root, source_groups={"group-1": inspected.source}),
+    )
+    store: ArtifactStore = ArtifactStore(plan.artifacts, {"group-1": run_root / "group-1"})
+
+    def commit(action: Callable[[], None]) -> bool:
+        action()
+        return True
+
+    for task in itertools.takewhile(lambda item: item.kind is not TaskKind.MIX_NARRATION, plan.tasks):
+        output: TaskResult = handlers.execute(
+            task, store.snapshot(task), settings, NeverCancelledToken(), _ProgressSink()
+        )
+        if task.kind is TaskKind.SYNTHESIZE_SPEECH:
+            change(output.outputs[0].path)
+        journal.prepare(task, output)
+        journal.committed(store.register(task, output, commit))
+    warnings: list[Record] = []
+    sink: int = loguru_logger.add(lambda message: warnings.append(message.record), level="WARNING")
+    try:
+        restored: RunJournal = RunJournal.load(journal_path)
+        restored.rebase(replan((inspected,), restored.plan, settings))
+        restored.persist()
+    finally:
+        loguru_logger.remove(sink)
+    with RunSession(run_root, resume=True) as session:
+        coordinator: GraphCoordinator = GraphCoordinator(lambda: settings)
+        try:
+            result: RunResult = coordinator.submit(
+                RunRequest(
+                    "stopped",
+                    restored.plan,
+                    session,
+                    handlers,
+                    NeverCancelledToken(),
+                    _RunEventSink(),
+                    journal=restored,
+                )
+            ).result(timeout=10.0)
+        finally:
+            coordinator.close()
+
+    assert result.succeeded
+    assert (tmp_path / "episode.wav").stat().st_size > 0
+    assert tts.synthesize.call_count == recordings
+    mixer.render.assert_called_once()
+    assert not RunJournal.load(journal_path).plan.tasks
+    assert [record["extra"]["group_id"] for record in warnings if "unreadable manifest" in record["message"]] == [
+        "group-1"
+    ] * (recordings - 1)
 
 
 def _write_pcm_clip(path: Path) -> None:
