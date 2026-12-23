@@ -234,6 +234,19 @@ def test_layout_dialogue_leaves_a_line_no_layout_can_hold_to_the_wrapping_of_the
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("speakers", [(_TRANSLATION * 2, "Tak."), ("Tak.", _TRANSLATION * 2)])
+def test_layout_dialogue_keeps_each_speaker_on_an_own_line_when_the_player_wraps(speakers: tuple[str, str]) -> None:
+    profile: RenderProfile = _profile(size=110.0)
+    event: SSAEvent = SSAEvent(text="x")
+
+    layout: DialogueLayout = layout_dialogue(event, " ".join(f"– {line}" for line in speakers), profile)
+
+    shown: str = wrap_text(event, layout.text, profile)
+    assert layout.text.split(r"\N") == [f"– {line}" for line in speakers]
+    assert max(measure_text(event, shown, profile).line_widths) <= profile.play_res_x
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(("words", "too_long"), [(MAX_DIALOGUE_WORDS, False), (MAX_DIALOGUE_WORDS + 1, True)])
 def test_layout_dialogue_lays_out_a_line_up_to_the_word_limit(words: int, too_long: bool) -> None:
     text: str = " ".join(["słowo"] * words)

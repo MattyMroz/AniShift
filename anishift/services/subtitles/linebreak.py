@@ -25,10 +25,13 @@ from anishift.services.subtitles.text import (
     visible_text,
 )
 from anishift.text.boundaries import BREAKABLE_SPACES
+from anishift.text.gaps import DASHES
 from anishift.text.markers import strip_span_markers
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pysubs2 import SSAEvent, SSAStyle
 
     from anishift.services.subtitles.geometry import RenderProfile, TextBox
@@ -87,8 +90,19 @@ def layout_dialogue(event: SSAEvent, text: str, profile: RenderProfile | None) -
     untagged: bool = pieces is None or len(changes) != len(words) - 1
     if len(words) > 1 and max(box.line_widths, default=0.0) > profile.play_res_x:
         logger.warning("Dialogue line left unbroken, because its layout leaves the screen", words=len(words))
-        return DialogueLayout(_with_wrap(event, tagged, profile), chosen.flags, box.status == "approximate", untagged)
+        turns: str = reflow_visible_text(tagged, _speaker_turns(chosen.lines))
+        return DialogueLayout(_with_wrap(event, turns, profile), chosen.flags, box.status == "approximate", untagged)
     return DialogueLayout(laid_out, chosen.flags, box.status == "approximate", untagged)
+
+
+def _speaker_turns(lines: Sequence[str]) -> tuple[str, ...]:
+    turns: list[str] = []
+    for line in lines:
+        if turns and not (line[:1] in DASHES and turns[0][:1] in DASHES):
+            turns[-1] += " " + line
+        else:
+            turns.append(line)
+    return tuple(turns)
 
 
 def tagged_line(event: SSAEvent, text: str, profile: RenderProfile | None) -> str:
