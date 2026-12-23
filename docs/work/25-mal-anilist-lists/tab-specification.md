@@ -82,14 +82,14 @@ wierszu pod kursorem.
   możliwości, a wybrana jest niebieska:
 
   ```text
-    The Apothecary Diaries Season 3
+                   The Apothecary Diaries Season 3
 
   ❯ Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
     Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
     Odcinki   −  0/12 +
   ```
 
-  `↑↓` wybiera wiersz, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Blok stoi na środku i
+  `↑↓` wybiera wiersz, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Tytuł i blok stoją na środku i
   żadna zmiana wartości go nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. W wąskim oknie możliwości
   łamią się pod swoją kolumną, a gdy brakuje wierszy, widać samą wybraną; w najniższym oknie tylko tyle wierszy, ile się
   mieści, zawsze z wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,

@@ -767,7 +767,7 @@ def test_the_form_shows_every_choice_in_one_column_and_lights_the_chosen_ones(pa
     panel.handle_key("enter")
 
     assert _block(panel, 120) == [
-        " " * 29 + "Alpha",
+        " " * 57 + "Alpha",
         " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
         " " * 29 + "Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
         " " * 29 + "Odcinki   \u2212  2/13 +",

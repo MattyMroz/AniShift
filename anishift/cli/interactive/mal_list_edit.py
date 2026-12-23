@@ -892,7 +892,7 @@ def render_form(form: EntryForm, columns: int, rows: int, message: str, *, askin
             [Text(line.value, style="brand_accent")] if line.options else painted
             for line, painted in zip(lines, values, strict=True)
         ]
-    title: Text = mark_inert(Text(f"  {fit(form.title, max(columns - left - 3, 1))}", style="white_bold"))
+    title: Text = mark_inert(Text(fit(form.title, max(columns - 2, 1)), style="white_bold"))
     painted_rows: list[list[Text]] = [
         _form_row(line, row, painted, label_cells, pointed=row == form.row)
         for row, (line, painted) in enumerate(zip(lines, values, strict=True))
@@ -900,8 +900,9 @@ def render_form(form: EntryForm, columns: int, rows: int, message: str, *, askin
     block: list[Text] = _fitted_block(title, painted_rows, budget, form.row)
     content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
     for painted_line in block:
-        painted_line.truncate(max(columns - left - 1, 1))
-        painted_line.pad_left(left)
+        indent: int = (columns - title.cell_len) // 2 if painted_line is title else left
+        painted_line.truncate(max(columns - indent - 1, 1))
+        painted_line.pad_left(indent)
         content.append_text(painted_line)
         content.append("\n")
     return with_footer(content, (*(Text(line, style="gray") for line in told), *hints), columns, rows)
