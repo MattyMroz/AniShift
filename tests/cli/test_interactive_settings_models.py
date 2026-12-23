@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from conftest import memory_settings_store
 
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.planning import ExecutionPlan
@@ -52,7 +53,7 @@ def _service(
         user_settings=preferences or UserSettings(),
         inspector=WorkspaceInspector(DefaultMediaProbe()),
         handler_factory=_unused_handler,
-        settings_saver=saved.append,
+        settings_store=memory_settings_store(saved.append),
         catalog_loader=_catalog,
         env_file=tmp_path / "unused.env",
     )

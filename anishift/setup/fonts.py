@@ -5,11 +5,10 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
-from anishift.config.user_settings import UserSettings, load_user_settings, save_user_settings
+from anishift.config.user_settings import UserSettings, load_user_settings, update_user_settings
 from anishift.paths import external_dir
 from anishift.setup.installer import ResourceResult
 from anishift.utils.logger import get_logger
@@ -55,8 +54,12 @@ def install_fonts() -> ResourceResult:
         logger.warning("Font repository unavailable", tool=command[0], code=done.returncode)
         return ResourceResult("fonts", "skipped", "font repository not available to this account")
     font: Path = root / DIALOGUE_FONT
-    settings: UserSettings = load_user_settings()
-    if not settings.dialogue_font_file and font.is_file():
-        save_user_settings(replace(settings, dialogue_font_file=str(font)))
+    if not load_user_settings().dialogue_font_file and font.is_file():
+        update_user_settings(UserSettings(), lambda stored: _choose_font(stored, font))
     logger.info("Font repository ready", tool=command[0])
     return ResourceResult("fonts", "installed", "font repository ready")
+
+
+def _choose_font(settings: UserSettings, font: Path) -> None:
+    if not settings.dialogue_font_file:
+        settings.dialogue_font_file = str(font)

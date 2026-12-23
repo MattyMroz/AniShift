@@ -31,6 +31,7 @@ from anishift.config.user_settings import (
     load_user_settings,
     save_user_settings,
     tts_profile_key,
+    update_user_settings,
 )
 from anishift.config.workspace import (
     DEFAULT_SUBDIRS,
@@ -77,4 +78,5 @@ __all__ = [
     "setting_catalog",
     "tts_profile_key",
     "update_env_value",
+    "update_user_settings",
 ]

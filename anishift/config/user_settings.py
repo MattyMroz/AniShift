@@ -6,11 +6,14 @@ import json
 import math
 import re
 import warnings
+from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Final, Literal
 
 from anishift.application.planning import SIGN_NARRATION_MODES
 from anishift.paths import config_path
+from anishift.platform.process_lock import locked_file
 from anishift.services.audio.types import AudioCodecProfile
 from anishift.services.llm.config import API_KEY_MODES, ApiKeyMode
 from anishift.services.llm.engines import available_engine_ids as available_llm_engine_ids
@@ -51,6 +54,7 @@ __all__ = [
     "OutputVariant",
     "ProcessingOrderPolicy",
     "SettingsSchemaWarning",
+    "SettingsStore",
     "TtsVoiceProfileSettings",
     "UserSettings",
     "config_path",
@@ -58,6 +62,7 @@ __all__ = [
     "load_user_settings",
     "save_user_settings",
     "tts_profile_key",
+    "update_user_settings",
 ]
 
 logger = get_logger(__name__)
@@ -855,20 +860,25 @@ def _migrate_schema(raw: dict[str, Any]) -> bool:
     return True
 
 
-def load_user_settings() -> UserSettings:  # noqa: PLR0915 - explicit tolerant field validation
-    """Load panel preferences, falling back to defaults."""
+SettingsStore = Callable[[UserSettings, Callable[[UserSettings], None]], UserSettings]
+"""Applies one change to the stored preferences and returns what was saved."""
+
+
+def load_user_settings(fallback: UserSettings | None = None) -> UserSettings:  # noqa: PLR0915 - field validation
+    """Load panel preferences, taking from *fallback*, or the defaults, everything the file cannot give."""
+    kept: UserSettings = UserSettings() if fallback is None else deepcopy(fallback)
     path = config_path()
     if not path.is_file():
-        logger.debug("User settings missing; defaults selected")
-        return UserSettings()
+        logger.debug("User settings missing; fallback selected")
+        return kept
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except OSError, UnicodeDecodeError, json.JSONDecodeError:
-        logger.warning("User settings unreadable; defaults selected")
-        return UserSettings()
+        logger.warning("User settings unreadable; fallback selected")
+        return kept
     if not isinstance(raw, dict) or not _migrate_schema(raw):
-        logger.warning("User settings schema invalid; defaults selected")
-        return UserSettings()
+        logger.warning("User settings schema invalid; fallback selected")
+        return kept
 
     legacy_model = raw.get("llm_model")
     if "llm_provider_model_id" not in raw and isinstance(legacy_model, str):
@@ -914,12 +924,18 @@ def load_user_settings() -> UserSettings:  # noqa: PLR0915 - explicit tolerant f
     _clean_tts_bitrate(filtered)
     _clean_finite_number(filtered, "narrator_over_source_lu")
     _clean_finite_number(filtered, "original_gain_db")
-    filtered["tts_voice_profiles"] = _load_voice_profiles(filtered.get("tts_voice_profiles"))
-    filtered["elevenbytes_custom_voices"] = _load_custom_voices(filtered.get("elevenbytes_custom_voices"))
+    if isinstance(filtered.get("tts_voice_profiles"), dict):
+        filtered["tts_voice_profiles"] = _load_voice_profiles(filtered["tts_voice_profiles"])
+    else:
+        filtered.pop("tts_voice_profiles", None)
+    if isinstance(filtered.get("elevenbytes_custom_voices"), list):
+        filtered["elevenbytes_custom_voices"] = _load_custom_voices(filtered["elevenbytes_custom_voices"])
+    else:
+        filtered.pop("elevenbytes_custom_voices", None)
     _clean_string(filtered, "composition_quality_preset", _COMPOSITION_PRESETS)
     _clean_language_tuple(filtered, "audio_language_priority")
     _clean_language_tuple(filtered, "subtitle_language_priority")
-    settings = UserSettings(**filtered)
+    settings = replace(kept, **filtered)
     logger.debug(
         "User settings loaded",
         translation_engine=settings.translation_engine,
@@ -932,6 +948,21 @@ def load_user_settings() -> UserSettings:  # noqa: PLR0915 - explicit tolerant f
 
 def save_user_settings(settings: UserSettings) -> None:
     """Persist panel preferences atomically to ``config/settings.json``."""
+    with locked_file(config_path()):
+        _write_user_settings(settings)
+
+
+def update_user_settings(current: UserSettings, change: Callable[[UserSettings], None]) -> UserSettings:
+    """Apply *change* to the stored preferences and save them, with *current* for whatever the file cannot give."""
+    with locked_file(config_path()):
+        stored: UserSettings = load_user_settings(current)
+        change(stored)
+        stored.__post_init__()
+        _write_user_settings(stored)
+    return stored
+
+
+def _write_user_settings(settings: UserSettings) -> None:
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized: dict[str, Any] = asdict(settings)

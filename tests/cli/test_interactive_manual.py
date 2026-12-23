@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from conftest import memory_settings_store
 
 from anishift.application import (
     AppService,
@@ -61,7 +62,7 @@ def _controller(tmp_path: Path) -> ManualController:
         handler_factory=unused,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
     )
     preset: AutoPreset = AutoPreset("manual", "Manual", ProductIntent(frozenset({ProductKind.FULL_PL})))
     return ManualController(service, service.discover(), preset, lambda: None)
@@ -165,7 +166,7 @@ def _audiobook_controller(tmp_path: Path) -> ManualController:
         handler_factory=unused,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
     )
     preset: AutoPreset = AutoPreset("manual", "Manual", ProductIntent(frozenset({ProductKind.NARRATION_AUDIO})))
     return ManualController(service, service.discover(), preset, lambda: None)
@@ -227,7 +228,7 @@ def _text_audiobook_controller(tmp_path: Path) -> ManualController:
         handler_factory=unused,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
     )
     preset: AutoPreset = AutoPreset("manual", "Manual", ProductIntent(frozenset({ProductKind.NARRATION_AUDIO})))
     return ManualController(service, service.discover(), preset, lambda: None)

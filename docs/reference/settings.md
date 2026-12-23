@@ -58,8 +58,9 @@ informuje o częściowym resecie. Enter pozwala ponowić brakujący zapis.
 Start przebiegu (Auto, Ręczny, `anishift run --preset`) kopiuje bieżące
 preferencje do niezmiennego planu. Trwający przebieg do końca używa wartości
 z chwili startu; zmiana w panelu dotyczy dopiero następnego przebiegu. Drugie
-okno AniShift czyta `settings.json` i `.env` przy swoim starcie, więc nie
-odświeża automatycznie zmian zapisanych później w innym oknie. Preset Auto
+okno AniShift czyta `settings.json` i `.env` przy swoim starcie i nie odświeża się
+samo. Jego zapis zmienia w pliku tylko wybrane ustawienie, a zmiany zapisane w
+innym oknie zostają i od tej chwili są w nim znane. Preset Auto
 jest odczytywany osobno przy planowaniu; nie należy utożsamiać go ze snapshotem preferencji.
 
 Zmiana ustawień sama niczego nie usuwa obok źródła. O wykorzystaniu istniejących
