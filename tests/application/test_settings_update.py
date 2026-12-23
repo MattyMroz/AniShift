@@ -9,18 +9,24 @@ import pytest
 
 from anishift.application import service as service_module
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
-from anishift.application.intents import ProductIntent, ProductKind
-from anishift.application.planning import ExecutionPlan
+from anishift.application.intents import GroupIntent, ProductIntent, ProductKind, RunMode
+from anishift.application.planning import ExecutionPlan, TaskKind
 from anishift.application.scheduler_contracts import TaskHandler
 from anishift.application.service import AppService, AutoPresetDraft
+from anishift.application.workflows import WorkflowTarget
 from anishift.config import user_settings as user_settings_module
 from anishift.config.field_catalog import SettingCondition, SettingScope, SettingSpec, SettingValueType
 from anishift.config.presets import default_preset_file
 from anishift.config.settings import Settings
-from anishift.config.user_settings import UserSettings, save_user_settings, tts_profile_key
+from anishift.config.user_settings import (
+    CustomVoiceSetting,
+    UserSettings,
+    save_user_settings,
+    tts_profile_key,
+)
 from anishift.errors import ConfigError, ErrorCode
 from anishift.services.media import DefaultMediaProbe
-from anishift.services.tts.engines.edge.constants import MAREK_VOICE_ID
+from anishift.services.tts.engines.edge.constants import MAREK_VOICE_ID, ZOFIA_VOICE_ID
 from anishift.services.tts.engines.elevenbytes.constants import DALLIN_ALIAS, DALLIN_VOICE_ID
 
 _SYSTEM_ARIAL: Final[Path] = Path("C:/Windows/Fonts/arial.ttf")
@@ -283,3 +289,68 @@ def test_planning_warns_when_the_configured_dialogue_font_file_is_unusable(
 
     assert plan.can_execute
     assert [problem.code for problem in plan.problems] == (["dialogue_font_unusable"] if warned else [])
+
+
+_FOREIGN_VOICES: Final[tuple[str, ...]] = (
+    MAREK_VOICE_ID,
+    ZOFIA_VOICE_ID,
+    "agnieszka",
+    "zosia",
+    "fronczewski",
+    "adam",
+    DALLIN_ALIAS,
+    "narrator",
+)
+
+
+def _audiobook_window(tmp_path: Path, voice: str) -> tuple[AppService, str]:
+    book: Path = tmp_path / "audiobook" / "Book.txt"
+    book.parent.mkdir(exist_ok=True)
+    book.write_text("A sentence to read.", encoding="utf-8")
+    service: AppService = _service(
+        tmp_path,
+        UserSettings(
+            tts_engine="elevenlabs",
+            tts_voice_id=voice,
+            elevenbytes_custom_voices=[CustomVoiceSetting("narrator", "Narrator", "own-narrator-id")],
+        ),
+        lambda value: None,
+    )
+    return service, service.discover().groups[0].group_id
+
+
+def _both_plans(service: AppService, group_id: str) -> tuple[ExecutionPlan, ExecutionPlan]:
+    narration: ProductIntent = ProductIntent(frozenset({ProductKind.NARRATION_AUDIO}))
+    automatic: ExecutionPlan = service.plan_auto((group_id,), AutoPresetDraft("preview", "Preview", narration))
+    manual: ExecutionPlan = service.plan_manual(
+        (GroupIntent(group_id, RunMode.MANUAL, narration, target=WorkflowTarget.AUDIOBOOK),)
+    )
+    return automatic, manual
+
+
+@pytest.mark.parametrize("voice", _FOREIGN_VOICES)
+def test_planning_with_a_voice_of_another_engine_starts_no_work_under_elevenlabs(tmp_path: Path, voice: str) -> None:
+    service, group_id = _audiobook_window(tmp_path, voice)
+
+    for plan in _both_plans(service, group_id):
+        assert not plan.can_execute
+        assert plan.tasks == ()
+        assert [problem.code for problem in plan.problems if problem.is_blocking] == ["tts_voice_missing"]
+
+
+@pytest.mark.parametrize("voice", ["Rachel", "narrator-2", "adam2", "T5l58N8RNz5DKoClpKIJ", DALLIN_VOICE_ID])
+def test_planning_with_the_owners_own_elevenlabs_voice_sends_exactly_that_voice(tmp_path: Path, voice: str) -> None:
+    service, group_id = _audiobook_window(tmp_path, voice)
+
+    for plan in _both_plans(service, group_id):
+        assert plan.can_execute
+        assert {TaskKind.TRANSLATE_SUBTITLES, TaskKind.SYNTHESIZE_SPEECH} <= {task.kind for task in plan.tasks}
+    assert service.run_settings().tts_voice_id == voice
+
+
+def test_restoring_the_empty_elevenlabs_voice_asks_for_a_voice_instead_of_failing(tmp_path: Path) -> None:
+    service, group_id = _audiobook_window(tmp_path, "Rachel")
+
+    service.update_setting("tts_voice_id", "")
+
+    assert not any(plan.can_execute for plan in _both_plans(service, group_id))

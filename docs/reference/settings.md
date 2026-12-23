@@ -269,7 +269,8 @@ plików i wykonaniu etapów decyduje plan następnego przebiegu.
   `sapi` (głosy Windows zainstalowane w systemie) · `elevenbytes`.
 - Zależność: zmiana silnika przełącza model, głos i cały profil głosu. Głos innego
   silnika nie przechodzi dalej: ElevenBytes dostaje `dallin`, Edge, SAPI i ElevenReader
-  swój głos domyślny; zapisane profile głosów zostają.
+  swój głos domyślny; zapisane profile głosów zostają. ElevenLabs nie ma głosu
+  domyślnego: dopóki nie wpiszesz identyfikatora głosu, praca z lektorem nie rusza.
 - ElevenReader czyta cały odcinek jednym dokumentem i tnie nagranie na kwestie w
   pauzach. Kwestia urwana w pół zdania, po której następna zaczyna się bez przerwy,
   łączy się z nią w jedną kwestię lektora. Trwały błąd (wylogowanie, blokada konta,

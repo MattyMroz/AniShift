@@ -316,6 +316,16 @@ class UserSettings:
         self.ensure_active_tts_profile()
 
     @property
+    def tts_voice_missing(self) -> bool:
+        """Whether ElevenLabs is chosen while the voice still names a voice of another engine."""
+        if self.tts_engine != "elevenlabs":
+            return False
+        voice: str = self.tts_voice_id.casefold()
+        other_names: set[str] = {MAREK_VOICE_ID, ZOFIA_VOICE_ID, DALLIN_ALIAS, *VOICES}
+        other_names.update(item.alias for item in self.elevenbytes_custom_voices)
+        return _is_sapi_voice(voice) or voice in {name.casefold() for name in other_names}
+
+    @property
     def voice(self) -> str:
         """Expose the selected voice to the legacy panel until its TTS rewrite."""
         return self.tts_voice_id
@@ -500,7 +510,7 @@ class UserSettings:
             if self.tts_voice_id.casefold() not in VOICES:
                 self.tts_voice_id = DEFAULT_VOICE_ALIAS
             return
-        if self.tts_voice_id.casefold() in VOICES:
+        if not self.tts_voice_id.strip():
             self.tts_voice_id = DALLIN_ALIAS
         if (
             not self.tts_provider_model_id.strip()

@@ -678,9 +678,7 @@ def test_saved_removed_elevenbytes_endpoint_becomes_run5(saved_endpoint: str) ->
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    ("engine", "voice"), [("edge", "pl-PL-MarekNeural"), ("elevenlabs", "dallin"), ("sapi", "agnieszka")]
-)
+@pytest.mark.parametrize(("engine", "voice"), [("edge", "pl-PL-MarekNeural"), ("sapi", "agnieszka")])
 def test_user_settings_switch_from_elevenreader_selects_engine_default_voice(engine: str, voice: str) -> None:
     settings = UserSettings(tts_engine="elevenreader", tts_voice_id="fronczewski")
 
@@ -688,6 +686,16 @@ def test_user_settings_switch_from_elevenreader_selects_engine_default_voice(eng
     settings.__post_init__()
 
     assert settings.tts_voice_id == voice
+
+
+@pytest.mark.unit
+def test_user_settings_switch_from_elevenreader_to_elevenlabs_leaves_the_voice_unchosen() -> None:
+    settings = UserSettings(tts_engine="elevenreader", tts_voice_id="fronczewski")
+
+    settings.tts_engine = "elevenlabs"
+    settings.__post_init__()
+
+    assert settings.tts_voice_missing
 
 
 @pytest.mark.unit
