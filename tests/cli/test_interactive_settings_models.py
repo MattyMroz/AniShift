@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+from conftest import memory_settings_store
 
 from anishift.application.inspection import InspectedSourceGroup, WorkspaceInspector
 from anishift.application.planning import ExecutionPlan
@@ -52,7 +53,7 @@ def _service(
         user_settings=preferences or UserSettings(),
         inspector=WorkspaceInspector(DefaultMediaProbe()),
         handler_factory=_unused_handler,
-        settings_saver=saved.append,
+        settings_store=memory_settings_store(saved.append),
         catalog_loader=_catalog,
         env_file=tmp_path / "unused.env",
     )
@@ -176,7 +177,7 @@ def test_custom_model_for_a_provider_with_suggestions_remains_in_the_picker(tmp_
     service.select_translation_model("openai", "my-custom-model")
     service.select_translation_model("openai", "my-custom-model")
 
-    assert len(saved) == 1
+    assert saved[-1].llm_provider_model_id == "my-custom-model"
     assert any(option.model_id == "my-custom-model" for option in service.translation_model_options())
 
 

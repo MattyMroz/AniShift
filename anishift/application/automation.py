@@ -670,6 +670,7 @@ _SOURCE_STOPS: Final[Mapping[str, str]] = MappingProxyType(
         _START_FAILED: "Auto nie mogło zacząć pracy, szczegóły w logu",
         _UNREADABLE_VIDEO: "nie da się odczytać pliku wideo",
         "audio_source_missing": "brak ścieżki audio, więc nie ma czego zmiksować z lektorem",
+        "tts_voice_missing": "nie wybrano głosu ElevenLabs, wybierz go w Ustawienia → Lektor → Głos",
     }
 )
 """Polish cause of each source Auto cannot take, keyed by its reason or its blocking plan problem."""
@@ -4509,6 +4510,7 @@ class AutomationOwner:
             for run_id in active:
                 self._service.pause_run(run_id)
             logger.info("Active runs pause to be planned again under the changed settings", runs=len(active))
+        self._queue.put(self._refresh_automatic)
         return ControlResponse.succeeded({"reloaded": True})
 
     def _shutdown(self, request: ControlRequest, reason: _ShutdownReason) -> ControlResponse:

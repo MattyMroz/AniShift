@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import requires_binaries
+from conftest import memory_settings_store, requires_binaries
 from fakes import (
     CollectingRunSink,
     FakeMediaProbe,
@@ -1569,7 +1569,7 @@ def _real_service(
         handler_factory=unused if handler_factory is None else handler_factory,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         acquisition=acquisition,
     )
 

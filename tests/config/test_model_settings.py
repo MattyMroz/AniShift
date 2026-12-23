@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from conftest import memory_settings_store
 from loguru import logger as loguru_logger
 
 from anishift.application import runtime
@@ -105,7 +106,7 @@ def _service(
         handler_factory=_unused_handlers,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=store.append,
+        settings_store=memory_settings_store(store.append),
         catalog_loader=_catalog,
         model_prober=prober,
         env_file=tmp_path / ".env",
@@ -244,7 +245,7 @@ def test_the_model_catalog_is_read_on_demand_and_never_written(tmp_path: Path) -
         handler_factory=_unused_handlers,
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         catalog_loader=loader,
         env_file=tmp_path / ".env",
     )

@@ -81,9 +81,9 @@ każdy krok, który jeszcze czeka, także w trwającym zleceniu, dostaje nowe. W
 
 Sama zmiana silnika, modelu czy głosu nie robi od nowa kroków już gotowych, także
 przy ponowieniu. Drugie okno AniShift czyta `settings.json` i `.env` przy swoim
-starcie i nie widzi ustawień zapisanych później w innym oknie, a zapis ustawienia w
-nim nadpisuje cały `settings.json` jego starszą kopią. Zmiana ustawień sama niczego
-nie usuwa obok źródła.
+starcie i nie odświeża się samo. Jego zapis zmienia w pliku tylko wybrane ustawienie,
+a zmiany zapisane w innym oknie zostają i od tej chwili są w nim znane. Zmiana ustawień
+sama niczego nie usuwa obok źródła.
 
 ## Ogólne
 
@@ -295,12 +295,10 @@ nie usuwa obok źródła.
   `edge` (Microsoft Edge, bez klucza), `elevenlabs` (oficjalne API, klucz),
   `elevenreader` (ElevenReader przez Google Chrome z zalogowaną sesją, model Eleven v4),
   `sapi` (głosy Windows zainstalowane w systemie) · `elevenbytes`.
-- Zależność: zmiana silnika przełącza model, głos i cały profil głosu. ElevenBytes
-  dostaje w miejsce obcego głosu `dallin`, a Edge, SAPI i ElevenReader swój głos
-  domyślny. Po przejściu na ElevenLabs wpisz `Głos` ręcznie: zostaje tam poprzedni
-  głos, który nie jest identyfikatorem głosu ElevenLabs. AniShift nie sprawdza go
-  przed startem, więc błąd przychodzi dopiero przy syntezie, po tłumaczeniu.
-  Zapisane profile głosów zostają.
+- Zależność: zmiana silnika przełącza model, głos i cały profil głosu. Głos innego
+  silnika nie przechodzi dalej: ElevenBytes dostaje `dallin`, Edge, SAPI i ElevenReader
+  swój głos domyślny; zapisane profile głosów zostają. ElevenLabs nie ma głosu
+  domyślnego: dopóki nie wpiszesz identyfikatora głosu, praca z lektorem nie rusza.
 - ElevenReader czyta cały odcinek jednym dokumentem i tnie nagranie na kwestie w
   pauzach. Kwestia urwana w pół zdania, po której następna zaczyna się bez przerwy,
   łączy się z nią w jedną kwestię lektora. Trwały błąd (wylogowanie, blokada konta,

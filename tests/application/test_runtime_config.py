@@ -20,7 +20,7 @@ from anishift.application.service import _run_settings_snapshot
 from anishift.application.tts_handler import TtsTaskHandler
 from anishift.config.settings import Settings
 from anishift.config.user_settings import CustomVoiceSetting, UserSettings
-from anishift.errors import ErrorCode, ErrorContext
+from anishift.errors import ConfigError, ErrorCode, ErrorContext
 from anishift.services.audio.types import AudioCodecProfile, TimelinePolicy
 from anishift.services.llm import (
     LlmAuthError,
@@ -126,6 +126,13 @@ def test_the_run_snapshot_becomes_the_speech_configuration() -> None:
 
 
 @pytest.mark.unit
+def test_a_voice_of_another_engine_chosen_after_planning_never_reaches_elevenlabs() -> None:
+    preferences: UserSettings = UserSettings(tts_engine="elevenlabs", tts_voice_id="pl-PL-MarekNeural")
+
+    with pytest.raises(ConfigError, match="ElevenLabs"):
+        _tts_config(Settings(_env_file=None), _run_settings_snapshot(preferences))
+
+
 def test_llm_completer_preserves_system_and_separate_user_parts() -> None:
     service = _RecordingLlmService()
     completer = _LlmCompleter(cast("LlmService", service), threading.Event())

@@ -114,6 +114,9 @@ _REFUSAL_MESSAGES: Final[dict[str, str]] = {
     "The workspace holds no source group to run.": "W folderze AniShift nie ma odcinka do przetworzenia",
     "No discovered source group is ready to run.": "Żaden odcinek nie jest gotowy do przetworzenia",
     "The plan cannot run because of a blocking problem.": "Plan nie może zostać uruchomiony",
+    "Choose an ElevenLabs voice before narration can start": (
+        "Nie wybrano głosu ElevenLabs · Ustawienia → Lektor → Głos"
+    ),
 }
 """Polish presentation of stable UI-neutral Auto refusals."""
 
@@ -839,6 +842,8 @@ class _InteractiveApplication:
             preview: PlanPreview = session.plan_auto(group_ids, self._service.get_preset(preset_id))
             cancel.raise_if_cancelled()
             if not preview.can_execute:
+                if any(problem.code == "tts_voice_missing" for problem in preview.problems):
+                    return AutoRunRefusal("Nie wybrano głosu ElevenLabs · Ustawienia → Lektor → Głos")
                 return AutoRunRefusal("Nie można przygotować wybranych odcinków")
             if not preview.tasks:
                 return AutoRunRefusal("Wszystkie odcinki są już gotowe")
@@ -1245,7 +1250,8 @@ def _fit_frame(content: Text, version: str, directory: str, columns: int, rows: 
 def _refusal_text(refusal: AutoRunRefusal) -> Text:
     message = Text(_REFUSAL_MESSAGES.get(refusal.message, _safe(refusal.message)), style="warning")
     for blocker in refusal.blockers:
-        message.append(f"\n  {_safe(blocker.scope)}: {_safe(blocker.message)}")
+        reason: str = _REFUSAL_MESSAGES.get(blocker.message, _safe(blocker.message))
+        message.append(f"\n  {_safe(blocker.scope)}: {reason}")
     if refusal.suggestion:
         suggestion: str = _REFUSAL_SUGGESTIONS.get(refusal.suggestion, _safe(refusal.suggestion))
         message.append(f"\n  {suggestion}", style="gray")

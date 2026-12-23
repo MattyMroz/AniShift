@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import hidden_window_options
+from conftest import hidden_window_options, memory_settings_store
 
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
@@ -444,7 +444,7 @@ def resident(
         handler_factory=Handlers(lambda: settings),
         preset_loader=default_preset_file,
         preset_saver=lambda value: None,
-        settings_saver=lambda value: None,
+        settings_store=memory_settings_store(lambda value: None),
         acquisition=acquisition,
         env_file=root / "absent.env",
     )

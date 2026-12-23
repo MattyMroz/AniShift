@@ -9,7 +9,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -40,13 +40,19 @@ from anishift.application.scheduler import GraphCoordinator, RunHandle
 from anishift.application.scheduler_contracts import RunRequest, TaskHandler
 from anishift.application.sessions import RunSession
 from anishift.application.workflows import WorkflowTarget
-from anishift.config.env_file import env_path, update_env_value
+from anishift.config.env_file import edit_env_value, env_path, update_env_value
 from anishift.config.field_access import assign_setting_value, setting_is_active, setting_is_persisted
 from anishift.config.field_catalog import SettingCatalogContext, SettingSpec, SettingValue, setting_catalog
 from anishift.config.model_catalog import ModelCatalog, ProviderEntry, load_model_catalog
 from anishift.config.presets import AutoPresetFile, load_presets, save_presets
 from anishift.config.settings import API_KEY_LIST_SEPARATOR, Settings
-from anishift.config.user_settings import UserSettings, load_user_settings, save_user_settings
+from anishift.config.user_settings import (
+    CustomVoiceSetting,
+    SettingsStore,
+    UserSettings,
+    load_user_settings,
+    update_user_settings,
+)
 from anishift.config.workspace import cleanup_orphaned_tmp, run_tmp_dir
 from anishift.errors import (
     AniShiftError,
@@ -125,6 +131,9 @@ _TTS_GROUP_JOBS: Final[int] = 1
 
 _UNRESOLVED_RUN: Final[str] = "The coordinator produced neither a result nor a failure"
 """Failure a run is settled with when its context ended without either outcome."""
+
+_CUSTOM_VOICES_SETTING: Final[str] = "elevenbytes_custom_voices"
+"""Preference holding a list the owner edits one voice at a time."""
 
 _DIALOGUE_FONT_SETTING: Final[str] = "dialogue_font_file"
 """Preference naming the owner's dialogue font file, checked before it is saved."""
@@ -228,7 +237,7 @@ class AppService:
         handler_factory: ExecutionHandlerFactory,
         preset_loader: Callable[[], AutoPresetFile] = load_presets,
         preset_saver: Callable[[AutoPresetFile], None] = save_presets,
-        settings_saver: Callable[[UserSettings], None] = save_user_settings,
+        settings_store: SettingsStore = update_user_settings,
         doctor_runner: Callable[[Settings | None], Sequence[CheckResult]] = run_doctor,
         setup_runner: Callable[..., Sequence[ResourceResult]] = run_setup,
         catalog_loader: Callable[[], ModelCatalog] = load_model_catalog,
@@ -245,7 +254,7 @@ class AppService:
         self._handler_factory: ExecutionHandlerFactory = handler_factory
         self._preset_loader: Callable[[], AutoPresetFile] = preset_loader
         self._preset_saver: Callable[[AutoPresetFile], None] = preset_saver
-        self._settings_saver: Callable[[UserSettings], None] = settings_saver
+        self._settings_store: SettingsStore = settings_store
         self._doctor_runner: Callable[[Settings | None], Sequence[CheckResult]] = doctor_runner
         self._setup_runner: Callable[..., Sequence[ResourceResult]] = setup_runner
         self._catalog_loader: Callable[[], ModelCatalog] = catalog_loader
@@ -779,14 +788,12 @@ class AppService:
         """Validate and persist an explicit detached settings draft."""
         validated: UserSettings = deepcopy(draft)
         validated.__post_init__()
-        self._settings_saver(validated)
-        self._use_preferences(validated)
-        return deepcopy(validated)
+        return self._store_preferences(lambda stored: _overwrite_preferences(stored, validated))
 
     def update_setting(self, setting_id: str, value: SettingValue) -> UserSettings:
-        """Change one active preference as a single all-or-nothing transaction."""
-        candidate: UserSettings = self.settings_snapshot()
-        spec: SettingSpec = self._editable_spec(setting_id, candidate)
+        """Change one active preference in the stored file as a single all-or-nothing transaction."""
+        shown: UserSettings = self.settings_snapshot()
+        spec: SettingSpec = self._editable_spec(setting_id, shown)
         spec.validate_value(value)
         font_error: SubtitleError | None = (
             _dialogue_font_error(value) if setting_id == _DIALOGUE_FONT_SETTING and isinstance(value, str) else None
@@ -794,11 +801,37 @@ class AppService:
         if font_error is not None:
             msg = "Dialogue font file is unusable"
             raise ValueError(msg) from font_error
-        assign_setting_value(candidate, spec, value)
-        candidate.__post_init__()
-        self._settings_saver(candidate)
-        self._use_preferences(candidate)
-        return deepcopy(candidate)
+        return self._store_preferences(lambda stored: self._apply_edit(stored, shown, setting_id, value))
+
+    def _apply_edit(self, stored: UserSettings, shown: UserSettings, setting_id: str, value: SettingValue) -> None:
+        chosen: tuple[str, str, str] = (stored.tts_engine, stored.tts_provider_model_id, stored.tts_voice_id)
+        in_profile: bool = setting_id.startswith("tts_profile.")
+        if in_profile:
+            stored.tts_engine, stored.tts_provider_model_id = shown.tts_engine, shown.tts_provider_model_id
+            stored.tts_voice_id = shown.tts_voice_id
+        spec: SettingSpec = self._editable_spec(setting_id, stored)
+        spec.validate_value(value)
+        if setting_id == _CUSTOM_VOICES_SETTING:
+            value = _merged_voices(shown.elevenbytes_custom_voices, value, stored.elevenbytes_custom_voices)
+        assign_setting_value(stored, spec, value)
+        if in_profile:
+            stored.tts_engine, stored.tts_provider_model_id, stored.tts_voice_id = chosen
+
+    def _store_preferences(self, change: Callable[[UserSettings], None]) -> UserSettings:
+        read: list[UserSettings] = []
+
+        def apply(stored: UserSettings) -> None:
+            read.append(deepcopy(stored))
+            change(stored)
+
+        try:
+            saved: UserSettings = self._settings_store(self.settings_snapshot(), apply)
+        except ConfigError, TypeError, ValueError:
+            if read:
+                self._use_preferences(read[0])
+            raise
+        self._use_preferences(saved)
+        return deepcopy(saved)
 
     def select_translation_model(self, provider_id: str, model_id: str) -> UserSettings:
         """Select a configured provider and a catalog alias or explicit model ID atomically."""
@@ -820,15 +853,12 @@ class AppService:
                 suggestion="Configure the provider and select a listed model or enter its model ID",
             )
             raise ConfigError(context=context)
-        candidate: UserSettings = self.settings_snapshot()
-        if (candidate.llm_provider, candidate.llm_provider_model_id) == (provider_id, model_id):
-            return candidate
-        candidate.llm_provider = provider_id
-        candidate.llm_provider_model_id = model_id
-        candidate.__post_init__()
-        self._settings_saver(candidate)
-        self._use_preferences(candidate)
-        return deepcopy(candidate)
+
+        def choose(stored: UserSettings) -> None:
+            stored.llm_provider = provider_id
+            stored.llm_provider_model_id = model_id
+
+        return self._store_preferences(choose)
 
     def _valid_custom_model_id(self, model_id: str) -> bool:
         if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]*(?:/[A-Za-z0-9][A-Za-z0-9._:-]*)*", model_id) is None:
@@ -846,12 +876,14 @@ class AppService:
 
     def reset_settings(self) -> UserSettings:
         """Restore persisted panel preferences without touching secrets or presets."""
-        defaults: UserSettings = UserSettings()
-        defaults.palantir_enrollment_base_url = self.settings_snapshot().palantir_enrollment_base_url
-        defaults.palantir_fallback_enrollment_base_url = self.settings_snapshot().palantir_fallback_enrollment_base_url
-        self._settings_saver(defaults)
-        self._use_preferences(defaults)
-        return deepcopy(defaults)
+
+        def restore(stored: UserSettings) -> None:
+            defaults: UserSettings = UserSettings()
+            defaults.palantir_enrollment_base_url = stored.palantir_enrollment_base_url
+            defaults.palantir_fallback_enrollment_base_url = stored.palantir_fallback_enrollment_base_url
+            _overwrite_preferences(stored, defaults)
+
+        return self._store_preferences(restore)
 
     def update_secret(self, setting_id: str, value: str | None) -> None:
         """Store, clear, or remove one environment secret in the ``.env`` file."""
@@ -876,7 +908,7 @@ class AppService:
             raise ConfigError(context=context)
         if candidate in keys:
             return
-        self._write_api_keys(setting_id, (*keys, candidate))
+        self._edit_api_keys(setting_id, lambda stored: stored if candidate in stored else (*stored, candidate))
 
     def remove_api_key(self, setting_id: str, index: int) -> None:
         """Remove the key at *index* from an LLM provider's ordered key list in ``.env``."""
@@ -888,7 +920,8 @@ class AppService:
                 suggestion="Pick one of the listed keys",
             )
             raise ConfigError(context=context)
-        self._write_api_keys(setting_id, (*keys[:index], *keys[index + 1 :]))
+        removed: str = keys[index]
+        self._edit_api_keys(setting_id, lambda stored: tuple(key for key in stored if key != removed))
 
     def update_environment_setting(self, setting_id: str, value: str | None) -> None:
         """Persist one non-secret environment-backed setting atomically."""
@@ -973,9 +1006,13 @@ class AppService:
             raise ConfigError(context=context)
         return tuple(str(key) for key in keys)
 
-    def _write_api_keys(self, setting_id: str, keys: tuple[str, ...]) -> None:
-        value: str | None = API_KEY_LIST_SEPARATOR.join(keys) if keys else None
-        update_env_value(_env_variable(setting_id), value, path=self._env_file)
+    def _edit_api_keys(self, setting_id: str, change: Callable[[tuple[str, ...]], tuple[str, ...]]) -> None:
+        def value() -> str | None:
+            self._reload_settings()
+            keys: tuple[str, ...] = change(self._api_keys(setting_id))
+            return API_KEY_LIST_SEPARATOR.join(keys) if keys else None
+
+        edit_env_value(_env_variable(setting_id), value, path=self._env_file)
         self._reload_settings()
 
     def _environment_setting_spec(self, setting_id: str) -> SettingSpec:
@@ -1140,6 +1177,29 @@ def _tts_allowed_voice_ids(preferences: UserSettings) -> tuple[str, ...]:
     return ()
 
 
+def _overwrite_preferences(target: UserSettings, source: UserSettings) -> None:
+    for item in fields(UserSettings):
+        setattr(target, item.name, deepcopy(getattr(source, item.name)))
+
+
+def _merged_voices(
+    shown: Sequence[CustomVoiceSetting], edited: SettingValue, stored: Sequence[CustomVoiceSetting]
+) -> SettingValue:
+    """Apply what the window added, changed and removed to the stored voices, keeping the voices it never showed."""
+    if list(shown) == list(stored) or not isinstance(edited, tuple):
+        return edited
+    wanted: tuple[CustomVoiceSetting, ...] = tuple(item for item in edited if isinstance(item, CustomVoiceSetting))
+    before: dict[str, CustomVoiceSetting] = {item.alias.casefold(): item for item in shown}
+    changed: dict[str, CustomVoiceSetting] = {
+        item.alias.casefold(): item for item in wanted if before.get(item.alias.casefold()) != item
+    }
+    removed: set[str] = set(before) - {item.alias.casefold() for item in wanted}
+    merged: list[CustomVoiceSetting] = [
+        changed.pop(item.alias.casefold(), item) for item in stored if item.alias.casefold() not in removed
+    ]
+    return (*merged, *changed.values())
+
+
 def _dialogue_font_error(font_file: str) -> SubtitleError | None:
     """Return why a configured dialogue font file cannot be used, or None when it can or none is configured."""
     if not font_file:
@@ -1184,6 +1244,7 @@ def _run_settings_snapshot(preferences: UserSettings) -> RunSettingsSnapshot:
         llm_translation_style=preferences.llm_translation_style,
         tts_model_id=preferences.tts_provider_model_id,
         tts_voice_id=preferences.resolved_tts_voice_id,
+        tts_voice_missing=preferences.tts_voice_missing,
         tts_allowed_voice_ids=_tts_allowed_voice_ids(preferences),
         tts_native_rate=profile.native_rate,
         tts_native_volume=profile.native_volume,
