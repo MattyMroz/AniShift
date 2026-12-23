@@ -413,7 +413,7 @@ def test_a_held_del_ends_with_the_open_title_and_never_reaches_another_title(mon
         assert panel._library_title is None
         assert list(panel._hidden) == ["Alpha", "Beta", "Gamma"]
         assert "Lista się zmieniła" in panel.render(80, 24).plain
-        monkeypatch.setattr(module, "_DELETE_BURST_S", 0.0)
+        monkeypatch.setattr(module, "HELD_KEY_S", 0.0)
         panel.handle_key("delete")
         assert list(panel._hidden) == ["Alpha", "Beta", "Gamma", "show"]
     finally:
