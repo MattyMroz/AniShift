@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from copy import copy
 from dataclasses import asdict, dataclass, replace
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
@@ -133,6 +134,10 @@ _PANEL_SHARE: Final[float] = 0.8
 """Share of the source text box a drawing must cover to be the panel the sign sits on."""
 
 
+type Parts = tuple[tuple[str, str], ...]
+"""Source and translated raw text of every part of one sign."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Member:
     """One event of a sign object: its unbroken translation, authored spacing and the geometry it is checked against."""
@@ -184,6 +189,7 @@ class _Scene:
     fitted: dict[int, str]
     boxes: dict[int, tuple[Rect, ...]]
     guessed: Mapping[int, str]
+    parted: Mapping[int, Parts]
 
 
 # ── Public functions ──────────────────────────────────────────────────────────
@@ -197,9 +203,10 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
     report: LayoutReport,
     *,
     guessed: Mapping[int, str] = MappingProxyType({}),
+    parted: Mapping[int, Parts] = MappingProxyType({}),
 ) -> dict[int, str]:
-    """Return new texts of the one-line ``signs``; ``guessed`` has those with break markers as they are without them."""
-    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, guessed)
+    """Return new texts of ``signs``: ``guessed`` as they are without break markers, ``parted`` with their parts."""
+    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, guessed, parted)
     objects: list[_Fitted] = []
     for group in _objects(source, target, signs):
         fitted: _Fitted | None = _fit_uncrowded(group, scene, report)
@@ -362,15 +369,26 @@ def sign_input(source: SSAEvent, event: SSAEvent, profile: RenderProfile) -> tup
     return " ".join(words), prepared.field, prepared.measure
 
 
-def _prepared(
-    source: SSAEvent, event: SSAEvent, words: tuple[str, ...], profile: RenderProfile, *, marked: bool
+def _prepared(  # noqa: PLR0913 - both events, the words to place and what is known about their breaks
+    source: SSAEvent,
+    event: SSAEvent,
+    words: tuple[str, ...],
+    profile: RenderProfile,
+    *,
+    marked: bool,
+    parts: Parts = (),
 ) -> _Prepared:
     reveal: Callable[[str], str] = _reveal(source, profile)
     shown: str = wrap_text(source, reveal(source.text), profile)
-    moves, forced = _structure(source, shown, event, words, profile, marked=marked)
+    moves: Mapping[int, int] = {}
+    forced: frozenset[int] = frozenset()
+    if not parts:
+        moves, forced = _structure(source, shown, event, words, profile, marked=marked)
     tagged: str = reveal(_moved(event.text, words, moves))
     revealed: SSAEvent = _with_text(event, reveal(event.text))
     field: Field = _field(_with_text(source, reveal(source.text)), shown, revealed, tagged, forced, profile)
+    if parts:
+        field = _parts_field(field, visible_verses(shown), parts, (alignment(event, profile) - 1) // 3)
     return _Prepared(shown, moves, field, tagged_measure(event, tagged, profile))
 
 
@@ -487,7 +505,9 @@ def _fit_object(group: tuple[int, ...], scene: _Scene, report: LayoutReport) -> 
     words: tuple[str, ...] = _words(event.text)
     if style is None or not words or visible_text(source.text) == visible_text(event.text):
         return None
-    prepared: _Prepared = _prepared(source, event, words, scene.profile, marked=first in scene.guessed)
+    prepared: _Prepared = _prepared(
+        source, event, words, scene.profile, marked=first in scene.guessed, parts=scene.parted.get(first, ())
+    )
     shown, moves = prepared.shown, prepared.moves
     layouts: list[Layout] = ranked(" ".join(words), prepared.field, prepared.measure)
     spacing: tuple[int, ...] = _spacing(visible_verses(shown))
@@ -552,6 +572,25 @@ def _field(  # noqa: PLR0913, PLR0917 - the source as shown, the anchored transl
     if len(blocks) < _LIST_ITEMS or not template:
         return field
     return replace(field, blocks=blocks, runs=runs, anchor_row=(alignment(event, profile) - 1) // 3)
+
+
+def _parts_field(field: Field, verses: Sequence[str], parts: Parts, anchor_row: int) -> Field:
+    bounds: list[int] = [end - 1 for end in accumulate(len(_words(text)) for _, text in parts)][:-1]
+    field = replace(field, breaks=frozenset(bounds))
+    if not field.template:
+        return field
+    ends: list[int] = list(accumulate(len(visible_text(source).split()) for source, _ in parts))
+    rows: list[int] = [0] * len(parts)
+    runs: list[int] = [0] * (len(parts) - 1)
+    count: int = 0
+    for verse in verses:
+        part: int = bisect_right(ends, count)
+        if verse:
+            rows[part] += 1
+            count += len(verse.split())
+        elif 0 < part < len(parts):
+            runs[part - 1] += 1
+    return replace(field, blocks=tuple(rows), runs=tuple(runs), bounds=tuple(bounds), anchor_row=anchor_row)
 
 
 def _hidden_words(event: SSAEvent, tagged: str, profile: RenderProfile) -> frozenset[int]:

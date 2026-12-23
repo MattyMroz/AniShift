@@ -69,7 +69,7 @@ class Scale:
 
 @dataclass(frozen=True, slots=True)
 class Field:
-    """Where a text has to fit and how it may look; widths are script width fractions, breaks are gap indices."""
+    """Where a text has to fit and how it may look; widths are script width fractions, breaks and bounds gap indices."""
 
     max_width: float
     preferred_lines: int = 1
@@ -90,8 +90,10 @@ class Field:
     speaker_lines: bool = False
     headings: bool = False
     fixed_height: bool = False
+    fixed_scale: Scale | None = None
     blocks: tuple[int, ...] = ()
     runs: tuple[int, ...] = ()
+    bounds: tuple[int, ...] = ()
     anchor_row: int = 0
 
 
@@ -157,6 +159,12 @@ _TOP_ROW: Final[int] = 2
 
 _BLOCK_SCALE_STEP: Final[float] = 0.05
 """Horizontal scale step at which candidate bounds of text blocks are proposed for the core to score."""
+
+_PART_SCALES: Final[tuple[Scale, ...]] = tuple(Scale(step / 100, step / 100) for step in range(100, 48, -2))
+"""Common scales tried for a sign of many parts, whose letters keep their relative sizes."""
+
+_WHOLE_SIGN_HARMS: Final[tuple[str, ...]] = ("squeeze", "shrink", "squeeze_deep", "shrink_deep", "small")
+"""Harms of the scale, counted once however many parts share it."""
 
 _EMPTY_PER_LINE: Final[int] = 2
 """Empty lines taking the height of one text line: libass draws an empty line at half the font height."""
@@ -396,6 +404,8 @@ def _allowed_cut(case: _Case, index: int) -> bool:
 
 
 def _scales(case: _Case, cuts: tuple[int, ...]) -> list[Scale]:
+    if case.field.fixed_scale is not None:
+        return [case.field.fixed_scale]
     if not case.field.scalable:
         return [Scale()]
     if case.field.fixed_height:
@@ -652,6 +662,8 @@ def _lower_bound(case: _Case, weights: Mapping[str, float], size: tuple[int, flo
 
 
 def _programmed_widths(case: _Case) -> list[float]:
+    if case.field.fixed_scale is not None:
+        return [case.field.fixed_scale.fx]
     if not case.field.scalable:
         return [1.0]
     size: int = len(case.words)
@@ -686,6 +698,8 @@ def _fewest_fitting_lines(costs: _Costs, fx: float) -> int | None:
 
 
 def _heights(case: _Case, fx: float) -> list[Scale]:
+    if case.field.fixed_scale is not None:
+        return [case.field.fixed_scale]
     if not case.field.scalable or fx == 1.0:
         return [Scale()]
     if case.field.fixed_height:
@@ -789,10 +803,47 @@ type _BlockKey = tuple[int, float]
 """Overflowing or bound cuts and weighted harm of the block fills and the cuts between them, summed."""
 
 
+def _part_layouts(
+    words: tuple[str, ...], field: Field, measure: Measure, weights: Mapping[str, float], *, morphology: bool
+) -> list[Layout]:
+    spans: list[tuple[int, int]] = list(pairwise((0, *(cut + 1 for cut in field.bounds), len(words))))
+    layouts: list[Layout] = []
+    for scale in _PART_SCALES:
+        pieces: list[Layout] = [
+            lay_out(
+                " ".join(words[start:end]),
+                _part_field(field, part, start, end, scale),
+                measure,
+                weights,
+                morphology=morphology,
+            )
+            for part, (start, end) in enumerate(spans)
+        ]
+        whole: Layout = _joined(field, pieces, (), words, (), morphology=morphology)
+        shared: dict[str, float] = {name: pieces[0].harms.get(name, 0.0) for name in _WHOLE_SIGN_HARMS}
+        layouts.append(replace(whole, harms={**whole.harms, **shared}))
+    return sorted(layouts, key=lambda layout: (layout.rescue, layout.score(weights)))
+
+
+def _part_field(field: Field, part: int, start: int, end: int, scale: Scale) -> Field:
+    lines: int = field.blocks[part]
+    cap: int = max(_SIGN_LINES, lines + 1, _block_cap(field, part))
+    return replace(
+        _block_field(field, part, start, end),
+        template=(max(field.template),) * lines,
+        max_lines=cap,
+        rescue_lines=cap,
+        fixed_height=False,
+        fixed_scale=scale,
+    )
+
+
 def _block_layouts(
     text: str, field: Field, measure: Measure, weights: Mapping[str, float], *, morphology: bool
 ) -> list[Layout]:
     words: tuple[str, ...] = tuple(word for word in BREAKABLE_SPACES.split(text.strip()) if word)
+    if field.bounds:
+        return _part_layouts(words, field, measure, weights, morphology=morphology)
     found: tuple[Gap, ...] = gaps(words, modifies if morphology else None, verb if morphology else None)
 
     @cache
@@ -958,7 +1009,7 @@ def _joined(  # noqa: PLR0913 - the block layouts with the gaps between them
     )
     return Layout(
         lines=tuple(line for piece in pieces for line in piece.lines),
-        scale=Scale(min(piece.scale.fx for piece in pieces)),
+        scale=Scale(min(piece.scale.fx for piece in pieces), min(piece.scale.fy for piece in pieces)),
         harms=harms,
         rescue=rescue,
         flags=frozenset(flag for piece in pieces for flag in piece.flags),
@@ -970,9 +1021,9 @@ def _block_spacing(field: Field, counts: Sequence[int]) -> tuple[int, ...]:
     runs: list[int] = list(field.runs)
     for block, count in enumerate(counts):
         gap: int | None = _drawn_gap(field, block)
-        if gap is not None:
-            runs[gap] -= _EMPTY_PER_LINE * (count - field.blocks[block])
-    middle: bool = field.anchor_row == _MIDDLE_ROW
+        if gap is not None and runs[gap]:
+            runs[gap] = max(1, runs[gap] - _EMPTY_PER_LINE * (count - field.blocks[block]))
+    middle: bool = field.anchor_row == _MIDDLE_ROW and any(field.runs)
     spacing: list[int] = [_EMPTY_PER_LINE * max(0, counts[-1] - field.blocks[-1]) if middle else 0]
     for block, count in enumerate(counts):
         spacing.extend([0] * (count - 1))

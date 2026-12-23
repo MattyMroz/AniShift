@@ -135,6 +135,8 @@ class LayoutReport:
     markers_empty: int = 0
     markers_whole_line: int = 0
     markers_crowding: int = 0
+    signs_in_parts: int = 0
+    sign_parts_lost: int = 0
 
 
 @dataclass(frozen=True, slots=True)

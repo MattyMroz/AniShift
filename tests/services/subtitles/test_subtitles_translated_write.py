@@ -472,37 +472,37 @@ def test_layout_translated_keeps_each_speaker_style_on_the_line_of_that_speaker(
     [
         (
             r"{\pos(320,60)\fs34}Helpers wanted!!\N{\fs18}Do you like work?",
-            "Pomocnicy potrzebni od zaraz!! <s1>Lubisz pracę?</s1>",
+            "Pomocnicy potrzebni od zaraz!!\nLubisz pracę?",
             ("Pomocnicy potrzebni od zaraz!!", "Lubisz pracę?"),
         ),
         (
             r"{\pos(320,60)\fs34}Magic Beast\N{\fs20}Zork",
-            "Niebezpieczna bestia <s1>Zork</s1>",
+            "Niebezpieczna bestia\nZork",
             ("Niebezpieczna bestia", "Zork"),
         ),
         (
             r"{\pos(320,60)\fs34}Wizard's Pupil\N{\fs20}Anna",
-            "<s1>Anna</s1>, uczennica maga",
-            ("Anna,", "uczennica maga"),
+            "Uczennica maga\nAnna",
+            ("Uczennica maga", "Anna"),
         ),
         (
             r"{\pos(320,60)\fs34}Guild Notice\N{\fs20}Rewards: five gold coins",
-            "Ogłoszenie gildii <s1>Nagrody: pięć złotych monet</s1>",
+            "Ogłoszenie gildii\nNagrody: pięć złotych monet",
             ("Ogłoszenie gildii", "Nagrody: pięć złotych monet"),
         ),
         (
             r"{\pos(320,60)\fs34}Helpers wanted!!\N{\fs18}Do you like work?\N- Bakers Guild",
-            "Pomocnicy potrzebni!! <s1>Lubisz pracę? – Gildia Piekarzy</s1>",
+            "Pomocnicy potrzebni!!\nLubisz pracę?\n– Gildia Piekarzy",
             ("Pomocnicy potrzebni!!", "Lubisz pracę? – Gildia Piekarzy"),
         ),
         (
             r"{\pos(320,60)\fs34}Autumn Fair\N- Cakes and tea\N{\fs20}Bring your friends",
-            "Jesienny kiermasz – ciasta i herbata <s1>Zabierz przyjaciół</s1>",
+            "Jesienny kiermasz\n– ciasta i herbata\nZabierz przyjaciół",
             ("Jesienny kiermasz – ciasta i herbata", "Zabierz przyjaciół"),
         ),
     ],
 )
-def test_layout_translated_breaks_a_sign_where_its_marked_part_starts(
+def test_layout_translated_breaks_a_sign_where_its_parts_start(
     source: str, translation: str, lines: tuple[str, str]
 ) -> None:
     event, _ = _laid_out_line(source, translation, spoken=False)
@@ -515,7 +515,7 @@ def test_layout_translated_breaks_a_sign_where_its_marked_part_starts(
     ("source", "translation", "title"),
     [
         (
-            r"{\pos(320,60)\fs34}Notice:\N{\fs18}Do {\i1}not{\i0} ever {\i1}run{\i0} here",
+            r"{\pos(320,60)\fs34}Notice,\N{\fs18}do {\i1}not{\i0} ever {\i1}run{\i0} here",
             "Ogłoszenie dla uczniów: <s1>nie</s1> wolno tu nigdy <s2>biegać</s2>",
             "Ogłoszenie dla uczniów:",
         ),
@@ -538,13 +538,13 @@ def test_layout_translated_moves_a_title_break_to_its_colon_when_only_a_stress_i
 @pytest.mark.parametrize(
     ("source", "translation"),
     [
-        (r"{\pos(320,200)\fs28}Wizard's Pupil\N{\fs18}Anna", "<s1>Anna</s1>, najzdolniejsza uczennica wielkiego maga"),
+        (r"{\pos(320,200)\fs28}The Pupil of\N{\fs18}Anna", "<s1>Anna</s1>, najzdolniejsza uczennica wielkiego maga"),
         (
-            r"{\pos(320,200)\fs34}Note\N{\fs18}Do not run",
+            r"{\pos(320,200)\fs34}Oh,\N{\fs18}do not run",
             "Uwaga <s1>Pod żadnym pozorem nie wolno biegać po korytarzach szkoły ani po schodach w czasie przerwy</s1>",
         ),
         (
-            r"{\pos(520,200)\fs28}Head of the Guild\N{\fs18}Anna",
+            r"{\pos(520,200)\fs28}Head of the Guild,\N{\fs18}Anna",
             "Przewodnicząca Gildii Poszukiwaczy Przygód <s1>Anna</s1>",
         ),
     ],
@@ -560,11 +560,80 @@ def test_layout_translated_drops_a_break_marker_that_crowds_the_sign(source: str
 @pytest.mark.unit
 def test_layout_translated_keeps_a_dash_line_of_a_marked_sign_title() -> None:
     event, _ = _laid_out_line(
-        r"{\pos(320,60)\fs34}Autumn Fair\N- Cakes and tea\N{\fs20}Bring your friends",
-        "Jesienny kiermasz – ciasta i herbata <s1>Zabierz przyjaciół</s1>",
+        r"{\pos(320,60)\fs34}Autumn Fair with\N- Cakes and\N{\fs20}Tea",
+        "Jesienny kiermasz – ciasta i <s1>herbata</s1>",
         spoken=False,
     )
-    assert visible_verses(event.text) == ("Jesienny kiermasz", "– ciasta i herbata", "Zabierz przyjaciół")
+    assert visible_verses(event.text) == ("Jesienny kiermasz", "– ciasta i", "herbata")
+
+
+_THREAD: str = (
+    r"{\an7\pos(27,20)\fs10\c&HF2C598&}Lantern festival thread\N {\c&HB8B7B9&\fs9}Replies (418)\N\N"
+    r" {\c&HB8B7B9&}The lanterns, the river, the quiet music...\N {\c&HB8B7B9&}I could stay there all night.\N"
+    r" {\c&H82EB86&}Night Owl\N {\c&HB8B7B9&}Calling it quiet is generous, because my cousin\Nsang all the way home.\N"
+    r" {\c&H82EB86&}Paper Boat"
+)
+
+
+@pytest.mark.unit
+def test_layout_translated_keeps_every_part_of_a_thread_in_its_own_colour() -> None:
+    translation: tuple[str, ...] = (
+        "Wątek o święcie lampionów",
+        "Odpowiedzi (418)",
+        "Lampiony, rzeka, cicha muzyka... Mogłabym tam zostać na całą noc.",
+        "Nocna Sowa",
+        "Cicha to za dużo powiedziane, bo moja kuzynka śpiewała przez całą drogę do domu.",
+        "Papierowa Łódka",
+    )
+    event, report = _laid_out_line(_THREAD, "\n".join(translation), spoken=False)
+
+    colours: dict[str, str] = {}
+    colour: str = ""
+    for tags, words in re.findall(r"((?:\{[^}]*\})*)([^{]+)", event.text.replace(r"\N", " ")):
+        colour = (re.findall(r"\\c&H([0-9A-F]+)&", tags) or [colour])[-1]
+        colours[colour] = colours.get(colour, "") + words
+    assert {colour: " ".join(words.split()) for colour, words in colours.items()} == {
+        "F2C598": translation[0],
+        "B8B7B9": f"{translation[1]} {translation[2]} {translation[4]}",
+        "82EB86": f"{translation[3]} {translation[5]}",
+    }
+    assert visible_verses(event.text)[:4] == (translation[0], translation[1], "", "Lampiony, rzeka, cicha muzyka...")
+    assert {translation[3], translation[5]} <= set(visible_verses(event.text))
+    assert (report.signs_in_parts, report.sign_parts_lost) == (1, 0)
+
+
+@pytest.mark.unit
+def test_layout_translated_draws_a_sign_that_lost_a_part_in_its_first_look_and_counts_it() -> None:
+    event, report = _laid_out_line(_THREAD, "Wątek o święcie\nOdpowiedzi", spoken=False)
+
+    assert visible_text(event.text) == "Wątek o święcie Odpowiedzi"
+    assert re.findall(r"\\c&H([0-9A-F]+)&", event.text) == ["F2C598"]
+    assert (report.signs_in_parts, report.sign_parts_lost) == (0, 1)
+
+
+@pytest.mark.unit
+def test_layout_translated_marks_a_stressed_word_inside_one_part_of_a_sign() -> None:
+    event, _ = _laid_out_line(
+        r"{\pos(320,60)\c&H82EB86&}Night Owl\N{\c&HB8B7B9&}I {\i1}really{\i0} like it",
+        "Nocna Sowa\nBardzo mi się to <s1>naprawdę</s1> podoba",
+        spoken=False,
+    )
+    assert event.text == (
+        r"{\pos(320,60)\c&H82EB86&}Nocna Sowa\N{\c&HB8B7B9&}Bardzo mi się to {\i1}naprawdę{\i0} podoba"
+    )
+
+
+@pytest.mark.unit
+def test_layout_translated_shrinks_every_part_of_a_sign_by_the_same_scale() -> None:
+    event, _ = _laid_out_line(
+        r"{\an5\pos(320,180)\clip(200,150,440,210)\fs24}Guild Notice\N{\fs16}Rewards: five gold coins",
+        "Obwieszczenie gildii poszukiwaczy\nNagrody: pięćdziesiąt złotych monet",
+        spoken=False,
+    )
+    scales: list[tuple[str, str]] = re.findall(r"\\fsc([xy])([0-9.]+)", event.text)
+    assert [axis for axis, _ in scales] == ["x", "y"]
+    assert scales[0][1] == scales[1][1]
+    assert float(scales[0][1]) < 100
 
 
 @pytest.mark.unit

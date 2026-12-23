@@ -1008,6 +1008,28 @@ def test_displayed_lines_mark_a_mid_line_style_range_for_the_translator() -> Non
     assert [line.text for line in displayed_lines(_ass_split(events))] == ["The <s1>Red</s1> Sword"]
 
 
+def test_displayed_lines_send_every_part_of_a_sign_and_translated_texts_join_them() -> None:
+    split: SubtitleSplit = _ass_split(
+        [
+            SSAEvent(start=0, end=1000, style="Sign", text=r"{\pos(1,2)\fs20}Night Owl\N{\fs12}I {\i1}did{\i0} knock."),
+            SSAEvent(start=1000, end=2000, style="Sign", text=r"{\pos(1,2)}One\Nsign"),
+        ]
+    )
+    answers: tuple[str, ...] = ("Nocna Sowa", "<s1>Naprawdę</s1>\n pukałem.", "Jeden szyld")
+
+    lines = displayed_lines(split)
+
+    assert [(line.order, line.text) for line in lines] == [
+        (0, "Night Owl"),
+        (0, "I <s1>did</s1> knock."),
+        (1, "One sign"),
+    ]
+    assert translated_texts(split, FileTranslation(displayed=answers)) == {
+        0: "Nocna Sowa\n<s1>Naprawdę</s1> pukałem.",
+        1: "Jeden szyld",
+    }
+
+
 def test_spoken_lines_mark_a_mid_line_style_range_without_changing_the_split() -> None:
     split: SubtitleSplit = _ass_split([SSAEvent(start=0, end=1000, style="Dialog", text=r"I {\i1}did{\i0} knock.")])
 
