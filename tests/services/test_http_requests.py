@@ -114,6 +114,17 @@ def test_myanimelist_calls_keep_one_second_between_both_hosts() -> None:
 
 
 @pytest.mark.unit
+def test_karaoke_mugen_calls_keep_one_second_and_stop_after_a_refusal() -> None:
+    now: list[float] = [1000.0]
+    with httpx.Client(transport=_limited(429, {}, now, [])) as http:
+        http.get("https://kara.moe/api/karas/search")
+        http.get("https://kara.moe/limited")
+        assert now[0] == 1001.0
+        with pytest.raises(ProviderCooldown):
+            http.get("https://kara.moe/downloads/lyrics/a.ass")
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("status", [403, 429])
 @pytest.mark.parametrize(("headers", "until"), [({}, 1060.0), ({"Retry-After": "90"}, 1090.0)])
 def test_myanimelist_refusal_pauses_every_later_call(status: int, headers: dict[str, str], until: float) -> None:

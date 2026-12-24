@@ -31,7 +31,7 @@ USER_AGENT: Final[str] = "AniShift/0.1"
 _RETRY_AFTER_S: Final[float] = 60.0
 """Fallback cooldown when a provider omits its retry deadline."""
 
-_MAX_BODY_BYTES: Final[int] = 8 * 1024 * 1024
+MAX_BODY_BYTES: Final[int] = 8 * 1024 * 1024
 """Maximum buffered metadata response shared by concurrent callers."""
 
 REMOTE_INTERVAL_S: Final[float] = 1.0
@@ -40,7 +40,10 @@ REMOTE_INTERVAL_S: Final[float] = 1.0
 MYANIMELIST: Final[str] = "myanimelist"
 """Admission and cooldown identity of the MyAnimeList list and sign-in hosts."""
 
-_PACED_PROVIDERS: Final[frozenset[str]] = frozenset({"anilist", "nyaa", MYANIMELIST})
+KARAOKE_MUGEN: Final[str] = "karaoke_mugen"
+"""Admission and cooldown identity of the Karaoke Mugen song base."""
+
+_PACED_PROVIDERS: Final[frozenset[str]] = frozenset({"anilist", "nyaa", MYANIMELIST, KARAOKE_MUGEN})
 """Providers whose calls keep :data:`REMOTE_INTERVAL_S` between them."""
 
 _REQUEST_WORKERS: Final[int] = 10
@@ -63,6 +66,7 @@ _PROVIDERS: Final[Mapping[str, str]] = MappingProxyType(
         "api.tvmaze.com": "tvmaze",
         "api.myanimelist.net": MYANIMELIST,
         "myanimelist.net": MYANIMELIST,
+        "kara.moe": KARAOKE_MUGEN,
     }
 )
 """Independent admission and cooldown identities of remote hosts."""
@@ -354,7 +358,7 @@ def _buffer_response(response: httpx.Response, request: httpx.Request) -> httpx.
     body: bytearray = bytearray()
     for chunk in response.iter_raw():
         body.extend(chunk)
-        if len(body) > _MAX_BODY_BYTES:
+        if len(body) > MAX_BODY_BYTES:
             message: str = "Metadata response is too large"
             raise httpx.TransportError(message, request=request)
     return httpx.Response(response.status_code, headers=response.headers, content=bytes(body))
