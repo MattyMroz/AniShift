@@ -10,7 +10,7 @@ import pysubs2
 from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
 from anishift.services.fonts import FontIndex
-from anishift.services.songs.errors import SongFileError
+from anishift.services.songs.errors import SongFileError, SongLookError
 from anishift.services.songs.look import BASE_HEIGHT, Frame, render, song_styles, words_at_rest
 from anishift.services.songs.types import ShownLine
 from anishift.services.subtitles import is_drawing, is_song_style
@@ -69,12 +69,16 @@ def with_songs(content: str, lines: Sequence[ShownLine], fonts: FontIndex | None
     frame: Frame = _frame(subs)
     styles: dict[str, SSAStyle] = song_styles(frame)
     subs.styles.update(styles)
-    shown: list[ShownLine] = _free_lines(lines, subs.events, RenderProfile.from_subs(subs, fonts), frame)
+    free: list[ShownLine] = _free_lines(lines, subs.events, RenderProfile.from_subs(subs, fonts), frame)
+    shown: list[list[SSAEvent]] = [events for line in free if (events := render(line, line.colors, frame))]
     if not shown:
         return plain, 0
     drawn: SSAFile = SSAFile()
     drawn.styles = styles
-    drawn.events = [event for line in shown for event in render(line, line.colors, frame)]
+    drawn.events = [event for events in shown for event in events]
+    if not all(is_song_style(name) for name in (*styles, *(event.style for event in drawn.events))):
+        message: str = "A song effect uses a style outside the song styles"
+        raise SongLookError(message)
     added: list[str] = drawn.to_string("ass").split("\n")
     rows: list[str] = plain.split("\n")
     for kinds in (_STYLE_ROW, _EVENT_ROW):

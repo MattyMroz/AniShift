@@ -33,6 +33,9 @@ _MEDIA_URL: Final[str] = "https://kara.moe/downloads/medias/"
 _TIMEOUT_S: Final[float] = 60.0
 """Timeout of one request; one part of a recording has at most ``MAX_BODY_BYTES``."""
 
+_MAX_MEDIA_BYTES: Final[int] = 200 * 1024 * 1024
+"""Largest recording worth downloading; the largest of the first 45 had 74 MB."""
+
 _MAX_SONGS: Final[int] = 50
 """Songs asked for at once; the largest series of the first study had 4."""
 
@@ -78,6 +81,10 @@ class KaraokeMugen:
 
     def download_recording(self, song: CatalogSong, destination: Path) -> None:
         """Save the reference recording of one song, read in parts that fit the shared response limit."""
+        message: str
+        if song.media_bytes > _MAX_MEDIA_BYTES:
+            message = "Karaoke Mugen lists a recording above the size limit"
+            raise SongSourceError(message)
         url: str = _MEDIA_URL + quote(song.media_file, safe="")
         try:
             with destination.open("wb") as stream:
@@ -85,7 +92,7 @@ class KaraokeMugen:
                     end: int = min(start + MAX_BODY_BYTES, song.media_bytes) - 1
                     stream.write(self._part(url, start, end))
         except OSError as error:
-            message: str = "Song recording could not be saved"
+            message = "Song recording could not be saved"
             raise SongFileError(message) from error
         logger.info("Song recording downloaded", song=song.name, size=song.media_bytes)
 

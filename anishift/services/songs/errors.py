@@ -6,7 +6,7 @@ from typing import ClassVar
 
 from anishift.errors import AniShiftError, ErrorCode, ErrorContext, FatalError, TransientError
 
-__all__ = ["SongError", "SongFileError", "SongSourceError", "SongTranslationError"]
+__all__ = ["SongError", "SongFileError", "SongLookError", "SongSourceError", "SongTranslationError"]
 
 
 class SongError(AniShiftError):
@@ -29,6 +29,10 @@ class SongTranslationError(SongError, FatalError):
     """Raised when the model breaks the line numbers of one song twice."""
 
     error_code = ErrorCode.TRANSLATION_FAILED
+
+
+class SongLookError(SongError, FatalError):
+    """Raised when an effect draws in a style outside the song styles, which the narrator would read aloud."""
 
 
 class SongFileError(SongError, FatalError):

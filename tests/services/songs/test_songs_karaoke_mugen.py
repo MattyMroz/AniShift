@@ -106,6 +106,16 @@ def test_download_recording_with_another_part_is_a_source_error(answer: httpx.Re
         _base(lambda _: answer).download_recording(_SONG, tmp_path / "recording")
 
 
+@pytest.mark.unit
+def test_download_recording_above_the_size_limit_asks_for_nothing(tmp_path: Path) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(request.url)
+
+    with pytest.raises(SongSourceError):
+        _base(respond).download_recording(replace(_SONG, media_bytes=10**9), tmp_path / "recording")
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.network
 def test_karaoke_mugen_still_gives_songs_lyrics_and_parts_of_recordings(tmp_path: Path) -> None:
     recording: Path = tmp_path / "recording"

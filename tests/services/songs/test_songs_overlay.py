@@ -6,7 +6,7 @@ import pytest
 from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
 from anishift.services.songs import overlay
-from anishift.services.songs.errors import SongFileError
+from anishift.services.songs.errors import SongFileError, SongLookError
 from anishift.services.songs.look import Frame
 from anishift.services.songs.overlay import with_songs, without_songs, write_songs
 from anishift.services.songs.types import ShownLine, SongColors
@@ -121,6 +121,36 @@ def test_an_effect_of_many_events_layers_styles_and_drawings_comes_out_whole(mon
     assert without_songs(changed) == _EPISODE
     assert (split.spoken, split.decisions, split.stats) == (plain.spoken, plain.decisions, plain.stats)
     assert split.subs.to_string("ass") == plain.subs.to_string("ass")
+
+
+def test_an_effect_without_events_shows_and_counts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    def only_late_lines(line: ShownLine, palette: SongColors, frame: Frame) -> list[SSAEvent]:
+        assert (palette, frame) == (_COLORS, Frame(640, 360))
+        return [SSAEvent(line.start_ms, line.end_ms, line.text, style=SONG_STYLE)] if line.start_ms > 4000 else []
+
+    monkeypatch.setattr(overlay, "render", only_late_lines)
+
+    assert with_songs(_EPISODE, [_line(1)], None) == (_EPISODE, 0)
+    changed, shown = with_songs(_EPISODE, [_line(1), _line(5)], None)
+    assert shown == 1
+    assert [start for start, *_ in _songs(changed)] == [5000]
+
+
+@pytest.mark.parametrize("wrong", ["event", "style"])
+def test_an_effect_outside_the_song_styles_is_refused_and_the_file_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: str
+) -> None:
+    path: Path = tmp_path / "episode.pl.ass"
+    path.write_bytes(_EPISODE.encode())
+    if wrong == "event":
+        monkeypatch.setattr(overlay, "render", lambda *_: [SSAEvent(5000, 6000, "Niesie mnie wiatr", style="Default")])
+    else:
+        monkeypatch.setattr(overlay, "song_styles", lambda _: {SONG_STYLE: SSAStyle(), "Sparks": SSAStyle()})
+
+    with pytest.raises(SongLookError):
+        write_songs(path, [_line(5)], None)
+    assert path.read_bytes() == _EPISODE.encode()
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_song_lines_never_reach_the_narrator_or_change_the_dialogue_and_signs() -> None:

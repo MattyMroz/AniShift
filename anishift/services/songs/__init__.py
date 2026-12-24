@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from anishift.services.songs.errors import SongError, SongFileError, SongSourceError, SongTranslationError
+from anishift.services.songs.errors import (
+    SongError,
+    SongFileError,
+    SongLookError,
+    SongSourceError,
+    SongTranslationError,
+)
 from anishift.services.songs.karaoke_mugen import KaraokeMugen
 from anishift.services.songs.overlay import write_songs
 from anishift.services.songs.service import SongService
@@ -15,6 +21,7 @@ __all__ = [
     "Song",
     "SongError",
     "SongFileError",
+    "SongLookError",
     "SongService",
     "SongSourceError",
     "SongTranslationError",
