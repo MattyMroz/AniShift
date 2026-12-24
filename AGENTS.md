@@ -77,7 +77,7 @@ Specyfika AniShift:
 ## Rezydent
 
 - Rezydent AniShift działa z głównego folderu i zawsze jest uruchomiony i aktualny.
-- Przed zmianą plików, które rezydent czyta (kod, `config/`, zależności), pytasz właściciela, czy możesz go zamknąć (`uv run anishift watch status`, `uv run anishift watch stop`), bo agenci zmienili pliki działającego rezydenta i zepsuli przekład 5 odcinków, a działający rezydent blokuje `.venv/Scripts/anishift.exe` i psuje `uv sync` oraz `uv remove`.
+- Przed zmianą plików, które rezydent czyta w głównym folderze (kod, `config/`, zależności), sam go zamykasz (`uv run anishift watch status`, `uv run anishift watch stop`), a gdy przerabia odcinek, czekasz, aż skończy, bo agenci zmienili pliki działającego rezydenta i zepsuli przekład 5 odcinków, a działający rezydent blokuje `.venv/Scripts/anishift.exe` i psuje `uv sync` oraz `uv remove`.
 - Po każdej zmianie, którą właściciel ma zobaczyć, przełączasz główny folder na jej kod, zamykasz rezydenta razem z otwartym panelem, uruchamiasz nowego i otwierasz właścicielowi okno panelu w terminalu, bez pytania i bez polecenia, żeby sam wpisał komendę, bo właściciel chce od razu widzieć działający wynik; z zamknięciem czekasz tylko wtedy, gdy rezydent właśnie przerabia odcinek. W głównym folderze: `uv run anishift watch stop`, potem `.venv/Scripts/python.exe -c "from anishift.cli.watch import _spawn_panel, spawn_resident; spawn_resident(); _spawn_panel()"`.
 - Zamkniętego rezydenta zawsze uruchamiasz z powrotem.
 - W kopii roboczej nie uruchamiasz `uv run --active`, bo powłoka ma `VIRTUAL_ENV` ustawione na `.venv` głównego folderu, a `--active` przestawia ten venv na kod kopii i nowy start rezydenta załadowałby nieprzejrzany kod; zamiast tego `uv run` bez `--active`.
