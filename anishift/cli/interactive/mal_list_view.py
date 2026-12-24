@@ -581,11 +581,11 @@ def _anime_row(row: ListRow, table: Table) -> AnimeRow:
 
 def _filters(model: ListModel, width: int) -> Text:
     order: tuple[ListFilter, ...] = tuple(ListFilter)
-    line: Text = _filter_line(order, model)
-    if line.cell_len <= width:
-        return line
-    half: int = len(order) // 2
-    return Text("\n").join(_filter_line(part, model) for part in (order[:half], order[half:]))
+    for size in (len(order), len(order) // 2, len(order) // 3, 1):
+        lines: list[Text] = [_filter_line(order[at : at + size], model) for at in range(0, len(order), size)]
+        if max(line.cell_len for line in lines) <= width:
+            break
+    return Text("\n").join(lines)
 
 
 def _filter_line(shown: Sequence[ListFilter], model: ListModel) -> Text:

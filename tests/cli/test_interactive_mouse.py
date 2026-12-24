@@ -50,6 +50,7 @@ from anishift.cli.interactive.settings import _PRODUCTS as _SETTINGS_PRODUCTS
 from anishift.cli.interactive.settings import SettingsController
 from anishift.cli.interactive.state import StateController
 from anishift.cli.interactive.state_library import UNRECOGNIZED_KEY
+from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 
 pytestmark = pytest.mark.unit
@@ -1402,6 +1403,32 @@ def test_a_right_click_pastes_the_clipboard_into_the_open_field(
 
     assert controller._input.text == "C:/napisy"
     assert copied == []
+
+
+def test_a_right_click_copies_the_text_selected_in_a_field_and_never_replaces_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(interactive_app, "read_text", lambda: "other")
+    application, _copied = _application(monkeypatch, _Mode.MANUAL)
+    controller: ManualController = _manual_at(tmp_path / "manual", _ManualScreen.INPUT)
+    application._manual = controller
+    controller._input.reset("C:/napisy/anime")
+    controller._input.place(9, 3)
+    keys: list[str] = []
+    handle: Callable[[TextInput, str], bool] = TextInput.handle
+
+    def handled(field: TextInput, key: str) -> bool:
+        keys.append(key)
+        return handle(field, key)
+
+    monkeypatch.setattr(TextInput, "handle", handled)
+    application._render_frame(80, 24)
+
+    _right_press(application, Point(5, 5))
+
+    assert controller._input.text == "C:/napisy/anime"
+    assert keys == ["interrupt"]
+    assert controller._screen is _ManualScreen.INPUT
 
 
 def test_a_right_click_pastes_into_a_settings_field_but_not_into_its_list(monkeypatch: pytest.MonkeyPatch) -> None:

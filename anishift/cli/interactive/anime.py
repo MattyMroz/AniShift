@@ -1658,10 +1658,12 @@ class AnimeController:
             return self._input_focused or self._screen is _Screen.SEASON
 
     @property
-    def accepts_text(self) -> bool:
-        """Whether a printable key is typed into a field instead of acting."""
+    def open_field(self) -> TextInput | None:
+        """Return the field a printable key is typed into, or None when such a key acts."""
         with self._lock:
-            return self._input_focused or self._screen is _Screen.QUERY
+            if self._screen is _Screen.QUERY:
+                return self._query_input
+            return self._range_input if self._input_focused else None
 
     def _handle_input(self, key: str) -> bool:  # noqa: PLR0911
         if key == "down" and self._offers_season():

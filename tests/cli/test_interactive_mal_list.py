@@ -646,6 +646,38 @@ def test_the_filters_stand_right_over_the_table_beside_the_cover_and_the_cover_n
         assert header == next(index for index, line in enumerate(bare) if "Tytuł" in line)
 
 
+@pytest.mark.parametrize("columns", [50, 56, 60, 65, 70, 80, 120])
+def test_every_filter_stays_whole_and_clickable_beside_the_cover(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int
+) -> None:
+    owner.entries = _shows(300)
+    _with_covers(panel, owner, tmp_path)
+    _frame(panel, columns, 40)
+    frame: Text = panel.render(columns, 40)
+    lines: list[str] = frame.plain.splitlines()
+    assert any(NATIVE_IMAGE_ANCHOR in line for line in lines)
+    for name in ("Wszystko", "Oglądam", "Obejrzane", "Odłożone", "Porzucone", "Planowane"):
+        row: int = next(index for index, line in enumerate(lines) if f"{name} " in line)
+        click: Click = click_at(frame, TextPoint(row, lines[row].index(name)))
+        assert click.key.startswith("mal_filter:")
+    sorting: int = next(index for index, line in enumerate(lines) if "Sortowanie" in line)
+    assert click_at(frame, TextPoint(sorting, lines[sorting].index("Sortowanie"))).kind is ClickKind.KEY
+
+
+def test_the_second_click_on_an_order_never_moves_the_cursor_of_the_list(
+    monkeypatch: pytest.MonkeyPatch, panel: StateController, owner: _Owner
+) -> None:
+    clock: list[float] = [100.0]
+    monkeypatch.setattr("anishift.cli.interactive.mal_list.time.monotonic", lambda: clock[0])
+    owner.entries = _shows(20)
+    _frame(panel)
+    _sort(panel, ListOrder.TITLE)
+    clock[0] += 0.2
+    assert panel._mal.select(1) is False
+    clock[0] += 0.5
+    assert panel._mal.select(1) is True
+
+
 @pytest.mark.parametrize("found", [False, True])
 @pytest.mark.parametrize("columns", [56, 80, 120, 143])
 def test_the_cursor_never_changes_the_size_or_the_place_of_the_cover(

@@ -1052,16 +1052,17 @@ class StateController:
             )
 
     @property
-    def accepts_text(self) -> bool:
-        """Whether pasted text goes into a field of the shown view."""
+    def open_field(self) -> TextInput | None:
+        """Return the field the owner types into in the shown view."""
         with self._lock:
             if self._finished or self._log is not None or self._help or self._columns_form is not None:
-                return False
-            if self._history_input is not None or self._library_input is not None:
-                return True
+                return None
+            searched: TextInput | None = self._history_input or self._library_input
+            if searched is not None:
+                return searched
             if self._shows_list:
-                return self._mal.input is not None
-            return self._tab == _Tab.ANIME and self._anime is not None and self._anime.accepts_text
+                return self._mal.input
+            return self._anime.open_field if self._tab == _Tab.ANIME and self._anime is not None else None
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting from ``anchor``."""
@@ -1135,7 +1136,7 @@ class StateController:
             self._switch_tab(_tab_target(self._shown_tab(), key))
             self._invalidate()
             return StateResult.CONTINUE
-        if key.casefold() in {"text:o", "text:k", "text:l"} and not anime.accepts_text:
+        if key.casefold() in {"text:o", "text:k", "text:l"} and anime.open_field is None:
             self._mal.call_off()
             return self._action_key(key.casefold().removeprefix("text:"))
         found: tuple[int | None, str] | None = anime.chosen_title()

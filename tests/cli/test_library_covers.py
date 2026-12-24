@@ -732,7 +732,7 @@ def test_one_title_with_one_episode_and_a_long_name_keeps_its_slot(panel: tuple[
 _LONG_EPISODE: str = "A Much Longer Episode Title Than Usual"
 
 
-def _subscription_episodes(cursor: int, columns: int) -> list[str]:
+def _subscription_episodes(cursor: int, columns: int, title: str = "Show") -> list[str]:
     items: tuple[AnimeRow, ...] = tuple(
         AnimeRow(f"e{index}", f"{_LONG_EPISODE} {index}", number=str(index), date="29.11.2026", status="Gotowe")
         for index in (1, 2, 3)
@@ -742,7 +742,7 @@ def _subscription_episodes(cursor: int, columns: int) -> list[str]:
         "",
         items,
         cursor=cursor,
-        crumbs=("Subskrypcje", "Show"),
+        crumbs=("Subskrypcje", title),
         global_status="E9 · 29.11 13:30 · odcinki 8/13 · gotowe 0",
         status_kind=NoticeKind.INFO,
         cover=_BOX,
@@ -768,6 +768,22 @@ def test_subscription_episodes_keep_crumbs_and_summary_over_the_table_beside_the
     for row in (crumbs, summary):
         text: str = lines[row].strip()
         assert abs(lines[row].index(text) + len(text) / 2 - columns / 2) <= 1
+
+
+@pytest.mark.parametrize("columns", [90, 100, 120, 140])
+def test_a_summary_stands_under_the_middle_of_its_crumbs_when_the_cover_pushes_them(columns: int) -> None:
+    lines: list[str] = _subscription_episodes(
+        0, columns, title="A Show with a Name Much Longer than Its Whole Table Is"
+    )
+    middles: list[float] = [
+        line.index(line.replace(NATIVE_IMAGE_ANCHOR, " ").strip())
+        + len(line.replace(NATIVE_IMAGE_ANCHOR, " ").strip()) / 2
+        for line in lines
+        if "Subskrypcje" in line or "gotowe 0" in line
+    ]
+
+    assert len(middles) == 2
+    assert abs(middles[0] - middles[1]) <= 1
 
 
 @pytest.mark.parametrize("columns", [90, 120, 160])

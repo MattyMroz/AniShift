@@ -841,10 +841,10 @@ class ManualController:
             return self._screen is _Screen.INPUT and self._input.handle("interrupt")
 
     @property
-    def accepts_text(self) -> bool:
-        """Whether pasted text goes into the external-source path."""
+    def open_field(self) -> TextInput | None:
+        """Return the external-source path while it is edited."""
         with self._lock:
-            return self._screen is _Screen.INPUT
+            return self._input if self._screen is _Screen.INPUT else None
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Put the text cursor of the external-source path before a clicked character, selecting from ``anchor``."""

@@ -66,9 +66,10 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   ma. Kursor nigdy nie zmienia jej rozmiaru ani miejsca. Brak okładki tytułu nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
   najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
 - **W7. Kolejność.** `T` albo kliknięcie „Sortowanie” otwiera okno wyboru jak przy kolumnach: domyślna, tytuł, ocena,
-  średnia MAL, data emisji, sezon, ile odcinków zostało, ostatnio zmienione. Bieżąca ma `●`, reszta `○`, bo wybiera się jedną; `↑↓` wybiera, `Enter`
-  albo kliknięcie sortuje, zamyka okno i pokazuje listę od góry, `Esc` wraca bez zmian. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy odcinek, niż właściciel obejrzał, także
-  po usunięciu pliku, potem wpisy z subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po
+  średnia MAL, data emisji, sezon, ile odcinków zostało, ostatnio zmienione. Bieżąca ma `●`, reszta `○`, bo wybiera się
+  jedną; `↑↓` wybiera, `Enter` albo kliknięcie sortuje, zamyka okno i pokazuje listę od góry, a wybór tej samej kolejności
+  zostawia miejsce na liście; `Esc` wraca bez zmian. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy
+  odcinek, niż właściciel obejrzał, także po usunięciu pliku, potem wpisy z subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po
   tytule i remisy używają nazwy, którą widać w tabeli. Nieznane wartości stoją na końcu.
 - **W8. Szukanie.** `/` jak w Bibliotece, po każdej nazwie tytułu.
 - **W9. Stany.** Brak identyfikatora, niezalogowany, pierwsze czytanie, bez sieci, przerwa z odliczaniem, czekające

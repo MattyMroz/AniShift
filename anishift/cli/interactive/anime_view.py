@@ -180,13 +180,14 @@ class _Canvas:
             return
         self.write(row, self.left + column, Text(fit(value, self.columns - column), style), selectable=selectable)
 
-    def center(self, row: int, value: Text, *, selectable: bool = False, beside: _Beside | None = None) -> None:
-        shown: Text = value.copy()
-        limit: int = self.width - 2 if beside is None else beside.width
-        if shown.cell_len > limit:
-            shown = Text(fit(shown.plain, limit), value.style)
-        column: int = centered_cell(self.width, shown.cell_len, 0 if beside is None else beside.left)
-        self.write(row, column, shown, selectable=selectable)
+    def center(self, row: int, *lines: Text, selectable: bool = False, beside: _Beside | None = None) -> None:
+        shown: list[Text] = [line.copy() for line in lines]
+        for line in shown:
+            line.truncate(self.width - 2 if beside is None else beside.width, overflow="ellipsis")
+        widest: int = max(line.cell_len for line in shown)
+        column: int = centered_cell(self.width, widest, 0 if beside is None else beside.left)
+        for index, line in enumerate(shown):
+            self.write(row + index, column + (widest - line.cell_len) // 2, line, selectable=selectable)
 
     def write(self, row: int, column: int, value: Text, *, selectable: bool) -> None:
         if not 0 <= row < len(self.lines) or not value.plain:
@@ -376,8 +377,7 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
         snapshot = replace(snapshot, cover=None)
     canvas.top = start + heading
     if not query:
-        for index, line in enumerate(_heading_lines(snapshot)):
-            canvas.center(start + index, line, selectable=True, beside=beside)
+        canvas.center(start, *_heading_lines(snapshot), selectable=True, beside=beside)
         if snapshot.heading is None and start >= 0:
             mark_crumbs(canvas.lines[start], snapshot.crumbs)
     title_width: int = 0

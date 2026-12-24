@@ -79,6 +79,7 @@ from anishift.cli.interactive.mal_list_view import (
 )
 from anishift.cli.interactive.native_image import NativeImage
 from anishift.cli.interactive.order_form import OrderForm, render_orders
+from anishift.cli.interactive.pointer import DOUBLE_CLICK_SECONDS
 from anishift.cli.interactive.state_texts import TOO_MANY_WINDOWS, safe_text
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
@@ -1632,7 +1633,8 @@ class MalListTab:
         with self._lock:
             position: int = self._view.offset + index
             covered: bool = self._form is not None or self._orders is not None
-            if covered or not 0 <= position < len(self._view.shown):
+            doubled: bool = self._orders_closed and time.monotonic() - self._pressed[1] < DOUBLE_CLICK_SECONDS
+            if covered or doubled or not 0 <= position < len(self._view.shown):
                 return False
             self._view.point(position)
             self._view.forget_cursor()

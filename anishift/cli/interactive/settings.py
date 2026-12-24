@@ -686,10 +686,12 @@ class SettingsController:
         self._offset = min(max(self._offset + direction * _WHEEL_ROWS, 0), max(length - 1, 0))
 
     @property
-    def accepts_text(self) -> bool:
-        """Whether pasted text goes into the open editor."""
+    def open_field(self) -> TextInput | None:
+        """Return the field of the open editor, or None while it offers choices or works."""
         choices: set[_EditorKind] = {_EditorKind.SELECT, _EditorKind.MULTI_SELECT, _EditorKind.CONFIRM}
-        return self._editor is not None and not self._busy and self._editor.kind not in choices
+        if self._editor is None or self._busy or self._editor.kind in choices:
+            return None
+        return self._editor.input
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Put the text cursor of the open editor before a clicked character, selecting from ``anchor``."""

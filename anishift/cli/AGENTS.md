@@ -302,11 +302,13 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   `_COVER_GAP`, a margines od krawędzi nie spada poniżej odstępu; przy braku miejsca najpierw skraca się tytuł,
   potem znika okładka (`anime_view._layout`). Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad
   nią i obok okładki, na osi okna, tej samej co zakładki i klawisze (`menu.centered_cell`); w prawo odsuwają się tylko
-  tyle, żeby nie wejść na okładkę, a za szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
-  ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Okładka nie przesuwa tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza. Gdy
+  tyle, żeby nie wejść na okładkę, wszystkie linie razem, ze wspólnym środkiem, a za szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
+  ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Okładka nie przesuwa
+  tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza, chyba że filtry łamią się obok niej na więcej linii. Gdy
   wszystkie wiersze mają tę samą okładkę (odcinki jednego tytułu), slot stoi nieruchomo na środku wierszy listy;
   inaczej jest wyśrodkowany na podświetlonym wierszu (hover z `FrameSelection.hovered_row`, inaczej kursor;
-  `highlighted_row`). Slot wyższy od tekstu stoi na jego środku i się nie rusza; niższy chodzi w pasie wysokości tekstu.
+  `highlighted_row`). Slot wyższy od tekstu stoi na jego środku i się nie rusza, a w niskim oknie
+  odsuwa się od środka tylko tyle, żeby nie wejść na stopkę; niższy chodzi w pasie wysokości tekstu.
   Tak jest w każdej zakładce. Kursor przewinięty poza widok trzyma
   swoją okładkę przy krawędzi pasa od swojej strony, więc slot nie znika, a blok nie skacze. Tabele (`render_anime`) i lista
   Przetwarzania (`_list_lines`) podają tylko wysokość tekstu razem z tytułem i liczbę pustych wierszy na jego początku,

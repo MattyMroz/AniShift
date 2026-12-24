@@ -63,6 +63,7 @@ from anishift.cli.interactive.prompts import (
 )
 from anishift.cli.interactive.settings import SettingsController, SettingsResult
 from anishift.cli.interactive.state import StateController, StateResult, refusal_text, tab_key
+from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.cli.run import AutoRunRefusal, PreparedAutoRun, execute_plan, prepare_auto_run
 from anishift.errors import AniShiftError
@@ -490,17 +491,19 @@ class _InteractiveApplication:
             self._handle_key("space")
         elif click.kind is ClickKind.KEY:
             self._handle_key(click.key)
-        elif click.kind is ClickKind.PASTE and self._accepts_text():
-            self._handle_key(f"paste:{read_text().strip()}")
+        elif click.kind is ClickKind.PASTE:
+            field: TextInput | None = self._open_field()
+            if field is not None:
+                self._handle_key("interrupt" if field.selected else f"paste:{read_text().strip()}")
 
-    def _accepts_text(self) -> bool:
+    def _open_field(self) -> TextInput | None:
         with self._lock:
             view: StateController | SettingsController | ManualController | None = {
                 _ViewMode.STATE: self._state,
                 _ViewMode.SETTINGS: self._settings,
                 _ViewMode.MANUAL: self._manual,
             }.get(self._mode)
-        return view is not None and view.accepts_text
+        return None if view is None else view.open_field
 
     def _place_cursor(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting a dragged span."""
