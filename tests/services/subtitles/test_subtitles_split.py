@@ -118,6 +118,39 @@ def test_split_routes_sign_actor_on_dialogue_style_to_display(actor: str) -> Non
     assert [line.text for line in split.spoken] == ["Hello there."]
 
 
+@pytest.mark.parametrize(
+    "credit",
+    [
+        "Napisy: Jan Kowalski",
+        "Tłumaczenie: Jan Kowalski\\NKorekta: Łucja Nowak",
+        "{\\i1}Tłumaczenie: Jan Kowalski{\\i0}  Edycja: Anna Nowak; Ewa Lis",
+        "Subtitle translation by: Jane Doe",
+        "TIMING: JANE DOE",
+        "Timing - Jane Doe",
+    ],
+)
+def test_split_shows_a_subtitle_credit_without_reading_it(credit: str) -> None:
+    subs: SSAFile = _subs(
+        [_named("Do jutra.", style="Default", actor=""), _named(credit, style="Default", actor="", start=60_000)]
+    )
+
+    split: SubtitleSplit = split_subtitles(subs, kind="ass", verdicts=(_verdict("Default", Category.DIALOG),))
+
+    assert split.decisions == ("spoken", "displayed")
+    assert split.sign_weights == (None, None)
+
+
+@pytest.mark.parametrize(
+    "line", ["Timing: idealny", "Tłumaczenie: Nie mam pojęcia.", "Napisy na ścianie znikły", "Korekta - to tyle!"]
+)
+def test_split_keeps_dialogue_that_mentions_a_credit_role_spoken(line: str) -> None:
+    subs: SSAFile = _subs([_named(line, style="Default", actor="")])
+
+    split: SubtitleSplit = split_subtitles(subs, kind="ass", verdicts=(_verdict("Default", Category.DIALOG),))
+
+    assert split.decisions == ("spoken",)
+
+
 @pytest.mark.parametrize("actor", ["Preview", "Signe", "Sign Holder", "Text"])
 def test_split_keeps_other_actors_on_dialogue_style_spoken(actor: str) -> None:
     subs: SSAFile = _subs([_named("Next time on the show.", style="Default", actor=actor)])
