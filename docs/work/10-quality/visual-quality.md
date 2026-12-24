@@ -170,7 +170,7 @@ Przełącznik w panelu „Lektor a napisy ekranowe”: **nie czyta** / **czyta i
 
 ## 8. Wypalanie do MP4
 
-Wypalony napis musi wyglądać jak w MKV, w tych samych czcionkach. Wyjątek: litery brakujące w czcionce szyldu FFmpeg dorysowuje Arialem, a mpv właściciela Officiną, więc same te litery mogą się różnić. Fakt z 18.10: wypalanie przekazuje FFmpeg plik ASS bez katalogu czcionek, więc szyldy wychodzą Arialem ([fonts.md](research/fonts.md)). To błąd do naprawy razem z czcionką dialogów, bo oba wymagają katalogu czcionek odcinka. Stan z 24.12: wypalanie dostaje załączniki MKV i czcionkę dialogów, a czcionka, której nie ma ani tam, ani w systemie, zmienia się na czcionkę dialogów.
+Wypalony napis musi wyglądać jak w MKV, w tych samych czcionkach. Wyjątek: litery brakujące w czcionce szyldu FFmpeg dorysowuje Arialem, a mpv właściciela Officiną, więc same te litery mogą się różnić. Fakt z 18.10: wypalanie przekazuje FFmpeg plik ASS bez katalogu czcionek, więc szyldy wychodzą Arialem ([fonts.md](research/fonts.md)). To błąd do naprawy razem z czcionką dialogów, bo oba wymagają katalogu czcionek odcinka. Stan z 24.12: wypalanie dostaje załączniki MKV i czcionkę dialogów, a czcionka, której nie ma ani tam, ani w samym pliku napisów, ani w systemie, zmienia się na czcionkę dialogów w całym wypalanym pliku, także w dialogu i karaoke.
 
 ## 9. Czego program nie widzi i jak to zastępujemy
 

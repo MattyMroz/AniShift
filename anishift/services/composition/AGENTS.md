@@ -62,7 +62,12 @@ jeden zweryfikowany plik wynikowy.
   jest pomijany, zajęta nazwa dostaje sufiks ` (2)`. Wypalanie MP4 dostaje `fontsdir` z załącznikami
   kontenera i użytymi `font_files` w prywatnym katalogu pracy obok celu. `fonts.py`, `service.py`
 - Czcionka, której przy wypalaniu nie ma ani w `fontsdir`, ani w systemie, zmienia się w roboczej kopii
-  napisów na czcionkę dialogów, bo libass narysowałby ją Arialem; napisy, które oferowanej czcionki
-  dialogów nie używają, zostają bez zmian. `replace_lost_fonts` w `fonts.py`
+  napisów na czcionkę dialogów, bo libass narysowałby ją Arialem; obejmuje to cały plik, także karaoke
+  i `\fn` w dialogu wypalane do MP4. Napisy, które oferowanej czcionki dialogów nie używają, zostają bez
+  zmian. `replace_lost_fonts` w `fonts.py`
+- Czcionka z sekcji `[Fonts]` samego ASS nie jest zgubiona: FFmpeg i mpv ładują ją z pliku napisów, więc
+  `embedded_fonts` wypisuje ją do katalogu czcionek przed sprawdzeniem nazw. `fonts.py`
+- `\fn0` wraca w libass do czcionki stylu tak jak puste `\fn`, a `\fn 0` i `\fn00` są nazwami czcionek.
+  `fonts.py`
 - Rozdziały źródła przechodzą do MP4 same, jako ścieżka `bin_data`/`text`
   z handlerem `SubtitleHandler` — to rozdziały QuickTime, nie zabłąkane napisy.
