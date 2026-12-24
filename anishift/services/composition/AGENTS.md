@@ -61,5 +61,8 @@ jeden zweryfikowany plik wynikowy.
   `--attachment-name` + `--attach-file`; plik o zawartości (sha256) obecnej wśród załączników źródła
   jest pomijany, zajęta nazwa dostaje sufiks ` (2)`. Wypalanie MP4 dostaje `fontsdir` z załącznikami
   kontenera i użytymi `font_files` w prywatnym katalogu pracy obok celu. `fonts.py`, `service.py`
+- Czcionka, której przy wypalaniu nie ma ani w `fontsdir`, ani w systemie, zmienia się w roboczej kopii
+  napisów na czcionkę dialogów, bo libass narysowałby ją Arialem; napisy, które oferowanej czcionki
+  dialogów nie używają, zostają bez zmian. `replace_lost_fonts` w `fonts.py`
 - Rozdziały źródła przechodzą do MP4 same, jako ścieżka `bin_data`/`text`
   z handlerem `SubtitleHandler` — to rozdziały QuickTime, nie zabłąkane napisy.

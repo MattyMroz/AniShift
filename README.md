@@ -231,7 +231,9 @@ Secrets are never displayed; diagnostics only report whether one is configured.
 
 Ustawienia › Napisy › Plik czcionki dialogów chooses the font for the lines the narrator
 reads. AniShift draws them with it, attaches that file and its variants from the same
-folder to the MKV and burns MP4 subtitles with them; signs keep the release fonts.
+folder to the MKV and burns MP4 subtitles with them. A sign keeps its release font when the
+MKV carries that font with all Polish letters and it is of another kind: with serifs or drawn
+by hand; other signs and songs take the dialogue font.
 
 Ustawienia > Napisy > Lektor a napisy ekranowe decides whether the narrator also reads
 on-screen signs in the pauses between lines: never, when they matter and fit (default), or

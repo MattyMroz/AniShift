@@ -7,6 +7,7 @@ Czcionki odcinka i systemu: odczyt krojów (fontTools), wybór kroju tak jak lib
 - `types.py` — `FontFace` (nazwy po `casefold`, waga, kursywa, metryki pionowe, `cmap`), `FontMatch`
 - `index.py` — `read_faces`, `polish_missing`, `family_name` (p3 ID1 pierwszego kroju w oryginalnej pisowni), `system_font_paths`, `FontIndex` (`build`, `match`, `glyph_match`)
 - `metrics.py` — `GlyphMetrics`, `glyph_metrics` (Pillow, 1000 px, bez kerningu), `font_scale`
+- `shape.py` — `letter_shape`: szeryfy i wygięcie pnia z narysowanego H, kontrast kresek z o; `None` dla kroju uszkodzonego albo bez tych liter
 
 ## Pułapki
 
@@ -16,6 +17,7 @@ Czcionki odcinka i systemu: odczyt krojów (fontTools), wybór kroju tak jak lib
 - Synteza pogrubienia i premia +120 w ocenie wariantu tylko dla kroju bez flagi bold (`fsSelection` bit 5, bez OS/2 `macStyle`) i przy wadze żądanej > waga kroju + 150.
 - `build` czyta z plików systemowych tylko tabele `name`; pełny krój (`cmap`) dopiero dla dopasowanej nazwy. Pełny odczyt ~370 krojów systemu to ~2,3 s i ~60 MB.
 - Pillow ładuje plik do pamięci, nie po ścieżce: FreeType trzymałby otwarty uchwyt i blokował usuwanie stagingu na Windows.
+- Kształt liter mierzymy w 1000 px, bo przy 400 px schodki krawędzi pochylonego pnia (Tahoma, Verdana kursywą) wyglądały w pomiarze jak odręczne wygięcie. `shape.py`
 - Cache metryk i krojów Pillow jest procesowy, po (ścieżka, indeks kroju[, znak]): plik pod tą samą ścieżką nie może zmienić treści w trakcie procesu.
 - fontTools nie ma `py.typed`: importy z `# type: ignore[import-untyped]`, obiekty fontTools jako `Any`.
 - fontTools loguje przez stdlib `logging` ostrzeżenia o znacznikach czasu w `head` niektórych plików.
