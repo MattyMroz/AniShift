@@ -74,6 +74,17 @@ dopisek `BD` obok rozdzielczości. Subskrypcje czekają na polskie napisy
 (domyślnie 2 godziny, do zmiany w Ustawienia › Pobieranie), a potem biorą najlepsze inne
 wydanie; ręczne **D** pobiera od razu. W tym samym miejscu wyłączysz każde źródło osobno.
 
+**↓** w pustym polu szukania otwiera widok sezonu: wszystkie anime jednego sezonu z AniList, z okładką. Na początku
+jest to sezon trwający, a w ostatnich trzech tygodniach przed następnym ten następny. W tym widoku:
+
+- **←→** albo kliknięcie nazwy sezonu pokazuje poprzedni lub następny sezon;
+- **T** otwiera w przeglądarce zwiastun z YouTube;
+- **S** subskrybuje tytuł, **N** otwiera jego formularz MyAnimeList, a **Enter** jego odcinki; **Esc** wraca do tego
+  samego tytułu;
+- **F** przełącza TV, wszystkie formaty i filmy, a **G** kolejność: popularność, data startu, tytuł;
+- **R** pyta AniList od nowa; bez niego panel pyta o jeden sezon najwyżej raz na godzinę;
+- **Esc** wraca do pola szukania, a **/** pozwala od razu w nim pisać.
+
 Pobieraniem zajmuje się własny, zweryfikowany qBittorrent AniShift w `external/bin/qbittorrent/`.
 Jego profil, dane logowania i historia leżą w `config/qbittorrent/`, osobno od twojej
 instalacji, a port Web UI wybiera sam. Pobrania idą równolegle; zakończone przestają
