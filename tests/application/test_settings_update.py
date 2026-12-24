@@ -407,6 +407,19 @@ def test_a_second_window_changes_only_the_setting_its_owner_changed(tmp_path: Pa
     assert second.settings_snapshot().translation_concurrency == 3
 
 
+def test_reloading_an_unreadable_file_keeps_every_setting_and_the_next_change_repairs_it(
+    tmp_path: Path, stored: Path
+) -> None:
+    window: AppService = _window(tmp_path)
+    window.update_setting("translation_concurrency", 3)
+    stored.write_text('{"translation_conc', encoding="utf-8")
+
+    window.reload_preferences()
+    window.update_setting("tts_max_retries", 7)
+
+    assert (load_user_settings().translation_concurrency, load_user_settings().tts_max_retries) == (3, 7)
+
+
 def test_choosing_the_shown_model_again_replaces_the_model_another_window_saved(tmp_path: Path, stored: Path) -> None:
     window: AppService = _window(tmp_path)
     window.add_api_key("openai_api_keys", "synthetic-token")

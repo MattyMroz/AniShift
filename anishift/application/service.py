@@ -952,8 +952,8 @@ class AppService:
         self._reload_settings()
 
     def reload_preferences(self) -> None:
-        """Re-read the panel preferences and the environment file this service runs on."""
-        preferences: UserSettings = load_user_settings()
+        """Re-read the panel preferences and the environment file, keeping what an unreadable file cannot give."""
+        preferences: UserSettings = load_user_settings(self.settings_snapshot())
         reloaded: Settings = Settings(_env_file=self._env_file)
         with self._run_lock:
             self._settings = reloaded

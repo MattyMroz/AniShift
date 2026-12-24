@@ -53,21 +53,20 @@ class ColumnSettings(Protocol):
 
 
 class ChosenColumns:
-    """Columns the owner chose for every table, read from *settings* once and kept there with each change."""
+    """Columns the owner chose for every table, kept in *settings*; a choice that was not saved stays here."""
 
     def __init__(self, settings: ColumnSettings | None = None) -> None:
         self._settings: ColumnSettings | None = settings
-        self._names: dict[str, tuple[str, ...]] = {}
+        self._unsaved: dict[str, tuple[str, ...]] = {}
 
     def names(self, choice: ColumnChoice) -> tuple[str, ...]:
         """Return the names of the shown columns of *choice*, without the ones this version does not know."""
-        known: tuple[str, ...] | None = self._names.get(choice.setting)
-        if known is None:
-            stored: tuple[str, ...] = choice.initial
-            if self._settings is not None:
-                stored = getattr(self._settings.settings_snapshot(), choice.setting)
-            known = self._names[choice.setting] = choice.known(stored)
-        return known
+        unsaved: tuple[str, ...] | None = self._unsaved.get(choice.setting)
+        if unsaved is not None:
+            return unsaved
+        if self._settings is None:
+            return choice.initial
+        return choice.known(getattr(self._settings.settings_snapshot(), choice.setting))
 
     def reread(self) -> None:
         """Take what another window has stored, so a change made here does not bring an older choice back."""
@@ -77,12 +76,10 @@ class ChosenColumns:
             self._settings.reload_preferences()
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("The stored columns were not read again", error_class=type(problem).__name__)
-            return
-        self._names.clear()
 
     def keep(self, choice: ColumnChoice, names: tuple[str, ...]) -> bool:
         """Show *names* from now on and answer whether they are stored for the next start too."""
-        self._names[choice.setting] = names
+        self._unsaved[choice.setting] = names
         if self._settings is None:
             return True
         try:
@@ -90,6 +87,7 @@ class ChosenColumns:
         except (AniShiftError, OSError, ValueError) as problem:
             logger.warning("The columns were not saved", setting=choice.setting, error_class=type(problem).__name__)
             return False
+        del self._unsaved[choice.setting]
         return True
 
 

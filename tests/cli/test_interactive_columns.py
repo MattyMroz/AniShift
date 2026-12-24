@@ -54,7 +54,7 @@ class _Window:
         return self.settings
 
     def reload_preferences(self) -> None:
-        self.settings = load_user_settings()
+        self.settings = load_user_settings(self.settings)
 
     def update_setting(self, setting_id: str, value: SettingValue) -> UserSettings:
         if self.broken:
@@ -570,6 +570,14 @@ def test_columns_that_cannot_be_saved_stay_until_the_panel_closes_and_the_panel_
 
     assert "Gatunki" in _headings(controller)
     assert "nie udało się ich zapisać" in _frame(controller)
+    _press(controller, "text:w", "escape")
+    assert "Gatunki" in _headings(controller)
+
+
+def test_settings_changed_elsewhere_in_the_panel_show_at_once(panel: StateController, window: _Window) -> None:
+    window.update_setting("mal_anime_columns", ("score", "genres"))
+
+    assert _headings(panel) == ["Tytuł", "Ocena", "Gatunki"]
 
 
 def test_unknown_stored_columns_are_left_out(
