@@ -139,6 +139,9 @@ _TRANSPARENT: Final[int] = 0xFF
 _PANEL_SHARE: Final[float] = 0.8
 """Share of the source text box a drawing must cover to be the panel the sign sits on."""
 
+_ROOMY_MARGIN: Final[float] = 0.6
+"""Space between a text and the edge of its panel, in letter sizes, that typesetters usually leave above and below."""
+
 
 type Parts = tuple[tuple[str, str], ...]
 """Source and translated raw text of every part of one sign."""
@@ -244,7 +247,7 @@ class _Panel:
 
 
 def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int, str]) -> dict[int, str]:
-    """Return the drawings under signs grown to hold the laid-out text with the margins the source text had."""
+    """Return the drawings under signs grown where the laid-out text left a margin more cramped than roomy."""
     panels: list[_Panel] = [
         panel
         for index, event in enumerate(scene.target)
@@ -264,35 +267,25 @@ def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int,
                 continue
             if _area(_intersection(source, panel.rect)) < _PANEL_SHARE * _area(source):
                 continue
-            margins: Rect = Rect(
-                max(0.0, source.left - panel.rect.left),
-                max(0.0, source.top - panel.rect.top),
-                max(0.0, panel.rect.right - source.right),
-                max(0.0, panel.rect.bottom - source.bottom),
-            )
-            inner: Rect = Rect(
-                panel.rect.left + margins.left / 2,
-                panel.rect.top + margins.top / 2,
-                panel.rect.right - margins.right / 2,
-                panel.rect.bottom - margins.bottom / 2,
-            )
-            if _intersection(text, inner) == text:
+            roomy: float = _ROOMY_MARGIN * font_size(scene.source[member.index], scene.profile)
+            wanted: tuple[float, ...] = tuple(min(max(0.0, room), roomy) for room in _margins(source, panel.rect))
+            left: tuple[float, ...] = _margins(text, panel.rect)
+            if all(fall(room, 0.0, full) <= rise(room, 0.0, full) for room, full in zip(left, wanted, strict=True)):
                 continue
-            needed: Rect = Rect(
-                text.left - margins.left,
-                text.top - margins.top,
-                text.right + margins.right,
-                text.bottom + margins.bottom,
-            )
+            missing: list[float] = [max(0.0, full - room) for room, full in zip(left, wanted, strict=True)]
             box: Rect = Rect(
-                min(panel.rect.left, needed.left),
-                min(panel.rect.top, needed.top),
-                max(panel.rect.right, needed.right),
-                max(panel.rect.bottom, needed.bottom),
+                panel.rect.left - missing[0],
+                panel.rect.top - missing[1],
+                panel.rect.right + missing[2],
+                panel.rect.bottom + missing[3],
             )
             if box != panel.rect:
                 grown[panel.index] = _resized(drawing.text, panel, box)
     return grown
+
+
+def _margins(text: Rect, panel: Rect) -> tuple[float, float, float, float]:
+    return text.left - panel.left, text.top - panel.top, panel.right - text.right, panel.bottom - text.bottom
 
 
 def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None:

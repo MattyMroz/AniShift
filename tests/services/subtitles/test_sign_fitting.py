@@ -407,6 +407,29 @@ def test_a_drawing_followed_by_text_is_left_alone() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("left", "wanted"), [(0.45, 0.45), (0.15, 0.6)])
+def test_box_with_a_wide_margin_grows_only_when_little_of_a_usual_margin_is_left(left: float, wanted: float) -> None:
+    size: float = 40.0
+    note: str = r"{\an5\pos(960,100)}Przypis: nie potrafi pływać"
+    styles: dict[str, SSAStyle] = {"Default": SSAStyle(fontsize=size)}
+    subs, _, profile = _files([SSAEvent(text=note)], [note], styles, _FULL_HD)
+    text: Rect = screen_rects(subs[0], note, profile)[0]
+    width: float = text.right - text.left + 2 * left * size
+    box: str = rf"{{\an5\pos(960,100)\p1}}m 0 0 l {width:.3f} 0 {width:.3f} 200 0 200"
+    subs, translated, profile = _files(
+        [SSAEvent(text=box, end=1000), SSAEvent(text=r"{\an5\pos(960,100)}Note", end=1000, layer=1)],
+        [box, note],
+        styles,
+        _FULL_HD,
+    )
+
+    drawn: str = fit_signs(subs, translated, [1], profile, LayoutReport()).get(0, box)
+
+    stretched: float = float(re.search(r"l ([0-9.]+) 0", drawn)[1])  # type: ignore[index]
+    assert stretched == pytest.approx(text.right - text.left + 2 * wanted * size, abs=1)
+
+
+@pytest.mark.unit
 def test_box_drawn_under_a_sign_keeps_its_size_when_the_translation_fits() -> None:
     box: str = r"{\an5\pos(960,100)\fscx600\fscy40\p1}m 0 0 l 150 0 150 150 0 150"
     subs, translated, profile = _files(
