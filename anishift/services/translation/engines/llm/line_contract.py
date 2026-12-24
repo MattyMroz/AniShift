@@ -33,6 +33,9 @@ _UNESCAPE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\\\\|\\r|\\n")
 _WIRE_TO_PLAIN: Final[dict[str, str]] = {"\\\\": "\\", "\\r": "\r", "\\n": "\n"}
 """Reverse map of :data:`_WIRE_ESCAPES` used by the single-pass unescape."""
 
+_OUTPUT_LIMIT_REASONS: Final[frozenset[str]] = frozenset(("length", "max_tokens", "max_output_tokens", "model_length"))
+"""Normalized finish reasons of an answer cut at the output limit."""
+
 _MAX_LISTED_NUMBERS: Final[int] = 20
 """Numbers named in one diagnosis before it falls back to a count."""
 
@@ -86,6 +89,11 @@ class ParsedResponse:
 def serialize_request(items: Sequence[tuple[int, str]]) -> str:
     """Serialize numbered subtitles to the exact model input contract."""
     return "\n".join(f"[{number}] {_escape(text)}" for number, text in items)
+
+
+def is_output_limit(finish_reason: str) -> bool:
+    """Return whether a finish reason means that the answer was cut at the output limit."""
+    return finish_reason.strip().lower() in _OUTPUT_LIMIT_REASONS
 
 
 def parse_response(text: str, expected: Sequence[int], *, partial: bool = True) -> ParsedResponse:

@@ -16,7 +16,8 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 - **Wzorzec**: nagranie wersji telewizyjnej z tej samej bazy, do którego są policzone czasy linii.
 - **Miejsce**: przesunięcie, o które linie wzorca wchodzą w odcinek.
 - **Plik sezonu**: linie, czasy, przekład, nastrój i kolory piosenek jednej serii, zapisane na komputerze właściciela.
-- **Drugi głos**: krótsza z dwóch linii śpiewanych naraz, gdy ponad połowa jej czasu przypada na dłuższą.
+- **Drugi głos**: krótsza z dwóch linii śpiewanych naraz, gdy ponad połowa jej czasu przypada na dłuższą. Długa nuta
+  trzymana ponad kilkoma kolejnymi liniami też jest drugim głosem, bo inaczej zjadłaby całą zwrotkę.
 
 ## Ustalenia
 
@@ -26,7 +27,8 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
   prawie połowie przypadków. Słaba zgodność znaczy brak piosenki, nie domysł.
 - **P3. Tłumaczenie raz na piosenkę**, tym samym dostawcą i modelem co odcinki, w dwóch zapytaniach: pierwsze ustala
   dosłowny sens i nastrój i pisze piosenkę, drugie poprawia w niej tylko błędy. Zła liczba albo złe numery linii w
-  pierwszym: jedna poprawka, potem stop z wpisem w logu. W drugim: zostaje pierwsza wersja, z wpisem w logu.
+  pierwszym albo ucięta odpowiedź: jedna poprawka, potem stop z wpisem w logu. W drugim, także gdy zapytanie się nie uda:
+  zostaje pierwsza wersja, z wpisem w logu.
 - **P4. Dopisanie po gotowym odcinku**, bo tekst pojawia się zwykle po kilku dniach, lektor jest już wtedy nagrany, a awaria
   bazy nie zatrzyma odcinka.
 - **P5. Dwa pliki**: `.pl.ass` i `.displayed.pl.ass`, bo właściciel z lektorem włącza same napisy ekranowe

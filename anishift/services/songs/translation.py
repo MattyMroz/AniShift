@@ -7,11 +7,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final, Protocol
 
+from anishift.services.llm.errors import LlmError
 from anishift.services.llm.types import LlmMessage, LlmRequest, LlmResponse, LlmRole, TextPart
 from anishift.services.songs.errors import SongTranslationError
 from anishift.services.songs.prompts import SongPrompts, load_prompts
 from anishift.services.songs.types import CatalogSong, Mood, SongLine
-from anishift.services.translation.engines.llm.line_contract import ParsedResponse, parse_response, serialize_request
+from anishift.services.translation.engines.llm.line_contract import (
+    ParsedResponse,
+    is_output_limit,
+    parse_response,
+    serialize_request,
+)
 from anishift.utils.logger import get_logger
 
 __all__ = [
@@ -36,7 +42,10 @@ EDITOR_TEMPERATURE: Final[float] = 0.3
 _ATTEMPTS: Final[int] = 2
 """Requests for the first version of one song: the writing and one correction."""
 
-_RE_SONG_HEADING: Final[re.Pattern[str]] = re.compile(r"^#+ *Piosenka *$", re.M)
+_CUT_ANSWER: Final[str] = "Odpowiedź urwała się przed końcem."
+"""Reason sent back when the first answer reached the output limit."""
+
+_RE_SONG_HEADING: Final[re.Pattern[str]] = re.compile(r"^#+ *Piosenka\s*$", re.M)
 """Heading between the literal meaning and the song."""
 
 _RE_MOOD: Final[re.Pattern[str]] = re.compile(r"^\W*Nastrój[^\w\n]+(\w+)", re.M)
@@ -84,10 +93,7 @@ def translate_song(models: SongModels, song: CatalogSong, lines: Sequence[SongLi
     ]
     answer, written = _write(models.writer, talk, prompts, song, numbers)
     talk += [_message(LlmRole.ASSISTANT, answer), _message(LlmRole.USER, prompts.edit)]
-    edited: ParsedResponse = parse_response(_complete(models.editor, talk), numbers, partial=False)
-    if edited.violation is not None:
-        logger.warning("Song edit rejected", song=song.name, violation=edited.violation.kind.value)
-    texts: tuple[str, ...] = written if edited.violation is not None else _texts(edited, numbers)
+    texts: tuple[str, ...] = _edit(models.editor, talk, song, numbers) or written
     changed: int = sum(text != first for text, first in zip(texts, written, strict=True))
     logger.info("Song translated", song=song.name, lines=len(texts), edited=changed)
     return TranslatedSong(texts, _mood(answer))
@@ -98,23 +104,35 @@ def _write(
 ) -> tuple[str, tuple[str, ...]]:
     """Return the first answer with correct numbers and its song, adding a refused answer to the talk."""
     for attempt in range(1, _ATTEMPTS + 1):
-        answer: str = _complete(writer, talk)
-        parsed: ParsedResponse = parse_response(_song_part(answer), numbers, partial=False)
-        if parsed.violation is None:
-            return answer, _texts(parsed, numbers)
-        logger.warning(
-            "Song translation rejected", song=song.name, attempt=attempt, violation=parsed.violation.kind.value
-        )
-        talk += [
-            _message(LlmRole.ASSISTANT, answer),
-            _message(LlmRole.USER, prompts.correct(parsed.violation.message)),
-        ]
-    message: str = "The model broke the line numbers of a song twice"
+        response: LlmResponse = writer.complete(LlmRequest(tuple(talk)))
+        parsed: ParsedResponse = parse_response(_song_part(response.text), numbers, partial=False)
+        cut: bool = is_output_limit(response.finish_reason)
+        if parsed.violation is None and not cut:
+            return response.text, _texts(parsed, numbers)
+        reason: str = _CUT_ANSWER if cut or parsed.violation is None else parsed.violation.message
+        logger.warning("Song translation rejected", song=song.name, attempt=attempt, cut=cut, reason=reason)
+        talk += [_message(LlmRole.ASSISTANT, response.text), _message(LlmRole.USER, prompts.correct(reason))]
+    message: str = "The model returned an incomplete song twice"
     raise SongTranslationError(message)
 
 
-def _complete(model: LineTranslator, talk: Sequence[LlmMessage]) -> str:
-    return model.complete(LlmRequest(tuple(talk))).text
+def _edit(
+    editor: LineTranslator, talk: Sequence[LlmMessage], song: CatalogSong, numbers: range
+) -> tuple[str, ...] | None:
+    """Return the edited song, none when the edit failed, was cut or broke the numbers."""
+    try:
+        response: LlmResponse = editor.complete(LlmRequest(tuple(talk)))
+    except LlmError as error:
+        logger.warning("Song edit failed", song=song.name, reason=type(error).__name__)
+        return None
+    edited: ParsedResponse = parse_response(response.text, numbers, partial=False)
+    cut: bool = is_output_limit(response.finish_reason)
+    if edited.violation is None and not cut:
+        return _texts(edited, numbers)
+    logger.warning(
+        "Song edit rejected", song=song.name, cut=cut, violation=edited.violation and edited.violation.kind.value
+    )
+    return None
 
 
 def _message(role: LlmRole, *texts: str) -> LlmMessage:
@@ -139,4 +157,4 @@ def _texts(parsed: ParsedResponse, numbers: range) -> tuple[str, ...]:
 
 def _mood(answer: str) -> Mood | None:
     named: re.Match[str] | None = _RE_MOOD.search(answer)
-    return None if named is None else next((mood for mood in Mood if mood == named[1].casefold()), None)
+    return None if named is None else Mood.named(named[1])

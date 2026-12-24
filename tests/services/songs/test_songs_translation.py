@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from anishift.services.llm.errors import LlmRateLimitError
 from anishift.services.llm.types import LlmRequest, LlmResponse, LlmRole, LlmUsage, TextPart
 from anishift.services.songs.errors import SongTranslationError
 from anishift.services.songs.prompts import LINE_CHARS, SongPrompts, load_prompts
@@ -18,13 +19,21 @@ _ANSWER: str = _SENSE.format(mood="tęskny") + _SONG_PART
 
 
 class _Model:
-    def __init__(self, *answers: str) -> None:
+    def __init__(self, *answers: str, finish: str = "stop") -> None:
         self._answers: list[str] = list(answers)
+        self._finish: str = finish
         self.requests: list[LlmRequest] = []
 
     def complete(self, request: LlmRequest) -> LlmResponse:
         self.requests.append(request)
-        return LlmResponse(self._answers.pop(0), "fake", "fake", "stop", 0.0, LlmUsage())
+        return LlmResponse(self._answers.pop(0), "fake", "fake", self._finish, 0.0, LlmUsage())
+
+
+class _BusyModel(_Model):
+    def complete(self, request: LlmRequest) -> LlmResponse:
+        self.requests.append(request)
+        message: str = "busy"
+        raise LlmRateLimitError(message)
 
 
 def _translate(writer: _Model, editor: _Model) -> TranslatedSong:
@@ -94,6 +103,26 @@ def test_translate_song_with_a_broken_edit_keeps_the_first_version(broken: str) 
 
     assert _translate(_Model(_ANSWER), editor).texts == ("rwie rzeka", "i góra")
     assert len(editor.requests) == 1
+
+
+def test_translate_song_cut_at_the_output_limit_twice_stops() -> None:
+    writer: _Model = _Model(_ANSWER, _ANSWER, finish="MAX_TOKENS")
+
+    with pytest.raises(SongTranslationError):
+        _translate(writer, _Model())
+    assert "urwała się" in _text(writer.requests[1], 3)
+
+
+@pytest.mark.parametrize("editor", [_Model("[1] rwie rzeka\n[2] i pę", finish="length"), _BusyModel()])
+def test_translate_song_with_a_cut_or_failed_edit_keeps_the_first_version(editor: _Model) -> None:
+    assert _translate(_Model(_ANSWER), editor).texts == ("rwie rzeka", "i góra")
+    assert len(editor.requests) == 1
+
+
+def test_translate_song_with_windows_line_ends_is_read_at_once() -> None:
+    writer: _Model = _Model(_ANSWER.replace("\n", "\r\n"))
+
+    assert _translate(writer, _Model("[1] rwie rzeka\r\n[2] i góra")).texts == ("rwie rzeka", "i góra")
 
 
 @pytest.mark.parametrize(

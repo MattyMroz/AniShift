@@ -201,9 +201,23 @@ def test_places_keep_the_closer_of_two_versions_heard_at_one_time(tmp_path: Path
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize(
-    "change", [{"glow": "blue"}, {"mood": "senny"}, {"lines": [{"polish": "a"}]}, {"fingerprint": "?"}]
-)
+@pytest.mark.parametrize(("written", "mood"), [("Mroczny ", Mood.DARK), ("senny", None), ("", None), (None, None)])
+def test_load_season_with_a_mood_typed_by_hand_keeps_the_songs(
+    tmp_path: Path, written: str | None, mood: Mood | None
+) -> None:
+    path: Path = tmp_path / "7.json"
+    colors: SongColors = SongColors("#0A84D2", "#5C0A0A")
+    song: Song = Song("a", "OP1", "Kawa", colors, (SongLine(1, 2, "kawa", "rzeka"),), b"\x01", Mood.JOYFUL)
+    save_season(path, [song])
+    document: dict[str, list[dict[str, object]]] = json.loads(path.read_text(encoding="utf-8"))
+    document["songs"][0]["mood"] = written
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    assert load_season(path) == (replace(song, mood=mood),)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [{"glow": "blue"}, {"lines": [{"polish": "a"}]}, {"fingerprint": "?"}])
 def test_load_season_with_a_broken_edit_is_a_file_error(tmp_path: Path, change: dict[str, object]) -> None:
     path: Path = tmp_path / "7.json"
     song: Song = Song(

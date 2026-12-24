@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from itertools import pairwise
+from itertools import combinations, pairwise
 from statistics import mean, median
 from typing import Final
 
@@ -197,12 +197,21 @@ def shown_lines(song: Song, place: Place) -> tuple[ShownLine, ...]:
 
 
 def _leading_voices(lines: Sequence[SongLine]) -> list[SongLine]:
-    """Return the lines without those sung mostly under a longer one, in the order of singing."""
+    """Return the lines without second voices, in the order of singing.
+
+    Of two lines sung at once the longer one leads, but a long note held over several lines is the second voice.
+    """
     leading: list[SongLine] = []
     for line in sorted(lines, key=_length, reverse=True):
-        if not any(_shared_ms(line, longer) > _SECOND_VOICE_SHARE * _length(line) for longer in leading):
+        under: list[SongLine] = [other for other in lines if _length(other) < _length(line) and _under(other, line)]
+        held: bool = any(_shared_ms(one, two) <= 0 for one, two in combinations(under, 2))
+        if not held and not any(_under(line, longer) for longer in leading):
             leading.append(line)
     return sorted(leading, key=lambda line: line.start_ms)
+
+
+def _under(line: SongLine, longer: SongLine) -> bool:
+    return _shared_ms(line, longer) > _SECOND_VOICE_SHARE * _length(line)
 
 
 def _shared_ms(line: SongLine, other: SongLine) -> int:

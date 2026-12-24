@@ -18,6 +18,11 @@ class Mood(StrEnum):
     LONGING = "tęskny"
     CHEEKY = "zadziorny"
 
+    @classmethod
+    def named(cls, word: str) -> Mood | None:
+        """Return the mood a written word names, none for an unknown word."""
+        return next((mood for mood in cls if mood == word.strip().casefold()), None)
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogSong:

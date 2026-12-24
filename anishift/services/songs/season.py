@@ -86,7 +86,7 @@ def _song(entry: Mapping[str, Any]) -> Song:
         colors=SongColors(_color(entry["glow"]), _color(entry["outline"])),
         lines=tuple(_line(line) for line in entry["lines"]),
         fingerprint=b64decode(entry["fingerprint"], validate=True),
-        mood=Mood(entry["mood"]) if entry["mood"] else None,
+        mood=Mood.named(str(entry.get("mood", ""))),
     )
 
 

@@ -110,6 +110,16 @@ def test_shown_lines_of_two_voices_keep_the_longer_one_whole(
     ]
 
 
+def test_shown_lines_under_a_long_held_note_keep_the_verse() -> None:
+    place: Place = Place(10_000, ((0, 90_000),), 0.1)
+    held: SongLine = SongLine(1000, 31_000, "o", "Nuta")
+    verse: list[SongLine] = [SongLine(at, at + 4000, "a", f"Wers {at}") for at in range(2000, 27_000, 6000)]
+
+    shown = shown_lines(_song(held, *verse), place)
+
+    assert [line.text for line in shown] == [line.polish for line in verse]
+
+
 def test_heard_again_tells_a_second_play_from_a_single_one() -> None:
     song: bytes = _fingerprint(700, 1)
     once: bytes = _fingerprint(900, 2) + song + _fingerprint(900, 3)

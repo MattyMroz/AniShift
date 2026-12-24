@@ -13,6 +13,7 @@ from anishift.services.translation.engines.llm.constants import RETRY_ERROR_PLAC
 from anishift.services.translation.engines.llm.line_contract import (
     LINE_PATTERN,
     NUMBERING_KINDS,
+    is_output_limit,
     parse_response,
     serialize_request,
 )
@@ -42,8 +43,6 @@ logger = get_logger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-_OUTPUT_LIMIT_REASONS: Final[frozenset[str]] = frozenset(("length", "max_tokens", "max_output_tokens", "model_length"))
-"""Normalized finish reasons that require adaptive splitting."""
 
 _MISNUMBERED_BEFORE_SPLIT: Final[int] = 2
 """Misnumbered answers to the same batch after which its halves are asked for instead."""
@@ -317,7 +316,7 @@ class LlmTranslateService:
     @staticmethod
     def _hit_output_limit(response: LlmCompletionResult) -> bool:
         """Return whether the provider stopped because of an output limit."""
-        return response.finish_reason.strip().lower() in _OUTPUT_LIMIT_REASONS
+        return is_output_limit(response.finish_reason)
 
 
 def _batch_end(start: int, limit: int, count: int, tied: frozenset[int]) -> int:

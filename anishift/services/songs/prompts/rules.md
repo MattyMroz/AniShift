@@ -36,6 +36,7 @@ Nie możesz zmienić, kto co czuje i robi, odwrócić sensu, zamienić nadziei w
 - Kalki i szkolny przekład: „w moim sercu jest”, „nie poddam się”, „dam z siebie wszystko”, „siła miłości”, „mogę to zrobić”, „spełnić marzenia”. Taką myśl powiedz po swojemu.
 - Kicz i patos na siłę: „otchłań duszy”, „łzy anioła”, „bezkres przeznaczenia”, wykrzyknik w co drugiej linii.
 - Archaizmy i inwersja jak w wierszyku na akademię: „me serce”, „twych oczu blask”, „lśni gwiazd tysiąc”.
+- Zwroty, które po polsku znaczą co innego niż ich części: „nosić pod sercem” to ciąża, „mieć kogoś na sercu” to troska. Przeczytaj linię tak, jak zrozumie ją obcy człowiek.
 - Zdrobnienia i słodzenie, których w oryginale nie ma.
 - Zlepki bez gramatyki. Każde słowo ma mieć właściwy przypadek, a linie przeczytane po kolei mają składać się w poprawne polskie zdania.
 
