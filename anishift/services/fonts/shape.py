@@ -2,25 +2,29 @@
 
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass
 from functools import lru_cache
-from statistics import fmean, median
+from math import ceil
+from statistics import linear_regression, median
 from typing import TYPE_CHECKING, Final
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
+
+from anishift.services.fonts.metrics import REFERENCE_SIZE, sized_font
+from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from PIL import ImageFont
 
     from anishift.services.fonts.types import FontFace
 
 __all__ = ["LetterShape", "letter_shape"]
 
-# ── Constants ─────────────────────────────────────────────────────────────────
+logger = get_logger(__name__)
 
-_SIZE: Final[int] = 400
-"""Em size in pixels the letters are drawn at."""
+# ── Constants ─────────────────────────────────────────────────────────────────
 
 _INK: Final[int] = 127
 """Coverage from which a pixel counts as ink."""
@@ -30,6 +34,9 @@ _STEM_HEIGHTS: Final[tuple[float, ...]] = (0.15, 0.25, 0.35, 0.65, 0.75, 0.85)
 
 _FOOT_HEIGHTS: Final[tuple[float, ...]] = (0.01, 0.03, 0.97, 0.985)
 """Heights of an H, as shares of it, that cross its serifs."""
+
+_ARCH_WIDTHS: Final[tuple[float, ...]] = (0.35, 0.4, 0.5, 0.6, 0.65)
+"""Places across an o, as shares of its width, that cross its arch near the thinnest point."""
 
 _SHAPE_CACHE_SIZE: Final[int] = 256
 """Measured faces kept per process."""
@@ -45,27 +52,32 @@ class LetterShape:
 
 
 def letter_shape(face: FontFace) -> LetterShape | None:
-    """Measure the letters of a face, or return None when it draws no H or o."""
-    return _letter_shape(face.path, face.face_index)
+    """Measure the letters of a face, or return None when it is damaged or draws no H or o."""
+    return _letter_shape(face.path, face.face_index) if {ord("H"), ord("o")} <= face.codepoints else None
 
 
 @lru_cache(maxsize=_SHAPE_CACHE_SIZE)
 def _letter_shape(path: Path, face_index: int) -> LetterShape | None:
-    font: ImageFont.FreeTypeFont = ImageFont.truetype(io.BytesIO(path.read_bytes()), _SIZE, index=face_index)
-    stems, rounds = _ink(font, "H"), _ink(font, "o")
-    if stems is None or rounds is None:
+    try:
+        font: ImageFont.FreeTypeFont = sized_font(path, face_index, REFERENCE_SIZE)
+        upright, rounded = _ink(font, "H"), _ink(font, "o")
+    except OSError as error:
+        logger.debug("Font letters not drawn", file=path.name, reason=type(error).__name__)
         return None
-    rows: list[tuple[int, int]] = [_first_stroke(stems, share) for share in _STEM_HEIGHTS]
+    if upright is None or rounded is None:
+        return None
+    rows: list[tuple[int, int]] = [_first_stroke(upright, share) for share in _STEM_HEIGHTS]
     stem: float = max(1.0, median(width for _, width in rows))
-    foot: int = max(_first_stroke(stems, share)[1] for share in _FOOT_HEIGHTS)
-    turned: Image.Image = rounds.transpose(Image.Transpose.TRANSPOSE)
-    thin: int = max(1, min(_first_stroke(turned, share / 12)[1] for share in range(4, 9)))
-    return LetterShape(foot / stem - 1, _first_stroke(rounds, 0.5)[1] / thin, _bend(rows) / stem)
+    foot: int = max(_first_stroke(upright, share)[1] for share in _FOOT_HEIGHTS)
+    turned: Image.Image = rounded.transpose(Image.Transpose.TRANSPOSE)
+    thin: int = max(1, min(_first_stroke(turned, share)[1] for share in _ARCH_WIDTHS))
+    return LetterShape(foot / stem - 1, _first_stroke(rounded, 0.5)[1] / thin, _bend([left for left, _ in rows]) / stem)
 
 
 def _ink(font: ImageFont.FreeTypeFont, letter: str) -> Image.Image | None:
-    canvas: Image.Image = Image.new("L", (2 * _SIZE, 2 * _SIZE))
-    ImageDraw.Draw(canvas).text((_SIZE // 2, _SIZE // 4), letter, font=font, fill=255)
+    left, top, right, bottom = font.getbbox(letter)
+    canvas: Image.Image = Image.new("L", (ceil(right - left), ceil(bottom - top)))
+    ImageDraw.Draw(canvas).text((-left, -top), letter, font=font, fill=255)
     drawn: Image.Image = canvas.point([255 * (value > _INK) for value in range(256)])
     box: tuple[int, int, int, int] | None = drawn.getbbox()
     return None if box is None else drawn.crop(box)
@@ -79,11 +91,6 @@ def _first_stroke(letter: Image.Image, share: float) -> tuple[int, int]:
     return start, (len(row) if end < 0 else end) - start
 
 
-def _bend(rows: list[tuple[int, int]]) -> float:
-    lefts: list[float] = [float(start) for start, _ in rows]
-    middle: float = (len(lefts) - 1) / 2
-    slope: float = sum((place - middle) * left for place, left in enumerate(lefts)) / sum(
-        (place - middle) ** 2 for place in range(len(lefts))
-    )
-    mean: float = fmean(lefts)
-    return max(abs(left - mean - slope * (place - middle)) for place, left in enumerate(lefts))
+def _bend(lefts: list[int]) -> float:
+    slope, start = linear_regression(_STEM_HEIGHTS, lefts)
+    return max(abs(left - start - slope * share) for share, left in zip(_STEM_HEIGHTS, lefts, strict=True))

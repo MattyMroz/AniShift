@@ -582,10 +582,10 @@ def layout_translated(
     source: SSAFile = split.subs
     plain: dict[int, str] = {}
     index: FontIndex | None = _font_index(fonts, dialogue_font)
+    attached: frozenset[Path] = frozenset(fonts.episode if fonts is not None else ())
     if dialogue_font is not None:
         source = restyle_dialogue(source, split.decisions, dialogue_font, report)
     if dialogue_font is not None and split.kind == "ass":
-        attached: frozenset[Path] = frozenset(fonts.episode if fonts is not None else ())
         source, plain = restyle_signs(source, split.decisions, dialogue_font, index=index, attached=attached)
     profile: RenderProfile = RenderProfile.from_subs(source, index)
     texts: dict[int, str] = _event_translations(split, translations)

@@ -30,6 +30,7 @@ __all__ = [
     "alignment",
     "anchor_reach",
     "available_width",
+    "drawn_faces",
     "font_size",
     "measure_text",
     "rotated",
@@ -311,6 +312,17 @@ def rotated(event: SSAEvent, text: str, profile: RenderProfile) -> bool:
 def font_size(event: SSAEvent, profile: RenderProfile) -> float:
     """Return the font size the event text starts with, in script pixels."""
     return _starting_size(event.text, _style(event, profile))[0]
+
+
+def drawn_faces(event: SSAEvent, profile: RenderProfile) -> tuple[FontMatch | None, ...]:
+    """Return the face libass picks for every font, weight and slant the event shows text in, None for no face."""
+    if profile.fonts is None:
+        return ()
+    requests: dict[tuple[str, int, bool], FontMatch | None] = {}
+    for char in (char for line in _parse(event, event.text, profile, final=False).lines for char in line):
+        if char.text not in _TRIMMED:
+            _request(profile.fonts, requests, char.state)
+    return tuple(requests.values())
 
 
 def style_changes(event: SSAEvent, text: str, profile: RenderProfile) -> tuple[bool, ...]:

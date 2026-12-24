@@ -16,7 +16,7 @@ from anishift.services.fonts.index import family_name
 from anishift.services.subtitles.classifier import sung
 from anishift.services.subtitles.errors import SubtitleError
 from anishift.services.subtitles.fuzzy import nor, rise
-from anishift.services.subtitles.geometry import RenderProfile
+from anishift.services.subtitles.geometry import RenderProfile, drawn_faces
 from anishift.services.subtitles.text import RE_TAG_BLOCK, is_drawing, is_karaoke
 
 if TYPE_CHECKING:
@@ -79,9 +79,6 @@ _RE_NAMED_RESET: Final[re.Pattern[str]] = re.compile(r"\\r([^\\}]+)")
 
 _RE_FONT_NAME: Final[re.Pattern[str]] = re.compile(r"\\fn([^\\}]*)")
 """ASS ``\\fn<name>`` font override; an empty name restores the style font."""
-
-_RE_LEADING_TAGS: Final[re.Pattern[str]] = re.compile(r"(?:\{[^}]*\})*")
-"""Override blocks before the first visible character."""
 
 _SERIFS: Final[tuple[float, float]] = (0.25, 0.9)
 """Difference in serif width, in stems, over which two faces turn from alike to another kind."""
@@ -147,10 +144,11 @@ def restyle_signs(
 ) -> tuple[SSAFile, dict[int, str]]:
     """Return a copy with a font clone of each sign style and the clone of each displayed text by Dialogue index.
 
-    A sign keeps its own style when every font it names is attached to the episode, draws all Polish letters and has
-    letters of another kind than the dialogue font: with serifs, with thin and thick strokes or drawn by hand.
+    A sign outside songs keeps its own style when every face drawing it is attached to the episode, has all Polish
+    letters and draws letters of another kind than the dialogue font: with serifs, of thin and thick strokes or by hand.
     """
-    chosen: frozenset[str] = _chosen_fonts(subs, font, index, attached)
+    own: LetterShape | None = _dialogue_shape(font, index) if attached else None
+    profile: RenderProfile = RenderProfile.from_subs(subs, index)
     dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
     minority: set[str] = _minority_spoken(dialogue, decisions)
     plain: list[int] = [
@@ -160,7 +158,7 @@ def restyle_signs(
         and event.style in subs.styles
         and not is_drawing(event.text)
         and not is_karaoke(event.text)
-        and (sung(event) or not _drawn_fonts(event, subs.styles[event.style]) <= chosen)
+        and (own is None or sung(event) or not _keeps_font(drawn_faces(event, profile), attached, own))
     ]
     if not plain:
         return subs, {}
@@ -194,39 +192,31 @@ def clone_source(name: str) -> str:
     return name if match is None else match.group("source")
 
 
-def _chosen_fonts(
-    subs: SSAFile, font: DialogueFont, index: FontIndex | None, attached: frozenset[Path]
-) -> frozenset[str]:
-    faces: tuple[FontFace, ...] = read_faces(font.files[0]) if font.files else ()
-    own: LetterShape | None = letter_shape(faces[0]) if faces else None
-    if index is None or own is None:
-        return frozenset()
-    names: set[str] = {style.fontname for style in subs.styles.values()}
-    names.update(name for event in subs.events for name in _RE_FONT_NAME.findall(event.text) if name)
-    return frozenset(
-        name for name in names if _another_kind(index.match(name, weight=400, italic=False), attached, own)
+def _dialogue_shape(font: DialogueFont, index: FontIndex | None) -> LetterShape | None:
+    match: FontMatch | None = None if index is None else index.match(font.family, weight=400, italic=False)
+    return None if match is None else letter_shape(match.face)
+
+
+def _keeps_font(matches: Sequence[FontMatch | None], attached: frozenset[Path], own: LetterShape) -> bool:
+    return bool(matches) and all(
+        match is not None
+        and match.exact
+        and match.face.path in attached
+        and not polish_missing(match.face)
+        and _another_kind(letter_shape(match.face), own)
+        for match in matches
     )
 
 
-def _another_kind(match: FontMatch | None, attached: frozenset[Path], own: LetterShape) -> bool:
-    if match is None or not match.exact or match.face.path not in attached or polish_missing(match.face):
-        return False
-    shape: LetterShape | None = letter_shape(match.face)
+def _another_kind(shape: LetterShape | None, own: LetterShape) -> bool:
     if shape is None:
         return False
     unlike: float = nor(
         rise(abs(shape.serif - own.serif), *_SERIFS),
         rise(abs(shape.contrast - own.contrast), *_CONTRASTS),
-        rise(abs(shape.bend - own.bend), *_BENDS) * (not match.face.italic),
+        rise(abs(shape.bend - own.bend), *_BENDS),
     )
     return unlike >= _LIKELY
-
-
-def _drawn_fonts(event: SSAEvent, style: SSAStyle) -> set[str]:
-    named: list[str] = [name for block in RE_TAG_BLOCK.findall(event.text) for name in _RE_FONT_NAME.findall(block)]
-    leading: re.Match[str] | None = _RE_LEADING_TAGS.match(event.text)
-    replaced: bool = leading is not None and any(_RE_FONT_NAME.findall(leading[0]))
-    return {name or style.fontname for name in named} | (set() if replaced else {style.fontname})
 
 
 def _spoken_counts(subs: SSAFile, decisions: Sequence[Decision]) -> Counter[str]:
