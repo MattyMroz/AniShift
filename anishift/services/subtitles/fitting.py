@@ -104,8 +104,11 @@ _RE_DRAWING_LEVEL: Final[re.Pattern[str]] = re.compile(r"\\p([1-9][0-9]*)")
 _MAX_DRAWING_LEVEL: Final[int] = 31
 """Highest drawing or clip precision level measured, the widest shift libass applies; a higher one is unmeasured."""
 
-_RE_AFTER_DRAWING: Final[re.Pattern[str]] = re.compile(r"\\p0(?![0-9])[^}]*\}[^{]*[^{\s]")
-"""Text written in an event after its drawing, whose digits are no points."""
+_RE_DRAWING_SWITCH: Final[re.Pattern[str]] = re.compile(r"\\p(?![a-z])([0-9]*)")
+"""Switch into drawing mode, or back to text at level 0 or without a level."""
+
+_RE_BLOCK_OR_RUN: Final[re.Pattern[str]] = re.compile(rf"({RE_TAG_BLOCK.pattern})|[^{{]+")
+"""One captured override block, or the characters up to the next one."""
 
 _RE_ANIMATED: Final[re.Pattern[str]] = re.compile(r"\\(?:move|t)\s*\(")
 """Motion or animation that keeps a drawing from being a still panel."""
@@ -296,7 +299,7 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
     points: list[float] = [float(point) for point in _RE_POINT.findall(RE_TAG_BLOCK.sub("", event.text))]
     if style is None or position is None or level is None or _RE_ANIMATED.search(tags) or len(points) < 4:  # noqa: PLR2004
         return None
-    if int(level[1]) > _MAX_DRAWING_LEVEL or _RE_AFTER_DRAWING.search(event.text):
+    if int(level[1]) > _MAX_DRAWING_LEVEL or _holds_text(event.text):
         return None
     scales: dict[str, float] = {"x": float(style.scalex), "y": float(style.scaley)}
     scales |= {axis: float(value) for axis, value in _RE_AXIS_SCALE.findall(tags)}
@@ -311,6 +314,19 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
     left: float = anchor[0] - width * ((place - 1) % 3) / 2
     top: float = anchor[1] - height * (2 - (place - 1) // 3) / 2
     return _Panel(index, Rect(left, top, left + width, top + height), place)
+
+
+def _holds_text(text: str) -> bool:
+    """Tell whether an event with a drawing also shows text, whose digits are no points."""
+    drawing: bool = False
+    for piece in _RE_BLOCK_OR_RUN.finditer(text):
+        if piece[1] is None:
+            if not drawing and piece[0].strip():
+                return True
+            continue
+        for level in _RE_DRAWING_SWITCH.findall(piece[1]):
+            drawing = int(level or 0) > 0
+    return False
 
 
 def _resized(text: str, panel: _Panel, box: Rect) -> str:

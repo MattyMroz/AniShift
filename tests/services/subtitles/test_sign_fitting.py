@@ -394,8 +394,17 @@ def test_a_grown_box_keeps_the_corner_its_points_start_from() -> None:
 
 
 @pytest.mark.unit
-def test_a_drawing_followed_by_text_is_left_alone() -> None:
-    box: str = r"{\an7\pos(800,80)\p1}m 0 0 l 100 0 100 50 0 50{\p0}12 34"
+@pytest.mark.parametrize(
+    "box",
+    [
+        r"{\an7\pos(800,80)\p1}m 0 0 l 100 0 100 50 0 50{\p0}12 34",
+        r"{\an7\pos(800,80)\p1}m 0 0 l 100 0 100 50 0 50{\p0}{\b1}12 34",
+        r"{\an7\pos(800,80)\p1}m 0 0 l 100 0 100 50 0 50{\p0}{\b1}{\i1}\N12{\b0} 34",
+        r"{\an7\pos(800,80)\p1}m 0 0 l 100 0 100 50 0 50{\p0}{\p1}m 0 0 l 9 0 9 9{\p}12 34",
+        r"{\an7\pos(800,80)}5 5 {\p1}m 0 0 l 100 0 100 50 0 50",
+    ],
+)
+def test_a_drawing_that_shares_its_event_with_text_is_left_alone(box: str) -> None:
     subs, translated, profile = _files(
         [SSAEvent(text=box, end=1000, layer=0), SSAEvent(text=r"{\an5\pos(850,105)}Note", end=1000, layer=1)],
         [box, r"{\an5\pos(850,105)}Przypis: nie potrafi pływać"],
