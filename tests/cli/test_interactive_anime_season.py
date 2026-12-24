@@ -639,6 +639,71 @@ def test_the_season_changes_while_another_is_read_and_a_late_answer_stays_out(
     panel.close()
 
 
+@pytest.mark.parametrize("state", ["loading", "nothing", "outage", "format"])
+def test_the_search_and_help_keys_work_in_a_season_without_a_title(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, opened: list[str], state: str
+) -> None:
+    owner.seasons[_FALL] = () if state == "nothing" else _SHOWN[:1]
+    owner.failure = _down() if state == "outage" else None
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _build(monkeypatch, owner, opened, jobs)
+    _press(panel, "down")
+    if state != "loading":
+        jobs.finish()
+    if state == "format":
+        _press(panel, "text:f", "text:f")
+    _frame(panel)
+    assert not any(item.navigable for item in _anime(panel)._view.items)
+
+    _press(panel, "text:?")
+    assert "Ten ekran" in _frame(panel)
+    _press(panel, "escape", "text:/")
+    assert _anime(panel).input_focused
+    panel.close()
+
+
+def test_a_right_press_does_not_keep_the_sentence_of_a_finished_reading(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, opened: list[str]
+) -> None:
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _build(monkeypatch, owner, opened, jobs)
+    _press(panel, "down")
+    jobs.finish()
+    _press(panel, "text:r")
+    assert "Wczytuję sezon…" in _frame(panel)
+    panel.mouse(MouseEvent(Point(40, 12), MouseEventType.MOUSE_DOWN, MouseButton.RIGHT, frozenset()))
+    jobs.finish()
+
+    assert "Wczytuję sezon…" not in _frame(panel)
+    panel.close()
+
+
+def test_a_held_arrow_stops_a_year_ahead_until_the_season_is_read(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, opened: list[str]
+) -> None:
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _build(monkeypatch, owner, opened, jobs)
+    _press(panel, "down", *["right"] * 40)
+    assert _anime(panel)._season.season == BroadcastSeason(2027, SeasonName.FALL)
+    owner.seasons[BroadcastSeason(2027, SeasonName.FALL)] = _SHOWN[:1]
+    jobs.finish()
+    _press(panel, "right")
+    assert _anime(panel)._season.season == BroadcastSeason(2028, SeasonName.WINTER)
+    panel.close()
+
+
+def test_r_does_not_ask_twice_while_the_season_is_read(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, opened: list[str]
+) -> None:
+    jobs: _Jobs = _Jobs()
+    panel: StateController = _build(monkeypatch, owner, opened, jobs)
+    _press(panel, "down", "text:r", "text:r")
+    jobs.finish()
+
+    assert owner.asked == [(_FALL, False)]
+    panel.close()
+
+
 def test_a_season_passed_by_is_not_asked_for(monkeypatch: pytest.MonkeyPatch, owner: _Owner, opened: list[str]) -> None:
     jobs: _Jobs = _Jobs()
     panel: StateController = _build(monkeypatch, owner, opened, jobs)
@@ -856,7 +921,7 @@ def test_the_cover_stands_beside_the_table_where_the_lista_tab_has_it(  # noqa: 
         assert panel._cover_images is cast("CoverImages", images)
 
 
-@pytest.mark.parametrize("columns", [70, 80, 120, 143])
+@pytest.mark.parametrize("columns", [70, 80, 110, 120, 143])
 def test_the_cursor_never_changes_the_size_or_the_place_of_the_cover(
     panel: StateController, owner: _Owner, tmp_path: Path, columns: int
 ) -> None:
@@ -875,6 +940,31 @@ def test_the_cursor_never_changes_the_size_or_the_place_of_the_cover(
         assert len(seen) == 1, (rows, seen)
         sizes |= {size for size, _left, _top in seen}
     assert sizes >= {13, 11, 9}
+
+
+def test_a_cover_that_failed_is_asked_for_again_after_r_and_on_the_next_visit(
+    panel: StateController, owner: _Owner, tmp_path: Path
+) -> None:
+    owner.seasons[_FALL] = _SHOWN[:1]
+    asked: list[str] = []
+
+    def refuse(address: str) -> bytes | None:
+        asked.append(address)
+        return None
+
+    _anime(panel)._season.covers = SeasonCovers(
+        CoverStore(cast("CoverImages", _Covers()), lambda: tmp_path), lambda: None, download=refuse, run=_now
+    )
+    _press(panel, "down")
+    _frame(panel)
+    _frame(panel)
+    assert len(asked) == 1
+    _press(panel, "text:r")
+    _frame(panel)
+    assert len(asked) == 2
+    _press(panel, "escape", "down")
+    _frame(panel)
+    assert len(asked) == 3
 
 
 def test_a_missing_cover_keeps_the_table_in_place(panel: StateController, owner: _Owner, tmp_path: Path) -> None:

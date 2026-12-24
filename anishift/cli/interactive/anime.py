@@ -1200,9 +1200,10 @@ class AnimeController:
         """Delegate text selection and row clicks to the shared Anime panel and name what the click asks for."""
         with self._lock:
             self._sync_view()
+            painted: str = self._view.notice
             click: Click = self._panel.mouse(event)
-            self._notice = self._view.notice
-            self._notice_kind = self._view.notice_kind
+            if self._view.notice != painted:
+                self._notice, self._notice_kind = self._view.notice, self._view.notice_kind
             if self._details_open:
                 return click
             if click.kind is ClickKind.TOGGLE and self._range_input is not None:

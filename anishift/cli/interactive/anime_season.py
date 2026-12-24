@@ -48,6 +48,9 @@ _FRESH_S: Final[float] = 3600.0
 _SETTLE_S: Final[float] = 0.2
 """Stay on a season before it is asked for, so held arrows do not spend the AniList limit on seasons passed by."""
 
+_UNREAD_AHEAD: Final[int] = 4
+"""Seasons after the running one a held arrow may reach before any of them is read."""
+
 _LOADING: Final[str] = "Wczytuję sezon…"
 """Sentence of a season that is being read."""
 
@@ -115,8 +118,8 @@ def opening_season(today: date) -> BroadcastSeason:
     return BroadcastSeason.of(today + _AHEAD)
 
 
-def _place(season: BroadcastSeason) -> tuple[int, int]:
-    return season.year, tuple(SeasonName).index(season.name)
+def _place(season: BroadcastSeason) -> int:
+    return season.year * len(SeasonName) + tuple(SeasonName).index(season.name)
 
 
 # ── Titles ────────────────────────────────────────────────────────────────────
@@ -294,10 +297,11 @@ class SeasonView:
 
     @property
     def last(self) -> bool:
-        """Whether AniList has nothing after the shown season."""
-        if self.season is None or self._reading.titles != ():
+        """Whether AniList has nothing after the shown season, or it is too far ahead to go on before it is read."""
+        if self.season is None or self._reading.titles:
             return False
-        return _place(self.season) > _place(BroadcastSeason.of(self._today()))
+        ahead: int = _place(self.season) - _place(BroadcastSeason.of(self._today()))
+        return ahead >= (_UNREAD_AHEAD if self._reading.titles is None else 1)
 
     def _today(self) -> date:
         return date.fromtimestamp(self._clock())
@@ -359,7 +363,7 @@ class SeasonView:
         self.choose_format(formats[(formats.index(self.format) + 1) % len(formats)])
 
     def next_order(self) -> None:
-        """Order the titles in the way that follows, with the cursor on the same title."""
+        """Order the titles in the way that follows; the cursor stays on the title it was moved to, else at the top."""
         orders: tuple[SeasonOrder, ...] = tuple(SeasonOrder)
         self.order = orders[(orders.index(self.order) + 1) % len(orders)]
         self._arrange()
