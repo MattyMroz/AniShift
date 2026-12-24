@@ -8,7 +8,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from copy import copy
 from dataclasses import asdict, dataclass, replace
-from itertools import accumulate, pairwise
+from itertools import accumulate, cycle, pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
@@ -34,7 +34,7 @@ from anishift.text.gaps import DASHES, gaps
 from anishift.text.morphology import modifies, verb
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
@@ -109,6 +109,15 @@ _RE_ANIMATED: Final[re.Pattern[str]] = re.compile(r"\\(?:move|t)\s*\(")
 
 _RE_POINT: Final[re.Pattern[str]] = re.compile(r"-?[0-9]+(?:\.[0-9]*)?")
 """Coordinate of a drawing command."""
+
+_RE_BLOCK_OR_POINT: Final[re.Pattern[str]] = re.compile(rf"{RE_TAG_BLOCK.pattern}|({_RE_POINT.pattern})")
+"""Override block of a drawing, left alone, or one captured coordinate."""
+
+_RE_LOOSE: Final[re.Pattern[str]] = re.compile(r"\\(?:move|org|i?clip|t)\s*\(")
+"""Placement a sign cannot be moved with by its position alone."""
+
+_OFF_BALANCE: Final[tuple[float, float]] = (0.15, 0.4)
+"""Share of the letter size a text stands too high or low on its panel: unseen up to the first, plain from the last."""
 
 _RE_INK: Final[re.Pattern[str]] = re.compile(
     r"\\(alpha|[134]a|bord|shad|r)(?![a-z])\s*(?:&H([0-9A-Fa-f]{1,2})&?|(\d+(?:\.\d*)?|\.\d+))?"
@@ -222,7 +231,8 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
             scale: Scale = Scale(min(item.layout.scale.fx, fx), min(item.layout.scale.fy, fy))
             scene.fitted.update(_texts(item.members, replace(item.layout, scale=scale), profile))
     result: dict[int, str] = {index: scene.fitted.get(index, target[index].text) for index in signs}
-    return result | _grown_panels(objects, scene, result)
+    grown: dict[int, str] = _grown_panels(objects, scene, result)
+    return result | grown | _balanced_texts(scene, result, grown)
 
 
 # ── Panels ────────────────────────────────────────────────────────────────────
@@ -230,12 +240,10 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
 
 @dataclass(frozen=True, slots=True)
 class _Panel:
-    """A still drawing under a sign: its canvas box, scale, anchor and alignment."""
+    """A still drawing under a sign: its canvas box and alignment."""
 
     index: int
     rect: Rect
-    scale: tuple[float, float]
-    anchor: tuple[float, float]
     alignment: int
 
 
@@ -291,6 +299,53 @@ def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int,
     return grown
 
 
+def _balanced_texts(scene: _Scene, texts: Mapping[int, str], grown: Mapping[int, str]) -> dict[int, str]:
+    """Return the texts of panels moved up or down until the space above and below keeps the source proportion."""
+    moved: dict[int, str] = {}
+    for index, drawing in enumerate(scene.target):
+        panel: _Panel | None = _panel(index, drawing, scene.profile) if drawing.type == "Dialogue" else None
+        final: _Panel | None = panel and _panel(
+            index, _with_text(drawing, grown.get(index, drawing.text)), scene.profile
+        )
+        if panel is None or final is None:
+            continue
+        before: dict[int, Rect] = {
+            other: rect
+            for other in texts
+            if scene.target[other].start < drawing.end
+            and drawing.start < scene.target[other].end
+            and not is_drawing(scene.source[other].text)
+            and (rect := _union(screen_rects(scene.source[other], scene.source[other].text, scene.profile))) is not None
+            and _area(_intersection(rect, panel.rect)) >= _PANEL_SHARE * _area(rect)
+        }
+        after: dict[int, str] = {other: texts[other] for other in before}
+        tags: list[str] = ["".join(RE_TAG_BLOCK.findall(text)) for text in after.values()]
+        if not after or any(_RE_LOOSE.search(found) or not _RE_POS.search(found) for found in tags):
+            continue
+        rects: list[Rect] = [
+            rect
+            for other, text in after.items()
+            for rect in screen_rects(_with_text(scene.target[other], text), text, scene.profile)
+        ]
+        source, laid_out = _union(tuple(before.values())), _union(rects)
+        if source is None or laid_out is None:
+            continue
+        above, below = source.top - panel.rect.top, panel.rect.bottom - source.bottom
+        free: float = final.rect.bottom - final.rect.top - (laid_out.bottom - laid_out.top)
+        if min(above, below, free) <= 0:
+            continue
+        shift: float = final.rect.top + free * above / (above + below) - laid_out.top
+        letters: float = min(font_size(scene.target[other], scene.profile) for other in after)
+        off: float = rise(abs(shift) / letters, *_OFF_BALANCE)
+        if off > fall(abs(shift) / letters, *_OFF_BALANCE):
+            moved |= {other: _lowered(text, shift) for other, text in after.items()}
+    return moved
+
+
+def _lowered(text: str, shift: float) -> str:
+    return _RE_POS.sub(lambda found: f"\\pos({found[1]},{float(found[2]) + shift:.3f})", text)
+
+
 def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None:
     style: SSAStyle | None = profile.styles.get(event.style)
     tags: str = "".join(RE_TAG_BLOCK.findall(event.text))
@@ -313,26 +368,31 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
     place: int = alignment(event, profile)
     left: float = anchor[0] - width * ((place - 1) % 3) / 2
     top: float = anchor[1] - height * (2 - (place - 1) // 3) / 2
-    return _Panel(index, Rect(left, top, left + width, top + height), (scales["x"], scales["y"]), anchor, place)
+    return _Panel(index, Rect(left, top, left + width, top + height), place)
 
 
 def _resized(text: str, panel: _Panel, box: Rect) -> str:
-    old_width: float = panel.rect.right - panel.rect.left
-    old_height: float = panel.rect.bottom - panel.rect.top
-    scale_x: float = panel.scale[0] * (box.right - box.left) / old_width
-    scale_y: float = panel.scale[1] * (box.bottom - box.top) / old_height
+    """Return the drawing with its points stretched to the box; libass scales the box of an opaque-box style twice."""
+    stretch: tuple[float, float] = (
+        (box.right - box.left) / (panel.rect.right - panel.rect.left),
+        (box.bottom - box.top) / (panel.rect.bottom - panel.rect.top),
+    )
+    points: list[float] = [float(point) for point in _RE_POINT.findall(RE_TAG_BLOCK.sub("", text))]
+    origin: tuple[float, float] = (min(points[0::2]), min(points[1::2]))
     column: float = ((panel.alignment - 1) % 3) / 2
     row: float = (2 - (panel.alignment - 1) // 3) / 2
     x: float = box.left + (box.right - box.left) * column
     y: float = box.top + (box.bottom - box.top) * row
-    tags: str = f"BBpos({x:.3f},{y:.3f})BBfscx{scale_x:.3f}BBfscy{scale_y:.3f}".replace("BB", chr(92))
+    axes: Iterator[int] = cycle((0, 1))
 
-    def block(found: re.Match[str]) -> str:
-        cleaned: str = _RE_AXIS_SCALE.sub("", _RE_POS.sub("", found[0]))
-        return cleaned
+    def stretched(found: re.Match[str]) -> str:
+        if found[1] is None:
+            return _RE_POS.sub(f"\\\\pos({x:.3f},{y:.3f})", found[0])
+        axis: int = next(axes)
+        value: float = origin[axis] + (float(found[1]) - origin[axis]) * stretch[axis]
+        return f"{value:.3f}".rstrip("0").rstrip(".")
 
-    stripped: str = RE_TAG_BLOCK.sub(block, text)
-    return "{" + tags + "}" + stripped
+    return _RE_BLOCK_OR_POINT.sub(stretched, text)
 
 
 def _union(rects: Sequence[Rect]) -> Rect | None:

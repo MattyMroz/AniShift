@@ -371,8 +371,24 @@ def test_box_drawn_under_a_sign_grows_to_hold_the_longer_translation() -> None:
 
     fitted: dict[int, str] = fit_signs(subs, translated, [1], profile, LayoutReport())
 
-    assert r"\fscx" in fitted[0]
-    assert float(re.search(r"\\fscx([0-9.]+)", fitted[0])[1]) > 200  # type: ignore[index]
+    assert r"\fscx200\fscy40" in fitted[0]
+    assert float(re.search(r"l ([0-9.]+) 0", fitted[0])[1]) > 150  # type: ignore[index]
+
+
+@pytest.mark.unit
+def test_text_shorter_than_the_source_stands_in_the_middle_of_its_box() -> None:
+    box: str = r"{\an7\pos(500,100)\p1}m 0 0 l 400 0 400 100 0 100"
+    subs, translated, profile = _files(
+        [SSAEvent(text=box, end=1000), SSAEvent(text=r"{\an2\pos(700,190)}Little Brother\Nof Myne", end=1000, layer=1)],
+        [box, r"{\an2\pos(700,190)}Brat Myne"],
+        {"Default": SSAStyle(fontsize=36.0)},
+        _FULL_HD,
+    )
+
+    fitted: dict[int, str] = fit_signs(subs, translated, [1], profile, LayoutReport())
+
+    assert float(re.search(r"\\pos\(700,([0-9.]+)\)", fitted[1])[1]) < 180  # type: ignore[index]
+    assert 0 not in fitted
 
 
 @pytest.mark.unit
