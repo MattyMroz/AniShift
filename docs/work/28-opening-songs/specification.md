@@ -15,7 +15,8 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 - **Piosenka**: opening, ending albo piosenka w scenie, która ma nagranie i tekst z czasami w bazie.
 - **Wzorzec**: nagranie wersji telewizyjnej z tej samej bazy, do którego są policzone czasy linii.
 - **Miejsce**: przesunięcie, o które linie wzorca wchodzą w odcinek.
-- **Plik sezonu**: linie, czasy, przekład i kolory piosenek jednej serii, zapisane na komputerze właściciela.
+- **Plik sezonu**: linie, czasy, przekład, nastrój i kolory piosenek jednej serii, zapisane na komputerze właściciela.
+- **Drugi głos**: krótsza z dwóch linii śpiewanych naraz, gdy ponad połowa jej czasu przypada na dłuższą.
 
 ## Ustalenia
 
@@ -23,8 +24,9 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
   odpadły: pierwsze daje inny początek nagrania, drugie czasy pełnej wersji utworu.
 - **P2. Miejsce wynika z dźwięku**: odcisk `chromaprint` z naszego ffmpeg dla odcinka i wzorca. Rozdziały pliku mylą się w
   prawie połowie przypadków. Słaba zgodność znaczy brak piosenki, nie domysł.
-- **P3. Tłumaczenie raz na piosenkę**, tym samym dostawcą i modelem co odcinki. Zła liczba albo złe numery linii: jedna
-  poprawka, potem stop z wpisem w logu.
+- **P3. Tłumaczenie raz na piosenkę**, tym samym dostawcą i modelem co odcinki, w dwóch zapytaniach: pierwsze ustala
+  dosłowny sens i nastrój i pisze piosenkę, drugie poprawia w niej tylko błędy. Zła liczba albo złe numery linii w
+  pierwszym: jedna poprawka, potem stop z wpisem w logu. W drugim: zostaje pierwsza wersja, z wpisem w logu.
 - **P4. Dopisanie po gotowym odcinku**, bo tekst pojawia się zwykle po kilku dniach, lektor jest już wtedy nagrany, a awaria
   bazy nie zatrzyma odcinka.
 - **P5. Dwa pliki**: `.pl.ass` i `.displayed.pl.ass`, bo właściciel z lektorem włącza same napisy ekranowe
@@ -32,11 +34,15 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
   zmiana psuje otwieranie z Biblioteki.
 - **P6. Własny styl `AniShift Song`**. Jego nazwa pasuje do reguły piosenek klasyfikatora, a podział napisów odrzuca linie
   tego stylu przed wszystkim innym.
-- **P7. Zawsze u góry**, bo dół należy do dialogu, a na dole bywa japoński tekst. Linia, która nachodzi na inny napis u góry,
-  jest pomijana.
+- **P7. Zawsze u góry**, bo dół należy do dialogu, a na dole bywa japoński tekst. Linia, która dłużej niż
+  150 ms nachodzi na inny napis u góry albo trwa razem z własną linią piosenki zapisaną w pliku, jest pomijana.
 - **P8. Wygląd: animowane karaoke jak u fansuberów.** Polskie słowa wchodzą, rozbłyskują i znikają w tempie śpiewanych
   sylab, z blaskiem i cząsteczkami w barwach openingu. Właściciel wybiera efekt z nagrań.
 - **P9. Nic nowego do instalacji**: ffmpeg, biblioteka standardowa i to, co aplikacja już ma.
+- **P10. Przekład poetycki, kreatywny, z emocją i z pazurem**, bo tak chce właściciel (2026-12-24), ale wierny temu, o
+  czym jest piosenka.
+- **P11. Jedna linia naraz.** Drugi głos nie wychodzi na ekran, a linia śpiewana dłużej zostaje w całości. Przy mniejszym
+  nałożeniu następna linia kończy poprzednią.
 
 ## Wymagania
 
@@ -48,8 +54,10 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 - **W4.** Odcinek bez piosenki, z inną piosenką, z uciętą piosenką albo ze słabą zgodnością nie dostaje błędnych linii.
   Ucięta dostaje tylko linie z dopasowanych fragmentów.
 - **W5.** Opening zmieniony w połowie sezonu i piosenka w innym miejscu rozpoznają się same.
-- **W6.** Legenda karaoke, powtórzone chórki i puste linie nie wychodzą na ekran.
-- **W7.** Poprawka właściciela w pliku sezonu przechodzi do odcinków przy następnym przebiegu i nie jest nadpisywana.
+- **W6.** Legenda karaoke, chórki powtórzone pod inną linią i puste linie nie wychodzą na ekran. Refren śpiewany
+  samodzielnie zostaje.
+- **W7.** Poprawka właściciela w pliku sezonu przechodzi do odcinków przy następnym przebiegu i nie jest nadpisywana, także
+  gdy powstała w czasie przygotowania nowej piosenki.
 - **W8.** Baza nie odpowiada, plik jest otwarty w odtwarzaczu albo brakuje tekstu: odcinek zostaje gotowy, a powód jest w
   logu. Baza dostaje zapytania rzadko i po kolei.
 - **W9.** Teksty, przekłady, nagrania i odpowiedzi bazy nie trafiają do repozytorium. Testy używają zmyślonego tekstu i
@@ -64,6 +72,7 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 
 ## Poza zakresem
 
+- Druga gra tej samej piosenki w jednym odcinku: linie wchodzą raz, a log to odnotowuje.
 - Piosenki bez wpisu w bazie, rozpoznawanie śpiewu, wybór stylu w ustawieniach, wypalanie w obraz.
 
 ## Otwarte
