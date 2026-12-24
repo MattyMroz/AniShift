@@ -21,7 +21,7 @@ from anishift.cli.interactive.anime_state import (
     NoticeKind,
     query_left,
 )
-from anishift.cli.interactive.menu import append_wrapped_row
+from anishift.cli.interactive.menu import append_wrapped_row, centered_cell
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
@@ -180,13 +180,12 @@ class _Canvas:
             return
         self.write(row, self.left + column, Text(fit(value, self.columns - column), style), selectable=selectable)
 
-    def center(self, row: int, value: Text, *, selectable: bool = False, span: tuple[int, int] | None = None) -> None:
+    def center(self, row: int, value: Text, *, selectable: bool = False, beside: _Beside | None = None) -> None:
         shown: Text = value.copy()
-        limit: int = self.width - 2 if span is None else span[1] - span[0]
+        limit: int = self.width - 2 if beside is None else beside.width
         if shown.cell_len > limit:
             shown = Text(fit(shown.plain, limit), value.style)
-        first, end = span or (0, self.width)
-        column: int = min(max((first + end - shown.cell_len) // 2, 0), self.width - shown.cell_len)
+        column: int = centered_cell(self.width, shown.cell_len, 0 if beside is None else beside.left)
         self.write(row, column, shown, selectable=selectable)
 
     def write(self, row: int, column: int, value: Text, *, selectable: bool) -> None:
@@ -377,9 +376,8 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
         snapshot = replace(snapshot, cover=None)
     canvas.top = start + heading
     if not query:
-        span: tuple[int, int] | None = None if beside is None else (beside.left, beside.left + beside.width)
         for index, line in enumerate(_heading_lines(snapshot)):
-            canvas.center(start + index, line, selectable=True, span=span)
+            canvas.center(start + index, line, selectable=True, beside=beside)
         if snapshot.heading is None and start >= 0:
             mark_crumbs(canvas.lines[start], snapshot.crumbs)
     title_width: int = 0

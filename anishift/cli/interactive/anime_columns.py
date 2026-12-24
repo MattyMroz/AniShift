@@ -157,7 +157,7 @@ _STATUS: Final[Column] = Column("status", "Na liście")
 
 MAL_ANIME_CHOICE: Final[ColumnChoice] = ColumnChoice(
     "mal_anime_columns",
-    "LISTA",
+    "Lista",
     (
         _MEAN,
         _SCORE,
@@ -177,7 +177,7 @@ MAL_ANIME_CHOICE: Final[ColumnChoice] = ColumnChoice(
 
 MAL_MANGA_CHOICE: Final[ColumnChoice] = ColumnChoice(
     "mal_manga_columns",
-    "MANGI",
+    "Mangi",
     (
         _MEAN,
         _SCORE,
@@ -197,7 +197,7 @@ MAL_MANGA_CHOICE: Final[ColumnChoice] = ColumnChoice(
 
 SEASON_CHOICE: Final[ColumnChoice] = ColumnChoice(
     "season_columns",
-    "SEZON",
+    "Sezon",
     (Column("start", "Start", field="date"), _SCORE, _EPISODES, _STUDIO, _TYPE, _GENRES),
     DEFAULT_SEASON_COLUMNS,
     ("studio", "progress", "score", "type"),

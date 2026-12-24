@@ -301,8 +301,9 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - Okładka: slot stałego rozmiaru stoi po lewej, okładka i tabela są wyśrodkowane jako blok z odstępem
   `_COVER_GAP`, a margines od krawędzi nie spada poniżej odstępu; przy braku miejsca najpierw skraca się tytuł,
   potem znika okładka (`anime_view._layout`). Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad
-  nią, na jej środku, obok okładki, a nie nad okładką (układ A właściciela z 2026-12-24). Za szerokie skracają się do
-  miejsca obok okładki. Okładka nie przesuwa tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza. Gdy
+  nią i obok okładki, na osi okna, tej samej co zakładki i klawisze (`menu.centered_cell`); w prawo odsuwają się tylko
+  tyle, żeby nie wejść na okładkę, a za szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
+  ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Okładka nie przesuwa tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza. Gdy
   wszystkie wiersze mają tę samą okładkę (odcinki jednego tytułu), slot stoi nieruchomo na środku wierszy listy;
   inaczej jest wyśrodkowany na podświetlonym wierszu (hover z `FrameSelection.hovered_row`, inaczej kursor;
   `highlighted_row`). Slot wyższy od tekstu stoi na jego środku i się nie rusza; niższy chodzi w pasie wysokości tekstu.

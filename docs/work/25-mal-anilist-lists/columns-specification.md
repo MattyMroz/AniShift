@@ -14,7 +14,7 @@ Najważniejsze: wybór jest prosty jak lista z krzyżykami, a tabela po zmianie 
 - **K1. Klawisz `W`** (widok) otwiera okno `KOLUMNY: LISTA`, `KOLUMNY: MANGI` albo `KOLUMNY: SEZON`, zależnie od tabeli. Stoi w
   stopce `?`, a w zwykłej stopce tylko wtedy, gdy się zmieści. W polu szukania i w formularzu `w` to zwykła litera. `K` dalej
   pokazuje i chowa okładki.
-- **K2. Okno** wygląda jak formularz wpisu: tytuł na środku, wiersze `[x] Nazwa`, stopka z klawiszami. `↑↓` wybiera, `Space`
+- **K2. Okno** wygląda jak okno sortowania: ścieżka `Lista › Kolumny` na środku, wiersze `[x] Nazwa`, stopka z klawiszami. `↑↓` wybiera, `Space`
   albo kliknięcie pokazuje i ukrywa, `←→` przesuwa kolumnę wcześniej albo później, `R` przywraca układ początkowy,
   `Esc` i `Enter` zapisują i wracają do tabeli na ten sam tytuł.
 - **K3. Tytuł jest zawsze** pierwszy i nie ma go na liście wyboru. W sezonie przed nim może stać tylko `Start`.

@@ -785,24 +785,19 @@ def _click(controller: StateController, label: str, target: str, columns: int = 
     controller.handle_key(click.key)
 
 
-def test_the_form_centers_every_choice_under_its_name_and_lights_the_chosen_ones(panel: StateController) -> None:
+def test_the_form_shows_every_choice_beside_its_name_and_lights_the_chosen_ones(panel: StateController) -> None:
     _on(panel, "Alpha")
     panel.handle_key("enter")
 
     assert _block(panel, 120) == [
-        " " * 57 + "Alpha",
-        " " * 55 + f"{POINTER} Status",
-        " " * 33 + "Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
-        " " * 57 + "Ocena",
-        " " * 37 + "brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
-        " " * 56 + "Odcinki",
-        " " * 55 + "\u2212  2/13 +",
+        " " * 53 + "Lista \u203a Alpha",
+        " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
+        " " * 29 + "Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
+        " " * 29 + "Odcinki   \u2212  2/13 +",
     ]
     lines: list[str] = _frame(panel).splitlines()
-    assert [lines[index - 1].strip() for index, line in enumerate(lines) if line.strip() in {"Ocena", "Odcinki"}] == [
-        "",
-        "",
-    ]
+    fields: list[int] = [index for index, line in enumerate(lines) if line.strip().startswith(("Ocena", "Odcinki"))]
+    assert [lines[index - 1].strip() for index in fields] == ["", ""]
     assert _chosen(panel) == [POINTER, "Status", "Oglądam", "8", "2/13"]
     assert "↑↓ wybierz · ←→ zmień · cyfry wpisz · Backspace kasuj · Esc zapisz i wróć" in _frame(panel)
     assert panel.cover() is None
@@ -817,7 +812,9 @@ def _pictured(controller: StateController, owner: _Editing, directory: Path) -> 
     _frame(controller)
 
 
-@pytest.mark.parametrize(("columns", "rows", "slot"), [(120, 32, 13), (90, 24, 13), (90, 18, 9), (70, 32, 0)])
+@pytest.mark.parametrize(
+    ("columns", "rows", "slot"), [(120, 32, 13), (90, 24, 13), (90, 18, 9), (70, 32, 13), (60, 32, 0)]
+)
 def test_the_form_keeps_the_cover_of_its_title_beside_the_choices(  # noqa: PLR0913, PLR0917
     panel: StateController, owner: _Editing, tmp_path: Path, columns: int, rows: int, slot: int
 ) -> None:
@@ -872,7 +869,7 @@ def test_a_form_without_room_for_every_choice_shows_the_chosen_ones(panel: State
     _keys(panel, "enter", "right")
 
     assert [" ".join(line.split()) for line in _block(panel, 50, 13)] == [
-        "Alpha",
+        "Lista \u203a Alpha",
         f"{POINTER} Status Obejrzane",
         "Ocena 8",
         "Odcinki \u2212 13/13 +",
@@ -1581,7 +1578,7 @@ def test_keys_of_the_whole_panel_work_on_the_list(
 def test_marked_entries_open_a_form_where_every_row_starts_unchanged(panel: StateController, owner: _Editing) -> None:
     _on(panel, "Alpha")
     _keys(panel, "space", "down", "down", "down", "space", "enter")
-    assert "ZAZNACZONE: 2" in _frame(panel)
+    assert "Lista \u203a Zaznaczone: 2" in _frame(panel)
     assert set(_form(panel).values()) == {"bez zmian"}
     _keys(panel, "left", "down", "left", "down", "left", "backspace")
     assert set(_form(panel).values()) == {"bez zmian"}

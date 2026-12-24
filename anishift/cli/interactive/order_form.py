@@ -9,6 +9,7 @@ from rich.text import Text
 
 from anishift.cli.interactive.mal_list_view import ListOrder
 from anishift.cli.interactive.menu import paint_choices
+from anishift.cli.interactive.pointer import CRUMB_SEPARATOR
 
 __all__ = ["OrderForm", "render_orders"]
 
@@ -54,5 +55,5 @@ class OrderForm:
 
 def render_orders(form: OrderForm, columns: int, rows: int) -> Text:
     """Paint every order of *form* in one centered block."""
-    title: str = f"SORTOWANIE: {form.name}"
+    title: str = CRUMB_SEPARATOR.join((form.name, "Sortowanie"))
     return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=True)

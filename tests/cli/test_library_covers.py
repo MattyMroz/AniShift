@@ -765,11 +765,28 @@ def test_subscription_episodes_keep_crumbs_and_summary_over_the_table_beside_the
     assert anchor[0] + (_BOX[1] - 6) // 2 == crumbs
     assert (crumbs + 1, crumbs + 2) == (summary, header)
     assert _anchor("\n".join(_subscription_episodes(2, columns))) == anchor
-    right: int = max(len(line.rstrip()) for line in lines[header : header + 4])
     for row in (crumbs, summary):
         text: str = lines[row].strip()
-        middle: float = lines[row].index(text) + len(text) / 2
-        assert abs(middle - (anchor[1] + _BOX[0] + _GAP + right) / 2) <= 1
+        assert abs(lines[row].index(text) + len(text) / 2 - columns / 2) <= 1
+
+
+@pytest.mark.parametrize("columns", [90, 120, 160])
+def test_a_long_heading_leaves_the_axis_of_the_window_only_to_stay_off_the_cover(
+    panel: tuple[StateController, _Covers], columns: int
+) -> None:
+    controller, _covers = panel
+    _one_title(controller, 2, "The Exiled Heavy Knight Knows How to Game the System of Every Guild")
+    lines: list[str] = controller.render(columns, 40).plain.splitlines()
+    anchor: tuple[int, int] | None = _anchor("\n".join(lines))
+    heading: str = next(line for line in lines if "Biblioteka \u203a" in line)
+    text: str = heading.replace(NATIVE_IMAGE_ANCHOR, " ").strip()
+    start: int = heading.index("Biblioteka \u203a")
+
+    assert anchor is not None
+    beside: int = anchor[1] + _BOX[0] + _GAP
+    assert start in {beside, (columns - len(text)) // 2}
+    assert start >= beside
+    assert start + len(text) <= columns
 
 
 def _cover_file(directory: Path, anilist_id: int) -> None:

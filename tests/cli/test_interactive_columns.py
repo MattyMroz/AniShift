@@ -175,19 +175,19 @@ def test_w_names_the_table_it_changes_and_the_search_in_mal_uses_the_choice_of_i
     panel: StateController,
 ) -> None:
     _press(panel, "text:w")
-    assert "KOLUMNY: LISTA" in _frame(panel)
+    assert "Lista \u203a Kolumny" in _frame(panel)
     _press(panel, "escape", "text:G", "text:W")
-    assert "KOLUMNY: MANGI" in _frame(panel)
+    assert "Mangi \u203a Kolumny" in _frame(panel)
     _press(panel, "escape", "text:n", "text:Kuroi", "enter")
     assert "Wyniki: 1" in _frame(panel)
     _press(panel, "text:w")
-    assert "KOLUMNY: MANGI" in _frame(panel)
+    assert "Mangi \u203a Kolumny" in _frame(panel)
 
 
 def test_w_opens_the_columns_of_the_season(seasons: StateController) -> None:
     _press(seasons, "text:w")
 
-    assert "KOLUMNY: SEZON" in _frame(seasons)
+    assert "Sezon \u203a Kolumny" in _frame(seasons)
     assert _offered(seasons) == [
         "[x] Start",
         "[x] Ocena",

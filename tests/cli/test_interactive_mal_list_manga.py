@@ -363,7 +363,7 @@ def test_the_orders_of_manga_leave_the_season_out(panel: StateController) -> Non
     _keys(panel, "text:t")
     frame: str = _frame(panel)
 
-    assert "SORTOWANIE: MANGI" in frame
+    assert "Mangi \u203a Sortowanie" in frame
     assert [re.split("[●○] ", line)[1].strip() for line in frame.splitlines() if re.search("[●○] ", line)] == [
         "domyślne",
         "tytuł",

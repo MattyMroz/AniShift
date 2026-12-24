@@ -360,7 +360,7 @@ def test_t_opens_every_order_with_the_current_one_marked_under_the_cursor(panel:
     _keys(panel, "text:t")
     frame: str = _frame(panel)
 
-    assert "SORTOWANIE: LISTA" in frame
+    assert "Lista \u203a Sortowanie" in frame
     assert [line.strip() for line in frame.splitlines() if "●" in line] == [f"{POINTER} ● ocena"]
     assert frame.count("○") == len(ListOrder) - 1
     assert "[x]" not in frame

@@ -155,23 +155,29 @@ def _fitted_block(title: Text, painted_rows: Sequence[Sequence[Text]], budget: i
     return lines[first : first + max(budget, 1)]
 
 
+def centered_cell(columns: int, cells: int, left: int = 1) -> int:
+    """Return the first cell of a heading of *cells* on the axis of the window, moved off what ends before *left*."""
+    return max(min(max((columns - cells) // 2, left), columns - cells - 1), 0)
+
+
 def paint_form(  # noqa: PLR0913, PLR0917
     title: Text,
     painted_rows: Sequence[Sequence[Text]],
     pointed: int,
     left: int,
-    width: int,
     footer: Sequence[str | Text],
     columns: int,
     rows: int,
+    *,
+    floor: int = 1,
 ) -> Text:
-    """Center *title* over *painted_rows*, *width* cells at *left*; a low window gets only the rows up to *pointed*."""
+    """Center *title* from *floor* on over *painted_rows* at *left*; a low window gets only the rows up to *pointed*."""
     mark_inert(title)
     budget: int = rows - len(footer) - 1
     block: list[Text] = _fitted_block(title, painted_rows, budget, pointed)
     content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
     for line in block:
-        indent: int = max(left + (width - title.cell_len) // 2, 1) if line is title else left
+        indent: int = centered_cell(columns, title.cell_len, floor) if line is title else left
         line.truncate(max(columns - indent - 1, 1))
         line.pad_left(indent)
         content.append_text(line)
@@ -208,7 +214,7 @@ def paint_choices(  # noqa: PLR0913, PLR0917
     width: int = max(line.cell_len for (line,) in painted)
     hints: tuple[str, ...] = pack_keys((hint,), max(columns - 2, 1))
     left: int = max((columns - width) // 2, 1)
-    return paint_form(Text(title, style="white_bold"), painted, pointed, left, width, ("", *hints), columns, rows)
+    return paint_form(Text(title, style="white_bold"), painted, pointed, left, ("", *hints), columns, rows)
 
 
 def with_footer(content: Text, hints: Sequence[str | Text], columns: int, rows: int) -> Text:

@@ -10,6 +10,7 @@ from rich.text import Text
 
 from anishift.cli.interactive.anime_columns import Column, ColumnChoice
 from anishift.cli.interactive.menu import paint_choices
+from anishift.cli.interactive.pointer import CRUMB_SEPARATOR
 from anishift.config.field_catalog import SettingValue
 from anishift.config.user_settings import UserSettings
 from anishift.errors import AniShiftError
@@ -153,5 +154,5 @@ class ColumnForm:
 
 def render_columns(form: ColumnForm, columns: int, rows: int) -> Text:
     """Paint every column of *form* in one centered block, which no change of a mark or of the order moves."""
-    title: str = f"KOLUMNY: {form.choice.name}"
+    title: str = CRUMB_SEPARATOR.join((form.choice.name, "Kolumny"))
     return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=False)
