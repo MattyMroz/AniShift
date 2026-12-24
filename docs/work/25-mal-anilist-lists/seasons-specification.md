@@ -31,7 +31,7 @@ Najważniejsze: okładka i zwiastun pod ręką, bo po nich wybiera. Opisów nie 
   Start i Tytuł zostają zawsze. Kolumny mają jedną szerokość dla całego sezonu.
 - **S5. Opis pod tabelą** wybranego tytułu: drugi tytuł, gatunki z ikonkami jak na Liście, a przy trwającym następny
   odcinek z datą. Znacznik `subskrybujesz`, gdy subskrypcja już jest.
-- **S6. Okładka** jak w wynikach i na Liście, w tym samym miejscu i rozmiarze. Okładki sezonu pobierają się z góry w tle od
+- **S6. Okładka** jak na Liście, w tym samym miejscu i rozmiarze, także mniejsza w niskim oknie. Okładki sezonu pobierają się z góry w tle od
   kursora, najpierw widoczne.
 - **S7. `T` zwiastun** otwiera w przeglądarce adres YouTube zbudowany ze sprawdzonego identyfikatora. Bez zwiastuna mówi
   `Brak zwiastuna`. Przeglądarka nigdy nie otwiera się bez klawisza albo kliknięcia.

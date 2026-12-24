@@ -78,6 +78,14 @@ def test_selection_and_results_preserve_row_positions_and_footer(width: int) -> 
     assert len(selected) == len(before) == 24
 
 
+@pytest.mark.parametrize("screen", [AnimeScreen.ENTRIES, AnimeScreen.SUBSCRIPTIONS, AnimeScreen.LIBRARY])
+def test_a_title_cut_by_the_blank_after_its_star_stands_whole_under_the_table(screen: AnimeScreen) -> None:
+    for length in range(20, 60):
+        title: str = "Magical★" + "x" * length + "END"
+        frame: AnimeFrame = render_anime(AnimeSnapshot(screen, "", items=(AnimeRow("1", title),)), 80, 24, 0)
+        assert "END" in frame.text.plain, length
+
+
 def test_space_all_range_and_batch_download_use_exact_keys() -> None:
     view: AnimePanel
     action: Mock

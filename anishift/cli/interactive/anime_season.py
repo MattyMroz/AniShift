@@ -182,10 +182,13 @@ class SeasonCovers:
         stored: frozenset[int] = self._fetcher.stored()
         return tuple(item if item in stored else None for item in anilist_ids)
 
-    def slot(self, anilist_ids: Iterable[int | None]) -> tuple[int, int] | None:
-        """Return the size of the cover slot, or None when no entry has a cover to wait for."""
-        box: tuple[int, int] | None = self.images.box()
-        return box if box is not None and any(item in self._addresses for item in anilist_ids) else None
+    def slot(self, anilist_ids: Iterable[int | None], room: int) -> tuple[int, int] | None:
+        """Take the largest cover slot of at most *room* rows, or None when no entry has a cover to wait for."""
+        box: tuple[int, int] | None = next((item for item in self.images.boxes() if item[1] <= room), None)
+        if box is None or not any(item in self._addresses for item in anilist_ids):
+            return None
+        self.images.resize(box[1])
+        return box
 
     def retry_failed(self) -> None:
         """Let the covers that could not be fetched be asked for again."""
@@ -199,7 +202,7 @@ class SeasonCovers:
 
     def fetch(self, season: Iterable[SeasonTitle], shown: tuple[SeasonTitle, ...], visible: range, centre: int) -> None:
         """Fetch the covers of the *visible* rows from *centre* outwards, then of all *shown* titles and the season."""
-        if self.images.box() is None or not shown:
+        if not self.images.boxes() or not shown:
             return
         near: list[int] = [
             shown[index].candidate.anilist_id for index in sorted(visible, key=lambda index: abs(index - centre))

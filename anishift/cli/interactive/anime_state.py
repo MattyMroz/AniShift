@@ -151,6 +151,7 @@ class AnimeSnapshot:
     field_label: str = "Zakres"
     selection: tuple[TextPoint, TextPoint] | None = None
     controls: tuple[str, ...] = ()
+    other_controls: tuple[tuple[str, ...], ...] = ()
     global_status: str = ""
     status_kind: NoticeKind = NoticeKind.WARNING
     rendered_field: Text | None = None
@@ -186,6 +187,7 @@ class AnimeViewState:
     query_focused: bool = True
     selection: tuple[TextPoint, TextPoint] | None = None
     controls: tuple[str, ...] = ()
+    other_controls: tuple[tuple[str, ...], ...] = ()
     global_status: str = ""
     status_kind: NoticeKind = NoticeKind.WARNING
     busy: str = ""
@@ -219,6 +221,7 @@ class AnimeViewState:
             editing_range=self.range_input is not None,
             selection=self.selection,
             controls=self.controls,
+            other_controls=self.other_controls,
             global_status=self.global_status,
             status_kind=self.status_kind,
             rendered_field=editor.render(

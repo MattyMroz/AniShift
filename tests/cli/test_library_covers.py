@@ -23,6 +23,7 @@ from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCel
 from anishift.cli.interactive.prompts import TerminalRenderer
 from anishift.cli.interactive.state import StateController
 from anishift.cli.resident import ResidentSession
+from anishift.paths import COVER_PAYLOADS
 
 pytestmark = pytest.mark.unit
 
@@ -965,6 +966,25 @@ def test_cover_pixels_end_inside_the_slot_where_the_terminal_draws_cells_smaller
     assert payload.startswith(f'\x1bP9;1;0q"1;1;{raster[0]};{raster[1]}#')
     assert math.ceil(raster[0] / drawn[0]) <= covers_module.cover_box(cell.size)[0]
     assert math.ceil(raster[1] / drawn[1]) == covers_module.COVER_ROWS
+
+
+def test_a_resized_cover_is_drawn_and_stored_at_its_own_size(tmp_path: Path) -> None:
+    _cover_file(tmp_path, 21)
+    ready: threading.Event = threading.Event()
+    images: CoverImages = CoverImages(lambda: _CELL, lambda: tmp_path, changed=ready.set)
+    sizes: list[tuple[int, int]] = []
+    for _columns, rows in images.boxes():
+        ready.clear()
+        images.resize(rows)
+        assert images.image(21) is None
+        assert ready.wait(10)
+        image: NativeImage | None = images.image(21)
+        assert image is not None
+        sizes.append((image.cell_columns, image.cell_rows))
+
+    assert tuple(sizes) == images.boxes()
+    assert len({rows for _, rows in sizes}) == len(sizes) == 3
+    assert len(list((tmp_path / COVER_PAYLOADS).glob("21-*.six"))) == 3
 
 
 def _striped(size: tuple[int, int]) -> Image.Image:

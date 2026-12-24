@@ -2046,7 +2046,7 @@ class StateController:
         listed: tuple[int | None, ...] = anime.cover_ids()
         season: SeasonCovers | None = anime.season_covers()
         shown: tuple[int | None, ...] = self._cached_covers(listed) if season is None else season.stored(listed)
-        cover: tuple[int, int] | None = self._cover_box(shown) if season is None else season.slot(listed)
+        cover: tuple[int, int] | None = self._cover_box(shown) if season is None else None
         self._cover_images = self._covers if season is None else season.images
         pinned: bool = rows > MIN_ROWS
         body: Text = anime.render(columns, rows - 1 if pinned else rows, cover=cover, hovered=self._hovered)

@@ -839,7 +839,7 @@ def test_covers_are_fetched_from_the_cursor_outwards_then_for_the_whole_season(
 
 
 @pytest.mark.parametrize(
-    ("columns", "rows", "placed"), [(120, 32, True), (200, 40, True), (80, 24, False), (60, 16, False), (80, 8, False)]
+    ("columns", "rows", "placed"), [(120, 32, True), (200, 40, True), (80, 24, True), (60, 16, False), (80, 8, False)]
 )
 def test_the_cover_stands_beside_the_table_where_the_lista_tab_has_it(  # noqa: PLR0913, PLR0917
     panel: StateController, owner: _Owner, tmp_path: Path, columns: int, rows: int, placed: bool
@@ -854,6 +854,27 @@ def test_the_cover_stands_beside_the_table_where_the_lista_tab_has_it(  # noqa: 
     if placed:
         assert panel._cover_id == int(_anime(panel)._view.items[0].key)
         assert panel._cover_images is cast("CoverImages", images)
+
+
+@pytest.mark.parametrize("columns", [70, 80, 120, 143])
+def test_the_cursor_never_changes_the_size_or_the_place_of_the_cover(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int
+) -> None:
+    owner.seasons[_FALL] = _many(60)
+    images: _Covers = _with_covers(panel, tmp_path, [])
+    _press(panel, "down")
+    sizes: set[int | None] = set()
+    for rows in range(20, 32):
+        seen: set[tuple[int | None, int, int]] = set()
+        for _ in range(8):
+            images.rows = None
+            lines: list[str] = _frame(panel, columns, rows).splitlines()
+            left: int = next((line.index(NATIVE_IMAGE_ANCHOR) for line in lines if NATIVE_IMAGE_ANCHOR in line), -1)
+            seen.add((images.rows, left, next(index for index, line in enumerate(lines) if "Tytuł" in line)))
+            _press(panel, "down")
+        assert len(seen) == 1, (rows, seen)
+        sizes |= {size for size, _left, _top in seen}
+    assert sizes >= {13, 11, 9}
 
 
 def test_a_missing_cover_keeps_the_table_in_place(panel: StateController, owner: _Owner, tmp_path: Path) -> None:
@@ -893,7 +914,7 @@ def test_covers_turned_off_are_not_fetched(
 ) -> None:
     fetched: list[int] = []
     images: _Covers = _with_covers(panel, tmp_path, fetched)
-    monkeypatch.setattr(images, "box", lambda: None)
+    monkeypatch.setattr(images, "boxes", tuple)
     _press(panel, "down")
 
     assert NATIVE_IMAGE_ANCHOR not in _frame(panel)

@@ -72,7 +72,7 @@ from anishift.cli.interactive.anime_rows import (
     title_rows,
 )
 from anishift.cli.interactive.anime_season import SeasonCovers, SeasonView
-from anishift.cli.interactive.anime_season_view import FORMAT_KEY, SeasonFormat, season_actions
+from anishift.cli.interactive.anime_season_view import FORMAT_KEY, SeasonFormat, longest_actions, season_actions
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeViewState, NoticeKind
 from anishift.cli.interactive.anime_texts import (
     COMMAND_FAILED,
@@ -86,7 +86,15 @@ from anishift.cli.interactive.anime_texts import (
     saved_data,
     stated,
 )
-from anishift.cli.interactive.anime_view import EMPTY_KEY, WIDE_COLUMNS, highlighted_row, overflows, shown_rows
+from anishift.cli.interactive.anime_view import (
+    EMPTY_KEY,
+    WIDE_COLUMNS,
+    cover_room,
+    highlighted_row,
+    overflows,
+    shown_rows,
+)
+from anishift.cli.interactive.covers import COVER_ROWS
 from anishift.cli.interactive.pointer import Click, ClickKind
 from anishift.cli.interactive.state_texts import MARKING_WATCHED, state_word
 from anishift.cli.interactive.subscription_texts import (
@@ -1150,6 +1158,11 @@ class AnimeController:
             shown: range = range(offset, min(offset + self._visible_count, len(self._view.items)))
             covers: tuple[int | None, ...] = () if self._details_open else self._cover_ids()
             self._view.highlight = highlighted_row(hovered, self._view.cursor, shown, covers)
+            season: SeasonCovers | None = self.season_covers()
+            if season is not None:
+                table: bool = self._view.screen is AnimeScreen.SEASON
+                room: int = cover_room(self._view.snapshot(columns), columns, rows) if table else COVER_ROWS
+                self._view.cover = season.slot(covers, room)
             if self._view.screen is AnimeScreen.SEASON:
                 self._season.fetch_covers(shown, self._view.highlight or 0)
             return self._panel.frame(columns, rows)
@@ -1313,6 +1326,7 @@ class AnimeController:
         ):
             self._view.searching.add("pending")
         self._view.controls = footer_segments(self._screen_actions(), more=self._screen not in _NO_HELP)
+        self._view.other_controls = self._longest_controls()
         self._view.bluray = self._bluray
         if self._screen is _Screen.PROBLEM:
             self._view.notice_kind = NoticeKind.WARNING
@@ -1343,7 +1357,12 @@ class AnimeController:
                 self._columns - 4,
             )
             self._view.cursor = min(previous_cursor, max(len(self._view.items) - 1, 0))
-            self._view.controls = footer_segments(ScreenActions(_COPY), more=False)
+            self._view.controls, self._view.other_controls = footer_segments(ScreenActions(_COPY), more=False), ()
+
+    def _longest_controls(self) -> tuple[tuple[str, ...], ...]:
+        if self._view.screen is not AnimeScreen.SEASON:
+            return ()
+        return (footer_segments(longest_actions(listed=self._known_list() is not None)),)
 
     def _sync_season(self) -> None:
         shown: bool = self._screen is _Screen.SEASON and not self._details_open

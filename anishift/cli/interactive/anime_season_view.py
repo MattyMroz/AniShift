@@ -14,7 +14,7 @@ from anishift.application import BroadcastSeason, ListRow, SeasonTitle, TitleSta
 from anishift.cli.interactive.actions import ARROWS, Action, ScreenActions
 from anishift.cli.interactive.anime_rows import listed_cells
 from anishift.cli.interactive.anime_state import AnimeRow
-from anishift.cli.interactive.anime_view import fit
+from anishift.cli.interactive.anime_view import fit, spaced_symbols
 from anishift.cli.interactive.mal_list_view import NO_VALUE, SEASONS, TITLE_CAP, genres_text
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
@@ -25,6 +25,7 @@ __all__ = [
     "SeasonFormat",
     "SeasonOrder",
     "column_widths",
+    "longest_actions",
     "order_line",
     "season_actions",
     "season_heading",
@@ -66,8 +67,20 @@ _KINDS: Final[Mapping[str, str]] = MappingProxyType(
 _SUBSCRIBED: Final[str] = "subskrybujesz"
 """Mark in the description of a title that already has a subscription."""
 
+_OPEN: Final[Action] = ("Enter", "odcinki")
+"""Action on a title with episodes."""
+
+_TRAILER: Final[Action] = ("T", "zwiastun")
+"""Action on a title with a trailer."""
+
+_SUBSCRIBE: Final[Action] = ("S", "subskrybuj")
+"""Action on a title that can be or is subscribed."""
+
 _ADD: Final[tuple[Action, ...]] = (("N", "na listę"),)
 """Action on a title while the MyAnimeList list is known."""
+
+_VIEW: Final[tuple[Action, ...]] = ((ARROWS, "sezon"), ("F", "formaty"), ("G", "sortowanie"))
+"""Actions on the season itself."""
 
 _DESCRIPTIONS: Final[Mapping[Action, str]] = MappingProxyType(
     {
@@ -178,8 +191,8 @@ def _next_episode(title: SeasonTitle) -> str:
 def _season_row(
     title: SeasonTitle, season: BroadcastSeason, known: Mapping[int, ListRow] | None, *, subscribed: bool
 ) -> AnimeRow:
-    name: str = safe_text(entry_title(title.candidate.english, title.candidate.romaji))
-    romaji: str = safe_text(title.candidate.romaji)
+    name: str = spaced_symbols(safe_text(entry_title(title.candidate.english, title.candidate.romaji)))
+    romaji: str = spaced_symbols(safe_text(title.candidate.romaji))
     kind: str = title.candidate.format or NO_VALUE
     score, progress = listed_cells(title.candidate.mal_id, known)
     notes: tuple[str, ...] = (_SUBSCRIBED if subscribed else "", _next_episode(title), genres_text(title.genres))
@@ -221,19 +234,23 @@ def column_widths(rows: Sequence[AnimeRow]) -> tuple[int, ...]:
 # ── Actions ───────────────────────────────────────────────────────────────────
 
 
+def longest_actions(*, listed: bool) -> ScreenActions:
+    """Return the actions of a title that has them all, whose key lines every title keeps room for."""
+    return ScreenActions((_OPEN, _TRAILER, _SUBSCRIBE, *(_ADD if listed else ()), *_VIEW))
+
+
 def season_actions(title: SeasonTitle | None, *, listed: bool, subscribed: bool, failed: bool) -> ScreenActions:
     """Return the actions with the cursor on *title*, with N while the MyAnimeList list is *listed*."""
-    view: tuple[Action, ...] = ((ARROWS, "sezon"), ("F", "formaty"), ("G", "sortowanie"))
     again: tuple[Action, ...] = (("R", "odśwież"),)
     if title is None:
-        footer: tuple[Action, ...] = (*again, *view) if failed else view
+        footer: tuple[Action, ...] = (*again, *_VIEW) if failed else _VIEW
         return ScreenActions(footer, (*(() if failed else again), ("/", "szukaj")), _DESCRIPTIONS)
     status: TitleStatus = title.candidate.status
     on_title: tuple[Action, ...] = (
-        *((("Enter", "odcinki"),) if status is not TitleStatus.NOT_YET_RELEASED else ()),
-        *((("T", "zwiastun"),) if title.trailer_url() is not None else ()),
-        *((("S", "subskrybuj"),) if status is not TitleStatus.FINISHED or subscribed else ()),
+        *((_OPEN,) if status is not TitleStatus.NOT_YET_RELEASED else ()),
+        *((_TRAILER,) if title.trailer_url() is not None else ()),
+        *((_SUBSCRIBE,) if status is not TitleStatus.FINISHED or subscribed else ()),
         *(_ADD if listed else ()),
     )
     undo: tuple[Action, ...] = (("Ctrl+Z", "cofnij"),) if listed else ()
-    return ScreenActions((*on_title, *view), (*again, *undo, ("/", "szukaj"), ("C", "kopiuj")), _DESCRIPTIONS)
+    return ScreenActions((*on_title, *_VIEW), (*again, *undo, ("/", "szukaj"), ("C", "kopiuj")), _DESCRIPTIONS)

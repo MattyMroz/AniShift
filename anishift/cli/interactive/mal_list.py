@@ -1643,6 +1643,9 @@ class MalListTab:
                 self._view.offset = painted.offset
                 self._view.visible = max(painted.visible, 1)
                 self._cover_id = painted.cover_id
+                store: CoverStore | None = self._covers.get(self._view.kind)
+                if store is not None and painted.cover_rows:
+                    store.images.resize(painted.cover_rows)
                 self._want_covers()
                 painted_text = painted.text
             self._note_painted()
@@ -1689,25 +1692,25 @@ class MalListTab:
             empty=self._empty_text(),
             message=notice,
             state=self._state(now),
-            cover=self._cover_box(stored),
+            covers=self._cover_boxes(stored),
             stored=stored,
             marked=frozenset(view.marks) if view.found is None else frozenset(),
             found=None if view.found is None else view.found.text,
             asking=self._asking,
         )
 
-    def _cover_box(self, stored: frozenset[int]) -> tuple[int, int] | None:
+    def _cover_boxes(self, stored: frozenset[int]) -> tuple[tuple[int, int], ...]:
         store: CoverStore | None = self._covers.get(self._view.kind)
         if store is None:
-            return None
+            return ()
         if not any(row.title.picture_url or row.title.mal_id in stored for row in self._view.shown[:64]):
-            return None
-        return store.images.box()
+            return ()
+        return store.images.boxes()
 
     def _want_covers(self) -> None:
         view: KindView = self._view
         store: CoverStore | None = self._covers.get(view.kind)
-        if store is None or store.images.box() is None or not view.shown:
+        if store is None or not store.images.boxes() or not view.shown:
             return
         centre: int = view.cursor
         if self._cover_id is not None and self._cover_id != view.shown[centre].title.mal_id:
