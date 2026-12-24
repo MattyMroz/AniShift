@@ -34,7 +34,6 @@ from anishift.cli.interactive.anime_view import (
     beside_cover,
     cover_columns,
     fit,
-    heading_cell,
     notice_lines,
     place_cover,
     spaced_symbols,
@@ -950,8 +949,7 @@ def render_form(  # noqa: PLR0913
     block: int = max(width, title.cell_len)
     margin, first = cover_columns(columns, cover, block)
     left = first + (block - width) // 2
-    middle: int = left + (cell_len(f"{POINTER} ") + width) // 2
-    title_left: int = heading_cell(middle, title.cell_len, first, block)
+    title_left: int = first + (block - title.cell_len) // 2
     text: Text = paint_form(title, fields, form.row, left, footer, columns, rows, title_left=title_left)
     painted: list[Text] = list(text.split("\n", allow_blank=True))
     filled: list[int] = [index for index, line in enumerate(painted[:budget]) if line.plain.strip()]
