@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import random
+
+import pytest
+
+from anishift.services.songs.placement import find_place, shown_lines
+from anishift.services.songs.types import Place, Song, SongColors, SongLine, Syllable
+
+pytestmark = pytest.mark.unit
+
+_STEP_MS: float = 1000 * 1365 / 11025
+_COLORS: SongColors = SongColors("#0A84D2", "#5C0A0A")
+
+
+def _fingerprint(items: int, seed: int) -> bytes:
+    return random.Random(seed).randbytes(4 * items)  # noqa: S311
+
+
+def _song(*lines: SongLine) -> Song:
+    return Song("id", "OP1", "Tytuł", _COLORS, lines, b"")
+
+
+def _noisy(audio: bytes, seed: int) -> bytes:
+    noise: random.Random = random.Random(seed)  # noqa: S311
+    return bytes(byte ^ (1 << noise.randrange(8)) if noise.random() < 0.8 else byte for byte in audio)
+
+
+def test_find_place_finds_a_noisy_song_anywhere_in_the_episode() -> None:
+    song: bytes = _fingerprint(700, 1)
+    episode: bytes = _fingerprint(900, 2) + _noisy(song, 3) + _fingerprint(500, 4)
+
+    place: Place | None = find_place(song, episode)
+
+    assert place is not None
+    assert place.offset_ms == round(900 * _STEP_MS)
+    assert place.matched == place.pieces == 14
+    assert len(place.spans) == 1
+
+
+def test_find_place_of_another_song_is_none() -> None:
+    assert find_place(_fingerprint(700, 1), _fingerprint(3000, 2)) is None
+
+
+def test_find_place_with_too_few_matching_pieces_is_none() -> None:
+    song: bytes = _fingerprint(700, 1)
+    heard: int = 4 * (97 + 2 * 48)
+
+    assert find_place(song, _fingerprint(900, 2) + song[:heard] + _fingerprint(900, 3)) is None
+
+
+def test_find_place_shorter_than_one_piece_is_none() -> None:
+    assert find_place(_fingerprint(40, 1), _fingerprint(900, 2)) is None
+    assert find_place(_fingerprint(700, 1), b"") is None
+
+
+def test_a_cut_song_shows_only_the_lines_of_its_matched_part() -> None:
+    song: bytes = _fingerprint(700, 1)
+    kept_items: int = 400
+    episode: bytes = _fingerprint(900, 2) + song[: 4 * kept_items] + _fingerprint(900, 3)
+    lines: tuple[SongLine, ...] = (
+        SongLine(5000, 8000, "a", "Pierwsza"),
+        SongLine(44000, 47000, "b", "Druga"),
+        SongLine(53000, 56000, "c", "Ucięta"),
+        SongLine(70000, 73000, "d", "Też ucięta"),
+    )
+
+    place: Place | None = find_place(song, episode)
+
+    assert place is not None
+    assert [line.text for line in shown_lines(_song(*lines), place)] == ["Pierwsza", "Druga"]
+
+
+def test_shown_lines_shift_pad_and_show_one_line_at_a_time() -> None:
+    place: Place = Place(10_000, ((0, 90_000),), 14, 14, 0.1)
+    song: Song = _song(
+        SongLine(1000, 3000, "a", "Pierwsza"),
+        SongLine(3100, 9000, "b", "Druga"),
+        SongLine(6000, 8000, "c", "Trzecia"),
+        SongLine(12000, 13000, "d", "  "),
+    )
+
+    assert [(line.start_ms, line.end_ms, line.text) for line in shown_lines(song, place)] == [
+        (10_850, 12_950, "Pierwsza"),
+        (12_950, 15_850, "Druga"),
+        (15_850, 18_250, "Trzecia"),
+    ]
+
+
+def test_shown_lines_move_the_syllables_and_keep_tags_out_of_the_translation() -> None:
+    place: Place = Place(10_000, ((0, 90_000),), 14, 14, 0.1)
+    sung: SongLine = SongLine(1000, 3000, "kawa", "Rzeka {\\b1}\n płynie", (Syllable(1000, 400, "ka"),))
+
+    (line,) = shown_lines(_song(sung), place)
+
+    assert line.text == "Rzeka (/b1) płynie"
+    assert line.syllables == (Syllable(11_000, 400, "ka"),)
+
+
+def test_shown_lines_of_a_song_cut_at_the_start_of_the_episode_begin_at_zero() -> None:
+    place: Place = Place(-1000, ((0, 90_000),), 14, 14, 0.1)
+
+    (line,) = shown_lines(_song(SongLine(1050, 3000, "a", "Pierwsza")), place)
+
+    assert (line.start_ms, line.end_ms) == (0, 2250)
