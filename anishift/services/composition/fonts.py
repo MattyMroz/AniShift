@@ -7,12 +7,23 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from anishift.services.fonts import FontIndex, FontMatch
+from anishift.services.fonts import FontIndex, FontMatch, system_font_paths
+from anishift.services.fonts.index import family_name
+from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ["attachment_font_names", "font_attachments", "font_embedding_warnings", "font_names", "used_font_files"]
+__all__ = [
+    "attachment_font_names",
+    "font_attachments",
+    "font_embedding_warnings",
+    "font_names",
+    "replace_lost_fonts",
+    "used_font_files",
+]
+
+logger = get_logger(__name__)
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -73,6 +84,24 @@ def font_attachments(fonts: Sequence[Path], present: Sequence[Path]) -> tuple[tu
         names.add(name.casefold())
         chosen.append((path, name))
     return tuple(chosen)
+
+
+def replace_lost_fonts(subtitle: Path, fonts: Sequence[Path], dialogue_font: Path) -> None:
+    """Name the dialogue font in the subtitles for every font libass finds neither in the font files nor installed."""
+    index: FontIndex = FontIndex.build(fonts, system_font_paths())
+    lost: frozenset[str] = frozenset(name for name in font_names(subtitle) if not _carried(index, name))
+    family: str = family_name(dialogue_font)
+    if not lost or not family:
+        return
+
+    def renamed(found: re.Match[str]) -> str:
+        start, end = (place - found.start() for place in found.span(found.lastindex or 0))
+        name: str = found[0][start:end].strip().lstrip("@")
+        return found[0][:start] + family + found[0][end:] if name in lost else found[0]
+
+    text: str = subtitle.read_bytes().decode("utf-8-sig", errors="replace")
+    subtitle.write_bytes(_INLINE_FONT.sub(renamed, _STYLE_LINE.sub(renamed, text)).encode())
+    logger.info("Lost fonts drawn with the dialogue font", font_count=len(lost))
 
 
 def _used_names(subtitles: Sequence[Path]) -> frozenset[str]:

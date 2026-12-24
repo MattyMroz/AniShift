@@ -300,6 +300,44 @@ def test_subtitles_made_with_an_earlier_dialogue_font_get_no_other_font_and_a_wa
 
 
 @_needs_fonts
+@pytest.mark.parametrize(("offered", "burned"), [("times.ttf", "Times New Roman"), ("verdana.ttf", "Lost Serif")])
+def test_burned_signs_whose_font_is_lost_take_the_dialogue_font_their_subtitles_use(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, offered: str, burned: str
+) -> None:
+    source = tmp_path / "Episode.mkv"
+    source.write_bytes(b"source" * 100)
+    subtitle = _styled_subtitle(tmp_path / "Episode.pl.ass", "Times New Roman", "Lost Serif")
+    written: str = subtitle.read_text(encoding="utf-8")
+    drawn: list[str] = []
+
+    class _BurnRunner(_ContainerRunner):
+        def run(self, command: Any, **kwargs: Any) -> CommandOutcome:
+            drawn.extend(path.read_text(encoding="utf-8") for path in kwargs["cwd"].glob("subtitle-*.ass"))
+            return super().run(command, **kwargs)
+
+    monkeypatch.setattr("anishift.services.composition.service.extract_attachments", _extracting())
+    monkeypatch.setattr("anishift.services.composition.service.source_duration_us", lambda *_args, **_kwargs: 1)
+    monkeypatch.setattr("anishift.services.composition.service.audio_codec_name", lambda *_args, **_kwargs: "aac")
+    monkeypatch.setattr("anishift.services.composition.service.validate_burned", lambda *_args, **_kwargs: None)
+    request = ContainerCompositionRequest(
+        source_video=source,
+        destination=tmp_path / "Episode.pl.mp4",
+        target=ContainerTarget.MP4,
+        burn_subtitle=subtitle,
+        attached_subtitles=(),
+        narration_audio=None,
+        keep_original_audio=True,
+        font_files=(_font(tmp_path / "owner" / offered, offered),),
+    )
+
+    result = _service(_BurnRunner(), tmp_path).compose_container(request)
+
+    assert drawn == [written.replace("Lost Serif", burned)]
+    assert subtitle.read_text(encoding="utf-8") == written
+    assert "font not embedded: Lost Serif" in result.warnings
+
+
+@_needs_fonts
 def test_compose_container_mp4_burns_with_the_source_fonts_and_the_used_dialogue_font_in_one_folder(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

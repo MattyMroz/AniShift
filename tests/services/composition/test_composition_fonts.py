@@ -6,11 +6,13 @@ from typing import Final
 
 import pytest
 
+from anishift.services.composition import fonts as composition_fonts
 from anishift.services.composition.fonts import (
     attachment_font_names,
     font_attachments,
     font_embedding_warnings,
     font_names,
+    replace_lost_fonts,
     used_font_files,
 )
 
@@ -30,7 +32,7 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,{\\fnComic Sans MS}Hello
 _FAMILY_ASS = _ASS.replace("Open Sans Semibold", "Arial").replace("Trebuchet MS", "Times New Roman")
 _SYSTEM_FONTS: Final[Path] = Path("C:/Windows/Fonts")
 _needs_fonts = pytest.mark.skipif(
-    not all((_SYSTEM_FONTS / name).is_file() for name in ("arial.ttf", "times.ttf")),
+    not all((_SYSTEM_FONTS / name).is_file() for name in ("arial.ttf", "times.ttf", "verdana.ttf")),
     reason="Windows system fonts are not available",
 )
 
@@ -53,6 +55,25 @@ def test_font_names_reads_styles_and_inline_overrides(tmp_path: Path) -> None:
     assert "Open Sans Semibold" in names
     assert "Trebuchet MS" in names
     assert "Comic Sans MS" in names
+
+
+@_needs_fonts
+def test_replace_lost_fonts_names_the_dialogue_font_only_for_fonts_found_nowhere(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    subtitle = _subtitle(
+        tmp_path,
+        "Style: Lost Serif,Lost Serif,40\nStyle: Plain,Arial,40\nStyle: Signs,Times New Roman,40\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Lost Serif,{\\pos(1,2)\\fn@Lost Hand}Żółw {\\fnArial}Lost Serif\n",
+    )
+    monkeypatch.setattr(composition_fonts, "system_font_paths", lambda: (_SYSTEM_FONTS / "times.ttf",))
+
+    replace_lost_fonts(subtitle, (_SYSTEM_FONTS / "arial.ttf",), _SYSTEM_FONTS / "verdana.ttf")
+
+    assert subtitle.read_text(encoding="utf-8") == (
+        "Style: Lost Serif,Verdana,40\nStyle: Plain,Arial,40\nStyle: Signs,Times New Roman,40\n"
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Lost Serif,{\\pos(1,2)\\fnVerdana}Żółw {\\fnArial}Lost Serif\n"
+    )
 
 
 def test_font_names_survives_unreadable_file(tmp_path: Path) -> None:
