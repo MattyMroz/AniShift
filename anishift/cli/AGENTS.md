@@ -298,12 +298,12 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   zestawów. Gdy zestawy otwartego albo zaznaczonego tytułu przechodzą pod inny klucz (rozpoznanie `name:` →
   `entry:<id>`), `_follow_title` idzie za nimi i pokazuje „Przeniesiono do <tytuł>”. Tytuły i daty odcinków czyta wątek `anishift-library-episodes`
   własną sesją; wynik innego tytułu ginie. Testy: `test_library_titles.py`.
-- Okładka: jest jedna oś, środek okna, i stoją na niej zakładki, nagłówek, tabela i klawisze, a okładka stoi z boku
-  tabeli, z odstępem `_COVER_GAP`, i jej nie przesuwa (`cover_columns`). Szeroka tabela oddaje po prawej tyle miejsca,
-  ile okładka zajmuje po lewej, gdy zostaje jej co najmniej `_EVEN_CELLS`; w węższym oknie przesuwa się w prawo razem z
-  nagłówkiem (`beside_cover`). Przy braku miejsca najpierw skraca się tytuł, potem znika okładka (`anime_view._layout`).
-  Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad nią i mają z nią wspólny środek, a za
-  szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
+- Okładka stoi po lewej, tabela obok niej z odstępem `_COVER_GAP`, a obie razem na środku okna, z równymi marginesami
+  (`cover_columns`). Tabela jest tak szeroka jak jej treść, ale obok okładki nie węższa niż `LEAST_CELLS`; brakujące
+  miejsce dostaje kolumna tytułu (`_layout`). Węższej tabeli nie wolno zostawić: okładka przesuwa ją o połowę swojej
+  szerokości, więc nagłówek nie stałby wtedy nad nią. Przy braku miejsca najpierw skraca się tytuł, potem znika okładka.
+  Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad nią, na środku okna jak zakładki i klawisze,
+  mają wspólny środek, nie wychodzą poza tabelę ani na okładkę, a za szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
   ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Okładka nie przesuwa
   tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza, chyba że filtry łamią się obok niej na więcej linii. Gdy
   wszystkie wiersze mają tę samą okładkę (odcinki jednego tytułu), slot stoi nieruchomo na środku wierszy listy;

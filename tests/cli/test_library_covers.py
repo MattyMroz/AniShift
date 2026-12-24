@@ -17,7 +17,7 @@ from anishift.cli.interactive import app as interactive_app
 from anishift.cli.interactive import covers as covers_module
 from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot, NoticeKind
-from anishift.cli.interactive.anime_view import render_anime, shown_rows
+from anishift.cli.interactive.anime_view import LEAST_CELLS, render_anime, shown_rows
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage
 from anishift.cli.interactive.prompts import TerminalRenderer
@@ -165,23 +165,19 @@ def test_slot_stands_left_of_the_table_in_blank_cells(panel: tuple[StateControll
 
 
 @pytest.mark.parametrize("columns", [100, 120, 160])
-def test_a_cover_beside_a_table_that_leaves_it_room_never_moves_the_table(
+def test_a_table_of_short_names_takes_its_fewest_cells_beside_the_cover(
     panel: tuple[StateController, _Covers], columns: int
 ) -> None:
-    controller, covers = panel
+    controller, _covers = panel
     _subscriptions(controller, 3)
 
     frame: str = controller.render(columns, 40).plain
-    covers.shown_box = None
-    plain: str = controller.render(columns, 40).plain
     anchor: tuple[int, int] | None = _anchor(frame)
     left: int = frame.splitlines()[_row_of(frame, "Tytuł")].index("Tytuł")
-    alone: int = plain.splitlines()[_row_of(plain, "Tytuł")].index("Tytuł")
 
     assert anchor is not None
     assert left - (anchor[1] + _BOX[0]) == _GAP + 2
-    assert anchor[1] >= _GAP
-    assert left == alone
+    assert anchor[1] == (columns - _BOX[0] - _GAP - LEAST_CELLS) // 2
 
 
 def test_narrow_terminal_keeps_the_margin_equal_to_the_gap(panel: tuple[StateController, _Covers]) -> None:
@@ -527,9 +523,7 @@ def test_anime_results_with_the_cursor_out_of_view_keep_the_slot_at_the_cursor_e
     assert _column(below, "Show 50") == _column(bottom, "Show 50")
 
 
-def test_processing_rows_stay_in_the_middle_of_the_window_beside_the_slot(
-    panel: tuple[StateController, _Covers],
-) -> None:
+def test_processing_slot_and_rows_are_centered_as_one_block(panel: tuple[StateController, _Covers]) -> None:
     controller, covers = panel
     _processing(controller, 3)
 
@@ -542,7 +536,7 @@ def test_processing_rows_stay_in_the_middle_of_the_window_beside_the_slot(
 
     assert anchor is not None
     assert anchor[1] >= _GAP
-    assert abs(left - alone) <= 2
+    assert abs(left - (alone + (_BOX[0] + _GAP) / 2)) <= 2
 
 
 def test_processing_without_a_slot_equals_the_plain_layout(
@@ -808,22 +802,20 @@ def test_the_heading_stands_in_the_middle_of_the_window_and_stays_off_the_cover(
         assert abs(start + len(text) / 2 - columns / 2) <= 1
 
 
-@pytest.mark.parametrize(("columns", "even"), [(110, False), (130, False), (144, True), (180, True), (220, True)])
-def test_a_wide_table_leaves_as_much_room_on_its_right_as_the_cover_takes_once_it_can(
-    columns: int, *, even: bool
-) -> None:
-    lines: list[str] = _subscription_episodes(0, columns, episode="A Very Long Episode Title " * 8)
-    header: str = next(line for line in lines if "Emisja" in line)
+@pytest.mark.parametrize("columns", [100, 117, 144, 180, 220])
+@pytest.mark.parametrize("words", [0, 1, 2, 4, 8])
+def test_the_cover_and_the_table_leave_even_margins_for_names_of_any_length(columns: int, words: int) -> None:
+    lines: list[str] = _subscription_episodes(0, columns, episode="Name " + "A Longer Title " * words)
     rows: list[str] = [line.replace(NATIVE_IMAGE_ANCHOR, " ").rstrip() for line in lines if "29.11.2026" in line]
-    left: int = min(len(line) - len(line.lstrip()) for line in rows)
-    right: int = columns - max(len(header.rstrip()), *map(len, rows))
-    crumbs: str = next(line for line in lines if "Subskrypcje" in line)
-    middle: float = crumbs.index("Subskrypcje") + len(crumbs.strip()) / 2
+    anchor: tuple[int, int] | None = _anchor("\n".join(lines))
+    crumbs: str = next(line for line in lines if "Subskrypcje" in line).replace(NATIVE_IMAGE_ANCHOR, " ")
+    start: int = crumbs.index("Subskrypcje")
 
-    assert _anchor("\n".join(lines)) is not None
-    assert left >= _BOX[0] + 2 * _GAP
-    assert (abs(left - right) <= 3) is even
-    assert abs(middle - (left + columns - right) / 2) <= 2
+    assert anchor is not None
+    assert abs(anchor[1] - (columns - max(map(len, rows)))) <= 1
+    assert abs(start + len(crumbs.strip()) / 2 - columns / 2) <= 1
+    assert start >= anchor[1] + _BOX[0] + _GAP
+    assert len(crumbs.rstrip()) <= max(map(len, rows))
 
 
 def _cover_file(directory: Path, anilist_id: int) -> None:

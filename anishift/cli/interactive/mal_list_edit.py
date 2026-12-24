@@ -31,6 +31,7 @@ from anishift.application import (
     list_notice_sentence,
 )
 from anishift.cli.interactive.anime_view import (
+    LEAST_CELLS,
     beside_cover,
     cover_columns,
     fit,
@@ -946,10 +947,9 @@ def render_form(  # noqa: PLR0913
     if cover is None:
         left: int = max((columns - width) // 2, 1)
         return FormPainted(paint_form(title, fields, form.row, left, footer, columns, rows))
-    block: int = max(width, title.cell_len)
-    margin, first = cover_columns(columns, cover, block)
-    left = first + (block - width) // 2
-    title_left: int = first + (block - title.cell_len) // 2
+    block: int = min(max(width, title.cell_len, LEAST_CELLS), room)
+    margin, left = cover_columns(columns, cover, block)
+    title_left: int = max(min((columns - title.cell_len) // 2, left + block - title.cell_len), left)
     text: Text = paint_form(title, fields, form.row, left, footer, columns, rows, title_left=title_left)
     painted: list[Text] = list(text.split("\n", allow_blank=True))
     filled: list[int] = [index for index, line in enumerate(painted[:budget]) if line.plain.strip()]

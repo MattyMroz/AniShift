@@ -83,8 +83,8 @@ _COVER_GAP: Final[int] = 2
 """Blank cells between the cover slot and the table, and the fewest left of the slot and right of the table."""
 
 
-_EVEN_CELLS: Final[int] = 90
-"""Fewest cells of a table that leaves as much room on its right as the cover takes on its left."""
+LEAST_CELLS: Final[int] = 75
+"""Fewest cells of what stands beside a cover, so a heading in the middle of the window stays over it."""
 
 _TIGHT_SYMBOL: Final[re.Pattern[str]] = re.compile(r"([\u25a0-\u27bf])(?=[^\s\ufe0e\ufe0f\u200d])")
 """Symbol, like a star, that terminals count as one cell and draw wider, with a character right after it."""
@@ -188,8 +188,9 @@ class _Canvas:
         for line in shown:
             line.truncate(self.width - 2 if beside is None else beside.width, overflow="ellipsis")
         widest: int = max(line.cell_len for line in shown)
-        left, width = (0, self.width) if beside is None else (beside.left, beside.width)
-        column: int = left + max((width - widest) // 2, 0)
+        column: int = max((self.width - widest) // 2, 0)
+        if beside is not None:
+            column = max(min(column, beside.left + beside.width - widest), beside.left)
         for index, line in enumerate(shown):
             self.write(row + index, column + (widest - line.cell_len) // 2, line, selectable=selectable)
 
@@ -565,7 +566,10 @@ def _layout(
         else max((Text(_values(snapshot, item, now)[spec.title]).cell_len for item in snapshot.items), default=0)
     )
     floor: int = TITLE_FLOOR if snapshot.screen in _DESCRIBED_SCREENS else spec.floor
-    if not cover or (_table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(floor, longest)):
+    if cover and _table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(floor, longest):
+        widths[spec.title] += max(min(LEAST_CELLS, limit) - _table_width(spec, widths, shown), 0)
+        return widths, shown, cover
+    if not cover:
         return widths, shown, cover
     widths, shown = _widths(snapshot, spec, canvas.width - _MARGIN, now, visible)
     return widths, shown, 0
@@ -600,19 +604,15 @@ def _footer_top(canvas: _Canvas, snapshot: AnimeSnapshot) -> int:
 
 
 def beside_cover(width: int, cover: tuple[int, int]) -> int | None:
-    """Return the cells a table may take beside the cover, with even sides if it can, or None when too few are left."""
-    even: int = width - 2 * (cover[0] + 2 * _COVER_GAP)
-    if even >= _EVEN_CELLS:
-        return even
+    """Return the cells a table may take beside the cover slot, or None when too few are left."""
     narrowed: int = width - cover[0] - 3 * _COVER_GAP
     return None if narrowed < TITLE_FLOOR else narrowed
 
 
 def cover_columns(width: int, cover: tuple[int, int], block: int) -> tuple[int, int]:
-    """Return the first cells of the slot and of the *block*, centered in *width* and moved only to fit the slot."""
-    beside: int = cover[0] + _COVER_GAP
-    left: int = max((width - block) // 2, beside + _COVER_GAP)
-    return left - beside, left
+    """Return the first cell of the cover slot and of the *block* beside it, the two centered as one."""
+    margin: int = max((width - cover[0] - _COVER_GAP - block) // 2, _COVER_GAP)
+    return margin, margin + cover[0] + _COVER_GAP
 
 
 def place_cover(  # noqa: PLR0913, PLR0917
