@@ -792,8 +792,8 @@ def test_the_form_shows_every_choice_beside_its_name_and_lights_the_chosen_ones(
     assert _block(panel, 120) == [
         " " * 53 + "Lista \u203a Alpha",
         " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
-        " " * 29 + "Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
-        " " * 29 + "Odcinki   \u2212  2/13 +",
+        " " * 29 + "Ocena         brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
+        " " * 29 + "Odcinki" + " " * 25 + "\u2212  2/13 +",
     ]
     lines: list[str] = _frame(panel).splitlines()
     fields: list[int] = [index for index, line in enumerate(lines) if line.strip().startswith(("Ocena", "Odcinki"))]

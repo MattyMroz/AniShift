@@ -888,14 +888,16 @@ def _label_cells(form: EntryForm) -> int:
     return 2 + max(cell_len(line.label) for line in form.lines()) + _LABEL_GAP
 
 
-def _fields(form: EntryForm, room: int, budget: int) -> tuple[list[list[Text]], int]:
+def _fields(form: EntryForm, room: int, budget: int, least: int) -> tuple[list[list[Text]], int]:
     lines: tuple[FormLine, ...] = form.lines()
     label_cells: int = _label_cells(form)
     values: list[list[Text]] = [
         _options(line, row, max(room - label_cells, 1)) if line.options else _number(line, row)
         for row, line in enumerate(lines)
     ]
-    width: int = label_cells + max(value.cell_len for painted in values for value in painted)
+    width: int = min(max(label_cells + max(value.cell_len for painted in values for value in painted), least), room)
+    for value in (value for painted in values for value in painted):
+        value.pad_left((width - label_cells - value.cell_len) // 2)
     left_over: int = budget - _TITLE_ROWS - sum(map(len, values))
     if left_over < 0:
         values = [
@@ -940,14 +942,14 @@ def render_form(  # noqa: PLR0913
         (box for box in covers if box[1] <= budget and (beside_cover(columns, box) or 0) >= fewest), None
     )
     room: int = (None if cover is None else beside_cover(columns, cover)) or max(columns - 2, 1)
-    fields, width = _fields(form, room, budget)
+    fields, width = _fields(form, room, budget, 0 if cover is None else LEAST_CELLS)
     path: str = CRUMB_SEPARATOR.join((COLUMN_CHOICES[form.kind].name, form.title))
     title: Text = Text(fit(path, room), style="white_bold")
     footer: tuple[str | Text, ...] = (*(Text(line, style="gray") for line in told), *hints)
     if cover is None:
         left: int = max((columns - width) // 2, 1)
         return FormPainted(paint_form(title, fields, form.row, left, footer, columns, rows))
-    block: int = min(max(width, title.cell_len, LEAST_CELLS), room)
+    block: int = max(width, title.cell_len)
     margin, left = cover_columns(columns, cover, block)
     title_left: int = max(min((columns - title.cell_len) // 2, left + block - title.cell_len), left)
     text: Text = paint_form(title, fields, form.row, left, footer, columns, rows, title_left=title_left)

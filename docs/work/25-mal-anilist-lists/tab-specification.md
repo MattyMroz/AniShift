@@ -95,10 +95,12 @@ wierszu pod kursorem.
   │         │
   │         │ ❯ Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
   │ okładka │
-  │         │   Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
+  │         │   Ocena         brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
   │         │
-  └─────────┘   Odcinki   −  0/12 +
+  └─────────┘   Odcinki                         −  0/12 +
   ```
+
+  Nazwy pól stoją równo po lewej, a możliwości każdego pola na wspólnym środku, bo mają różną długość.
 
   `↑↓` wybiera pole, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Żadna zmiana wartości
   niczego nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. Okładka bierze największy rozmiar z Listy,
