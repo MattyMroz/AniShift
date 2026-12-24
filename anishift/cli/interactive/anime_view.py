@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
@@ -81,6 +82,9 @@ _COVER_GAP: Final[int] = 2
 
 _TITLE_FLOOR: Final[int] = 12
 """Fewest title cells kept before optional table columns are dropped."""
+
+_TIGHT_SYMBOL: Final[re.Pattern[str]] = re.compile(r"([\u25a0-\u27bf])(?=[^\s\ufe0e\ufe0f\u200d])")
+"""Symbol, like a star, that terminals count as one cell and draw wider, with a character right after it."""
 
 _RELEASE_TITLE_FLOOR: Final[int] = 40
 """Fewest release name cells kept before optional release columns are dropped."""
@@ -243,6 +247,11 @@ def fit(value: str, width: int) -> str:
     return "".join(result) + ("…" if width else "")
 
 
+def spaced_symbols(value: str) -> str:
+    """Return *value* with a space after each symbol drawn over the character that follows it."""
+    return _TIGHT_SYMBOL.sub(lambda found: found[1] + " " * (Text(found[1]).cell_len == 1), value)
+
+
 def highlighted_row(hovered: int | None, cursor: int, shown: range, covers: Sequence[object]) -> int | None:
     """Return the row the cover follows: none when every row has one cover, else the shown hovered row or the cursor."""
     if len(set(covers)) <= 1:
@@ -269,6 +278,13 @@ def shown_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
         room: int = rows - (_context_rows(snapshot) - _CONTEXT_ROWS) - (_pinned_rows(snapshot) - FOOTER_ROWS)
         return visible_rows(room) if room >= MIN_ROWS else 0
     return max(_filled(snapshot, columns, rows)[1], 0)
+
+
+def cover_room(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
+    """Return the most rows a cover beside the table of *snapshot* may take in ``columns`` x ``rows``."""
+    top: int = _filled(snapshot, columns, rows)[0] if snapshot.fill else 0
+    below: int = len(_key_lines(snapshot, columns - _MARGIN)) + _footer_rows(snapshot, columns, rows)
+    return rows - below - top - _context_rows(snapshot)
 
 
 def _context_rows(snapshot: AnimeSnapshot) -> int:
@@ -323,6 +339,9 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
         small: _Canvas = _Canvas(width, 1)
         small.center(0, Text("Powiększ terminal do 50 x 12", "warning"))
         return small.finish(0, None)
+    if snapshot.screen is not AnimeScreen.RELEASES and snapshot.screen not in _LIST_SCREENS:
+        items: tuple[AnimeRow, ...] = tuple(replace(item, title=spaced_symbols(item.title)) for item in snapshot.items)
+        snapshot = replace(snapshot, items=items)
     keys: tuple[str, ...] = _key_lines(snapshot, width - _MARGIN)
     shown: int = len(snapshot.items[snapshot.offset : snapshot.offset + visible])
     query: bool = snapshot.screen is AnimeScreen.QUERY
@@ -626,7 +645,8 @@ def _layout(
         *(Text(_values(snapshot, item, now)[spec.title]).cell_len for item in snapshot.items),
         0,
     )
-    if not cover or (_table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(spec.floor, longest)):
+    floor: int = _TITLE_FLOOR if snapshot.screen in _MAL_SCREENS else spec.floor
+    if not cover or (_table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(floor, longest)):
         return widths, shown, cover
     widths, shown = _widths(snapshot, spec, canvas.width - _MARGIN, now, visible)
     return widths, shown, 0
@@ -874,8 +894,12 @@ def notice_lines(notice: str, width: int, *, maximum: int = _NOTICE_ROWS) -> lis
 
 
 def _key_lines(snapshot: AnimeSnapshot, width: int) -> tuple[str, ...]:
-    keys: tuple[str, ...] = ("Enter zastosuj", "Esc anuluj") if snapshot.editing_range else snapshot.controls
-    return pack_footer(keys or ("Esc wróć",), width)
+    """Return the key lines, as many as the controls of any other row need, so the cursor never moves the table."""
+    if snapshot.editing_range:
+        return pack_footer(("Enter zastosuj", "Esc anuluj"), width)
+    keys: tuple[str, ...] = pack_footer(snapshot.controls or ("Esc wróć",), width)
+    needed: int = max((len(pack_footer(other, width)) for other in snapshot.other_controls), default=0)
+    return (*keys, *("",) * (needed - len(keys)))
 
 
 def spinner_frame(now: float) -> str:
