@@ -85,7 +85,7 @@ wierszu pod kursorem.
 - **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat i formularz podają samą liczbę, bez opisu, bo ocena jest
   właściciela.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
-- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Pod podkreśloną nazwą pola stoją naraz
+- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Pod pogrubioną nazwą pola stoją naraz
   wszystkie możliwości, a wybrana jest niebieska. Z boku cały czas stoi okładka tytułu, żeby było widać, co się ocenia:
 
   ```text

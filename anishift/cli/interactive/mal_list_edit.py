@@ -873,9 +873,7 @@ def _name(line: FormLine, row: int, *, pointed: bool) -> Text:
 
 def _open_field(line: FormLine, row: int, width: int, *, pointed: bool) -> list[Text]:
     name: Text = _name(line, row, pointed=pointed)
-    start: int = len(name) - len(line.label)
-    name.stylize("underline", start)
-    name.append(" " * start)
+    name.append(" " * (len(name) - len(line.label)))
     return [name, *(_options(line, row, width) if line.options else _number(line, row))]
 
 
