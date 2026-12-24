@@ -6,6 +6,7 @@ import math
 import random
 import subprocess
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,8 @@ from anishift.services.songs.placement import find_place
 from anishift.services.songs.recording import read_fingerprint, read_frames
 from anishift.services.songs.season import load_season, save_season
 from anishift.services.songs.service import SongService
-from anishift.services.songs.types import CatalogSong, Place, Song, SongColors, SongLine, Syllable
+from anishift.services.songs.translation import SongModels
+from anishift.services.songs.types import CatalogSong, Mood, Place, Song, SongColors, SongLine, Syllable
 
 _KARAOKE: str = (
     "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname\nStyle: Main,Arial\n\n[Events]\n"
@@ -63,7 +65,19 @@ class _Model:
     def complete(self, request: LlmRequest) -> LlmResponse:
         assert request.messages
         self.calls += 1
+        return LlmResponse(
+            "# Sens\nNastrój: bojowy\n[1] rzeka\n# Piosenka\n[1] i rzeka", "fake", "fake", "stop", 0.0, LlmUsage()
+        )
+
+
+class _Editor:
+    def complete(self, request: LlmRequest) -> LlmResponse:
+        assert request.messages
         return LlmResponse("[1] i rzeka", "fake", "fake", "stop", 0.0, LlmUsage())
+
+
+def _service(base: KaraokeMugen, writer: _Model, folder: Path) -> SongService:
+    return SongService(base, SongModels(writer, _Editor()), folder)
 
 
 @pytest.fixture
@@ -84,14 +98,15 @@ def test_update_season_translates_each_song_once_and_keeps_the_edits_of_the_owne
     path: Path = tmp_path / "songs" / "7.json"
     model: _Model = _Model()
 
-    songs: tuple[Song, ...] = SongService(_Base(_entry("first", "OP1")), model, tmp_path).update_season(
+    songs: tuple[Song, ...] = _service(_Base(_entry("first", "OP1")), model, tmp_path).update_season(
         path, 7, about="Bajka."
     )
+    assert songs[0].mood is Mood.FIERCE
     assert [line.polish for line in songs[0].lines] == ["i rzeka"]
     assert songs[0].lines[0].syllables == (Syllable(5000, 200, "ka"), Syllable(5200, 300, "wa mo"))
     path.write_text(path.read_text(encoding="utf-8").replace("i rzeka", "i strumień"), encoding="utf-8")
     both: _Base = _Base(_entry("first", "OP1"), _entry("second", "OP2"))
-    songs = SongService(both, model, tmp_path).update_season(path, 7, about="Bajka.")
+    songs = _service(both, model, tmp_path).update_season(path, 7, about="Bajka.")
 
     assert model.calls == 2
     assert [song.lines[0].polish for song in songs] == ["i strumień", "i rzeka"]
@@ -103,7 +118,7 @@ def test_update_season_translates_each_song_once_and_keeps_the_edits_of_the_owne
 def test_update_season_keeps_an_edit_made_while_a_new_song_is_prepared(tmp_path: Path) -> None:
     path: Path = tmp_path / "7.json"
     base: _Base = _Base(_entry("first", "OP1"))
-    SongService(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
+    _service(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
 
     class _Owner(_Model):
         def complete(self, request: LlmRequest) -> LlmResponse:
@@ -111,7 +126,7 @@ def test_update_season_keeps_an_edit_made_while_a_new_song_is_prepared(tmp_path:
             return super().complete(request)
 
     base.listed = (_entry("first", "OP1"), _entry("second", "OP2"))
-    songs: tuple[Song, ...] = SongService(base, _Owner(), tmp_path).update_season(path, 7, about="Bajka.")
+    songs: tuple[Song, ...] = _service(base, _Owner(), tmp_path).update_season(path, 7, about="Bajka.")
 
     assert [song.lines[0].polish for song in songs] == ["i strumień", "i rzeka"]
     assert load_season(path) == songs
@@ -125,11 +140,11 @@ def test_update_season_keeps_the_song_another_pass_saved_meanwhile(tmp_path: Pat
 
     class _Other(_Model):
         def complete(self, request: LlmRequest) -> LlmResponse:
-            SongService(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
+            _service(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
             path.write_text(path.read_text(encoding="utf-8").replace("i rzeka", "i strumień"), encoding="utf-8")
             return super().complete(request)
 
-    songs: tuple[Song, ...] = SongService(base, _Other(), tmp_path).update_season(path, 7, about="Bajka.")
+    songs: tuple[Song, ...] = _service(base, _Other(), tmp_path).update_season(path, 7, about="Bajka.")
 
     assert [song.lines[0].polish for song in songs] == ["i strumień"]
 
@@ -140,11 +155,11 @@ def test_update_season_leaves_a_failed_song_for_the_next_call(tmp_path: Path) ->
     path: Path = tmp_path / "7.json"
     base: _Base = _Base(_entry("first", "OP1"), _entry("second", "OP2"), broken="first")
 
-    songs: tuple[Song, ...] = SongService(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
+    songs: tuple[Song, ...] = _service(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
 
     assert [song.name for song in songs] == ["OP2"]
     base.broken = ""
-    songs = SongService(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
+    songs = _service(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
     assert [song.name for song in songs] == ["OP2", "OP1"]
 
 
@@ -160,7 +175,7 @@ def test_episode_lines_recognise_a_new_opening_and_an_opening_at_the_end(
     heard["new"] = _fingerprint(300, 7) + heard["second"] + _fingerprint(1000, 8)
     heard["final"] = _fingerprint(2000, 9) + heard["first"]
     heard["none"] = _fingerprint(2500, 10)
-    finder: SongService = SongService(_Base(), _Model(), tmp_path)
+    finder: SongService = _service(_Base(), _Model(), tmp_path)
 
     shown: dict[str, list[tuple[int, str]]] = {
         episode: [(line.start_ms // 1000, line.text) for line in finder.episode_lines(Path(f"{episode}.mkv"), songs)]
@@ -180,18 +195,22 @@ def test_places_keep_the_closer_of_two_versions_heard_at_one_time(tmp_path: Path
     ]
     heard["episode"] = _fingerprint(300, 7) + close
 
-    places = SongService(_Base(), _Model(), tmp_path).places(Path("episode.mkv"), songs)
+    places = _service(_Base(), _Model(), tmp_path).places(Path("episode.mkv"), songs)
 
     assert [song.name for song, _ in places] == ["close"]
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("change", [{"glow": "blue"}, {"lines": [{"polish": "a"}]}, {"fingerprint": "?"}])
+@pytest.mark.parametrize(
+    "change", [{"glow": "blue"}, {"mood": "senny"}, {"lines": [{"polish": "a"}]}, {"fingerprint": "?"}]
+)
 def test_load_season_with_a_broken_edit_is_a_file_error(tmp_path: Path, change: dict[str, object]) -> None:
     path: Path = tmp_path / "7.json"
-    song: Song = Song("a", "OP1", "Kawa", SongColors("#0A84D2", "#5C0A0A"), (SongLine(1, 2, "kawa", "rzeka"),), b"\x01")
-    save_season(path, [song])
-    assert load_season(path) == (song,)
+    song: Song = Song(
+        "a", "OP1", "Kawa", SongColors("#0A84D2", "#5C0A0A"), (SongLine(1, 2, "kawa", "rzeka"),), b"\x01", Mood.DARK
+    )
+    save_season(path, [song, replace(song, song_id="b", mood=None)])
+    assert load_season(path) == (song, replace(song, song_id="b", mood=None))
     document: dict[str, list[dict[str, object]]] = json.loads(path.read_text(encoding="utf-8"))
     document["songs"][0].update(change)
     path.write_text(json.dumps(document), encoding="utf-8")

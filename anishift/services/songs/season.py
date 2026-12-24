@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from anishift.services.songs.errors import SongFileError
-from anishift.services.songs.types import Song, SongColors, SongLine, Syllable
+from anishift.services.songs.types import Mood, Song, SongColors, SongLine, Syllable
 from anishift.utils.safe_fs import safe_replace
 
 __all__ = ["load_season", "save_season"]
@@ -58,6 +58,7 @@ def _entry(song: Song) -> str:
         "id": song.song_id,
         "name": song.name,
         "title": song.title,
+        "mood": song.mood or "",
         "glow": song.colors.glow,
         "outline": song.colors.outline,
         "fingerprint": b64encode(song.fingerprint).decode("ascii"),
@@ -85,6 +86,7 @@ def _song(entry: Mapping[str, Any]) -> Song:
         colors=SongColors(_color(entry["glow"]), _color(entry["outline"])),
         lines=tuple(_line(line) for line in entry["lines"]),
         fingerprint=b64decode(entry["fingerprint"], validate=True),
+        mood=Mood(entry["mood"]) if entry["mood"] else None,
     )
 
 

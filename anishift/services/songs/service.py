@@ -14,7 +14,7 @@ from anishift.services.songs.lyrics import sung_lines
 from anishift.services.songs.placement import find_place, heard_again, shown_lines
 from anishift.services.songs.recording import read_fingerprint, read_frames
 from anishift.services.songs.season import load_season, save_season
-from anishift.services.songs.translation import LineTranslator, translate_lines
+from anishift.services.songs.translation import SongModels, TranslatedSong, translate_song
 from anishift.services.songs.types import CatalogSong, Place, ShownLine, Song, SongLine
 from anishift.utils.logger import get_logger
 
@@ -24,11 +24,11 @@ logger = get_logger(__name__)
 
 
 class SongService:
-    """Join the song base, FFmpeg and the model around one season file per series."""
+    """Join the song base, FFmpeg and the models around one season file per series."""
 
-    def __init__(self, base: KaraokeMugen, llm: LineTranslator, ffmpeg: Path) -> None:
+    def __init__(self, base: KaraokeMugen, models: SongModels, ffmpeg: Path) -> None:
         self._base: KaraokeMugen = base
-        self._llm: LineTranslator = llm
+        self._models: SongModels = models
         self._ffmpeg: Path = ffmpeg
 
     def update_season(self, path: Path, anilist_id: int, *, about: str) -> tuple[Song, ...]:
@@ -80,15 +80,16 @@ class SongService:
             self._base.download_recording(entry, recording)
             fingerprint: bytes = read_fingerprint(self._ffmpeg, recording)
             frames: bytes = read_frames(self._ffmpeg, recording)
-        texts: tuple[str, ...] = translate_lines(self._llm, entry, lines, about=about)
-        logger.info("Song prepared", song=entry.name, lines=len(lines))
+        translated: TranslatedSong = translate_song(self._models, entry, lines, about=about)
+        logger.info("Song prepared", song=entry.name, lines=len(lines), mood=translated.mood)
         return Song(
             song_id=entry.song_id,
             name=entry.name,
             title=entry.title,
             colors=song_colors(frames),
-            lines=tuple(replace(line, polish=text) for line, text in zip(lines, texts, strict=True)),
+            lines=tuple(replace(line, polish=text) for line, text in zip(lines, translated.texts, strict=True)),
             fingerprint=fingerprint,
+            mood=translated.mood,
         )
 
 

@@ -3,8 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 
-__all__ = ["CatalogSong", "Place", "ShownLine", "Song", "SongColors", "SongLine", "Syllable"]
+__all__ = ["CatalogSong", "Mood", "Place", "ShownLine", "Song", "SongColors", "SongLine", "Syllable"]
+
+
+class Mood(StrEnum):
+    """Mood of a song, written as the word the prompt asks the model for."""
+
+    GENTLE = "delikatny"
+    JOYFUL = "radosny"
+    FIERCE = "bojowy"
+    DARK = "mroczny"
+    LONGING = "tęskny"
+    CHEEKY = "zadziorny"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +62,7 @@ class SongColors:
 
 @dataclass(frozen=True, slots=True)
 class Song:
-    """One translated song of a season file with the audio fingerprint of its reference recording."""
+    """One translated song of a season file with its mood and the audio fingerprint of its reference recording."""
 
     song_id: str
     name: str
@@ -58,6 +70,7 @@ class Song:
     colors: SongColors
     lines: tuple[SongLine, ...]
     fingerprint: bytes = field(repr=False)
+    mood: Mood | None = None
 
 
 @dataclass(frozen=True, slots=True)
