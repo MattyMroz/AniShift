@@ -711,7 +711,7 @@ def test_one_title_slot_stands_still_while_the_cursor_and_hover_move(panel: tupl
 
     assert first is not None
     assert first == moved == _anchor(hovered)
-    assert abs(first[0] + (_BOX[1] - 1) / 2 - (rows[0] + rows[-1]) / 2) <= 1
+    assert abs(first[0] + (_BOX[1] - 1) / 2 - (_row_of(hovered, "Biblioteka \u203a") + rows[-1]) / 2) <= 1
     assert controller.cover() is not None
     assert covers.asked[-1] == 12
 
@@ -724,7 +724,7 @@ def test_one_title_with_one_episode_and_a_long_name_keeps_its_slot(panel: tuple[
     anchor: tuple[int, int] | None = _anchor(frame)
 
     assert anchor is not None
-    assert anchor[0] + (_BOX[1] - 1) // 2 == _row_of(frame, "Tytuł") + 1
+    assert anchor[0] + (_BOX[1] - 4) // 2 == _row_of(frame, "Biblioteka \u203a")
     assert anchor[0] + _BOX[1] <= _row_of(frame, "Esc wróć")
     assert controller.cover() is not None
 
@@ -751,7 +751,7 @@ def _subscription_episodes(cursor: int, columns: int) -> list[str]:
 
 
 @pytest.mark.parametrize("columns", [140, 200])
-def test_subscription_episodes_keep_crumbs_and_summary_out_of_the_slot_and_centered_on_the_block(
+def test_subscription_episodes_keep_crumbs_and_summary_over_the_table_beside_the_slot(
     columns: int,
 ) -> None:
     lines: list[str] = _subscription_episodes(0, columns)
@@ -762,14 +762,14 @@ def test_subscription_episodes_keep_crumbs_and_summary_out_of_the_slot_and_cente
     header: int = _row_of(frame, "Tytuł")
 
     assert anchor is not None
-    assert anchor[0] + (_BOX[1] - 4) // 2 == header
-    assert crumbs < summary < anchor[0]
+    assert anchor[0] + (_BOX[1] - 6) // 2 == crumbs
+    assert (crumbs + 1, crumbs + 2) == (summary, header)
     assert _anchor("\n".join(_subscription_episodes(2, columns))) == anchor
     right: int = max(len(line.rstrip()) for line in lines[header : header + 4])
     for row in (crumbs, summary):
         text: str = lines[row].strip()
         middle: float = lines[row].index(text) + len(text) / 2
-        assert abs(middle - (anchor[1] + right) / 2) <= 1
+        assert abs(middle - (anchor[1] + _BOX[0] + _GAP + right) / 2) <= 1
 
 
 def _cover_file(directory: Path, anilist_id: int) -> None:

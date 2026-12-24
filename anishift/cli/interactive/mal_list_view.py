@@ -37,6 +37,7 @@ from anishift.cli.interactive.anime_view import (
     EMPTY_KEY,
     NO_BREAK,
     AnimeFrame,
+    beside_cover,
     column_width,
     cover_room,
     fit,
@@ -733,7 +734,8 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     total: int = len(model.entries)
     screen: AnimeScreen = _TABLES[model.kind, model.found is not None]
     table: Table = table_of(screen, model.columns)
-    heading, subheading = _headings(model, width)
+    beside: int | None = beside_cover(columns, model.covers[0]) if total and model.covers else None
+    heading, subheading = _headings(model, beside or width)
     kinds: dict[bool, ListRow] = {} if model.found is None else {row.listed is None: row for row in model.entries}
     probe: AnimeSnapshot = AnimeSnapshot(
         screen if total else AnimeScreen.DETAILS,
@@ -781,7 +783,9 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
             break
         frame = render_anime(replace(snapshot, cover=box), columns, rows, now)
         boxes[0] = box
-    cover_rows: int = boxes[0][1] if boxes and NATIVE_IMAGE_ANCHOR in frame.text.plain else 0
+    if model.covers and NATIVE_IMAGE_ANCHOR not in frame.text.plain:
+        return render_list(replace(model, covers=()), columns, rows, now)
+    cover_rows: int = boxes[0][1] if boxes else 0
     followed: int = offset if highlight is None else min(max(offset + highlight, 0), total - 1)
     mal_id: int = model.entries[followed].title.mal_id
     shown: bool = cover_rows > 0 and mal_id in model.stored

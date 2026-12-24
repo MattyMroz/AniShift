@@ -90,6 +90,7 @@ from anishift.cli.interactive.anime_texts import (
 from anishift.cli.interactive.anime_view import (
     EMPTY_KEY,
     WIDE_COLUMNS,
+    beside_cover,
     cover_room,
     highlighted_row,
     overflows,
@@ -1168,6 +1169,9 @@ class AnimeController:
                 table: bool = self._view.screen is AnimeScreen.SEASON
                 room: int = cover_room(self._view.snapshot(columns), columns, rows) if table else COVER_ROWS
                 self._view.cover = season.slot(covers, room)
+                beside: int | None = None if self._view.cover is None else beside_cover(columns, self._view.cover)
+                if table and beside is not None:
+                    self._view.subheading = self._season.subheading(beside)
             if self._view.screen is AnimeScreen.SEASON:
                 self._season.fetch_covers(shown, self._view.highlight or 0)
             return self._panel.frame(columns, rows)

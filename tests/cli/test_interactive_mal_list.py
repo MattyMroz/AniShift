@@ -28,7 +28,7 @@ from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.anime_rows import entry_rows
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import render_anime
-from anishift.cli.interactive.covers import CoverImages
+from anishift.cli.interactive.covers import CoverImages, cover_box
 from anishift.cli.interactive.mal_list import CoverStore, MalAccount, MalListTab, download_cover
 from anishift.cli.interactive.mal_list_rows import KindView
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListModel, ListOrder, ListPainted, render_list
@@ -609,7 +609,7 @@ def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_t
     assert {label for label, fact in facts.items() if fact in described} == set(hidden)
 
 
-@pytest.mark.parametrize(("rows", "high"), [(40, 13), (26, 13), (25, 11), (24, 11), (23, 9), (22, 9), (21, None)])
+@pytest.mark.parametrize(("rows", "high"), [(40, 13), (24, 13), (23, 11), (22, 11), (21, 9), (20, 9), (19, None)])
 def test_a_short_window_takes_a_smaller_cover_before_it_takes_none(
     panel: StateController, owner: _Owner, tmp_path: Path, rows: int, high: int | None
 ) -> None:
@@ -620,6 +620,30 @@ def test_a_short_window_takes_a_smaller_cover_before_it_takes_none(
 
     assert (NATIVE_IMAGE_ANCHOR in frame) is (high is not None)
     assert images.rows == high
+
+
+@pytest.mark.parametrize("columns", [80, 120, 143])
+@pytest.mark.parametrize("count", [1, 14, 60])
+def test_the_filters_stand_right_over_the_table_beside_the_cover_and_the_cover_never_lifts_them(  # noqa: PLR0913, PLR0917
+    monkeypatch: pytest.MonkeyPatch, panel: StateController, owner: _Owner, tmp_path: Path, columns: int, count: int
+) -> None:
+    owner.entries = _shows(count)
+    _with_covers(panel, owner, tmp_path)
+    _frame(panel, columns, 40)
+    lines: list[str] = _frame(panel, columns, 40).splitlines()
+    margin: int = next(line.index(NATIVE_IMAGE_ANCHOR) for line in lines if NATIVE_IMAGE_ANCHOR in line)
+    header: int = next(index for index, line in enumerate(lines) if "Tytuł" in line)
+    filters: int = next(index for index, line in enumerate(lines) if "Wszystko" in line)
+
+    assert "Sortowanie" in lines[header - 1]
+    for line in lines[filters:header]:
+        assert len(line) - len(line.replace(NATIVE_IMAGE_ANCHOR, " ").lstrip()) >= margin + cover_box((10, 20))[0]
+        assert len(line.rstrip()) <= columns
+    monkeypatch.setattr(_Covers, "boxes", lambda self: ())
+    bare: list[str] = _frame(panel, columns, 40).splitlines()
+    assert all(NATIVE_IMAGE_ANCHOR not in line for line in bare)
+    if columns > 100:
+        assert header == next(index for index, line in enumerate(bare) if "Tytuł" in line)
 
 
 @pytest.mark.parametrize("found", [False, True])

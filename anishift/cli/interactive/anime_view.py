@@ -152,6 +152,13 @@ class AnimeFrame:
         return selected_text(self.cells, selection)
 
 
+@dataclass(frozen=True, slots=True)
+class _Beside:
+    margin: int
+    left: int
+    width: int
+
+
 class _Canvas:
     def __init__(self, width: int, rows: int) -> None:
         self.width: int = width
@@ -175,8 +182,9 @@ class _Canvas:
 
     def center(self, row: int, value: Text, *, selectable: bool = False, span: tuple[int, int] | None = None) -> None:
         shown: Text = value.copy()
-        if shown.cell_len > self.width - 2:
-            shown = Text(fit(shown.plain, self.width - 2), value.style)
+        limit: int = self.width - 2 if span is None else span[1] - span[0]
+        if shown.cell_len > limit:
+            shown = Text(fit(shown.plain, limit), value.style)
         first, end = span or (0, self.width)
         column: int = min(max((first + end - shown.cell_len) // 2, 0), self.width - shown.cell_len)
         self.write(row, column, shown, selectable=selectable)
@@ -273,9 +281,7 @@ def shown_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
 
 def cover_room(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
     """Return the most rows a cover beside the table of *snapshot* may take in ``columns`` x ``rows``."""
-    top: int = _filled(snapshot, columns, rows)[0] if snapshot.fill else 0
-    below: int = len(_key_lines(snapshot, columns - _MARGIN)) + _footer_rows(snapshot, columns, rows)
-    return rows - below - top - _context_rows(snapshot)
+    return rows - len(_key_lines(snapshot, columns - _MARGIN)) - _footer_rows(snapshot, columns, rows)
 
 
 def _context_rows(snapshot: AnimeSnapshot) -> int:
@@ -311,14 +317,24 @@ def _context(snapshot: AnimeSnapshot) -> str:
     return CRUMB_SEPARATOR.join(snapshot.crumbs) if snapshot.crumbs else snapshot.title
 
 
+def _empty_rows(snapshot: AnimeSnapshot) -> int:
+    if snapshot.heading or _context(snapshot):
+        return 0
+    return 1 if snapshot.subheading or snapshot.global_status else _CONTEXT_ROWS
+
+
+def _heading_lines(snapshot: AnimeSnapshot) -> list[Text]:
+    status: Text = snapshot.subheading or Text(snapshot.global_status, _COLORS[snapshot.status_kind])
+    heading: Text = snapshot.heading or Text(_context(snapshot), "white_bold")
+    return [*heading.split("\n"), status]
+
+
 def _filled(snapshot: AnimeSnapshot, columns: int, rows: int) -> tuple[int, int]:
     keys: tuple[str, ...] = _key_lines(snapshot, columns - _MARGIN)
     context: int = _context_rows(snapshot)
     heading: int = context if snapshot.screen in _LIST_SCREENS else context + 1
     spare: int = rows - heading - _footer_rows(snapshot, columns, rows) - len(keys)
-    status: bool = bool(snapshot.subheading or snapshot.global_status)
-    empty: int = 0 if snapshot.heading or _context(snapshot) else 1 if status else _CONTEXT_ROWS
-    start: int = -min(max(empty, 1 - spare), context)
+    start: int = -min(max(_empty_rows(snapshot), 1 - spare), context)
     return start, spare - start
 
 
@@ -342,71 +358,69 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
     height: int = heading + (1 if query else max(shown, 1))
     canvas: _Canvas = _Canvas(width, rows)
     canvas.opens = snapshot.screen not in _TEXT_SCREENS
-    span: tuple[int, int] | None = _cover_span(canvas, snapshot, now, visible)
+    beside: _Beside | None = _beside(canvas, snapshot, now, visible)
     fixed: int | None = _filled(snapshot, width, rows)[0] if snapshot.fill else None
     if query:
         fixed = max(min((rows - len(keys) - 1) // 2 - heading, rows - FOOTER_ROWS - height), 0)
-    start, content, band = cover_block(
+    empty: int = _empty_rows(snapshot)
+    start, band = cover_block(
         rows - len(keys),
-        context,
-        height - context,
-        None if span is None else snapshot.cover,
+        height,
+        None if beside is None else snapshot.cover,
         bottom=_footer_top(canvas, snapshot),
         ceiling=rows - _pinned_rows(snapshot),
         fixed=fixed,
+        empty=empty,
     )
     if band is None:
-        span = None
+        beside = None
         snapshot = replace(snapshot, cover=None)
-    canvas.top = content + heading - context
+    canvas.top = start + heading
     if not query:
-        status: Text = snapshot.subheading or Text(snapshot.global_status, _COLORS[snapshot.status_kind])
-        canvas.center(start + context - 1, status, selectable=True, span=span)
-    if snapshot.heading is not None:
-        for index, line in enumerate(snapshot.heading.split("\n")):
-            canvas.center(start + index, line, selectable=True)
-    elif not query and start >= 0:
-        canvas.center(start, Text(_context(snapshot), "white_bold"), selectable=True, span=span)
-        mark_crumbs(canvas.lines[start], snapshot.crumbs)
+        span: tuple[int, int] | None = None if beside is None else (beside.left, beside.left + beside.width)
+        for index, line in enumerate(_heading_lines(snapshot)):
+            canvas.center(start + index, line, selectable=True, span=span)
+        if snapshot.heading is None and start >= 0:
+            mark_crumbs(canvas.lines[start], snapshot.crumbs)
     title_width: int = 0
     if query:
         _query(canvas, snapshot)
     elif listed:
         title_width = _list(canvas, snapshot, visible)
     else:
-        title_width = _table(canvas, snapshot, visible, now, band)
+        if beside is not None and band is not None and snapshot.cover is not None:
+            firsts: dict[int, int] = {snapshot.offset + line: canvas.top + line for line in range(max(shown, 1))}
+            text: range = range(max(start + empty, 0), start + height)
+            place_cover(canvas.lines, snapshot.cover, beside.margin, band, text, firsts, snapshot.highlight)
+        title_width = _table(canvas, snapshot, visible, now, beside)
     _footer(canvas, snapshot, keys, title_width, now, visible)
     return canvas.finish(visible, snapshot.selection, canvas.top)
 
 
 def cover_block(  # noqa: PLR0913
     area: int,
-    prefix: int,
-    content: int,
+    height: int,
     cover: tuple[int, int] | None,
     *,
     bottom: int,
     ceiling: int | None = None,
     fixed: int | None = None,
-) -> tuple[int, int, range | None]:
-    """Return the first rows of *prefix* and *content* rows, centered in *area*, and the band of the slot if it fits.
+    empty: int = 0,
+) -> tuple[int, range | None]:
+    """Return the first of *height* rows centered in *area*, and the band of the slot beside them if it fits.
 
-    Content lower than the slot stands in the middle of it.
+    A cover never moves the rows: the slot stands in the middle of the ones after the *empty* first rows, or its band is
+    as high as they are when they are more than the slot takes.
     """
-    if cover is not None:
-        height: int = max(content, cover[1])
-        top: int = _block_start(area, prefix + height, ceiling, fixed)
-        band: range = range(top + prefix, top + prefix + height)
-        if top + prefix + cover[1] <= bottom:
-            return top, band.start + (height - content) // 2, band
-    start: int = _block_start(area, prefix + content, ceiling, fixed)
-    return start, start + prefix, None
-
-
-def _block_start(area: int, height: int, ceiling: int | None, fixed: int | None) -> int:
-    if fixed is not None:
-        return fixed
-    return max(min((area - height) // 2, (area if ceiling is None else ceiling) - height), 0)
+    centered: int = max(min((area - height) // 2, (area if ceiling is None else ceiling) - height), 0)
+    start: int = centered if fixed is None else fixed
+    if cover is None or cover[1] > bottom:
+        return start, None
+    text: range = range(max(start + empty, 0), start + height)
+    if len(text) >= cover[1]:
+        return start, text
+    top: int = max(min(text.start - (cover[1] - len(text)) // 2, bottom - cover[1]), 0)
+    return start, range(top, top + cover[1])
 
 
 def _query(canvas: _Canvas, snapshot: AnimeSnapshot) -> None:
@@ -517,17 +531,13 @@ def _table_width(spec: Table, widths: list[int], shown: list[int]) -> int:
     return spec.prefix + sum(widths[position] for position in shown) + 2 * (len(shown) - 1)
 
 
-def _table(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int, now: float, band: range | None) -> int:
+def _table(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int, now: float, beside: _Beside | None) -> int:
     spec: Table = _spec(snapshot)
-    widths, shown, cover = _layout(canvas, snapshot, spec, now, visible)
+    widths, shown, _cover = _layout(canvas, snapshot, spec, now, visible)
     width: int = _table_width(spec, widths, shown)
     canvas.place(width)
-    if cover and snapshot.cover is not None and band is not None:
-        margin, canvas.left = cover_columns(canvas.width, snapshot.cover, width)
-        count: int = max(len(snapshot.items[snapshot.offset : snapshot.offset + visible]), 1)
-        firsts: dict[int, int] = {snapshot.offset + line: canvas.top + line for line in range(count)}
-        rows: range = range(canvas.top, canvas.top + count)
-        place_cover(canvas.lines, snapshot.cover, margin, band, rows, firsts, snapshot.highlight)
+    if beside is not None:
+        canvas.left = beside.left + (beside.width - width) // 2
     columns: list[tuple[int, int, int]] = []
     column: int = spec.prefix
     for position in shown:
@@ -568,17 +578,17 @@ def _table_room(canvas: _Canvas, snapshot: AnimeSnapshot) -> tuple[int, int]:
     return narrowed, snapshot.cover[0]
 
 
-def _cover_span(canvas: _Canvas, snapshot: AnimeSnapshot, now: float, visible: int) -> tuple[int, int] | None:
-    """Return the first and the end cell of the cover slot and table block, or None when the slot is not beside it."""
+def _beside(canvas: _Canvas, snapshot: AnimeSnapshot, now: float, visible: int) -> _Beside | None:
     if snapshot.cover is None or snapshot.screen is AnimeScreen.QUERY or snapshot.screen in _LIST_SCREENS:
         return None
     spec: Table = _spec(snapshot)
     widths, shown, cover = _layout(canvas, snapshot, spec, now, visible)
-    if not cover:
+    room: int | None = beside_cover(canvas.width, snapshot.cover)
+    if not cover or room is None:
         return None
-    width: int = _table_width(spec, widths, shown)
-    margin, left = cover_columns(canvas.width, snapshot.cover, width)
-    return margin, left + width
+    heading: int = max(line.cell_len for line in _heading_lines(snapshot))
+    width: int = min(max(_table_width(spec, widths, shown), heading), room)
+    return _Beside(*cover_columns(canvas.width, snapshot.cover, width), width)
 
 
 def _footer_top(canvas: _Canvas, snapshot: AnimeSnapshot) -> int:

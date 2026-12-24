@@ -300,16 +300,16 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   własną sesją; wynik innego tytułu ginie. Testy: `test_library_titles.py`.
 - Okładka: slot stałego rozmiaru stoi po lewej, okładka i tabela są wyśrodkowane jako blok z odstępem
   `_COVER_GAP`, a margines od krawędzi nie spada poniżej odstępu; przy braku miejsca najpierw skraca się tytuł,
-  potem znika okładka (`anime_view._layout`). Blok wyśrodkowuje się w pionie z wysokością slotu, a okruszki i
-  podsumowanie nad tabelą stoją na środku bloku. Pas slotu zaczyna się od nagłówka kolumn (w Przetwarzaniu od
-  pierwszego wiersza) i kończy nad stopką; slot nigdy nie wchodzi na okruszki, podsumowanie ani stopkę. Gdy
+  potem znika okładka (`anime_view._layout`). Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad
+  nią, na jej środku, obok okładki, a nie nad okładką (układ A właściciela z 2026-12-24). Za szerokie skracają się do
+  miejsca obok okładki. Okładka nie przesuwa tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza. Gdy
   wszystkie wiersze mają tę samą okładkę (odcinki jednego tytułu), slot stoi nieruchomo na środku wierszy listy;
   inaczej jest wyśrodkowany na podświetlonym wierszu (hover z `FrameSelection.hovered_row`, inaczej kursor;
-  `highlighted_row`). Treść niższa od slotu stoi na jego środku, a slot się wtedy nie rusza, więc włączenie okładek
-  (`K`) nie przesuwa tabeli; tak jest w każdej zakładce. Kursor przewinięty poza widok trzyma
+  `highlighted_row`). Slot wyższy od tekstu stoi na jego środku i się nie rusza; niższy chodzi w pasie wysokości tekstu.
+  Tak jest w każdej zakładce. Kursor przewinięty poza widok trzyma
   swoją okładkę przy krawędzi pasa od swojej strony, więc slot nie znika, a blok nie skacze. Tabele (`render_anime`) i lista
-  Przetwarzania (`_list_lines`) podają tylko wiersze nad pasem i wiersze treści: pas zaczyna się od pierwszego
-  wiersza treści (w tabeli nagłówka kolumn), a pionowe wyśrodkowanie, pas i to, czy slot się mieści, liczy jedno
+  Przetwarzania (`_list_lines`) podają tylko wysokość tekstu razem z tytułem i liczbę pustych wierszy na jego początku,
+  a pionowe wyśrodkowanie, pas i to, czy slot się mieści, liczy jedno
   `cover_block`; wiersz, krawędź i kotwicę `place_cover`, kolumny `beside_cover` i `cover_columns`, okładkę
   `_place_cover`.
   `StateController.cover()` zwraca obraz tego wiersza. Każdy snapshot ownera i każdy render wołają
