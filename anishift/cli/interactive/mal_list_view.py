@@ -697,11 +697,13 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     total: int = len(model.entries)
     table: AnimeScreen = _TABLES[model.kind, model.found is not None]
     heading, subheading = _headings(model, width)
+    kinds: dict[bool, ListRow] = {} if model.found is None else {row.listed is None: row for row in model.entries}
     probe: AnimeSnapshot = AnimeSnapshot(
         table if total else AnimeScreen.DETAILS,
         "",
         selected=frozenset(map(str, model.marked)),
         controls=footer_segments(model.actions),
+        other_controls=tuple(footer_segments(found_actions(model.kind, row)) for row in kinds.values()),
         heading=heading,
         subheading=subheading,
         notice=_notice(model.message, model.state, width),
@@ -729,29 +731,23 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     )
     highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), pictures)
     room: int = cover_room(replace(probe, fill=fill), columns, rows)
-    cover: tuple[int, int] | None = next((box for box in model.covers if box[1] <= room), None)
-    frame: AnimeFrame = render_anime(
-        replace(
-            probe,
-            items=tuple(map(_anime_row, window)),
-            cursor=cursor - offset,
-            described=_anime_row(model.entries[cursor]),
-            fill=fill,
-            cover=cover,
-            highlight=highlight,
-        ),
-        columns,
-        rows,
-        now,
+    snapshot: AnimeSnapshot = replace(
+        probe,
+        items=tuple(map(_anime_row, window)),
+        cursor=cursor - offset,
+        described=_anime_row(model.entries[cursor]),
+        fill=fill,
+        highlight=highlight,
     )
+    boxes: list[tuple[int, int]] = [box for box in model.covers if box[1] <= room]
+    frame: AnimeFrame = render_anime(replace(snapshot, cover=next(iter(boxes), None)), columns, rows, now)
+    for box in boxes[1:]:
+        if NATIVE_IMAGE_ANCHOR in frame.text.plain:
+            break
+        frame = render_anime(replace(snapshot, cover=box), columns, rows, now)
+        boxes[0] = box
+    cover_rows: int = boxes[0][1] if boxes and NATIVE_IMAGE_ANCHOR in frame.text.plain else 0
     followed: int = offset if highlight is None else min(max(offset + highlight, 0), total - 1)
     mal_id: int = model.entries[followed].title.mal_id
-    placed: bool = cover is not None and NATIVE_IMAGE_ANCHOR in frame.text.plain
-    shown: bool = placed and mal_id in model.stored
-    return ListPainted(
-        frame.text,
-        offset,
-        visible,
-        mal_id if shown else None,
-        cover[1] if cover is not None and placed else 0,
-    )
+    shown: bool = cover_rows > 0 and mal_id in model.stored
+    return ListPainted(frame.text, offset, visible, mal_id if shown else None, cover_rows)

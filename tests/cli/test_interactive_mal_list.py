@@ -30,6 +30,7 @@ from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSna
 from anishift.cli.interactive.anime_view import render_anime
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list import CoverStore, MalAccount, MalListTab, download_cover
+from anishift.cli.interactive.mal_list_rows import KindView
 from anishift.cli.interactive.mal_list_view import ListFilter, ListModel, ListOrder, ListPainted, render_list
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
@@ -500,7 +501,7 @@ def test_120_columns_beside_a_cover_show_every_column_and_28_cells_of_the_title(
         (76, 40, True, ("MAL", "Sezon", "Typ")),
         (70, 40, True, ("MAL", "Ocena", "Sezon", "Typ")),
         (62, 40, True, ("MAL", "Ocena", "Sezon", "Typ")),
-        (50, 40, False, ("MAL", "Ocena", "Sezon", "Typ")),
+        (50, 40, True, ("MAL", "Ocena", "Sezon", "Typ")),
         (143, 26, True, ()),
         (120, 24, True, ()),
         (80, 20, False, ()),
@@ -544,7 +545,7 @@ def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_t
 
     assert (NATIVE_IMAGE_ANCHOR in frame) is covered
     assert _header(frame).replace(NATIVE_IMAGE_ANCHOR, "").split() == [item for item in _COLUMNS if item not in hidden]
-    assert _title_cells(frame) >= (28 if columns != 62 else 12)
+    assert _title_cells(frame) >= (12 if covered and columns < 66 else 28)
     assert {label for label, fact in facts.items() if fact in described} == set(hidden)
 
 
@@ -559,6 +560,33 @@ def test_a_short_window_takes_a_smaller_cover_before_it_takes_none(
 
     assert (NATIVE_IMAGE_ANCHOR in frame) is (high is not None)
     assert images.rows == high
+
+
+@pytest.mark.parametrize("found", [False, True])
+@pytest.mark.parametrize("columns", [56, 80, 120, 143])
+def test_the_cursor_never_changes_the_size_or_the_place_of_the_cover(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int, *, found: bool
+) -> None:
+    owner.entries = _shows(14)
+    _with_covers(panel, owner, tmp_path)
+    images: _Covers = cast("_Covers", panel._mal._covers[MalKind.ANIME].images)
+    _frame(panel, columns, 40)
+    if found:
+        view: KindView = panel._mal._view
+        view.open_search("kuroi").rows = tuple(
+            row if index % 2 else replace(row, listed=None) for index, row in enumerate(owner.entries)
+        )
+        view.arrange()
+    for rows in range(20, 32):
+        seen: set[tuple[int | None, int, int]] = set()
+        for _ in range(6):
+            images.rows = None
+            lines: list[str] = _frame(panel, columns, rows).splitlines()
+            left: int = next((line.index(NATIVE_IMAGE_ANCHOR) for line in lines if NATIVE_IMAGE_ANCHOR in line), -1)
+            seen.add((images.rows, left, next(index for index, line in enumerate(lines) if "Tytuł" in line)))
+            panel.handle_key("down")
+        assert len(seen) == 1, (rows, seen)
+        panel._mal._view.to_top()
 
 
 def test_a_star_in_a_title_keeps_a_blank_cell_before_the_next_letter(panel: StateController, owner: _Owner) -> None:

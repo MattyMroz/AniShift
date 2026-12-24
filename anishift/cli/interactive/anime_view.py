@@ -83,7 +83,7 @@ _COVER_GAP: Final[int] = 2
 _TITLE_FLOOR: Final[int] = 12
 """Fewest title cells kept before optional table columns are dropped."""
 
-_TIGHT_SYMBOL: Final[re.Pattern[str]] = re.compile(r"([\u25a0-\u27bf])(?=[^\s\ufe0f\u200d])")
+_TIGHT_SYMBOL: Final[re.Pattern[str]] = re.compile(r"([\u25a0-\u27bf])(?=[^\s\ufe0e\ufe0f\u200d])")
 """Symbol, like a star, that terminals count as one cell and draw wider, with a character right after it."""
 
 _RELEASE_TITLE_FLOOR: Final[int] = 40
@@ -339,6 +339,9 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
         small: _Canvas = _Canvas(width, 1)
         small.center(0, Text("Powiększ terminal do 50 x 12", "warning"))
         return small.finish(0, None)
+    if snapshot.screen is not AnimeScreen.RELEASES and snapshot.screen not in _LIST_SCREENS:
+        items: tuple[AnimeRow, ...] = tuple(replace(item, title=spaced_symbols(item.title)) for item in snapshot.items)
+        snapshot = replace(snapshot, items=items)
     keys: tuple[str, ...] = _key_lines(snapshot, width - _MARGIN)
     shown: int = len(snapshot.items[snapshot.offset : snapshot.offset + visible])
     query: bool = snapshot.screen is AnimeScreen.QUERY
@@ -558,10 +561,7 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
 
 
 def _values(snapshot: AnimeSnapshot, item: AnimeRow, now: float) -> list[str]:
-    spec: _Table = _spec(snapshot.screen)
-    values: list[str] = list(spec.values(item))
-    if snapshot.screen is not AnimeScreen.RELEASES:
-        values[spec.title] = spaced_symbols(values[spec.title])
+    values: list[str] = list(_spec(snapshot.screen).values(item))
     if snapshot.screen is AnimeScreen.EPISODES and item.key in snapshot.searching:
         values[-1] = f"{spinner_frame(now)} Szukam"
     return values
@@ -894,8 +894,12 @@ def notice_lines(notice: str, width: int, *, maximum: int = _NOTICE_ROWS) -> lis
 
 
 def _key_lines(snapshot: AnimeSnapshot, width: int) -> tuple[str, ...]:
-    keys: tuple[str, ...] = ("Enter zastosuj", "Esc anuluj") if snapshot.editing_range else snapshot.controls
-    return pack_footer(keys or ("Esc wróć",), width)
+    """Return the key lines, as many as the controls of any other row need, so the cursor never moves the table."""
+    if snapshot.editing_range:
+        return pack_footer(("Enter zastosuj", "Esc anuluj"), width)
+    keys: tuple[str, ...] = pack_footer(snapshot.controls or ("Esc wróć",), width)
+    needed: int = max((len(pack_footer(other, width)) for other in snapshot.other_controls), default=0)
+    return (*keys, *("",) * (needed - len(keys)))
 
 
 def spinner_frame(now: float) -> str:

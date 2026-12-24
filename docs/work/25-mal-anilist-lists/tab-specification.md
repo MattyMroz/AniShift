@@ -62,8 +62,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   mieści, ucina się od końca, czyli od gatunków. W niskim oknie najpierw znikają linie opisu, a filtry i co najmniej
   jeden wiersz tabeli zostają.
 - **W6. Okładka** jak w Bibliotece: jedna, przy tabeli, idzie za kursorem i myszą. Okładka z MAL wypełnia ramkę przez
-  przycięcie, bez pasków po bokach. Ma 13 wierszy, a w niskim oknie 11 albo 9; w jeszcze niższym jej nie ma. Brak okładki
-  tytułu nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
+  przycięcie, bez pasków po bokach. Ma 13 wierszy, a w niskim albo bardzo wąskim oknie 11 albo 9; w jeszcze mniejszym jej nie
+  ma. Kursor nigdy nie zmienia jej rozmiaru ani miejsca. Brak okładki tytułu nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
   najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
   ostatnio zmienione. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy odcinek, niż właściciel obejrzał, także
