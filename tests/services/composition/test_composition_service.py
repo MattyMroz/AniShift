@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -304,10 +305,41 @@ def test_subtitles_made_with_an_earlier_dialogue_font_get_no_other_font_and_a_wa
 def test_burned_signs_whose_font_is_lost_take_the_dialogue_font_their_subtitles_use(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, offered: str, burned: str
 ) -> None:
-    source = tmp_path / "Episode.mkv"
-    source.write_bytes(b"source" * 100)
     subtitle = _styled_subtitle(tmp_path / "Episode.pl.ass", "Times New Roman", "Lost Serif")
     written: str = subtitle.read_text(encoding="utf-8")
+
+    drawn, warnings = _burned(monkeypatch, tmp_path, subtitle, offered)
+
+    assert drawn == written.replace("Lost Serif", burned)
+    assert subtitle.read_text(encoding="utf-8") == written
+    assert "font not embedded: Lost Serif" in warnings
+
+
+@_needs_fonts
+def test_burned_signs_keep_a_font_their_subtitles_carry_in_themselves(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    subtitle = _styled_subtitle(tmp_path / "Episode.pl.ass", "Times New Roman", "Verdana")
+    monkeypatch.setattr("anishift.services.composition.fonts.system_font_paths", lambda: ())
+    data: bytes = (_SYSTEM_FONTS / "verdana.ttf").read_bytes()
+    base: bytes = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    letters: str = base64.b64encode(data).rstrip(b"=").translate(bytes.maketrans(base, bytes(range(33, 97)))).decode()
+    subtitle.write_text(
+        f"{subtitle.read_text(encoding='utf-8')}\n[Fonts]\nfontname: v.ttf\n{letters}\n", encoding="utf-8"
+    )
+    written: str = subtitle.read_text(encoding="utf-8")
+
+    drawn, warnings = _burned(monkeypatch, tmp_path, subtitle, "times.ttf")
+
+    assert drawn == written
+    assert warnings == ()
+
+
+def _burned(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, subtitle: Path, offered: str
+) -> tuple[str, tuple[str, ...]]:
+    source = tmp_path / "Episode.mkv"
+    source.write_bytes(b"source" * 100)
     drawn: list[str] = []
 
     class _BurnRunner(_ContainerRunner):
@@ -332,9 +364,7 @@ def test_burned_signs_whose_font_is_lost_take_the_dialogue_font_their_subtitles_
 
     result = _service(_BurnRunner(), tmp_path).compose_container(request)
 
-    assert drawn == [written.replace("Lost Serif", burned)]
-    assert subtitle.read_text(encoding="utf-8") == written
-    assert "font not embedded: Lost Serif" in result.warnings
+    return "".join(drawn), result.warnings
 
 
 @_needs_fonts

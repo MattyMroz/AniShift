@@ -9,6 +9,7 @@ import pytest
 from anishift.services.composition import fonts as composition_fonts
 from anishift.services.composition.fonts import (
     attachment_font_names,
+    embedded_fonts,
     font_attachments,
     font_embedding_warnings,
     font_names,
@@ -76,14 +77,58 @@ def test_replace_lost_fonts_names_the_dialogue_font_only_for_fonts_found_nowhere
     )
 
 
+def test_font_names_take_no_name_from_a_return_to_the_style_font(tmp_path: Path) -> None:
+    text: str = (
+        "Dialogue: 0,0:00:01.00,0:00:02.00,Default,{\\fnComic Sans MS}a{\\fn0}b{\\fn0 }c{\\fn}d{\\fn0\\b1}e{\\fn 0}f"
+    )
+
+    assert font_names(_subtitle(tmp_path, text)) == {"Comic Sans MS", "0"}
+
+
+@_needs_fonts
+def test_replace_lost_fonts_keeps_a_return_to_the_style_font(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    head: str = "Style: Signs,Arial,40\nDialogue: 0,0:00:01.00,0:00:02.00,Signs,"
+    subtitle = _subtitle(tmp_path, head + "{\\fnLost}a{\\fn0}b\n")
+    monkeypatch.setattr(composition_fonts, "system_font_paths", lambda: ())
+
+    replace_lost_fonts(subtitle, (_SYSTEM_FONTS / "arial.ttf",), _SYSTEM_FONTS / "verdana.ttf")
+
+    assert subtitle.read_text(encoding="utf-8") == head + "{\\fnVerdana}a{\\fn0}b\n"
+
+
+@_needs_fonts
+def test_embedded_fonts_are_written_as_the_files_the_subtitles_carry(tmp_path: Path) -> None:
+    fonts: list[bytes] = [(_SYSTEM_FONTS / name).read_bytes() for name in ("arial.ttf", "times.ttf")]
+    cut: list[bytes] = [fonts[0], fonts[1][:-1]]
+    sections: str = "\n".join(f"fontname: Font{n}_0.ttf\n{_uuencoded(data)}\n" for n, data in enumerate(cut))
+    subtitle = _subtitle(tmp_path, _ASS.replace("[Events]", f"[Fonts]\n{sections}\n[Events]"))
+
+    assert [path.read_bytes() for path in embedded_fonts(subtitle, tmp_path / "fonts")] == cut
+
+
+def test_embedded_fonts_of_subtitles_without_whole_font_data_are_none(tmp_path: Path) -> None:
+    assert embedded_fonts(_subtitle(tmp_path, _ASS), tmp_path / "fonts") == ()
+    torn: str = _ASS.replace("[Events]", "[Fonts]\nfontname: torn_0.ttf\n!!!!!\n\n[Events]")
+    assert embedded_fonts(_subtitle(tmp_path, torn), tmp_path / "fonts") == ()
+
+
+def _uuencoded(data: bytes) -> str:
+    letters: str = ""
+    for start in range(0, len(data), 3):
+        part: bytes = data[start : start + 3]
+        number: int = int.from_bytes(part.ljust(3, b"\0"), "big")
+        letters += "".join(chr(33 + (number >> shift & 63)) for shift in (18, 12, 6, 0))[: len(part) + 1]
+    return "\n".join(letters[start : start + 80] for start in range(0, len(letters), 80))
+
+
 def test_font_names_survives_unreadable_file(tmp_path: Path) -> None:
     assert font_names(tmp_path / "absent.ass") == frozenset()
 
 
 def test_attachment_font_names_keeps_only_fonts() -> None:
-    names = attachment_font_names(("OpenSans-Semibold.ttf", "cover.jpg", "Trebuchet.otf"))
+    names = attachment_font_names(("OpenSans-Semibold.ttf", "cover.jpg", "Trebuchet.otf", "Noto.otc"))
 
-    assert names == frozenset({"opensans-semibold", "trebuchet"})
+    assert names == frozenset({"opensans-semibold", "trebuchet", "noto"})
 
 
 @_needs_fonts

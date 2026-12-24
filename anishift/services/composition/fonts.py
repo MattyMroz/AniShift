@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import re
 from pathlib import Path
+from string import ascii_lowercase, ascii_uppercase, digits
 from typing import TYPE_CHECKING, Final
+
+from pysubs2 import SSAFile
 
 from anishift.services.fonts import FontIndex, FontMatch, system_font_paths
 from anishift.services.fonts.index import family_name
@@ -16,6 +21,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "attachment_font_names",
+    "embedded_fonts",
     "font_attachments",
     "font_embedding_warnings",
     "font_names",
@@ -30,10 +36,18 @@ logger = get_logger(__name__)
 _STYLE_LINE: Final[re.Pattern[str]] = re.compile(r"^Style:\s*([^,]*),([^,]*),", re.MULTILINE)
 """V4+ style line whose second field carries the font name."""
 
-_INLINE_FONT: Final[re.Pattern[str]] = re.compile(r"\\fn([^\\}]+)")
-"""Inline font override inside an event's override block."""
+_INLINE_FONT: Final[re.Pattern[str]] = re.compile(r"\\fn(?!0\s*[\\}])([^\\}]+)")
+"""Inline font override inside an event's override block; ``\\fn0`` returns to the style font instead of naming one."""
 
-_FONT_SUFFIXES: Final[frozenset[str]] = frozenset({".ttf", ".otf", ".ttc", ".woff", ".woff2"})
+_FONTS_SECTION: Final[re.Pattern[str]] = re.compile(r"^\[fonts\]", re.IGNORECASE | re.MULTILINE)
+"""Header of the subtitle section carrying font files."""
+
+_EMBEDDED_ALPHABET: Final[dict[int, int]] = str.maketrans(
+    "".join(chr(33 + value) for value in range(64)), f"{ascii_uppercase}{ascii_lowercase}{digits}+/"
+)
+"""Base64 letter of each character that ASS writes six bits of an embedded file with."""
+
+_FONT_SUFFIXES: Final[frozenset[str]] = frozenset({".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2"})
 """Attachment extensions treated as fonts."""
 
 _PRESENCE_WEIGHT: Final[int] = 400
@@ -84,6 +98,25 @@ def font_attachments(fonts: Sequence[Path], present: Sequence[Path]) -> tuple[tu
         names.add(name.casefold())
         chosen.append((path, name))
     return tuple(chosen)
+
+
+def embedded_fonts(subtitle: Path, folder: Path) -> tuple[Path, ...]:
+    """Write the font files an ASS subtitle carries in itself, which libass loads without any folder; return them."""
+    text: str = subtitle.read_bytes().decode("utf-8-sig", errors="replace")
+    if not _FONTS_SECTION.search(text):
+        return ()
+    folder.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for number, lines in enumerate(SSAFile.from_string(text, format_="ass").fonts_opaque.values()):
+        letters: str = "".join(lines).translate(_EMBEDDED_ALPHABET)
+        try:
+            data: bytes = base64.b64decode(letters + "=" * (-len(letters) % 4))
+        except binascii.Error:
+            logger.warning("Embedded font skipped", subtitle=subtitle.name, number=number)
+            continue
+        written.append(folder / f"embedded-{number}.ttf")
+        written[-1].write_bytes(data)
+    return tuple(written)
 
 
 def replace_lost_fonts(subtitle: Path, fonts: Sequence[Path], dialogue_font: Path) -> None:
