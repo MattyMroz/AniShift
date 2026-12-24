@@ -66,8 +66,6 @@ class Place:
 
     offset_ms: int
     spans: tuple[tuple[int, int], ...]
-    matched: int
-    pieces: int
     error: float
 
     def covers(self, line: SongLine) -> bool:

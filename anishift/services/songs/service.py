@@ -11,7 +11,7 @@ from anishift.errors import AniShiftError
 from anishift.services.songs.colors import song_colors
 from anishift.services.songs.karaoke_mugen import KaraokeMugen
 from anishift.services.songs.lyrics import sung_lines
-from anishift.services.songs.placement import find_place, shown_lines
+from anishift.services.songs.placement import find_place, heard_again, shown_lines
 from anishift.services.songs.recording import read_fingerprint, read_frames
 from anishift.services.songs.season import load_season, save_season
 from anishift.services.songs.translation import LineTranslator, translate_lines
@@ -61,6 +61,8 @@ class SongService:
         for song, place in sorted(heard, key=lambda item: item[1].error):
             if not any(_overlap(place, other) for _, other in chosen):
                 chosen.append((song, place))
+                if heard_again(song.fingerprint, episode, place):
+                    logger.warning("Song plays twice and gets its lines once", song=song.name)
         logger.info("Songs placed", heard=len(heard), chosen=[song.name for song, _ in chosen])
         return tuple(sorted(chosen, key=lambda item: item[1].offset_ms))
 

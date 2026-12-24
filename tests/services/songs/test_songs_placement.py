@@ -4,7 +4,7 @@ import random
 
 import pytest
 
-from anishift.services.songs.placement import find_place, shown_lines
+from anishift.services.songs.placement import find_place, heard_again, shown_lines
 from anishift.services.songs.types import Place, Song, SongColors, SongLine, Syllable
 
 pytestmark = pytest.mark.unit
@@ -34,8 +34,9 @@ def test_find_place_finds_a_noisy_song_anywhere_in_the_episode() -> None:
 
     assert place is not None
     assert place.offset_ms == round(900 * _STEP_MS)
-    assert place.matched == place.pieces == 14
-    assert len(place.spans) == 1
+    ((start, end),) = place.spans
+    assert start == 0
+    assert end > 700 * _STEP_MS
 
 
 def test_find_place_of_another_song_is_none() -> None:
@@ -72,23 +73,68 @@ def test_a_cut_song_shows_only_the_lines_of_its_matched_part() -> None:
 
 
 def test_shown_lines_shift_pad_and_show_one_line_at_a_time() -> None:
-    place: Place = Place(10_000, ((0, 90_000),), 14, 14, 0.1)
+    place: Place = Place(10_000, ((0, 90_000),), 0.1)
     song: Song = _song(
         SongLine(1000, 3000, "a", "Pierwsza"),
         SongLine(3100, 9000, "b", "Druga"),
-        SongLine(6000, 8000, "c", "Trzecia"),
+        SongLine(8500, 11000, "c", "Trzecia"),
         SongLine(12000, 13000, "d", "  "),
     )
 
     assert [(line.start_ms, line.end_ms, line.text) for line in shown_lines(song, place)] == [
         (10_850, 12_950, "Pierwsza"),
-        (12_950, 15_850, "Druga"),
-        (15_850, 18_250, "Trzecia"),
+        (12_950, 18_350, "Druga"),
+        (18_350, 21_250, "Trzecia"),
     ]
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "kept"),
+    [
+        ((1000, 5000), (1000, 4000), "Pierwsza"),
+        ((1000, 5000), (1300, 9000), "Druga"),
+        ((1000, 9000), (4000, 6000), "Pierwsza"),
+        ((1000, 3000), (1000, 3000), "Pierwsza"),
+    ],
+)
+def test_shown_lines_of_two_voices_keep_the_longer_one_whole(
+    first: tuple[int, int], second: tuple[int, int], kept: str
+) -> None:
+    place: Place = Place(10_000, ((0, 90_000),), 0.1)
+    start, end = first if kept == "Pierwsza" else second
+
+    shown = shown_lines(_song(SongLine(*first, "a", "Pierwsza"), SongLine(*second, "b", "Druga")), place)
+
+    assert [(line.start_ms, line.end_ms, line.text) for line in shown] == [
+        (10_000 + start - 150, 10_000 + end + 250, kept)
+    ]
+
+
+def test_heard_again_tells_a_second_play_from_a_single_one() -> None:
+    song: bytes = _fingerprint(700, 1)
+    once: bytes = _fingerprint(900, 2) + song + _fingerprint(900, 3)
+    twice: bytes = once + song + _fingerprint(200, 4)
+
+    for episode, again in ((once, False), (twice, True)):
+        place: Place | None = find_place(song, episode)
+        assert place is not None
+        assert heard_again(song, episode, place) is again
+
+
+def test_find_place_of_a_song_played_twice_covers_one_whole_play() -> None:
+    song: bytes = _fingerprint(700, 1)
+    episode: bytes = _fingerprint(300, 2) + _noisy(song, 3) + _fingerprint(900, 4) + _noisy(song, 5)
+
+    place: Place | None = find_place(song, episode)
+
+    assert place is not None
+    assert place.offset_ms in {round(300 * _STEP_MS), round(1900 * _STEP_MS)}
+    ((start, end),) = place.spans
+    assert (start, end > 700 * _STEP_MS) == (0, True)
+
+
 def test_shown_lines_move_the_syllables_and_keep_tags_out_of_the_translation() -> None:
-    place: Place = Place(10_000, ((0, 90_000),), 14, 14, 0.1)
+    place: Place = Place(10_000, ((0, 90_000),), 0.1)
     sung: SongLine = SongLine(1000, 3000, "kawa", "Rzeka {\\b1}\n płynie", (Syllable(1000, 400, "ka"),))
 
     (line,) = shown_lines(_song(sung), place)
@@ -98,7 +144,7 @@ def test_shown_lines_move_the_syllables_and_keep_tags_out_of_the_translation() -
 
 
 def test_shown_lines_of_a_song_cut_at_the_start_of_the_episode_begin_at_zero() -> None:
-    place: Place = Place(-1000, ((0, 90_000),), 14, 14, 0.1)
+    place: Place = Place(-1000, ((0, 90_000),), 0.1)
 
     (line,) = shown_lines(_song(SongLine(1050, 3000, "a", "Pierwsza")), place)
 

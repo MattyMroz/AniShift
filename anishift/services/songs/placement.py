@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from statistics import mean, median
 from typing import Final
 
-from anishift.services.songs.types import Place, ShownLine, Song
+from anishift.services.songs.types import Place, ShownLine, Song, SongLine
 from anishift.utils.logger import get_logger
 
-__all__ = ["find_place", "shown_lines"]
+__all__ = ["find_place", "heard_again", "shown_lines"]
 
 logger = get_logger(__name__)
 
@@ -40,6 +41,9 @@ _EDGE_ITEMS: Final[int] = 16
 _MIN_PIECES: Final[int] = 5
 """Fewest pieces with one shift that prove a song, about 36 seconds; a melody in the background gave 2."""
 
+_SECOND_VOICE_SHARE: Final[float] = 0.5
+"""Share of the shorter of two lines sung during the other one above which it is a second voice."""
+
 _UNSAFE_LETTERS: Final[dict[int, str]] = str.maketrans({"{": "(", "}": ")", "\\": "/"})
 """Characters of a translation that would start a tag of the subtitle file."""
 
@@ -65,24 +69,42 @@ class _Piece:
 
 def find_place(song: bytes, episode: bytes) -> Place | None:
     """Return the place that most pieces of the song agree on, or None below ``_MIN_PIECES``."""
-    pieces: list[_Piece] = [_best_match(song, start, episode) for start in _piece_starts(len(song) // _ITEM_BYTES)]
-    good: list[_Piece] = [piece for piece in pieces if piece.error < _MAX_ERROR]
-    agreeing: list[_Piece] = max((_same_shift(good, piece) for piece in good), key=len, default=[])
+    agreeing: list[_Piece] = _agreeing_pieces(song, episode)
     if len(agreeing) < _MIN_PIECES:
-        logger.info("Song not placed", matched=len(agreeing), pieces=len(pieces))
+        logger.info("Song not placed", matched=len(agreeing), pieces=len(_piece_starts(song)))
         return None
-    shift: float = median(piece.shift for piece in agreeing)
+    shift: int = round(median(piece.shift for piece in agreeing))
+    # Of a song played twice, some pieces fit the other play a little better, so every piece is compared again here.
+    pieces: list[_Piece] = [
+        _Piece(start, shift, _error(song, episode, start, start + shift, _PIECE_ITEMS)) for start in _piece_starts(song)
+    ]
+    heard: list[_Piece] = [piece for piece in pieces if piece.error < _MAX_ERROR] or agreeing
+    logger.info("Song placed", matched=len(heard), pieces=len(pieces))
     return Place(
         offset_ms=round(shift * _STEP_MS),
-        spans=tuple(_heard(song, episode, run, round(shift)) for run in _runs(agreeing)),
-        matched=len(agreeing),
-        pieces=len(pieces),
-        error=mean(piece.error for piece in agreeing),
+        spans=tuple(_heard(song, episode, run, shift) for run in _runs(heard)),
+        error=mean(piece.error for piece in heard),
     )
 
 
-def _piece_starts(items: int) -> list[int]:
-    last: int = items - _PIECE_ITEMS
+def heard_again(song: bytes, episode: bytes, place: Place) -> bool:
+    """Tell whether the episode plays the song once more before or after its place."""
+    first: int = round(place.offset_ms / _STEP_MS)
+    sides: tuple[bytes, bytes] = (
+        episode[: max(0, first) * _ITEM_BYTES],
+        episode[max(0, first) * _ITEM_BYTES + len(song) :],
+    )
+    return any(len(_agreeing_pieces(song, side)) >= _MIN_PIECES for side in sides)
+
+
+def _agreeing_pieces(song: bytes, episode: bytes) -> list[_Piece]:
+    pieces: list[_Piece] = [_best_match(song, start, episode) for start in _piece_starts(song)]
+    good: list[_Piece] = [piece for piece in pieces if piece.error < _MAX_ERROR]
+    return max((_same_shift(good, piece) for piece in good), key=len, default=[])
+
+
+def _piece_starts(song: bytes) -> list[int]:
+    last: int = len(song) // _ITEM_BYTES - _PIECE_ITEMS
     if last < 0:
         return []
     return sorted({*range(0, last + 1, _PIECE_ITEMS // 2), last})
@@ -119,7 +141,7 @@ def _runs(pieces: list[_Piece]) -> list[range]:
 def _heard(song: bytes, episode: bytes, run: range, shift: int) -> tuple[int, int]:
     """Return the audio time of a run of pieces, shortened where the song starts or stops inside its edge pieces."""
     windows: range = range(run.start, run.stop - _EDGE_ITEMS + 1)
-    good: list[int] = [at for at in windows if _window_error(song, episode, at, at + shift) < _MAX_ERROR] or list(
+    good: list[int] = [at for at in windows if _error(song, episode, at, at + shift, _EDGE_ITEMS) < _MAX_ERROR] or list(
         windows
     )
     middle_ms: float = (_EDGE_ITEMS * _STEP_MS + _ITEM_MS) / 2
@@ -128,8 +150,8 @@ def _heard(song: bytes, episode: bytes, run: range, shift: int) -> tuple[int, in
     return round(start_ms), round(end_ms)
 
 
-def _window_error(song: bytes, episode: bytes, at: int, episode_at: int) -> float:
-    size: int = _EDGE_ITEMS * _ITEM_BYTES
+def _error(song: bytes, episode: bytes, at: int, episode_at: int, items: int) -> float:
+    size: int = items * _ITEM_BYTES
     ours, theirs = (
         int.from_bytes(audio[max(0, start) * _ITEM_BYTES :][:size], "little")
         for audio, start in ((song, at), (episode, episode_at))
@@ -141,7 +163,10 @@ def _window_error(song: bytes, episode: bytes, at: int, episode_at: int) -> floa
 
 
 def shown_lines(song: Song, place: Place) -> tuple[ShownLine, ...]:
-    """Return the translated lines the episode plays, one at a time; a line with an empty translation is left out."""
+    """Return the translated lines the episode plays, one at a time; a second voice and an empty one are left out."""
+    translated: list[SongLine] = [line for line in song.lines if line.polish.strip()]
+    played: list[SongLine] = [line for line in translated if place.covers(line)]
+    leading: list[SongLine] = _leading_voices(played)
     heard: list[ShownLine] = [
         ShownLine(
             start_ms=max(0, place.offset_ms + line.start_ms - _LEAD_MS),
@@ -152,9 +177,37 @@ def shown_lines(song: Song, place: Place) -> tuple[ShownLine, ...]:
                 replace(syllable, start_ms=place.offset_ms + syllable.start_ms) for syllable in line.syllables
             ),
         )
-        for line in song.lines
-        if line.polish.strip() and place.covers(line)
+        for line in leading
     ]
     ends: list[int] = [min(line.end_ms, after.start_ms) for line, after in pairwise(heard)]
     ends.extend(line.end_ms for line in heard[-1:])
-    return tuple(replace(line, end_ms=end) for line, end in zip(heard, ends, strict=True) if end > line.start_ms)
+    shown: tuple[ShownLine, ...] = tuple(
+        replace(line, end_ms=end) for line, end in zip(heard, ends, strict=True) if end > line.start_ms
+    )
+    logger.info(
+        "Song lines chosen",
+        song=song.name,
+        shown=len(shown),
+        empty=len(song.lines) - len(translated),
+        not_played=len(translated) - len(played),
+        second_voices=len(played) - len(leading),
+        without_time=len(heard) - len(shown),
+    )
+    return shown
+
+
+def _leading_voices(lines: Sequence[SongLine]) -> list[SongLine]:
+    """Return the lines without those sung mostly under a longer one, in the order of singing."""
+    leading: list[SongLine] = []
+    for line in sorted(lines, key=_length, reverse=True):
+        if not any(_shared_ms(line, longer) > _SECOND_VOICE_SHARE * _length(line) for longer in leading):
+            leading.append(line)
+    return sorted(leading, key=lambda line: line.start_ms)
+
+
+def _shared_ms(line: SongLine, other: SongLine) -> int:
+    return min(line.end_ms, other.end_ms) - max(line.start_ms, other.start_ms)
+
+
+def _length(line: SongLine) -> int:
+    return line.end_ms - line.start_ms
