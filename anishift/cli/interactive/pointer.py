@@ -129,6 +129,7 @@ class ClickKind(StrEnum):
     FIELD = "field"
     TOGGLE = "toggle"
     KEY = "key"
+    PASTE = "paste"
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,9 +261,11 @@ class FrameSelection:
         return hovered(self._frame, point) != before
 
     def mouse(self, event: MouseEvent) -> Click:
-        """Follow a button event, hiding the hover while dragging; a right press copies and drops the selection."""
-        if is_copy_press(event):
-            if self._selection is not None and self.copy("copy"):
+        """Follow a button event, hiding the hover while dragging; a right press copies the selection, else pastes."""
+        if is_right_press(event):
+            if self._selection is None:
+                return Click(ClickKind.PASTE)
+            if self.copy("copy"):
                 self._selection = None
             return Click()
         if event.event_type is MouseEventType.MOUSE_MOVE:
@@ -300,8 +303,8 @@ class FrameSelection:
         self._gesture.reset()
 
 
-def is_copy_press(event: MouseEvent) -> bool:
-    """Report whether ``event`` is a right-button press, which copies the selection as a terminal does."""
+def is_right_press(event: MouseEvent) -> bool:
+    """Report whether ``event`` is a right-button press, which copies the selection or pastes as a terminal does."""
     return event.event_type is MouseEventType.MOUSE_DOWN and event.button is MouseButton.RIGHT
 
 

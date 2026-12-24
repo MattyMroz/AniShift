@@ -343,7 +343,7 @@ def test_d_s_and_e_do_nothing_on_a_manga_and_stand_in_no_hint(
 def test_each_kind_keeps_its_cursor_filter_order_and_search(
     monkeypatch: pytest.MonkeyPatch, panel: StateController, owner: _Both
 ) -> None:
-    _keys(panel, "down", "text:g", "mal_filter:all", "text:t", "down", "down", "text:g")
+    _keys(panel, "down", "text:g", "mal_filter:all", "text:t", "down", "enter", "down", "down", "text:g")
     assert (_names(panel)[panel._mal._view.cursor], panel._mal._view.order.value) == ("Bravo", "default")
     assert "Oglądam 2" in _frame(panel)
     _keys(panel, "text:g")
@@ -359,12 +359,19 @@ def test_each_kind_keeps_its_cursor_filter_order_and_search(
 
 def test_the_orders_of_manga_leave_the_season_out(panel: StateController) -> None:
     _keys(panel, "text:g")
-    seen: list[str] = []
-    while "ostatnio zmienione" not in seen:
-        _keys(panel, "text:t")
-        seen.append(_frame(panel).split("Sortowanie: ")[1].splitlines()[0].strip())
+    _keys(panel, "text:t")
+    frame: str = _frame(panel)
 
-    assert seen == ["tytuł", "ocena", "średnia MAL", "data startu", "ile rozdziałów zostało", "ostatnio zmienione"]
+    assert "SORTOWANIE: MANGI" in frame
+    assert [line.split("] ")[1].strip() for line in frame.splitlines() if "[ ]" in line or "[x]" in line] == [
+        "domyślne",
+        "tytuł",
+        "ocena",
+        "średnia MAL",
+        "data startu",
+        "ile rozdziałów zostało",
+        "ostatnio zmienione",
+    ]
 
 
 def test_ctrl_z_takes_back_a_change_of_the_other_kind_without_touching_its_number_here(

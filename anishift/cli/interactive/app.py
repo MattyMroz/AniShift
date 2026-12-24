@@ -30,6 +30,7 @@ from anishift.application.events import sanitize_event_message
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE
 from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS, run_exit_code
 from anishift.cli.interactive.anime import AnimeController
+from anishift.cli.interactive.anime_clipboard import read_text
 from anishift.cli.interactive.anime_season import SeasonCovers
 from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
@@ -489,6 +490,17 @@ class _InteractiveApplication:
             self._handle_key("space")
         elif click.kind is ClickKind.KEY:
             self._handle_key(click.key)
+        elif click.kind is ClickKind.PASTE and self._accepts_text():
+            self._handle_key(f"paste:{read_text().strip()}")
+
+    def _accepts_text(self) -> bool:
+        with self._lock:
+            view: StateController | SettingsController | ManualController | None = {
+                _ViewMode.STATE: self._state,
+                _ViewMode.SETTINGS: self._settings,
+                _ViewMode.MANUAL: self._manual,
+            }.get(self._mode)
+        return view is not None and view.accepts_text
 
     def _place_cursor(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting a dragged span."""

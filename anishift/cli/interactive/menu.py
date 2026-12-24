@@ -7,7 +7,15 @@ from collections.abc import Sequence
 from rich.console import Console
 from rich.text import Text
 
-from anishift.cli.interactive.pointer import POINTER, mark_inert, mark_keys, mark_row
+from anishift.cli.interactive.pointer import (
+    POINTER,
+    Click,
+    ClickKind,
+    mark_inert,
+    mark_keys,
+    mark_row,
+    mark_target,
+)
 
 
 def header(title: str, columns: int, rows: int, content_rows: int) -> Text:
@@ -168,6 +176,29 @@ def paint_form(  # noqa: PLR0913, PLR0917
         content.append_text(line)
         content.append("\n")
     return with_footer(content, footer, columns, rows)
+
+
+def _painted_choice(label: str, click_key: str, *, chosen: bool, pointed: bool) -> Text:
+    line: Text = mark_inert(Text(f"{POINTER} " if pointed else "  ", style="brand_accent"))
+    start: int = len(line)
+    line.append("[x]" if chosen else "[ ]", style="brand_accent" if chosen else "gray")
+    line.append(f" {label}", style="brand_accent" if pointed else "white_bold")
+    mark_target(line, start, len(line), Click(ClickKind.KEY, key=click_key))
+    return line
+
+
+def paint_choices(  # noqa: PLR0913, PLR0917
+    title: str, choices: Sequence[tuple[str, bool]], pointed: int, click_key: str, hint: str, columns: int, rows: int
+) -> Text:
+    """Paint one marked row for each of *choices*, which a click names with *click_key* and its number."""
+    painted: list[list[Text]] = [
+        [_painted_choice(label, f"{click_key}{index}", chosen=chosen, pointed=index == pointed)]
+        for index, (label, chosen) in enumerate(choices)
+    ]
+    width: int = max(line.cell_len for (line,) in painted)
+    hints: tuple[str, ...] = pack_keys((hint,), max(columns - 2, 1))
+    left: int = max((columns - width) // 2, 1)
+    return paint_form(Text(title, style="white_bold"), painted, pointed, left, ("", *hints), columns, rows)
 
 
 def with_footer(content: Text, hints: Sequence[str | Text], columns: int, rows: int) -> Text:

@@ -840,6 +840,12 @@ class ManualController:
         with self._lock:
             return self._screen is _Screen.INPUT and self._input.handle("interrupt")
 
+    @property
+    def accepts_text(self) -> bool:
+        """Whether pasted text goes into the external-source path."""
+        with self._lock:
+            return self._screen is _Screen.INPUT
+
     def place(self, index: int, anchor: int | None = None) -> None:
         """Put the text cursor of the external-source path before a clicked character, selecting from ``anchor``."""
         with self._lock:

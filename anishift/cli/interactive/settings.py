@@ -685,6 +685,12 @@ class SettingsController:
         self._follow_cursor = False
         self._offset = min(max(self._offset + direction * _WHEEL_ROWS, 0), max(length - 1, 0))
 
+    @property
+    def accepts_text(self) -> bool:
+        """Whether pasted text goes into the open editor."""
+        choices: set[_EditorKind] = {_EditorKind.SELECT, _EditorKind.MULTI_SELECT, _EditorKind.CONFIRM}
+        return self._editor is not None and not self._busy and self._editor.kind not in choices
+
     def place(self, index: int, anchor: int | None = None) -> None:
         """Put the text cursor of the open editor before a clicked character, selecting from ``anchor``."""
         self._discard_armed = False

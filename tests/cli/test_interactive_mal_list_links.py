@@ -7,7 +7,7 @@ from typing import Any, Final, cast
 
 import pytest
 import test_subscription_draft as drafts
-from test_interactive_mal_list import _NOW, _entry, _frame, _names, _now, _under_the_table
+from test_interactive_mal_list import _NOW, _entry, _frame, _names, _now, _sort, _under_the_table
 from test_interactive_mal_list_edit import _Editing, _edits, _Jobs, _line, _refusal
 
 from anishift.application import (
@@ -28,6 +28,7 @@ from anishift.application import (
 from anishift.application.mal_list.types import EntryEdit, ListChanged
 from anishift.cli.interactive.anime import AnimeController, _Screen
 from anishift.cli.interactive.mal_list import MalListTab
+from anishift.cli.interactive.mal_list_view import ListOrder
 from anishift.cli.interactive.state import StateController, StateResult, _Tab
 from anishift.cli.resident import ResidentSession
 from anishift.platform.local_control import ControlError, ControlErrorCode
@@ -420,7 +421,7 @@ def test_the_title_outside_the_list_stands_on_top_with_dashes_and_counts_in_two_
     assert "Wszystko 5 · Oglądam 5" in frame
     assert _names(panel)[:2] == ["Yankee", "Zulu"]
     assert _line(panel, "Zulu").split()[-5:-1] == ["–", "–", "–", "–"]
-    panel.handle_key("text:t")
+    _sort(panel, ListOrder.TITLE)
     assert _names(panel) == ["Alpha", "Bravo", "Charlie", "Yankee", "Zulu"]
     panel.handle_key("mal_filter:completed")
     assert _names(panel) == []

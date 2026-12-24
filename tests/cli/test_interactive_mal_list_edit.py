@@ -10,7 +10,18 @@ from typing import Any, Final, cast
 
 import pytest
 from rich.text import Text
-from test_interactive_mal_list import _NOW, _entry, _frame, _keys, _names, _now, _Owner, _shows, _under_the_table
+from test_interactive_mal_list import (
+    _NOW,
+    _entry,
+    _frame,
+    _keys,
+    _names,
+    _now,
+    _Owner,
+    _shows,
+    _sort,
+    _under_the_table,
+)
 
 from anishift.application import decode_view, encode_view
 from anishift.application.mal_list.rules import added, changed, edited, matches
@@ -28,7 +39,7 @@ from anishift.application.mal_list.types import (
 from anishift.cli.interactive.actions import footer_segments, pack_footer
 from anishift.cli.interactive.mal_list import MalAccount, MalListTab
 from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
-from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, found_actions, list_actions
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, found_actions, list_actions
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import _AUTOMATION_KEY, StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
@@ -352,7 +363,7 @@ def test_a_finished_entry_keeps_its_place_so_the_next_press_never_reaches_its_ne
     panel._mal.changed()
     assert _names(panel) == before
 
-    panel.handle_key("text:t")
+    _sort(panel, ListOrder.TITLE)
 
     assert "Charlie" not in _names(panel)
 
@@ -365,11 +376,10 @@ def test_changed_entries_move_to_their_new_place_with_the_next_look_at_the_list(
     panel.handle_key("text:+")
     assert _names(panel)[-1] == "Hotel"
 
-    _keys(panel, key, *(["left"] if key == "right" else []))
+    _keys(panel, key, *{"right": ["left"], "text:t": ["enter"]}.get(key, []))
     panel.handle_key("mal_filter:current")
     panel.handle_key("mal_filter:all")
-    while panel._mal._view.order.value != "updated":
-        panel.handle_key("text:t")
+    _sort(panel, ListOrder.UPDATED)
 
     assert _names(panel)[0] == "Hotel"
 
@@ -520,7 +530,7 @@ def test_another_key_withdraws_the_question_about_a_removal(
     panel: StateController, owner: _Editing, between: str
 ) -> None:
     _on(panel, "Bravo")
-    _keys(panel, "delete", between, *(["escape"] if between == "text:?" else []), "delete")
+    _keys(panel, "delete", between, *(["escape"] if between in {"text:?", "text:t"} else []), "delete")
 
     assert owner.sent() == []
     assert "jeszcze raz" in _said(panel)
@@ -1155,7 +1165,7 @@ def test_an_entry_removed_by_a_key_lets_the_next_change_reach_its_neighbour(
 @pytest.mark.parametrize("key", ["text:f", "text:t", "text:r"])
 def test_marks_taken_off_by_a_key_need_no_warning(panel: StateController, owner: _Editing, key: str) -> None:
     _on(panel, "Alpha", chosen=ListFilter.CURRENT)
-    _keys(panel, "space", "text:c", key, "text:5")
+    _keys(panel, "space", "text:c", key, *(["enter"] if key == "text:t" else []), "text:5")
 
     assert "Zniknęło" not in _said(panel)
     assert len(owner.sent()) == 2

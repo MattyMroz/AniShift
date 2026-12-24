@@ -31,7 +31,7 @@ from anishift.cli.interactive.anime_view import render_anime
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list import CoverStore, MalAccount, MalListTab, download_cover
 from anishift.cli.interactive.mal_list_rows import KindView
-from anishift.cli.interactive.mal_list_view import ListFilter, ListModel, ListOrder, ListPainted, render_list
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListModel, ListOrder, ListPainted, render_list
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.settings import SettingsController
@@ -278,6 +278,11 @@ def _keys(controller: StateController, *keys: str) -> None:
         controller.handle_key(key)
 
 
+def _sort(controller: StateController, order: ListOrder) -> None:
+    orders: list[ListOrder] = list(WORDS[controller._mal._view.kind].orders)
+    _keys(controller, "text:t", f"order:{orders.index(order)}")
+
+
 def test_the_tab_stands_between_anime_and_subscriptions_and_opens_on_watching(panel: StateController) -> None:
     frame: str = _frame(panel)
 
@@ -333,14 +338,60 @@ def test_f_steps_through_all_filters_and_returns(panel: StateController) -> None
         (ListOrder.UPDATED, "ostatnio zmienione", ["Alpha", "Charlie", "Delta"]),
     ],
 )
-def test_t_orders_the_entries_and_names_the_order(
+def test_the_chosen_order_sorts_the_entries_and_is_named_above_them(
     panel: StateController, order: ListOrder, label: str, names: list[str]
 ) -> None:
-    for _ in range(list(ListOrder).index(order)):
-        panel.handle_key("text:t")
+    _keys(panel, "text:t", *["down"] * list(ListOrder).index(order), "enter")
 
     assert _names(panel) == names
     assert f"Sortowanie: {label}" in _frame(panel)
+
+
+def test_t_opens_every_order_with_the_current_one_marked_under_the_cursor(panel: StateController) -> None:
+    _sort(panel, ListOrder.SCORE)
+    _keys(panel, "text:t")
+    frame: str = _frame(panel)
+
+    assert "SORTOWANIE: LISTA" in frame
+    assert [line.strip() for line in frame.splitlines() if "[x]" in line] == [f"{POINTER} [x] ocena"]
+    assert frame.count("[ ]") == len(ListOrder) - 1
+    assert panel.cover() is None
+
+
+@pytest.mark.parametrize("key", ["escape", "backspace", "interrupt"])
+def test_leaving_the_orders_changes_nothing_and_stays_on_the_list(panel: StateController, key: str) -> None:
+    before: list[str] = _names(panel)
+    _keys(panel, "text:t", "down", "down")
+
+    assert panel.handle_key(key) is StateResult.CONTINUE
+    assert _names(panel) == before
+    assert panel._mal._view.order is ListOrder.DEFAULT
+
+
+@pytest.mark.parametrize("key", ["enter", "escape"])
+def test_a_key_held_past_the_orders_does_not_reach_the_list(panel: StateController, key: str) -> None:
+    _keys(panel, "text:t")
+    for _ in range(4):
+        assert panel.handle_key(key) is StateResult.CONTINUE
+
+    assert not panel._mal.editing
+    assert "Sortowanie: domyślne" in _frame(panel)
+
+
+def test_letters_and_clicked_rows_do_not_reach_the_list_under_the_orders(panel: StateController, owner: _Owner) -> None:
+    _keys(panel, "text:t", "text:c", "text:9", "delete", "space")
+
+    assert not {"list_change", "list_remove_many"} & set(owner.kinds())
+    _keys(panel, "text:t")
+    assert not panel.select(1)
+
+
+def test_a_clicked_tab_closes_the_orders(panel: StateController) -> None:
+    _keys(panel, "text:t")
+    panel.handle_key(state_module.tab_key(state_module._Tab.FILES))
+
+    assert panel._tab == state_module._Tab.FILES
+    assert not panel._mal.choosing_order
 
 
 def test_the_default_order_puts_unwatched_downloads_first_then_what_comes_out_then_the_last_changes(
@@ -381,7 +432,7 @@ def test_titles_are_named_and_ordered_in_english_and_ties_follow_that_name(
     panel._mal.changed()
 
     for order in (ListOrder.TITLE, ListOrder.SCORE):
-        panel.handle_key("text:t")
+        _sort(panel, order)
         assert panel._mal._view.order is order
         assert _names(panel) == ["Zenbu no Kage", "Kuroi Tokei", "Aoi Umi"]
     frame: str = _frame(panel)
@@ -1326,7 +1377,8 @@ def test_no_filter_order_or_search_moves_a_column(panel: StateController, owner:
     for chosen in (ListFilter.COMPLETED, ListFilter.PLANNED):
         _keys(panel, f"mal_filter:{chosen.value}")
         headers.add(_header(_frame(panel, 160)))
-    _keys(panel, "mal_filter:all", "text:t")
+    _keys(panel, "mal_filter:all")
+    _sort(panel, ListOrder.TITLE)
     headers.add(_header(_frame(panel, 160)))
     _keys(panel, "text:/", "text:S", "text:h", "text:o", "enter")
     headers.add(_header(_frame(panel, 160)))

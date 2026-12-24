@@ -67,6 +67,7 @@ from anishift.cli.interactive.mal_list_view import (
     KindWords,
     ListFilter,
     ListModel,
+    ListOrder,
     ListPainted,
     found_actions,
     list_actions,
@@ -76,6 +77,7 @@ from anishift.cli.interactive.mal_list_view import (
     state_parts,
 )
 from anishift.cli.interactive.native_image import NativeImage
+from anishift.cli.interactive.order_form import OrderForm, render_orders
 from anishift.cli.interactive.state_texts import TOO_MANY_WINDOWS, safe_text
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
@@ -577,6 +579,8 @@ class MalListTab:
         self._sending: list[Operation] = []
         self._undo: list[Operation] = []
         self._form: EntryForm | None = None
+        self._orders: OrderForm | None = None
+        self._orders_closed: bool = False
         self._asking: bool = False
         self._speech: Speech = Speech()
         self._ended: bool = False
@@ -621,6 +625,7 @@ class MalListTab:
             self._visiting = False
             self.call_off()
             self.input, self._asking = None, False
+            self._orders = None
             if self._form is None:
                 self._speech.question = None
 
@@ -668,7 +673,18 @@ class MalListTab:
     @property
     def column_choice(self) -> ColumnChoice | None:
         """Return the columns to choose from for the shown table, none while a field or a form takes the letters."""
-        return COLUMN_CHOICES[self._view.kind] if self.input is None and self._form is None else None
+        busy: bool = self.input is not None or self._form is not None or self._orders is not None
+        return None if busy else COLUMN_CHOICES[self._view.kind]
+
+    @property
+    def choosing_order(self) -> bool:
+        """Whether the window with the orders is open."""
+        return self._orders is not None
+
+    def close_orders(self) -> None:
+        """Close the window with the orders and keep the present one."""
+        with self._lock:
+            self._orders = None
 
     def known(self) -> Mapping[int, ListRow] | None:
         """Return the anime entries by their MyAnimeList number and keep them fresh from the first call on."""
@@ -1060,6 +1076,8 @@ class MalListTab:
             if key.casefold() not in _CHANGE_KEYS:
                 self._view.forget_cursor()
             repeated: bool = self._repeats(key)
+            if self._taken_by_orders(key, repeated=repeated):
+                return True
             if self.input is None and (self._holds(key, repeated=repeated) or self._misses(key, repeated=repeated)):
                 return True
             question: Question | None = self._speech.begin()
@@ -1144,6 +1162,18 @@ class MalListTab:
         self._speech.say(replace(view.lost_marks, tail=f"{view.lost_marks.tail} · nic nie zmieniono"))
         return True
 
+    def _taken_by_orders(self, key: str, *, repeated: bool) -> bool:
+        if self._orders is None:
+            self._orders_closed = self._orders_closed and repeated
+            return self._orders_closed
+        order: ListOrder | None = self._orders.handle(key)
+        if order is not None:
+            self._view.sort(order)
+        if order is not None or key in _BACK_KEYS:
+            self._orders = None
+            self._orders_closed = True
+        return True
+
     def _list_key(self, key: str) -> bool:
         letter: str = key.casefold()
         view: KindView = self._view
@@ -1152,7 +1182,7 @@ class MalListTab:
         elif letter == "text:f":
             view.next_filter()
         elif letter == "text:t":
-            view.next_order()
+            self._orders = OrderForm(COLUMN_CHOICES[view.kind].name, WORDS[view.kind].orders, view.order)
         elif letter == KIND_KEY:
             self._switch_kind()
         elif letter in {"space", "text:a"}:
@@ -1599,7 +1629,8 @@ class MalListTab:
         """Put the cursor on the clicked row *index* of the shown window."""
         with self._lock:
             position: int = self._view.offset + index
-            if self._form is not None or not 0 <= position < len(self._view.shown):
+            covered: bool = self._form is not None or self._orders is not None
+            if covered or not 0 <= position < len(self._view.shown):
                 return False
             self._view.point(position)
             self._view.forget_cursor()
@@ -1609,7 +1640,7 @@ class MalListTab:
     def scroll(self, direction: int) -> None:
         """Move the window by three rows without moving the cursor."""
         with self._lock:
-            if not self._view.shown or self._form is not None:
+            if not self._view.shown or self._form is not None or self._orders is not None:
                 return
             last: int = max(len(self._view.shown) - self._view.visible, 0)
             self._view.offset = min(max(self._view.offset + direction * 3, 0), last)
@@ -1634,7 +1665,8 @@ class MalListTab:
         with self._lock:
             view: KindView = self._view
             found: str | None = None if view.found is None else view.found.text
-            return view.kind, view.filter, view.order, view.query, found, self._form is not None
+            window: tuple[bool, bool] = (self._form is not None, self._orders is not None)
+            return view.kind, view.filter, view.order, view.query, found, *window
 
     # ── Frame ─────────────────────────────────────────────────────────────────
 
@@ -1647,6 +1679,9 @@ class MalListTab:
                 self._cover_id = None
                 asking: bool = self._speech.question is not None
                 painted_text: Text = render_form(self._form, columns, rows + 1, shown, asking=asking)
+            elif self._orders is not None:
+                self._cover_id = None
+                painted_text = render_orders(self._orders, columns, rows + 1)
             else:
                 now: datetime = self._clock()
                 model: ListModel = self._model(columns, hovered, now, shown)

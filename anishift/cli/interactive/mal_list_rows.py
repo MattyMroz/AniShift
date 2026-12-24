@@ -13,7 +13,7 @@ from natsort import os_sort_keygen
 from anishift.application import ListPage, ListRow, MalKind, MalListed, MalSeason, MalStatus, title_matches
 from anishift.cli.interactive.anime_columns import Table
 from anishift.cli.interactive.mal_list_edit import Message, Operation
-from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, column_widths, shown_name, unwatched
+from anishift.cli.interactive.mal_list_view import ListFilter, ListOrder, column_widths, shown_name, unwatched
 
 __all__ = ["Found", "KindView"]
 
@@ -236,10 +236,9 @@ class KindView:
         filters: tuple[ListFilter, ...] = tuple(ListFilter)
         self.choose(filters[(filters.index(self.filter) + 1) % len(filters)])
 
-    def next_order(self) -> None:
-        """Order the entries in the way that follows."""
-        orders: tuple[ListOrder, ...] = tuple(WORDS[self.kind].orders)
-        self.order = orders[(orders.index(self.order) + 1) % len(orders)]
+    def sort(self, order: ListOrder) -> None:
+        """Show the entries in *order*."""
+        self.order = order
         self.settle()
 
     def open_search(self, text: str) -> Found:

@@ -6,12 +6,10 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final, Protocol
 
-from rich.cells import cell_len
 from rich.text import Text
 
 from anishift.cli.interactive.anime_columns import Column, ColumnChoice
-from anishift.cli.interactive.menu import pack_keys, paint_form
-from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, mark_inert, mark_target
+from anishift.cli.interactive.menu import paint_choices
 from anishift.config.field_catalog import SettingValue
 from anishift.config.user_settings import UserSettings
 from anishift.errors import AniShiftError
@@ -153,22 +151,6 @@ class ColumnForm:
 # ── Frame ─────────────────────────────────────────────────────────────────────
 
 
-def _painted_row(label: str, index: int, *, shown: bool, pointed: bool) -> Text:
-    line: Text = mark_inert(Text(f"{POINTER} " if pointed else "  ", style="brand_accent"))
-    start: int = len(line)
-    line.append("[x]" if shown else "[ ]", style="brand_accent" if shown else "gray")
-    line.append(f" {label}", style="brand_accent" if pointed else "white_bold")
-    mark_target(line, start, len(line), Click(ClickKind.KEY, key=f"{_CLICK_KEY}{index}"))
-    return line
-
-
 def render_columns(form: ColumnForm, columns: int, rows: int) -> Text:
     """Paint every column of *form* in one centered block, which no change of a mark or of the order moves."""
-    painted: list[list[Text]] = [
-        [_painted_row(label, index, shown=shown, pointed=index == form.row)]
-        for index, (label, shown) in enumerate(form.lines())
-    ]
-    width: int = max(cell_len(line.plain) for (line,) in painted)
-    title: Text = Text(f"KOLUMNY: {form.choice.name}", style="white_bold")
-    hints: tuple[str, ...] = pack_keys((_HINT,), max(columns - 2, 1))
-    return paint_form(title, painted, form.row, max((columns - width) // 2, 1), ("", *hints), columns, rows)
+    return paint_choices(f"KOLUMNY: {form.choice.name}", form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows)

@@ -77,7 +77,7 @@ from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
     Click,
     ClickKind,
-    is_copy_press,
+    is_right_press,
     mark_crumbs,
     mark_inert,
     mark_keys,
@@ -958,6 +958,9 @@ class StateController:
     def _taken_by_list(self, key: str) -> bool:
         if self._mal.editing and key.startswith(_CLICKED_TAB):
             return self._kept_by_form()
+        if self._mal.choosing_order and key.startswith(_CLICKED_TAB):
+            self._mal.close_orders()
+            return False
         return self._mal.handle(key)
 
     def _kept_by_form(self) -> bool:
@@ -1014,7 +1017,7 @@ class StateController:
     def mouse(self, event: MouseEvent) -> Click | None:
         """Forward Anime body cells and a right press after an Anime press; ``None`` leaves the event to the frame."""
         with self._lock:
-            if event.event_type is MouseEventType.MOUSE_DOWN and not is_copy_press(event):
+            if event.event_type is MouseEventType.MOUSE_DOWN and not is_right_press(event):
                 self._frame_press = self._anime is None or not self._anime.covers(event.position.y - self._anime_top)
             over: bool = (
                 self._frame_press or self._log is not None or self._mal.editing or self._columns_form is not None
@@ -1047,6 +1050,18 @@ class StateController:
                 self._help,
                 *(self._mal.view_key() if self._shows_list else ()),
             )
+
+    @property
+    def accepts_text(self) -> bool:
+        """Whether pasted text goes into a field of the shown view."""
+        with self._lock:
+            if self._finished or self._log is not None or self._help or self._columns_form is not None:
+                return False
+            if self._history_input is not None or self._library_input is not None:
+                return True
+            if self._shows_list:
+                return self._mal.input is not None
+            return self._tab == _Tab.ANIME and self._anime is not None and self._anime.accepts_text
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting from ``anchor``."""

@@ -694,7 +694,7 @@ def test_the_columns_are_measured_once_for_every_choice(
 
     monkeypatch.setattr("anishift.cli.interactive.mal_list_rows.column_widths", measure)
     _choose(panel, MAL_ANIME_CHOICE, "progress", "studio")
-    for key in ("down", "down", "text:f", "text:t", "text:f"):
+    for key in ("down", "down", "text:f", "text:t", "down", "enter", "text:f"):
         _press(panel, key)
         _frame(panel)
 

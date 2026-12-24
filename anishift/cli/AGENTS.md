@@ -32,6 +32,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
     komunikat. Numery anime i mang się powtarzają, więc zmianę kierujesz według `Operation.kind`, nigdy według pokazanego
     rodzaju, a okładki mają osobny `CoverStore` na rodzaj. Testy: `test_interactive_mal_list_manga.py`.
   - Słowa różne dla anime i mang (filtry, kolejności, stopka, pomoc, odpowiedzi) stoją tylko w `mal_list_view.WORDS`.
+  - Okna wyboru z wierszami `[x]` (kolumny w `column_form.py`, kolejność w `order_form.py`) rysuje wspólne
+    `menu.paint_choices`. Powtórzenia klawisza, który zamknął okno, nie trafiają w listę pod nim (`_orders_closed`).
+- Prawy przycisk myszy kopiuje zaznaczenie, a bez zaznaczenia wkleja schowek (`ClickKind.PASTE`) do otwartego pola tekstu.
+  Pole zgłasza widok przez `accepts_text`; bez niego schowka nie czytasz. Schowek czyta tylko `anime_clipboard.read_text`.
 - `interactive/mal_list_edit.py` — zmiany z zakładki Lista: `Operation` (jedna zmiana jednego albo wielu wpisów i jej
   cofnięcie), `Speech` (wiersz komunikatu), `EntryForm` (formularz). Testy: `test_interactive_mal_list_edit.py` i na
   prawdziwym rezydencie `tests/application/test_mal_list_panel.py`.

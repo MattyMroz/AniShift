@@ -1389,6 +1389,38 @@ def test_a_click_in_the_manual_path_field_reaches_the_scrolled_character(
     assert controller._screen is _ManualScreen.INPUT
 
 
+def test_a_right_click_pastes_the_clipboard_into_the_open_field(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(interactive_app, "read_text", lambda: " C:/napisy \r\n")
+    application, copied = _application(monkeypatch, _Mode.MANUAL)
+    controller: ManualController = _manual_at(tmp_path / "manual", _ManualScreen.INPUT)
+    application._manual = controller
+    application._render_frame(80, 24)
+
+    _right_press(application, Point(5, 5))
+
+    assert controller._input.text == "C:/napisy"
+    assert copied == []
+
+
+def test_a_right_click_pastes_into_a_settings_field_but_not_into_its_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interactive_app, "read_text", lambda: "12")
+    application, _copied = _application(monkeypatch, _Mode.SETTINGS)
+    controller: SettingsController = SettingsController(cast("AppService", FakeSettingsService()), lambda: None)
+    application._settings = controller
+    _right_press(application, Point(4, 4))
+    assert controller._editor is None
+
+    _open_field(controller, "translation", "translation_batch_size")
+    application._render_frame(100, 30)
+    _right_press(application, Point(4, 4))
+
+    editor = controller._editor
+    assert editor is not None
+    assert editor.input.text == "12"
+
+
 def test_a_click_on_a_row_that_takes_no_cursor_is_forgotten_before_the_next_click(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

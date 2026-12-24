@@ -86,7 +86,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("F", "folder"): "Pokazuje plik w Eksploratorze",
     ("F", "filtr"): "Pokazuje następny status listy z liczbą wpisów",
     ("F", "formaty"): "Przełącza TV i krótkie TV, wszystkie formaty i same filmy",
-    ("T", "sortowanie"): "Zmienia kolejność listy",
+    ("T", "sortowanie"): "Otwiera wybór kolejności listy",
     ("G", "sortowanie"): "Zmienia kolejność: popularność, data startu, tytuł",
     ("T", "zwiastun"): "Otwiera zwiastun z YouTube w przeglądarce",
     (ARROWS, "sezon"): "Pokazuje poprzedni albo następny sezon",
