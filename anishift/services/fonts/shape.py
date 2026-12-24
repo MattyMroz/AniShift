@@ -38,6 +38,9 @@ _FOOT_HEIGHTS: Final[tuple[float, ...]] = (0.01, 0.03, 0.97, 0.985)
 _ARCH_WIDTHS: Final[tuple[float, ...]] = (0.35, 0.4, 0.5, 0.6, 0.65)
 """Places across an o, as shares of its width, that cross its arch near the thinnest point."""
 
+_EDGE_STEP: Final[float] = 1.0
+"""Pixels the drawn edge of a straight stem may leave its line by, because its rows and columns are whole pixels."""
+
 _SHAPE_CACHE_SIZE: Final[int] = 256
 """Measured faces kept per process."""
 
@@ -93,4 +96,5 @@ def _first_stroke(letter: Image.Image, share: float) -> tuple[int, int]:
 
 def _bend(lefts: list[int]) -> float:
     slope, start = linear_regression(_STEM_HEIGHTS, lefts)
-    return max(abs(left - start - slope * share) for share, left in zip(_STEM_HEIGHTS, lefts, strict=True))
+    away: float = max(abs(left - start - slope * share) for share, left in zip(_STEM_HEIGHTS, lefts, strict=True))
+    return max(0.0, away - _EDGE_STEP)

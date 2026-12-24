@@ -22,15 +22,15 @@ def _box(left: int, bottom: int, right: int, top: int) -> Contour:
     return ((left, bottom), (left, top), (right, top), (right, bottom))
 
 
-def _stems(*, lean: int = 0, waist: int = 0) -> tuple[Contour, ...]:
+def _stems(*, lean: int = 0, waist: int = 0, width: int = 100) -> tuple[Contour, ...]:
     middle: int = _CAP // 2
     left: Contour = (
         (0, 0),
         (lean // 2 + waist, middle),
         (lean, _CAP),
-        (lean + 100, _CAP),
-        (lean // 2 + waist + 100, middle),
-        (100, 0),
+        (lean + width, _CAP),
+        (lean // 2 + waist + width, middle),
+        (width, 0),
     )
     return left, tuple((x + 300, y) for x, y in left), _box(lean // 2 + 50, 330, lean // 2 + 350, 370)
 
@@ -61,9 +61,18 @@ def test_letter_shape_tells_thin_arches_from_even_ones(tmp_path: Path) -> None:
     assert _shape(tmp_path / "thin.ttf", _PLAIN, _ring(25)).contrast == pytest.approx(4, abs=0.2)
 
 
-def test_letter_shape_tells_a_bent_stem_from_a_straight_slanted_one(tmp_path: Path) -> None:
-    assert _shape(tmp_path / "slanted.ttf", _stems(lean=140), _ring(100)).bend < 0.01
-    assert _shape(tmp_path / "bent.ttf", _stems(waist=20), _ring(100)).bend > 0.03
+@pytest.mark.parametrize("width", [10, 20, 40, 100])
+@pytest.mark.parametrize("lean", [0, 113, 120, 147, 150])
+def test_letter_shape_finds_no_bend_in_a_straight_stem_however_thin_and_slanted(
+    tmp_path: Path, width: int, lean: int
+) -> None:
+    stems: tuple[Contour, ...] = _stems(lean=lean, width=width)
+
+    assert _shape(tmp_path / "straight.ttf", stems, _ring(100)).bend == 0
+
+
+def test_letter_shape_finds_the_bend_of_a_hand_drawn_stem(tmp_path: Path) -> None:
+    assert _shape(tmp_path / "bent.ttf", _stems(waist=20), _ring(100)).bend > 0.02
 
 
 @pytest.mark.parametrize("options", [{"chars": "H"}, {"chars": "Ho", "outlines": {"o": ()}}])
