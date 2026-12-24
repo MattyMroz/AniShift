@@ -28,6 +28,7 @@ __all__ = [
     "longest_actions",
     "order_line",
     "season_actions",
+    "season_entry",
     "season_heading",
     "season_rows",
 ]
@@ -137,6 +138,13 @@ def _append_part(line: Text, label: str, key: str, *, chosen: bool) -> None:
     line.append(label, style="brand_accent" if chosen else "gray")
     if key:
         mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=key))
+
+
+def season_entry(season: BroadcastSeason) -> Text:
+    """Return the line under the empty search field that opens *season*."""
+    line: Text = Text(f"↓ Sezony: {_season_name(season)}", style="white_bold")
+    mark_target(line, 0, len(line), Click(ClickKind.KEY, key="down"))
+    return line
 
 
 def season_heading(season: BroadcastSeason, *, last: bool) -> Text:

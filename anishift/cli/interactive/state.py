@@ -2246,16 +2246,18 @@ class StateController:
             content.append_text(self._empty_line(columns))
         body: list[Text] = [self._breadcrumb(columns), *content.split("\n")]
         area: int = rows - len(footer)
-        top, band = cover_block(area, 1, len(body) - 1, cover, bottom=area)
-        padding: list[Text] = [Text() for _ in range(max(area - top - len(body), 0))]
+        top, first, band = cover_block(area, 1, len(body) - 1, cover, bottom=area)
+        padding: list[Text] = [Text() for _ in range(max(area - first - len(body) + 1, 0))]
         lines_shown: list[Text] = [
             *(Text() for _ in range(top)),
-            *body,
+            body[0],
+            *(Text() for _ in range(first - top - 1)),
+            *body[1:],
             *padding,
             *(_centered(line, columns) for line in footer),
         ]
-        listed: range = range(top + 1, top + 1 + drawn)
-        return lines_shown, {index: top + 1 + line for index, line in firsts.items()}, listed, band
+        listed: range = range(first, first + drawn)
+        return lines_shown, {index: first + line for index, line in firsts.items()}, listed, band
 
     def _listed_covers(self) -> tuple[int | None, ...]:
         if self._tab != _Tab.PROGRESS or self._history_open or self._retry is not None:

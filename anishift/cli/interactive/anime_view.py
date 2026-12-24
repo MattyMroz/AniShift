@@ -346,7 +346,7 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
     fixed: int | None = _filled(snapshot, width, rows)[0] if snapshot.fill else None
     if query:
         fixed = max(min((rows - len(keys) - 1) // 2 - heading, rows - FOOTER_ROWS - height), 0)
-    start, band = cover_block(
+    start, content, band = cover_block(
         rows - len(keys),
         context,
         height - context,
@@ -358,7 +358,7 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
     if band is None:
         span = None
         snapshot = replace(snapshot, cover=None)
-    canvas.top = start + heading
+    canvas.top = content + heading - context
     if not query:
         status: Text = snapshot.subheading or Text(snapshot.global_status, _COLORS[snapshot.status_kind])
         canvas.center(start + context - 1, status, selectable=True, span=span)
@@ -388,14 +388,19 @@ def cover_block(  # noqa: PLR0913
     bottom: int,
     ceiling: int | None = None,
     fixed: int | None = None,
-) -> tuple[int, range | None]:
-    """Return the first row of *prefix* rows over *content* rows centered in *area*, and the slot band if it fits."""
+) -> tuple[int, int, range | None]:
+    """Return the first rows of *prefix* and *content* rows, centered in *area*, and the band of the slot if it fits.
+
+    Content lower than the slot stands in the middle of it.
+    """
     if cover is not None:
-        top: int = _block_start(area, prefix + max(content, cover[1]), ceiling, fixed)
-        band: range = range(top + prefix, bottom)
-        if len(band) >= cover[1]:
-            return top, band
-    return _block_start(area, prefix + content, ceiling, fixed), None
+        height: int = max(content, cover[1])
+        top: int = _block_start(area, prefix + height, ceiling, fixed)
+        band: range = range(top + prefix, top + prefix + height)
+        if top + prefix + cover[1] <= bottom:
+            return top, band.start + (height - content) // 2, band
+    start: int = _block_start(area, prefix + content, ceiling, fixed)
+    return start, start + prefix, None
 
 
 def _block_start(area: int, height: int, ceiling: int | None, fixed: int | None) -> int:
@@ -413,6 +418,9 @@ def _query(canvas: _Canvas, snapshot: AnimeSnapshot) -> None:
     prompt: Text = Text(f"{POINTER} ", "brand_accent" if snapshot.query_focused else "gray")
     canvas.write(canvas.top, left, prompt, selectable=False)
     canvas.write(canvas.top, left + 2, (snapshot.rendered_field or Text(snapshot.field)).copy(), selectable=True)
+    below: int = canvas.top + _QUERY_HEADING_ROWS
+    if snapshot.subheading is not None and below < _footer_top(canvas, snapshot):
+        canvas.center(below, snapshot.subheading)
 
 
 def _list(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int) -> int:

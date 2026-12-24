@@ -1966,8 +1966,7 @@ class SettingsController:
         body_rows: int = option_rows + int(has_above) + int(has_below) + int(back is not None) + 4 + _STATUS_ROWS
         left: int = _menu_left_padding(columns, visible if back is None else (*visible, back))
         content: Text = Text("\n" * max((max(rows - 1, 1) - body_rows) // 2, 0))
-        content.append(" " * left)
-        content.append_text(mark_inert(Text(_truncate_right(title, max(columns - left, 1)), style="white_bold")))
+        content.append_text(mark_inert(_centered_title(title, columns)))
         content.append("\n\n")
         if has_above:
             content.append(" " * left)
@@ -2038,8 +2037,7 @@ class SettingsController:
         )
         left: int = _menu_left_padding(columns, (*labels, *actions))
         content: Text = Text("\n" * max((max(rows - 1, 1) - body_rows) // 2, 0))
-        content.append(" " * left)
-        content.append("WYNIK", style="white_bold")
+        content.append_text(_centered_title("WYNIK", columns))
         content.append("\n\n")
         if has_above:
             content.append(" " * left + "↑ więcej\n", style="gray")
@@ -2088,8 +2086,7 @@ class SettingsController:
         width: int = max([len(editor.title), *(len(option.label) + 4 for option in visible)], default=20)
         left: int = max((columns - min(width, columns)) // 2, 0)
         content: Text = Text("\n" * max((max(rows - 1, 1) - body_rows) // 2, 0))
-        content.append(" " * left)
-        content.append(_truncate_right(editor.title, max(columns - left, 1)), style="white_bold")
+        content.append_text(_centered_title(editor.title, columns))
         content.append("\n\n")
         if editor.options:
             if has_above:
@@ -2367,6 +2364,12 @@ def _scope_title(scope: str) -> str:
     if scope == _VOICES_SCOPE:
         return _VOICES_TITLE
     return _menu_title(_Category(scope), None)
+
+
+def _centered_title(title: str, columns: int) -> Text:
+    shown: Text = Text(_truncate_right(title, max(columns, 1)), style="white_bold")
+    shown.pad_left((columns - shown.cell_len) // 2)
+    return shown
 
 
 def _menu_left_padding(columns: int, items: tuple[_MenuItem, ...]) -> int:

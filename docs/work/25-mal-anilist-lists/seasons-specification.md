@@ -19,7 +19,8 @@ Najważniejsze: okładka i zwiastun pod ręką, bo po nich wybiera. Opisów nie 
 
 ## Wymagania
 
-- **S1. Wejście.** W zakładce Anime `↓` w pustym polu szukania albo kliknięcie `↓ sezon` w stopce otwiera sezon. Gdy w polu
+- **S1. Wejście.** Pod pustym polem szukania w zakładce Anime stoi linia `↓ Sezony: Zima 2027` z sezonem, który się otworzy.
+  `↓` albo kliknięcie tej linii lub `↓ sezon` w stopce otwiera sezon. Gdy w polu
   jest tekst, `↓` działa jak dotąd. `Esc` wraca do pola, `/` też, żeby od razu szukać.
 - **S2. Który sezon.** Pierwszy raz otwiera się sezon trwający, a w ostatnich 3 tygodniach przed następnym ten następny,
   bo wtedy właściciel wybiera nowości. Potem wraca ostatnio oglądany w tym uruchomieniu panelu.

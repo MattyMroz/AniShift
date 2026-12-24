@@ -1373,7 +1373,8 @@ class AnimeController:
     def _sync_season(self) -> None:
         shown: bool = self._screen is _Screen.SEASON and not self._details_open
         self._view.heading = self._season.heading() if shown else None
-        self._view.subheading = self._season.subheading(self._columns) if shown else None
+        entry: Text | None = self._season.entry() if self._offers_season() else None
+        self._view.subheading = self._season.subheading(self._columns) if shown else entry
         names: tuple[str, ...] = self._columns_chosen.names(SEASON_CHOICE)
         self._view.columns = names if shown else None
         self._view.widths = self._season.widths(table_of(AnimeScreen.SEASON, names)) if shown else ()

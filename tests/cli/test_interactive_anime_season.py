@@ -274,9 +274,18 @@ def test_a_click_on_the_footer_opens_the_season(panel: StateController) -> None:
     assert _anime(panel)._screen is _Screen.SEASON
 
 
+def test_the_empty_field_names_the_season_a_click_opens_and_later_the_one_seen_last(panel: StateController) -> None:
+    assert _click(panel, "↓ Sezony: Jesień 2026").key == "down"
+    assert _anime(panel)._screen is _Screen.SEASON
+    _press(panel, "right", "escape")
+
+    assert "↓ Sezony: Zima 2027" in _frame(panel)
+
+
 def test_down_over_a_typed_text_does_what_it_did(panel: StateController, owner: _Owner) -> None:
     _press(panel, "text:kuroi", "down")
 
+    assert "↓ Sezony" not in _frame(panel)
     assert _anime(panel)._screen is _Screen.QUERY
     assert _anime(panel)._query == "kuroi"
     assert "↓ sezon" not in _frame(panel)

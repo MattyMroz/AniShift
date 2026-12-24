@@ -24,6 +24,7 @@ from anishift.cli.interactive.anime_season_view import (
     SeasonOrder,
     column_widths,
     order_line,
+    season_entry,
     season_heading,
     season_rows,
 )
@@ -418,6 +419,10 @@ class SeasonView:
             self._tell(_NO_BROWSER)
 
     # ── Frame ─────────────────────────────────────────────────────────────────
+
+    def entry(self) -> Text:
+        """Return the line of the search screen that opens the season shown last, at first the one *open* takes."""
+        return season_entry(self.season or opening_season(self._today()))
 
     def heading(self) -> Text | None:
         """Return the line with the shown season between its neighbours."""

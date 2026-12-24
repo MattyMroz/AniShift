@@ -249,19 +249,27 @@ def test_slot_sticks_to_the_bottom_on_the_last_row(panel: tuple[StateController,
     assert anchor[0] + _BOX[1] - 1 == _row_of(frame, "Show 39")
 
 
-def test_short_list_slot_hangs_from_the_column_header_and_never_above_it(
-    panel: tuple[StateController, _Covers],
+@pytest.mark.parametrize("count", [1, 3, 7, 10])
+def test_a_table_lower_than_the_cover_stands_in_the_middle_of_it_and_no_cursor_moves_either(
+    panel: tuple[StateController, _Covers], count: int
 ) -> None:
     controller, _covers = panel
-    _subscriptions(controller, 3)
-    controller.handle_key("down")
+    _subscriptions(controller, count)
+    places: set[tuple[tuple[int, int] | None, int]] = set()
+    frame: str = ""
+    for key in ("home", "end"):
+        controller.handle_key(key)
+        frame = controller.render(120, 40).plain
+        places.add((_anchor(frame), _row_of(frame, "Tytuł")))
 
-    frame: str = controller.render(120, 30).plain
-    anchor: tuple[int, int] | None = _anchor(frame)
-
+    ((anchor, header),) = places
     assert anchor is not None
-    assert anchor[0] == _row_of(frame, "Tytuł")
+    above: int = header - anchor[0]
+    below: int = anchor[0] + _BOX[1] - _row_of(frame, f"Show {count - 1:02}") - 1
+    assert 0 <= below - above <= 1
     assert anchor[0] + _BOX[1] <= _row_of(frame, "Esc wróć")
+    controller._covers = None
+    assert abs(_row_of(controller.render(120, 40).plain, "Tytuł") - header) <= 1
 
 
 def test_hovered_row_moves_the_slot_and_the_cover(panel: tuple[StateController, _Covers]) -> None:
@@ -716,7 +724,7 @@ def test_one_title_with_one_episode_and_a_long_name_keeps_its_slot(panel: tuple[
     anchor: tuple[int, int] | None = _anchor(frame)
 
     assert anchor is not None
-    assert anchor[0] == _row_of(frame, "Tytuł")
+    assert anchor[0] + (_BOX[1] - 1) // 2 == _row_of(frame, "Tytuł") + 1
     assert anchor[0] + _BOX[1] <= _row_of(frame, "Esc wróć")
     assert controller.cover() is not None
 
@@ -754,7 +762,7 @@ def test_subscription_episodes_keep_crumbs_and_summary_out_of_the_slot_and_cente
     header: int = _row_of(frame, "Tytuł")
 
     assert anchor is not None
-    assert anchor[0] == header
+    assert anchor[0] + (_BOX[1] - 4) // 2 == header
     assert crumbs < summary < anchor[0]
     assert _anchor("\n".join(_subscription_episodes(2, columns))) == anchor
     right: int = max(len(line.rstrip()) for line in lines[header : header + 4])
