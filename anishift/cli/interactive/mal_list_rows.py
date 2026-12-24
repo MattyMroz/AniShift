@@ -237,8 +237,10 @@ class KindView:
         self.choose(filters[(filters.index(self.filter) + 1) % len(filters)])
 
     def sort(self, order: ListOrder) -> None:
-        """Show the entries in *order*."""
-        self.order = order
+        """Show the entries in another *order* from its top."""
+        if order is not self.order:
+            self.order = order
+            self.to_top()
         self.settle()
 
     def open_search(self, text: str) -> Found:

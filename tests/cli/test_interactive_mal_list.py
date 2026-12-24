@@ -347,6 +347,14 @@ def test_the_chosen_order_sorts_the_entries_and_is_named_above_them(
     assert f"Sortowanie: {label}" in _frame(panel)
 
 
+def test_another_order_shows_its_top_and_the_same_one_keeps_the_place(panel: StateController) -> None:
+    _keys(panel, "down", "down", "text:t", "enter")
+    assert panel._mal._view.cursor == 2
+
+    _sort(panel, ListOrder.SCORE)
+    assert panel._mal._view.cursor == 0
+
+
 def test_t_opens_every_order_with_the_current_one_marked_under_the_cursor(panel: StateController) -> None:
     _sort(panel, ListOrder.SCORE)
     _keys(panel, "text:t")
