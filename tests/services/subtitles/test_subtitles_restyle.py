@@ -8,6 +8,7 @@ import pytest
 from pysubs2 import Alignment, Color, SSAEvent, SSAFile, SSAStyle
 
 from anishift.errors import ErrorCode
+from anishift.services.fonts import FontIndex
 from anishift.services.subtitles.errors import SubtitleError
 from anishift.services.subtitles.restyle import (
     DialogueFont,
@@ -404,6 +405,36 @@ def test_restyle_signs_keeps_drawings_and_karaoke_in_their_style() -> None:
     _, clones = restyle_signs(subs, _SIGN_DECISIONS, _FONT)
 
     assert not {1, 2} & clones.keys()
+
+
+@pytest.mark.unit
+@_needs_fonts
+@pytest.mark.parametrize(
+    ("family", "attached", "style", "kept"),
+    [
+        ("Times New Roman", True, "Sign", True),
+        ("Times New Roman", False, "Sign", False),
+        ("Arial", True, "Sign", False),
+        ("Times New Roman", True, "Song", False),
+    ],
+)
+def test_restyle_signs_keeps_only_an_attached_font_of_another_kind_outside_songs(
+    family: str, attached: bool, style: str, kept: bool
+) -> None:
+    files: tuple[Path, ...] = tuple(_SYSTEM_FONTS / name for name in ("arial.ttf", "times.ttf"))
+    subs: SSAFile = SSAFile()
+    subs.styles[style] = SSAStyle(fontname=family)
+    subs.events.append(SSAEvent(end=1000, style=style, text="Shop"))
+
+    _, clones = restyle_signs(
+        subs,
+        ("displayed",),
+        DialogueFont("Arial", (_SYSTEM_FONTS / "arialbd.ttf",)),
+        index=FontIndex.build(files, ()),
+        attached=frozenset(files) if attached else frozenset(),
+    )
+
+    assert (0 not in clones) == kept
 
 
 @pytest.mark.unit
