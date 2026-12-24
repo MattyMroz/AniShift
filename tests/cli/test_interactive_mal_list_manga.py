@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from functools import partial
@@ -363,7 +364,7 @@ def test_the_orders_of_manga_leave_the_season_out(panel: StateController) -> Non
     frame: str = _frame(panel)
 
     assert "SORTOWANIE: MANGI" in frame
-    assert [line.split("] ")[1].strip() for line in frame.splitlines() if "[ ]" in line or "[x]" in line] == [
+    assert [re.split("[●○] ", line)[1].strip() for line in frame.splitlines() if re.search("[●○] ", line)] == [
         "domyślne",
         "tytuł",
         "ocena",

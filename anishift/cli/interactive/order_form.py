@@ -54,4 +54,5 @@ class OrderForm:
 
 def render_orders(form: OrderForm, columns: int, rows: int) -> Text:
     """Paint every order of *form* in one centered block."""
-    return paint_choices(f"SORTOWANIE: {form.name}", form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows)
+    title: str = f"SORTOWANIE: {form.name}"
+    return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=True)

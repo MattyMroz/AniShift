@@ -178,21 +178,30 @@ def paint_form(  # noqa: PLR0913, PLR0917
     return with_footer(content, footer, columns, rows)
 
 
-def _painted_choice(label: str, click_key: str, *, chosen: bool, pointed: bool) -> Text:
+def _painted_choice(label: str, click_key: str, marks: tuple[str, str], *, chosen: bool, pointed: bool) -> Text:
     line: Text = mark_inert(Text(f"{POINTER} " if pointed else "  ", style="brand_accent"))
     start: int = len(line)
-    line.append("[x]" if chosen else "[ ]", style="brand_accent" if chosen else "gray")
+    line.append(marks[0] if chosen else marks[1], style="brand_accent" if chosen else "gray")
     line.append(f" {label}", style="brand_accent" if pointed else "white_bold")
     mark_target(line, start, len(line), Click(ClickKind.KEY, key=click_key))
     return line
 
 
 def paint_choices(  # noqa: PLR0913, PLR0917
-    title: str, choices: Sequence[tuple[str, bool]], pointed: int, click_key: str, hint: str, columns: int, rows: int
+    title: str,
+    choices: Sequence[tuple[str, bool]],
+    pointed: int,
+    click_key: str,
+    hint: str,
+    columns: int,
+    rows: int,
+    *,
+    exclusive: bool,
 ) -> Text:
-    """Paint one marked row for each of *choices*, which a click names with *click_key* and its number."""
+    """Paint one row for each of *choices*, named by *click_key* and its number; *exclusive* ones get a round mark."""
+    marks: tuple[str, str] = ("●", "○") if exclusive else ("[x]", "[ ]")
     painted: list[list[Text]] = [
-        [_painted_choice(label, f"{click_key}{index}", chosen=chosen, pointed=index == pointed)]
+        [_painted_choice(label, f"{click_key}{index}", marks, chosen=chosen, pointed=index == pointed)]
         for index, (label, chosen) in enumerate(choices)
     ]
     width: int = max(line.cell_len for (line,) in painted)

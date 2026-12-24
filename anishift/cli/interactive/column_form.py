@@ -153,4 +153,5 @@ class ColumnForm:
 
 def render_columns(form: ColumnForm, columns: int, rows: int) -> Text:
     """Paint every column of *form* in one centered block, which no change of a mark or of the order moves."""
-    return paint_choices(f"KOLUMNY: {form.choice.name}", form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows)
+    title: str = f"KOLUMNY: {form.choice.name}"
+    return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=False)
