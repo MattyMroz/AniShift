@@ -43,6 +43,15 @@ def _songs(content: str) -> list[tuple[int, int, str, str]]:
     ]
 
 
+@pytest.mark.parametrize(("header", "blur"), [("", r"\blur9\1a"), ("LayoutResY: 360\n", r"\blur3\1a")])
+def test_with_songs_counts_the_blur_in_the_layout_or_picture_height(header: str, blur: str) -> None:
+    episode: str = _EPISODE.replace("PlayResY: 360\n", f"PlayResY: 360\n{header}")
+
+    changed, _ = with_songs(episode, [_line(5)], None)
+
+    assert rf"\bord3{blur}" in changed
+
+
 @pytest.mark.parametrize("ending", ["\n", "\r\n"])
 def test_with_songs_adds_lines_without_changing_any_other_byte(ending: str) -> None:
     episode: str = _EPISODE.replace("\n", ending)

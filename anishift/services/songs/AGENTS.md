@@ -17,6 +17,7 @@ Polskie napisy openingów, endingów i piosenek w scenach: tekst z czasami i nag
 ## Pułapki
 
 - Czas śpiewu stoi w liniach `Comment` z efektem `karaoke`; gotowe linie `Dialogue` pojawiają się do 0,9 s wcześniej. Sylaby bez liter tylko przesuwają następne.
+- libass liczy `\blur` w pikselach `LayoutResY`, a bez tego nagłówka w pikselach filmu, nie skryptu, więc rozmycie skaluje `Frame.blurred`, a resztę rozmiarów `Frame.scaled`.
 - Piosenka zapisana w pliku sezonu nie jest więcej pobierana ani tłumaczona, bo właściciel poprawia w tym pliku przekład (`polish`) i barwy.
 - Nagranie pobierasz częściami po `MAX_BODY_BYTES`, bo `RequestControl` odrzuca większą odpowiedź.
 - `ShownLine.syllables` to sylaby oryginału w czasie odcinka; ich liczba nie zgadza się z sylabami polskiej linii.

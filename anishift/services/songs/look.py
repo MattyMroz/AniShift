@@ -10,15 +10,15 @@ from pysubs2 import Alignment, Color, SSAEvent, SSAStyle
 from anishift.services.songs.types import ShownLine, SongColors
 from anishift.services.subtitles import SONG_STYLE
 
-__all__ = ["Frame", "render", "song_styles", "words_at_rest"]
+__all__ = ["BASE_HEIGHT", "Frame", "render", "song_styles", "words_at_rest"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 _FONT: Final[str] = "Candara"
 """Windows font with all Polish letters."""
 
-_BASE_HEIGHT: Final[int] = 1080
-"""Canvas height all sizes below are given for."""
+BASE_HEIGHT: Final[int] = 1080
+"""Canvas and picture height all sizes below are given for."""
 
 _FONT_SIZE: Final[float] = 76.0
 """Letter size."""
@@ -33,7 +33,7 @@ _OUTLINE_WIDTH: Final[float] = 3.0
 """Width of the dark letter outline."""
 
 _GLOW_WIDTH: Final[float] = 9.0
-"""Width of the glow behind the letters."""
+"""Width and softness of the glow behind the letters."""
 
 _FADE: Final[str] = r"\fad(220,260)"
 """Fade in and out of a line in milliseconds."""
@@ -44,14 +44,19 @@ _FADE: Final[str] = r"\fad(220,260)"
 
 @dataclass(frozen=True, slots=True)
 class Frame:
-    """Script canvas of the subtitle file, in script pixels."""
+    """Script canvas of the subtitle file, in script pixels, and the picture height in which libass counts blur."""
 
     width: int
     height: int
+    blur_height: int = BASE_HEIGHT
 
     def scaled(self, size: float) -> float:
         """Return a size given for a canvas 1080 pixels high in pixels of this canvas."""
-        return round(size * self.height / _BASE_HEIGHT, 2)
+        return round(size * self.height / BASE_HEIGHT, 2)
+
+    def blurred(self, size: float) -> float:
+        """Return the value of the blur tag that looks as this one does in a picture 1080 pixels high."""
+        return round(size * self.blur_height / BASE_HEIGHT, 2)
 
 
 # ── Drawing ───────────────────────────────────────────────────────────────────
@@ -87,8 +92,8 @@ def render(line: ShownLine, palette: SongColors, frame: Frame) -> list[SSAEvent]
     letters: SSAEvent = words_at_rest(line, frame)
     glow: SSAEvent = letters.copy()
     glow.layer = 0
-    width: float = frame.scaled(_GLOW_WIDTH)
-    glow.text = rf"{{{_FADE}\bord{width:g}\blur{width:g}\1a&HFF&\3a&H30&\3c{_ass_color(palette.glow)}}}{letters.text}"
+    size: str = rf"\bord{frame.scaled(_GLOW_WIDTH):g}\blur{frame.blurred(_GLOW_WIDTH):g}"
+    glow.text = rf"{{{_FADE}{size}\1a&HFF&\3a&H30&\3c{_ass_color(palette.glow)}}}{letters.text}"
     letters.text = rf"{{{_FADE}\3c{_ass_color(palette.outline)}}}{letters.text}"
     return [glow, letters]
 

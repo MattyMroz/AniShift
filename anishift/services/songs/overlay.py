@@ -11,7 +11,7 @@ from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
 from anishift.services.fonts import FontIndex
 from anishift.services.songs.errors import SongFileError
-from anishift.services.songs.look import Frame, render, song_styles, words_at_rest
+from anishift.services.songs.look import BASE_HEIGHT, Frame, render, song_styles, words_at_rest
 from anishift.services.songs.types import ShownLine
 from anishift.services.subtitles import is_drawing, is_song_style
 from anishift.services.subtitles.classifier import sung
@@ -66,8 +66,7 @@ def with_songs(content: str, lines: Sequence[ShownLine], fonts: FontIndex | None
     """Return the file text with these song lines instead of its old ones, and how many of them fit."""
     plain: str = without_songs(content)
     subs: SSAFile = _parsed(plain)
-    canvas: RenderProfile = RenderProfile.from_subs(subs, None)
-    frame: Frame = Frame(canvas.play_res_x, canvas.play_res_y)
+    frame: Frame = _frame(subs)
     styles: dict[str, SSAStyle] = song_styles(frame)
     subs.styles.update(styles)
     shown: list[ShownLine] = _free_lines(lines, subs.events, RenderProfile.from_subs(subs, fonts), frame)
@@ -105,6 +104,16 @@ def _insert(rows: list[str], added: Sequence[str], kinds: tuple[str, ...]) -> No
             return
     message: str = "Subtitle file has another field order than AniShift writes"
     raise SongFileError(message)
+
+
+def _frame(subs: SSAFile) -> Frame:
+    canvas: RenderProfile = RenderProfile.from_subs(subs, None)
+    layout_height: str = subs.info.get("LayoutResY", "").strip()
+    return Frame(
+        canvas.play_res_x,
+        canvas.play_res_y,
+        int(layout_height) if layout_height.isdecimal() and int(layout_height) else BASE_HEIGHT,
+    )
 
 
 def _parsed(content: str) -> SSAFile:
