@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final, cast
 
@@ -21,6 +22,7 @@ from test_interactive_mal_list import (
     _shows,
     _sort,
     _under_the_table,
+    _with_covers,
 )
 
 from anishift.application import decode_view, encode_view
@@ -37,9 +39,11 @@ from anishift.application.mal_list.types import (
     NoticeCode,
 )
 from anishift.cli.interactive.actions import footer_segments, pack_footer
+from anishift.cli.interactive.covers import cover_box
 from anishift.cli.interactive.mal_list import MalAccount, MalListTab
 from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, found_actions, list_actions
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import _AUTOMATION_KEY, StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
@@ -774,25 +778,76 @@ def _chosen(controller: StateController) -> list[str]:
 def _click(controller: StateController, label: str, target: str, columns: int = 120) -> None:
     frame: Text = controller.render(columns, 32)
     lines: list[str] = frame.plain.splitlines()
-    row: int = next(index for index, line in enumerate(lines) if f" {label} " in line)
+    named: int = next(index for index, line in enumerate(lines) if line.strip(f" {POINTER}").startswith(label))
+    row: int = next(index for index in range(named, len(lines)) if target in lines[index])
     click: Click = click_at(frame, TextPoint(row, lines[row].index(target)))
     assert click.kind is ClickKind.KEY
     controller.handle_key(click.key)
 
 
-def test_the_form_shows_every_choice_in_one_column_and_lights_the_chosen_ones(panel: StateController) -> None:
+def test_the_form_centers_every_choice_under_its_name_and_lights_the_chosen_ones(panel: StateController) -> None:
     _on(panel, "Alpha")
     panel.handle_key("enter")
 
     assert _block(panel, 120) == [
         " " * 57 + "Alpha",
-        " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
-        " " * 29 + "Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
-        " " * 29 + "Odcinki   \u2212  2/13 +",
+        " " * 55 + f"{POINTER} Status",
+        " " * 33 + "Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
+        " " * 57 + "Ocena",
+        " " * 37 + "brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
+        " " * 56 + "Odcinki",
+        " " * 55 + "\u2212  2/13 +",
+    ]
+    lines: list[str] = _frame(panel).splitlines()
+    assert [lines[index - 1].strip() for index, line in enumerate(lines) if line.strip() in {"Ocena", "Odcinki"}] == [
+        "",
+        "",
     ]
     assert _chosen(panel) == [POINTER, "Status", "Oglądam", "8", "2/13"]
     assert "↑↓ wybierz · ←→ zmień · cyfry wpisz · Backspace kasuj · Esc zapisz i wróć" in _frame(panel)
     assert panel.cover() is None
+
+
+def _pictured(controller: StateController, owner: _Editing, directory: Path) -> None:
+    owner.entries = tuple(
+        replace(row, title=replace(row.title, picture_url=f"https://cdn.myanimelist.net/{row.title.mal_id}.jpg"))
+        for row in owner.entries
+    )
+    _with_covers(controller, owner, directory)
+    _frame(controller)
+
+
+@pytest.mark.parametrize(("columns", "rows", "slot"), [(120, 32, 13), (90, 24, 13), (90, 18, 9), (70, 32, 0)])
+def test_the_form_keeps_the_cover_of_its_title_beside_the_choices(  # noqa: PLR0913, PLR0917
+    panel: StateController, owner: _Editing, tmp_path: Path, columns: int, rows: int, slot: int
+) -> None:
+    _pictured(panel, owner, tmp_path)
+    _on(panel, "Bravo")
+    panel.handle_key("enter")
+    _frame(panel, columns, rows)
+    lines: list[str] = _frame(panel, columns, rows).splitlines()
+    choices: str = next(line for line in lines if "Obejrzane" in line)
+
+    assert panel._mal._cover_id == (2 if slot else None)
+    if not slot:
+        assert all(NATIVE_IMAGE_ANCHOR not in line for line in lines)
+        return
+    top, margin = next(
+        (row, line.index(NATIVE_IMAGE_ANCHOR)) for row, line in enumerate(lines) if NATIVE_IMAGE_ANCHOR in line
+    )
+    assert choices.index("Oglądam") >= margin + cover_box((10, 20), slot)[0]
+    assert len(choices.rstrip()) < columns
+    assert top + slot <= next(index for index, line in enumerate(lines) if "wybierz" in line)
+
+
+def test_a_form_of_several_entries_shows_no_cover(panel: StateController, owner: _Editing, tmp_path: Path) -> None:
+    _pictured(panel, owner, tmp_path)
+    _on(panel, "Alpha")
+    _keys(panel, "space", "down", "space", "enter")
+    _frame(panel)
+
+    assert NATIVE_IMAGE_ANCHOR not in _frame(panel)
+    assert panel._mal._cover_id is None
 
 
 @pytest.mark.parametrize("columns", [120, 80, 60, 50])

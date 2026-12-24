@@ -85,21 +85,28 @@ wierszu pod kursorem.
 - **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat i formularz podają samą liczbę, bez opisu, bo ocena jest
   właściciela.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
-- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Każdy wiersz pokazuje naraz wszystkie
-  możliwości, a wybrana jest niebieska:
+- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Pod podkreśloną nazwą pola stoją naraz
+  wszystkie możliwości, a wybrana jest niebieska. Z boku cały czas stoi okładka tytułu, żeby było widać, co się ocenia:
 
   ```text
-                   The Apothecary Diaries Season 3
-
-  ❯ Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
-    Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
-    Odcinki   −  0/12 +
+  ┌─────────┐          The Apothecary Diaries Season 3
+  │         │
+  │         │                     ❯ Status
+  │         │  Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
+  │ okładka │
+  │         │                       Ocena
+  │         │      brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
+  │         │
+  │         │                      Odcinki
+  └─────────┘                     −  0/12 +
   ```
 
-  `↑↓` wybiera wiersz, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Tytuł i blok stoją na środku i
-  żadna zmiana wartości go nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. W wąskim oknie możliwości
-  łamią się pod swoją kolumną, a gdy brakuje wierszy, widać samą wybraną; w najniższym oknie tylko tyle wierszy, ile się
-  mieści, zawsze z wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
+  `↑↓` wybiera pole, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Tytuł, nazwy i
+  możliwości stoją na jednej osi i żadna zmiana wartości ich nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie
+  cyfry. Okładka bierze największy rozmiar z Listy, który się mieści; znika, gdy obok niej nie zmieszczą się możliwości,
+  oraz przy kilku zaznaczonych wpisach. Tak samo wygląda formularz otwarty w zakładce Anime (W29). W wąskim oknie
+  możliwości łamią się pod nazwą. W niskim znikają odstępy, potem widać samą wybraną wartość obok nazwy, a w najniższym
+  tylko tyle pól, ile się mieści, zawsze z wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
   `M`, `U`) w formularzu nie działają; kliknięcie w zakładkę działa.
   - Zapis jest automatyczny: wyjście z formularza zapisuje to, co widać. Tak działa `Esc` i `Enter`, zmiana zakładki,
     wyjście z panelu i zamknięcie okna przez program. Jeden formularz to jedna zmiana na MAL i jedno `Ctrl+Z`; wartości

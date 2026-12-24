@@ -40,6 +40,7 @@ from anishift.cli.interactive.mal_list_edit import (
     RATE_HINT,
     Action,
     EntryForm,
+    FormPainted,
     Message,
     Operation,
     Question,
@@ -588,6 +589,7 @@ class MalListTab:
         self._seen: int | None = None
         self._pressed: tuple[str, float] = ("", 0.0)
         self._cover_id: int | None = None
+        self._cover_kind: MalKind = MalKind.ANIME
         self._filled_filter: ListFilter | None = None
         self._filled_rows: Mapping[int, ListRow] | None = None
         self._working: bool = False
@@ -1676,9 +1678,7 @@ class MalListTab:
             sentence: Message | None = self._speech.current()
             shown: str = notice if sentence is None else sentence.fitted(max(columns - 4, 1))
             if self._form is not None:
-                self._cover_id = None
-                asking: bool = self._speech.question is not None
-                painted_text: Text = render_form(self._form, columns, rows + 1, shown, asking=asking)
+                painted_text: Text = self._form_body(self._form, columns, rows + 1, shown)
             elif self._orders is not None:
                 self._cover_id = None
                 painted_text = render_orders(self._orders, columns, rows + 1)
@@ -1688,7 +1688,7 @@ class MalListTab:
                 painted: ListPainted = render_list(model, columns, rows, now.timestamp())
                 self._view.offset = painted.offset
                 self._view.visible = max(painted.visible, 1)
-                self._cover_id = painted.cover_id
+                self._cover_id, self._cover_kind = painted.cover_id, self._view.kind
                 store: CoverStore | None = self._covers.get(self._view.kind)
                 if store is not None and painted.cover_rows:
                     store.images.resize(painted.cover_rows)
@@ -1696,6 +1696,22 @@ class MalListTab:
                 painted_text = painted.text
             self._note_painted()
         return painted_text
+
+    def _form_body(self, form: EntryForm, columns: int, rows: int, message: str) -> Text:
+        title: MalTitle = form.rows[0].title
+        store: CoverStore | None = self._covers.get(title.kind) if len(form.rows) == 1 else None
+        stored: bool = store is not None and title.mal_id in self._fetchers[title.kind].stored()
+        boxes: tuple[tuple[int, int], ...] = ()
+        if store is not None and (stored or title.picture_url):
+            boxes = store.images.boxes()
+        asking: bool = self._speech.question is not None
+        painted: FormPainted = render_form(form, columns, rows, message, boxes, asking=asking)
+        self._cover_id, self._cover_kind = title.mal_id if stored and painted.cover_rows else None, title.kind
+        if store is not None and painted.cover_rows:
+            store.images.resize(painted.cover_rows)
+            self._fetchers[title.kind].want(_addresses([title]))
+            store.images.prepare([title.mal_id] if stored else [])
+        return painted.text
 
     def _note_painted(self) -> None:
         seen: int | None = self._speech.painted()
@@ -1778,10 +1794,10 @@ class MalListTab:
         store.images.prepare(title.mal_id for title in titles if title.mal_id in stored)
 
     def cover(self) -> NativeImage | None:
-        """Return the cover of the followed row, or ``None`` while it is missing."""
+        """Return the cover of the followed row or of the edited title, or ``None`` while it is missing."""
         with self._lock:
             mal_id: int | None = self._cover_id
-            store: CoverStore | None = self._covers.get(self._view.kind)
+            store: CoverStore | None = self._covers.get(self._cover_kind)
         return None if store is None or mal_id is None else store.images.image(mal_id)
 
     def _empty_text(self) -> str:

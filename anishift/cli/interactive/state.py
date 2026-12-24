@@ -2089,7 +2089,7 @@ class StateController:
 
     def cover(self) -> NativeImage | None:
         """Return the cover of the row the last frame placed beside its table, or None without a slot."""
-        if self._tab == _Tab.LIST:
+        if self._shows_list:
             covered: bool = self._help or self._log is not None or self._columns_form is not None
             return None if covered else self._mal.cover()
         anilist_id: int | None = self._cover_id

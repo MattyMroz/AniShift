@@ -160,17 +160,18 @@ def paint_form(  # noqa: PLR0913, PLR0917
     painted_rows: Sequence[Sequence[Text]],
     pointed: int,
     left: int,
+    width: int,
     footer: Sequence[str | Text],
     columns: int,
     rows: int,
 ) -> Text:
-    """Center *title* over a form of *painted_rows* at *left*; a low window gets only the rows up to *pointed*."""
+    """Center *title* over *painted_rows*, *width* cells at *left*; a low window gets only the rows up to *pointed*."""
     mark_inert(title)
     budget: int = rows - len(footer) - 1
     block: list[Text] = _fitted_block(title, painted_rows, budget, pointed)
     content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
     for line in block:
-        indent: int = (columns - title.cell_len) // 2 if line is title else left
+        indent: int = max(left + (width - title.cell_len) // 2, 1) if line is title else left
         line.truncate(max(columns - indent - 1, 1))
         line.pad_left(indent)
         content.append_text(line)
@@ -207,7 +208,7 @@ def paint_choices(  # noqa: PLR0913, PLR0917
     width: int = max(line.cell_len for (line,) in painted)
     hints: tuple[str, ...] = pack_keys((hint,), max(columns - 2, 1))
     left: int = max((columns - width) // 2, 1)
-    return paint_form(Text(title, style="white_bold"), painted, pointed, left, ("", *hints), columns, rows)
+    return paint_form(Text(title, style="white_bold"), painted, pointed, left, width, ("", *hints), columns, rows)
 
 
 def with_footer(content: Text, hints: Sequence[str | Text], columns: int, rows: int) -> Text:
