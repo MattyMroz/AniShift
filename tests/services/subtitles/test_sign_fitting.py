@@ -376,19 +376,34 @@ def test_box_drawn_under_a_sign_grows_to_hold_the_longer_translation() -> None:
 
 
 @pytest.mark.unit
-def test_text_shorter_than_the_source_stands_in_the_middle_of_its_box() -> None:
-    box: str = r"{\an7\pos(500,100)\p1}m 0 0 l 400 0 400 100 0 100"
+def test_a_grown_box_keeps_the_corner_its_points_start_from() -> None:
+    box: str = r"{\an7\pos(800,80)\p1}m -20 30 l 80 30 80 80 -20 80{\p0}"
     subs, translated, profile = _files(
-        [SSAEvent(text=box, end=1000), SSAEvent(text=r"{\an2\pos(700,190)}Little Brother\Nof Myne", end=1000, layer=1)],
-        [box, r"{\an2\pos(700,190)}Brat Myne"],
-        {"Default": SSAStyle(fontsize=36.0)},
+        [SSAEvent(text=box, end=1000, layer=0), SSAEvent(text=r"{\an5\pos(850,105)}Note", end=1000, layer=1)],
+        [box, r"{\an5\pos(850,105)}Przypis: nie potrafi pływać"],
+        {"Default": SSAStyle(fontsize=40.0)},
         _FULL_HD,
     )
 
     fitted: dict[int, str] = fit_signs(subs, translated, [1], profile, LayoutReport())
+    points: list[float] = [float(point) for point in re.findall(r"-?[0-9.]+", re.sub(r"\{[^}]*\}", "", fitted[0]))]
 
-    assert float(re.search(r"\\pos\(700,([0-9.]+)\)", fitted[1])[1]) < 180  # type: ignore[index]
-    assert 0 not in fitted
+    assert points[:2] == [-20, 30]
+    assert max(points[0::2]) > 80
+    assert fitted[0].endswith(r"{\p0}")
+
+
+@pytest.mark.unit
+def test_a_drawing_followed_by_text_is_left_alone() -> None:
+    box: str = r"{\an7\pos(800,80)\p1}m 0 0 l 100 0 100 50 0 50{\p0}12 34"
+    subs, translated, profile = _files(
+        [SSAEvent(text=box, end=1000, layer=0), SSAEvent(text=r"{\an5\pos(850,105)}Note", end=1000, layer=1)],
+        [box, r"{\an5\pos(850,105)}Przypis: nie potrafi pływać"],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    assert 0 not in fit_signs(subs, translated, [1], profile, LayoutReport())
 
 
 @pytest.mark.unit

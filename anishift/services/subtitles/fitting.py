@@ -104,6 +104,9 @@ _RE_DRAWING_LEVEL: Final[re.Pattern[str]] = re.compile(r"\\p([1-9][0-9]*)")
 _MAX_DRAWING_LEVEL: Final[int] = 31
 """Highest drawing or clip precision level measured, the widest shift libass applies; a higher one is unmeasured."""
 
+_RE_AFTER_DRAWING: Final[re.Pattern[str]] = re.compile(r"\\p0(?![0-9])[^}]*\}[^{]*[^{\s]")
+"""Text written in an event after its drawing, whose digits are no points."""
+
 _RE_ANIMATED: Final[re.Pattern[str]] = re.compile(r"\\(?:move|t)\s*\(")
 """Motion or animation that keeps a drawing from being a still panel."""
 
@@ -112,12 +115,6 @@ _RE_POINT: Final[re.Pattern[str]] = re.compile(r"-?[0-9]+(?:\.[0-9]*)?")
 
 _RE_BLOCK_OR_POINT: Final[re.Pattern[str]] = re.compile(rf"{RE_TAG_BLOCK.pattern}|({_RE_POINT.pattern})")
 """Override block of a drawing, left alone, or one captured coordinate."""
-
-_RE_LOOSE: Final[re.Pattern[str]] = re.compile(r"\\(?:move|org|i?clip|t)\s*\(")
-"""Placement a sign cannot be moved with by its position alone."""
-
-_OFF_BALANCE: Final[tuple[float, float]] = (0.15, 0.4)
-"""Share of the letter size a text stands too high or low on its panel: unseen up to the first, plain from the last."""
 
 _RE_INK: Final[re.Pattern[str]] = re.compile(
     r"\\(alpha|[134]a|bord|shad|r)(?![a-z])\s*(?:&H([0-9A-Fa-f]{1,2})&?|(\d+(?:\.\d*)?|\.\d+))?"
@@ -231,8 +228,7 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
             scale: Scale = Scale(min(item.layout.scale.fx, fx), min(item.layout.scale.fy, fy))
             scene.fitted.update(_texts(item.members, replace(item.layout, scale=scale), profile))
     result: dict[int, str] = {index: scene.fitted.get(index, target[index].text) for index in signs}
-    grown: dict[int, str] = _grown_panels(objects, scene, result)
-    return result | grown | _balanced_texts(scene, result, grown)
+    return result | _grown_panels(objects, scene, result)
 
 
 # ── Panels ────────────────────────────────────────────────────────────────────
@@ -299,53 +295,6 @@ def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int,
     return grown
 
 
-def _balanced_texts(scene: _Scene, texts: Mapping[int, str], grown: Mapping[int, str]) -> dict[int, str]:
-    """Return the texts of panels moved up or down until the space above and below keeps the source proportion."""
-    moved: dict[int, str] = {}
-    for index, drawing in enumerate(scene.target):
-        panel: _Panel | None = _panel(index, drawing, scene.profile) if drawing.type == "Dialogue" else None
-        final: _Panel | None = panel and _panel(
-            index, _with_text(drawing, grown.get(index, drawing.text)), scene.profile
-        )
-        if panel is None or final is None:
-            continue
-        before: dict[int, Rect] = {
-            other: rect
-            for other in texts
-            if scene.target[other].start < drawing.end
-            and drawing.start < scene.target[other].end
-            and not is_drawing(scene.source[other].text)
-            and (rect := _union(screen_rects(scene.source[other], scene.source[other].text, scene.profile))) is not None
-            and _area(_intersection(rect, panel.rect)) >= _PANEL_SHARE * _area(rect)
-        }
-        after: dict[int, str] = {other: texts[other] for other in before}
-        tags: list[str] = ["".join(RE_TAG_BLOCK.findall(text)) for text in after.values()]
-        if not after or any(_RE_LOOSE.search(found) or not _RE_POS.search(found) for found in tags):
-            continue
-        rects: list[Rect] = [
-            rect
-            for other, text in after.items()
-            for rect in screen_rects(_with_text(scene.target[other], text), text, scene.profile)
-        ]
-        source, laid_out = _union(tuple(before.values())), _union(rects)
-        if source is None or laid_out is None:
-            continue
-        above, below = source.top - panel.rect.top, panel.rect.bottom - source.bottom
-        free: float = final.rect.bottom - final.rect.top - (laid_out.bottom - laid_out.top)
-        if min(above, below, free) <= 0:
-            continue
-        shift: float = final.rect.top + free * above / (above + below) - laid_out.top
-        letters: float = min(font_size(scene.target[other], scene.profile) for other in after)
-        off: float = rise(abs(shift) / letters, *_OFF_BALANCE)
-        if off > fall(abs(shift) / letters, *_OFF_BALANCE):
-            moved |= {other: _lowered(text, shift) for other, text in after.items()}
-    return moved
-
-
-def _lowered(text: str, shift: float) -> str:
-    return _RE_POS.sub(lambda found: f"\\pos({found[1]},{float(found[2]) + shift:.3f})", text)
-
-
 def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None:
     style: SSAStyle | None = profile.styles.get(event.style)
     tags: str = "".join(RE_TAG_BLOCK.findall(event.text))
@@ -354,7 +303,7 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
     points: list[float] = [float(point) for point in _RE_POINT.findall(RE_TAG_BLOCK.sub("", event.text))]
     if style is None or position is None or level is None or _RE_ANIMATED.search(tags) or len(points) < 4:  # noqa: PLR2004
         return None
-    if int(level[1]) > _MAX_DRAWING_LEVEL:
+    if int(level[1]) > _MAX_DRAWING_LEVEL or _RE_AFTER_DRAWING.search(event.text):
         return None
     scales: dict[str, float] = {"x": float(style.scalex), "y": float(style.scaley)}
     scales |= {axis: float(value) for axis, value in _RE_AXIS_SCALE.findall(tags)}
