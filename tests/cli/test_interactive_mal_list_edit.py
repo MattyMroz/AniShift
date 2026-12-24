@@ -777,28 +777,29 @@ def _chosen(controller: StateController) -> list[str]:
 
 def _click(controller: StateController, label: str, target: str, columns: int = 120) -> None:
     frame: Text = controller.render(columns, 32)
-    lines: list[str] = frame.plain.splitlines()
-    named: int = next(index for index, line in enumerate(lines) if line.strip(f" {POINTER}").startswith(label))
-    row: int = next(index for index in range(named, len(lines)) if target in lines[index])
-    click: Click = click_at(frame, TextPoint(row, lines[row].index(target)))
-    assert click.kind is ClickKind.KEY
-    controller.handle_key(click.key)
+    field: str = f"mal_form:{tuple(_form(controller)).index(label)}:"
+    keys: list[str] = [
+        click_at(frame, TextPoint(row, line.index(target))).key
+        for row, line in enumerate(frame.plain.splitlines())
+        if target in line
+    ]
+    controller.handle_key(next(key for key in keys if key.startswith(field)))
 
 
-def test_the_form_shows_every_choice_beside_its_name_and_lights_the_chosen_ones(panel: StateController) -> None:
+def test_the_form_shows_every_choice_under_the_panel_title_and_lights_the_chosen_ones(panel: StateController) -> None:
     _on(panel, "Alpha")
     panel.handle_key("enter")
 
     assert _block(panel, 120) == [
         " " * 53 + "Lista \u203a Alpha",
-        " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
-        " " * 29 + "Ocena         brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
-        " " * 29 + "Odcinki" + " " * 25 + "\u2212  2/13 +",
+        " " * 31 + f"{POINTER} Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
+        " " * 37 + "brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
+        " " * 55 + "\u2212  2/13 +",
     ]
     lines: list[str] = _frame(panel).splitlines()
-    fields: list[int] = [index for index, line in enumerate(lines) if line.strip().startswith(("Ocena", "Odcinki"))]
+    fields: list[int] = [index for index, line in enumerate(lines) if "brak · 1" in line or "2/13" in line]
     assert [lines[index - 1].strip() for index in fields] == ["", ""]
-    assert _chosen(panel) == [POINTER, "Status", "Oglądam", "8", "2/13"]
+    assert _chosen(panel) == [POINTER, "Oglądam", "8", "2/13"]
     assert "↑↓ wybierz · ←→ zmień · cyfry wpisz · Backspace kasuj · Esc zapisz i wróć" in _frame(panel)
     assert panel.cover() is None
 
@@ -813,7 +814,7 @@ def _pictured(controller: StateController, owner: _Editing, directory: Path) -> 
 
 
 @pytest.mark.parametrize(
-    ("columns", "rows", "slot"), [(120, 32, 13), (90, 24, 13), (90, 18, 9), (70, 32, 13), (60, 32, 0)]
+    ("columns", "rows", "slot"), [(120, 32, 13), (90, 24, 13), (90, 18, 9), (70, 32, 13), (52, 32, 11)]
 )
 def test_the_form_keeps_the_cover_of_its_title_beside_the_choices(  # noqa: PLR0913, PLR0917
     panel: StateController, owner: _Editing, tmp_path: Path, columns: int, rows: int, slot: int
@@ -825,10 +826,7 @@ def test_the_form_keeps_the_cover_of_its_title_beside_the_choices(  # noqa: PLR0
     lines: list[str] = _frame(panel, columns, rows).splitlines()
     choices: str = next(line for line in lines if "Obejrzane" in line)
 
-    assert panel._mal._cover_id == (2 if slot else None)
-    if not slot:
-        assert all(NATIVE_IMAGE_ANCHOR not in line for line in lines)
-        return
+    assert panel._mal._cover_id == 2
     top, margin = next(
         (row, line.index(NATIVE_IMAGE_ANCHOR)) for row, line in enumerate(lines) if NATIVE_IMAGE_ANCHOR in line
     )
@@ -872,7 +870,7 @@ def test_a_form_without_room_for_every_choice_shows_the_chosen_ones(panel: State
         "Lista \u203a Alpha",
         f"{POINTER} Status Obejrzane",
         "Ocena 8",
-        "Odcinki \u2212 13/13 +",
+        "\u2212 13/13 +",
     ]
 
 
@@ -1688,8 +1686,7 @@ def test_a_click_chooses_in_the_form_and_never_saves(panel: StateController, own
     assert tuple(_form(panel).values()) == ("Odłożone", "4", "11/13")
     _click(panel, "Odcinki", "\u2212", columns)
     _click(panel, "Ocena", "brak", columns)
-    _click(panel, "Odcinki", "Odcinki", columns)
-    _keys(panel, "right")
+    _click(panel, "Odcinki", "+", columns)
 
     assert tuple(_form(panel).values()) == ("Odłożone", "brak", "11/13")
     assert owner.sent() == []

@@ -86,27 +86,30 @@ wierszu pod kursorem.
 - **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat i formularz podają samą liczbę, bez opisu, bo ocena jest
   właściciela.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
-- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Wygląda jak tabela każdej innej
-  zakładki: u góry ścieżka, pod nią wiersze z `❯`, z boku okładka tytułu, żeby było widać, co się ocenia. Obok nazwy pola
-  stoją naraz wszystkie możliwości, a wybrana jest niebieska:
+- **W13. `Enter`** otwiera formularz wpisu pod kursorem: status, ocena, odcinki. Pod ścieżką stoją naraz wszystkie
+  możliwości, wybrana jest niebieska, a z boku stoi okładka tytułu, żeby było widać, co się ocenia:
 
   ```text
-  ┌─────────┐        Lista › The Apothecary Diaries Season 3
+                                  PANEL
+           Anime · Lista · Subskrypcje · Przetwarzanie · Biblioteka
+  ┌─────────┐
+  │         │        Lista › The Apothecary Diaries Season 3
   │         │
-  │         │ ❯ Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
-  │ okładka │
-  │         │   Ocena         brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
+  │ okładka │ ❯ Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
   │         │
-  └─────────┘   Odcinki                         −  0/12 +
+  │         │       brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
+  └─────────┘
+                                −  0/12 +
   ```
 
-  Nazwy pól stoją równo po lewej, a możliwości każdego pola na wspólnym środku, bo mają różną długość.
+  Nazw pól nie ma, bo możliwości mówią same za siebie; podpis mają tylko dwie liczby mangi, rozdziały i tomy. Wszystkie
+  wiersze stoją na osi okna, pod `PANEL` i zakładkami, a okładka odsuwa je dopiero w wąskim oknie.
 
   `↑↓` wybiera pole, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Żadna zmiana wartości
   niczego nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. Okładka bierze największy rozmiar z Listy,
-  który się mieści, a możliwości łamią się obok niej pod swoją kolumną; znika dopiero, gdy zostaje na nie mniej niż 30
-  znaków, oraz przy kilku zaznaczonych wpisach. Tak samo wygląda formularz otwarty w zakładce Anime (W29). W niskim oknie
-  znikają odstępy, potem widać samą wybraną wartość obok nazwy, a w najniższym tylko tyle pól, ile się mieści, zawsze z
+  który się mieści, a możliwości łamią się obok niej; znika dopiero, gdy zostaje na nie mniej niż 30 znaków, oraz przy
+  kilku zaznaczonych wpisach. Tak samo wygląda formularz otwarty w zakładce Anime (W29). W niskim oknie
+  znikają odstępy, potem widać samą wybraną wartość z nazwą pola, a w najniższym tylko tyle pól, ile się mieści, zawsze z
   wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
   `M`, `U`) w formularzu nie działają; kliknięcie w zakładkę działa.
   - Zapis jest automatyczny: wyjście z formularza zapisuje to, co widać. Tak działa `Esc` i `Enter`, zmiana zakładki,

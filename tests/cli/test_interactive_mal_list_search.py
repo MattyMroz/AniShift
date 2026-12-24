@@ -680,7 +680,7 @@ def test_clicks_open_change_and_leave_the_form_and_take_the_change_back(
     assert click is not None
     assert (click.kind, click.key) == (ClickKind.KEY, "text:n")
     _press(panel, click.key)
-    assert _mouse(panel, "Status", columns, rows) is None
+    assert _mouse(panel, "Alpha", columns, rows) is None
     _click(panel, "Ocena", "7")
     assert _form(panel)["Ocena"] == "7"
     frame: Text = panel.render(columns, rows)

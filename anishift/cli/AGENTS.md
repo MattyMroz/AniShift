@@ -304,7 +304,8 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   szerokości, więc nagłówek nie stałby wtedy nad nią. Przy braku miejsca najpierw skraca się tytuł, potem znika okładka.
   Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad nią, na środku okna jak zakładki i klawisze,
   mają wspólny środek, nie wychodzą poza tabelę ani na okładkę, a za szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
-  ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Okładka nie przesuwa
+  ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Formularz wpisu
+  nie ma nazw pól, a jego wiersze stoją na osi okna, pod `PANEL` (właściciel, 2026-12-25). Okładka nie przesuwa
   tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza, chyba że filtry łamią się obok niej na więcej linii. Gdy
   wszystkie wiersze mają tę samą okładkę (odcinki jednego tytułu), slot stoi nieruchomo na środku wierszy listy;
   inaczej jest wyśrodkowany na podświetlonym wierszu (hover z `FrameSelection.hovered_row`, inaczej kursor;

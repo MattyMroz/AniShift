@@ -31,7 +31,6 @@ from anishift.application import (
     list_notice_sentence,
 )
 from anishift.cli.interactive.anime_view import (
-    LEAST_CELLS,
     beside_cover,
     cover_columns,
     fit,
@@ -115,11 +114,9 @@ _FULL_NUMBER: Final[str] = "pełna liczba"
 _SCORE_ROW: Final[int] = 1
 """Place of the score in the form, between the status and the numbers."""
 
-_LABEL_GAP: Final[int] = 3
-"""Blank cells between the longest label of the form and the values."""
 
 _FEWEST_CELLS: Final[int] = 30
-"""Fewest cells for the choices beside the cover, where every status still fits in 2 lines."""
+"""Fewest cells of the form beside the cover, where every status still fits in 3 lines."""
 
 _TITLE_ROWS: Final[int] = 2
 """Rows of the title of the form and of the blank line under it."""
@@ -851,11 +848,13 @@ def _append_target(line: Text, label: str, style: str, row: int, place: str) -> 
     mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=f"{_FORM_KEY}{row}:{place}"))
 
 
-def _number(line: FormLine, row: int) -> list[Text]:
+def _number(line: FormLine, row: int, *, named: bool) -> list[Text]:
     painted: Text = Text()
     _append_target(painted, MINUS, "gray", row, "-")
     painted.append(f" {line.value} ", style="brand_accent")
     _append_target(painted, "+", "gray", row, "+")
+    if named:
+        painted.append(f" {line.label.lower()}", style="gray")
     return [painted]
 
 
@@ -870,44 +869,32 @@ def _options(line: FormLine, row: int, width: int) -> list[Text]:
     return painted
 
 
-def _name(line: FormLine, row: int, *, pointed: bool) -> Text:
-    name: Text = Text().append(f"{POINTER} " if pointed else "  ", style="brand_accent")
-    _append_target(name, line.label, "brand_accent" if pointed else "white_bold", row, "")
-    return mark_inert(name)
+def _field(values: Sequence[Text], width: int, *, pointed: bool) -> list[Text]:
+    painted: list[Text] = []
+    for index, value in enumerate(values):
+        pointer: str = f"{POINTER} " if pointed and not index else "  "
+        line: Text = mark_inert(Text().append(pointer, style="brand_accent")).append_text(value)
+        line.pad_left((width - line.cell_len - len(pointer)) // 2)
+        painted.append(line)
+    return painted
 
 
-def _field(name: Text, values: Sequence[Text], label_cells: int) -> list[Text]:
-    heads: list[Text] = [name, *(Text() for _ in values[1:])]
-    for head, value in zip(heads, values, strict=True):
-        head.pad_right(label_cells - head.cell_len)
-        head.append_text(value)
-    return heads
-
-
-def _label_cells(form: EntryForm) -> int:
-    return 2 + max(cell_len(line.label) for line in form.lines()) + _LABEL_GAP
-
-
-def _fields(form: EntryForm, room: int, budget: int, least: int) -> tuple[list[list[Text]], int]:
+def _fields(form: EntryForm, room: int, budget: int) -> tuple[list[list[Text]], int]:
     lines: tuple[FormLine, ...] = form.lines()
-    label_cells: int = _label_cells(form)
+    named: bool = sum(not line.options for line in lines) > 1
+    sides: int = 2 * cell_len(f"{POINTER} ")
     values: list[list[Text]] = [
-        _options(line, row, max(room - label_cells, 1)) if line.options else _number(line, row)
+        _options(line, row, max(room - sides, 1)) if line.options else _number(line, row, named=named)
         for row, line in enumerate(lines)
     ]
-    width: int = min(max(label_cells + max(value.cell_len for painted in values for value in painted), least), room)
-    for value in (value for painted in values for value in painted):
-        value.pad_left((width - label_cells - value.cell_len) // 2)
+    width: int = sides + max(value.cell_len for painted in values for value in painted)
     left_over: int = budget - _TITLE_ROWS - sum(map(len, values))
     if left_over < 0:
         values = [
-            [Text(line.value, style="brand_accent")] if line.options else painted
+            [Text(f"{line.label} ", "gray").append(line.value, style="brand_accent")] if line.options else painted
             for line, painted in zip(lines, values, strict=True)
         ]
-    fields: list[list[Text]] = [
-        _field(_name(line, row, pointed=row == form.row), painted, label_cells)
-        for row, (line, painted) in enumerate(zip(lines, values, strict=True))
-    ]
+    fields: list[list[Text]] = [_field(painted, width, pointed=row == form.row) for row, painted in enumerate(values)]
     if left_over >= len(fields) - 1:
         for spaced in fields[1:]:
             spaced.insert(0, Text())
@@ -929,20 +916,19 @@ def render_form(  # noqa: PLR0913
     *,
     asking: bool = False,
 ) -> FormPainted:
-    """Paint *form* like a table, a field in a row, beside the first slot of *covers* that fits, above *message*.
+    """Paint the choices of *form* on the axis of the window, beside the first slot of *covers* that fits.
 
-    No value moves the form. A low window closes the gaps, then shows the chosen values only, then as many rows as fit
-    with the one under the cursor among them.
+    No value moves the form. The choices tell what they are, so only 2 numbers get names. A low window closes the gaps,
+    then shows the chosen values with their names, then as many rows as fit with the one under the cursor among them.
     """
     hints: tuple[str, ...] = pack_keys((_form_hint(form, asking=asking),), max(columns - 2, 1))
     told: list[str] = notice_lines(message, max(columns - 2, 1)) or [""]
     budget: int = rows - len(hints) - len(told) - 1
-    fewest: int = _label_cells(form) + _FEWEST_CELLS
     cover: tuple[int, int] | None = next(
-        (box for box in covers if box[1] <= budget and (beside_cover(columns, box) or 0) >= fewest), None
+        (box for box in covers if box[1] <= budget and (beside_cover(columns, box) or 0) >= _FEWEST_CELLS), None
     )
     room: int = (None if cover is None else beside_cover(columns, cover)) or max(columns - 2, 1)
-    fields, width = _fields(form, room, budget, 0 if cover is None else LEAST_CELLS)
+    fields, width = _fields(form, room, budget)
     path: str = CRUMB_SEPARATOR.join((COLUMN_CHOICES[form.kind].name, form.title))
     title: Text = Text(fit(path, room), style="white_bold")
     footer: tuple[str | Text, ...] = (*(Text(line, style="gray") for line in told), *hints)
@@ -950,8 +936,11 @@ def render_form(  # noqa: PLR0913
         left: int = max((columns - width) // 2, 1)
         return FormPainted(paint_form(title, fields, form.row, left, footer, columns, rows))
     block: int = max(width, title.cell_len)
-    margin, left = cover_columns(columns, cover, block)
-    title_left: int = max(min((columns - title.cell_len) // 2, left + block - title.cell_len), left)
+    margin, first = cover_columns(columns, cover, block)
+    aside: int = max(min((columns - block) // 2 - first, 0), 2 - margin)
+    margin, first = margin + aside, first + aside
+    left = first + (block - width) // 2
+    title_left: int = first + (block - title.cell_len) // 2
     text: Text = paint_form(title, fields, form.row, left, footer, columns, rows, title_left=title_left)
     painted: list[Text] = list(text.split("\n", allow_blank=True))
     filled: list[int] = [index for index, line in enumerate(painted[:budget]) if line.plain.strip()]

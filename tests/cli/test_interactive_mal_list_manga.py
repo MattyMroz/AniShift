@@ -277,6 +277,10 @@ def test_the_manga_form_has_chapters_and_volumes_and_saves_only_what_changed(  #
     assert panel._mal._form is None
 
 
+def _pointed(frame: str) -> str:
+    return next(line for line in frame.splitlines() if POINTER in line)
+
+
 @pytest.mark.parametrize("columns", [80, 60, 50])
 @pytest.mark.parametrize("rows", [8, 9, 10, 11, 12, 13, 14, 16, 18])
 def test_the_chosen_row_of_the_form_stays_in_sight_in_a_low_window(
@@ -284,11 +288,11 @@ def test_the_chosen_row_of_the_form_stays_in_sight_in_a_low_window(
 ) -> None:
     owner.books.entries = tuple(_book(number, f"Kage {number:02}", updated=number) for number in range(1, 26))
     _keys(panel, "text:g", "text:a", "enter", "right", "right", "right")
-    for label in ("Status", "Ocena", "Rozdziały", "Tomy"):
-        assert f"{POINTER} {label} " in _frame(panel, columns, rows)
+    for names in (("Czytam", "Status "), ("brak", "Ocena "), ("rozdziały",), ("tomy",)):
+        assert any(name in _pointed(_frame(panel, columns, rows)) for name in names)
         _keys(panel, "enter")
         frame: str = _frame(panel, columns, rows)
-        assert f"{POINTER} {label} " in frame
+        assert any(name in _pointed(frame) for name in names)
         assert "Zmienić 25 wpisów?" in frame
         assert len(frame.splitlines()) <= rows
         _keys(panel, "down")
