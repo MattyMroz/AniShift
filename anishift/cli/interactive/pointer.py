@@ -54,6 +54,7 @@ _KEY_NAMES: Final[dict[str, str]] = {
     "Backspace": "backspace",
     "Tab": "tab",
     "Ctrl+Z": "undo",
+    "↓": "down",
     "?": "text:?",
     "/": "text:/",
 }

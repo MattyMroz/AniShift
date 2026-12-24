@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Set
+from collections.abc import Callable, Collection, Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -85,6 +85,7 @@ __all__ = [
     "COVER_HOSTS",
     "REREAD_AFTER",
     "AccountRow",
+    "CoverFetcher",
     "CoverStore",
     "MalAccount",
     "MalListTab",
@@ -370,14 +371,16 @@ def _status(answer: Mapping[str, object]) -> ListStatus:
 # ── Covers ────────────────────────────────────────────────────────────────────
 
 
-def download_cover(address: str, client: httpx.Client | None = None) -> bytes | None:
-    """Download one cover over HTTPS from a MAL host, without redirects, up to two megabytes."""
+def download_cover(
+    address: str, client: httpx.Client | None = None, *, hosts: Collection[str] = COVER_HOSTS
+) -> bytes | None:
+    """Download one cover over HTTPS from one of *hosts*, without redirects, up to two megabytes."""
     try:
         url: httpx.URL = httpx.URL(address)
     except httpx.InvalidURL:
         return None
-    if url.scheme != "https" or url.host not in COVER_HOSTS:
-        logger.warning("A cover address outside the MAL hosts was skipped")
+    if url.scheme != "https" or url.host not in hosts:
+        logger.warning("A cover address outside its hosts was skipped")
         return None
     owned: httpx.Client = client or httpx.Client()
     try:
@@ -391,7 +394,7 @@ def download_cover(address: str, client: httpx.Client | None = None) -> bytes | 
                     return None
             return bytes(body)
     except httpx.HTTPError as problem:
-        logger.info("A MAL cover was not downloaded", error_class=type(problem).__name__)
+        logger.info("A cover was not downloaded", error_class=type(problem).__name__)
         return None
     finally:
         if client is None:
@@ -425,7 +428,7 @@ def _trim(directory: Path, room: int) -> frozenset[int]:
     return removed
 
 
-class _Fetcher:
+class CoverFetcher:
     """Fetch covers on one thread, the ones by the cursor first and the rest of the list after them."""
 
     def __init__(
@@ -447,16 +450,19 @@ class _Fetcher:
         self._stored: set[int] | None = None
 
     def stored(self) -> frozenset[int]:
+        """Return the numbers of the covers on the disk."""
         with self._lock:
             if self._stored is None:
                 self._stored = set(stored_covers(self._directory()))
             return frozenset(self._stored)
 
     def retry_failed(self) -> None:
+        """Let the covers that could not be fetched be asked for again."""
         with self._lock:
             self._failed.clear()
 
     def want(self, addresses: Iterable[tuple[int, str]]) -> None:
+        """Fetch these covers before any other."""
         missing: dict[int, str] = self._missing(addresses)
         with self._lock:
             self._wanted = missing
@@ -502,7 +508,7 @@ class _Fetcher:
                 store_cover(data, self._directory(), mal_id)
                 removed = _trim(self._directory(), _COVER_STORE_BYTES)
         except (AniShiftError, OSError) as problem:
-            logger.warning("A MAL cover was not stored", error_class=type(problem).__name__)
+            logger.warning("A cover was not stored", error_class=type(problem).__name__)
             data = None
         with self._lock:
             if data is None:
@@ -551,8 +557,8 @@ class MalListTab:
         self._covers: Mapping[MalKind, CoverStore] = covers
         self._has_client_id: Callable[[], bool] = has_client_id
         self._run: Runner = run
-        self._fetchers: dict[MalKind, _Fetcher] = {
-            kind: _Fetcher(store.directory, download, run, invalidate) for kind, store in covers.items()
+        self._fetchers: dict[MalKind, CoverFetcher] = {
+            kind: CoverFetcher(store.directory, download, run, invalidate) for kind, store in covers.items()
         }
         self._lock: threading.RLock = threading.RLock()
         self._sent: threading.Condition = threading.Condition(self._lock)
@@ -1664,7 +1670,7 @@ class MalListTab:
     def _model(self, columns: int, hovered: int | None, now: datetime, notice: str) -> ListModel:
         field: TextInput | None = self.input
         view: KindView = self._view
-        fetcher: _Fetcher | None = self._fetchers.get(view.kind)
+        fetcher: CoverFetcher | None = self._fetchers.get(view.kind)
         stored: frozenset[int] = frozenset() if fetcher is None else fetcher.stored()
         return ListModel(
             view.kind,
@@ -1712,7 +1718,7 @@ class MalListTab:
             key=lambda index: abs(index - centre),
         )
         titles: list[MalTitle] = [view.shown[index].title for index in near]
-        fetcher: _Fetcher = self._fetchers[view.kind]
+        fetcher: CoverFetcher = self._fetchers[view.kind]
         fetcher.want(_addresses(titles))
         if self._filled_filter is not view.filter or self._filled_rows is not view.rows:
             self._filled_filter, self._filled_rows = view.filter, view.rows

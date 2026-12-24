@@ -300,6 +300,7 @@ config/covers/
 config/mal/
 config/mal-covers/
 config/mal-manga-covers/
+config/season-covers/
 config/subscriptions.json
 
 # ── Re-includes ───────────────────────────────────────────────────────────────

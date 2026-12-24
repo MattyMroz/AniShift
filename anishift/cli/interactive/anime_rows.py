@@ -33,6 +33,7 @@ __all__ = [
     "entry_rows",
     "episode_row",
     "file_rows",
+    "listed_cells",
     "special_rows",
     "text_rows",
     "title_rows",
@@ -66,7 +67,8 @@ _ENTRY_STATUSES: Final[dict[str, str]] = {
 """Airing labels referring only to the displayed entry."""
 
 
-def _listed(mal_id: int | None, known: Mapping[int, ListRow] | None) -> tuple[str, str]:
+def listed_cells(mal_id: int | None, known: Mapping[int, ListRow] | None) -> tuple[str, str]:
+    """Return the owner's score and episodes of one title, empty when no list is *known*."""
     if known is None:
         return "", ""
     row: ListRow | None = None if mal_id is None else known.get(mal_id)
@@ -84,8 +86,8 @@ def title_rows(
             date=_year_label(item.year),
             kind=_format_label(item.format),
             status=_ENTRY_STATUSES.get(item.status.value, ""),
-            score=_listed(item.mal_id, known)[0],
-            progress=_listed(item.mal_id, known)[1],
+            score=listed_cells(item.mal_id, known)[0],
+            progress=listed_cells(item.mal_id, known)[1],
         )
         for item in candidates
     )
@@ -100,8 +102,8 @@ def entry_rows(entries: Sequence[FranchiseEntry], known: Mapping[int, ListRow] |
             date=_year_label(item.year),
             kind=_format_label(item.format),
             status=_ENTRY_STATUSES.get(item.status, ""),
-            score=_listed(item.mal_id, known)[0],
-            progress=_listed(item.mal_id, known)[1],
+            score=listed_cells(item.mal_id, known)[0],
+            progress=listed_cells(item.mal_id, known)[1],
         )
         for item in entries
     )
