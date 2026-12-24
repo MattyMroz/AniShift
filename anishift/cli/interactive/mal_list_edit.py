@@ -34,6 +34,7 @@ from anishift.cli.interactive.anime_view import (
     beside_cover,
     cover_columns,
     fit,
+    heading_cell,
     notice_lines,
     place_cover,
     spaced_symbols,
@@ -946,10 +947,13 @@ def render_form(  # noqa: PLR0913
     if cover is None:
         left: int = max((columns - width) // 2, 1)
         return FormPainted(paint_form(title, fields, form.row, left, footer, columns, rows))
-    margin, floor = cover_columns(columns, cover, max(width, title.cell_len))
-    left = floor + max(title.cell_len - width, 0) // 2
-    text: Text = paint_form(title, fields, form.row, left, footer, columns, rows, floor=floor)
+    block: int = max(width, title.cell_len)
+    margin, first = cover_columns(columns, cover, block)
+    left = first + (block - width) // 2
+    middle: int = left + (cell_len(f"{POINTER} ") + width) // 2
+    title_left: int = heading_cell(middle, title.cell_len, first, block)
+    text: Text = paint_form(title, fields, form.row, left, footer, columns, rows, title_left=title_left)
     painted: list[Text] = list(text.split("\n", allow_blank=True))
-    block: list[int] = [index for index, line in enumerate(painted[:budget]) if line.plain.strip()]
-    place_cover(painted, cover, margin, range(budget), range(block[0], block[-1] + 1), {}, None)
+    filled: list[int] = [index for index, line in enumerate(painted[:budget]) if line.plain.strip()]
+    place_cover(painted, cover, margin, range(budget), range(filled[0], filled[-1] + 1), {}, None)
     return FormPainted(Text("\n").join(painted), cover[1])

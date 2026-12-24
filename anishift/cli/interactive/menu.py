@@ -155,11 +155,6 @@ def _fitted_block(title: Text, painted_rows: Sequence[Sequence[Text]], budget: i
     return lines[first : first + max(budget, 1)]
 
 
-def centered_cell(columns: int, cells: int, left: int = 1) -> int:
-    """Return the first cell of a heading of *cells* on the axis of the window, moved off what ends before *left*."""
-    return max(min(max((columns - cells) // 2, left), columns - cells - 1), 0)
-
-
 def paint_form(  # noqa: PLR0913, PLR0917
     title: Text,
     painted_rows: Sequence[Sequence[Text]],
@@ -169,15 +164,16 @@ def paint_form(  # noqa: PLR0913, PLR0917
     columns: int,
     rows: int,
     *,
-    floor: int = 1,
+    title_left: int | None = None,
 ) -> Text:
-    """Center *title* from *floor* on over *painted_rows* at *left*; a low window gets only the rows up to *pointed*."""
+    """Paint *title* at *title_left*, else centered, over rows at *left*; a low window gets those up to *pointed*."""
     mark_inert(title)
     budget: int = rows - len(footer) - 1
     block: list[Text] = _fitted_block(title, painted_rows, budget, pointed)
     content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
     for line in block:
-        indent: int = centered_cell(columns, title.cell_len, floor) if line is title else left
+        centered: int = max((columns - title.cell_len) // 2, 1) if title_left is None else title_left
+        indent: int = centered if line is title else left
         line.truncate(max(columns - indent - 1, 1))
         line.pad_left(indent)
         content.append_text(line)

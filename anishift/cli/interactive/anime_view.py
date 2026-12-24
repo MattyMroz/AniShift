@@ -21,7 +21,7 @@ from anishift.cli.interactive.anime_state import (
     NoticeKind,
     query_left,
 )
-from anishift.cli.interactive.menu import append_wrapped_row, centered_cell
+from anishift.cli.interactive.menu import append_wrapped_row
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
@@ -157,6 +157,7 @@ class _Beside:
     margin: int
     left: int
     width: int
+    middle: int
 
 
 class _Canvas:
@@ -185,7 +186,9 @@ class _Canvas:
         for line in shown:
             line.truncate(self.width - 2 if beside is None else beside.width, overflow="ellipsis")
         widest: int = max(line.cell_len for line in shown)
-        column: int = centered_cell(self.width, widest, 0 if beside is None else beside.left)
+        column: int = max((self.width - widest) // 2, 0)
+        if beside is not None:
+            column = heading_cell(beside.middle, widest, beside.left, beside.width)
         for index, line in enumerate(shown):
             self.write(row + index, column + (widest - line.cell_len) // 2, line, selectable=selectable)
 
@@ -585,8 +588,10 @@ def _beside(canvas: _Canvas, snapshot: AnimeSnapshot, now: float, visible: int) 
     if not cover or room is None:
         return None
     heading: int = max(line.cell_len for line in _heading_lines(snapshot))
-    width: int = min(max(_table_width(spec, widths, shown), heading), room)
-    return _Beside(*cover_columns(canvas.width, snapshot.cover, width), width)
+    table: int = _table_width(spec, widths, shown)
+    width: int = min(max(table, heading), room)
+    margin, left = cover_columns(canvas.width, snapshot.cover, width)
+    return _Beside(margin, left, width, left + (width - table) // 2 + (spec.prefix + table) // 2)
 
 
 def _footer_top(canvas: _Canvas, snapshot: AnimeSnapshot) -> int:
@@ -605,6 +610,11 @@ def cover_columns(width: int, cover: tuple[int, int], block: int) -> tuple[int, 
     """Return the first cell of the cover slot and of the *block* beside it, the two centered as one."""
     margin: int = max((width - cover[0] - _COVER_GAP - block) // 2, _COVER_GAP)
     return margin, margin + cover[0] + _COVER_GAP
+
+
+def heading_cell(middle: int, cells: int, left: int, width: int) -> int:
+    """Return the first cell of a heading of *cells* over *middle*, inside the block of *width* cells at *left*."""
+    return max(min(middle - cells // 2, left + width - cells), left)
 
 
 def place_cover(  # noqa: PLR0913, PLR0917

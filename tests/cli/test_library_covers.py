@@ -767,7 +767,8 @@ def test_subscription_episodes_keep_crumbs_and_summary_over_the_table_beside_the
     assert _anchor("\n".join(_subscription_episodes(2, columns))) == anchor
     for row in (crumbs, summary):
         text: str = lines[row].strip()
-        assert abs(lines[row].index(text) + len(text) / 2 - columns / 2) <= 1
+        labels: str = lines[header].rstrip()
+        assert abs(lines[row].index(text) + len(text) / 2 - (labels.index("Nr") + len(labels)) / 2) <= 2
 
 
 @pytest.mark.parametrize("columns", [90, 100, 120, 140])
@@ -787,11 +788,12 @@ def test_a_summary_stands_under_the_middle_of_its_crumbs_when_the_cover_pushes_t
 
 
 @pytest.mark.parametrize("columns", [90, 120, 160])
-def test_a_long_heading_leaves_the_axis_of_the_window_only_to_stay_off_the_cover(
-    panel: tuple[StateController, _Covers], columns: int
+@pytest.mark.parametrize("title", ["Alpha", "The Exiled Heavy Knight Knows How to Game the System of Every Guild"])
+def test_the_heading_moves_with_the_table_the_cover_pushes_aside_and_stays_off_the_cover(
+    panel: tuple[StateController, _Covers], columns: int, title: str
 ) -> None:
     controller, _covers = panel
-    _one_title(controller, 2, "The Exiled Heavy Knight Knows How to Game the System of Every Guild")
+    _one_title(controller, 2, title)
     lines: list[str] = controller.render(columns, 40).plain.splitlines()
     anchor: tuple[int, int] | None = _anchor("\n".join(lines))
     heading: str = next(line for line in lines if "Biblioteka \u203a" in line)
@@ -799,10 +801,11 @@ def test_a_long_heading_leaves_the_axis_of_the_window_only_to_stay_off_the_cover
     start: int = heading.index("Biblioteka \u203a")
 
     assert anchor is not None
-    beside: int = anchor[1] + _BOX[0] + _GAP
-    assert start in {beside, (columns - len(text)) // 2}
-    assert start >= beside
+    labels: str = next(line for line in lines if "Tytuł" in line and "Stan" in line).rstrip()
+    assert start >= anchor[1] + _BOX[0] + _GAP
     assert start + len(text) <= columns
+    if title == "Alpha":
+        assert abs(start + len(text) / 2 - (labels.index("Nr") + len(labels)) / 2) <= 2
 
 
 def _cover_file(directory: Path, anilist_id: int) -> None:
