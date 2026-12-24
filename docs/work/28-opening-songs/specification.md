@@ -1,6 +1,8 @@
 # Polskie napisy do openingów i endingów
 
-Stan: w toku. Kierunek zlecił właściciel 2026-12-24: przetłumaczone, ładne i kolorowe napisy piosenek, których lektor nie
+Stan: odłożone przez właściciela 2026-12-24 po obejrzeniu efektów, do wspólnego dopracowania. Napisy są za duże i brzydkie,
+efektów jest za dużo i nie są dopasowane do obrazu, kolory trzeba dopracować. Same efekty właścicielowi się podobają, a
+automat, który robi to sam, nadal jest celem. Bez jego udziału nie przenosisz efektów do programu. Kierunek zlecił właściciel 2026-12-24: przetłumaczone, ładne i kolorowe napisy piosenek, których lektor nie
 czyta. Badanie i niezależna ocena (8 na 10) z tego samego dnia; kroki 2 i 3 czekają na przyjęcie kroku 1.
 
 ## Cel
