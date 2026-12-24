@@ -72,7 +72,7 @@ def test_translate_song_with_wrong_numbers_asks_for_one_correction(broken: str) 
 
 
 def test_translate_song_without_the_song_part_does_not_take_the_literal_meaning() -> None:
-    writer: _Model = _Model(_SENSE.format(mood="tęskny"), _ANSWER)
+    writer: _Model = _Model("[1] rzeka też\n[2] góra też", _ANSWER)
 
     assert _translate(writer, _Model("[1] rwie rzeka\n[2] i góra")).texts == ("rwie rzeka", "i góra")
     assert len(writer.requests) == 2
