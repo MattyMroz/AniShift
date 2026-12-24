@@ -17,7 +17,8 @@ Rozmowa z API MyAnimeList v2: logowanie właściciela, odczyt jego list anime i 
 
 ## Zachowanie MAL
 
-- Średniej, sezonu, dat, okładki i liczby odcinków brakuje w pojedynczych wpisach; 0 odcinków znaczy „nieznane” i daje `None`.
+- Średniej, sezonu, dat, okładki, studia i liczby odcinków brakuje w pojedynczych wpisach; 0 odcinków znaczy „nieznane” i daje `None`.
+- Studia (`studios`) mają kształt gatunków: lista obiektów z `id` i `name`. Pytasz o nie tylko dla anime, bo mangi ich nie mają.
 - MAL po cichu przycina za duży postęp, a `completed` ustawia pełną liczbę odcinków, dlatego `save` po zapisie czyta wpis i zwraca jego prawdziwy stan. Gdy zapis przeszedł, a odczyt po nim nie, `save` daje `MalUnconfirmedError`: zmiany nie cofa się, a powtórzenie tych samych wartości jest bezpieczne.
 - Pełna liczba odcinków nie zmienia statusu na `completed`; status wysyła wywołujący.
 - Usunięcie wpisu, którego nie ma, zwraca 200, a dokumentacja mówi o 404; obie odpowiedzi znaczą „usunięte”.

@@ -940,6 +940,26 @@ def test_a_copy_of_an_older_version_is_read_from_mal_again_and_keeps_waiting_cha
     assert world.server.progress(SHOW) == 6
 
 
+def test_a_copy_without_studios_is_shown_and_gets_them_with_the_next_reading(world: World) -> None:
+    world.server.titles[SHOW] |= {"studios": [{"id": 4, "name": "Bones"}]}
+    world.read()
+    world.list.close()
+    path: Path = world.directory / "list.json"
+    stored: dict[str, Any] = json.loads(path.read_bytes())
+    for entry in stored["lists"]["anime"]["entries"].values():
+        del entry["title"]["studios"]
+    path.write_text(json.dumps(stored))
+    world.open()
+    old: ListRow | None = world.row(SHOW)
+    assert world.list.status().lists[0].read_at is not None
+    assert old is not None
+    assert old.title.studios == ()
+    world.read()
+    row: ListRow | None = world.row(SHOW)
+    assert row is not None
+    assert row.title.studios == ("Bones",)
+
+
 def test_damaged_queue_is_set_aside_with_a_notice(world: World) -> None:
     world.read()
     world.list.close()
