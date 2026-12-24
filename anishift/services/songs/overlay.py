@@ -31,6 +31,9 @@ _STYLE_ROW: Final[tuple[str, ...]] = ("Style:",)
 _EVENT_ROW: Final[tuple[str, ...]] = ("Dialogue:", "Comment:")
 """Beginnings of an event row."""
 
+_BRIEF_MS: Final[int] = 150
+"""Longest time a song line may share its place with another line, which the lead of a line before it is sung causes."""
+
 _STYLE_FIELD: Final[int] = 3
 """Position of the style name among the comma-separated fields of an event row."""
 
@@ -123,7 +126,9 @@ def _free_lines(
 
 
 def _collides(words: SSAEvent, events: Iterable[SSAEvent], profile: RenderProfile) -> bool:
-    together: list[SSAEvent] = [event for event in events if event.start < words.end and words.start < event.end]
+    together: list[SSAEvent] = [
+        event for event in events if min(event.end, words.end) - max(event.start, words.start) > _BRIEF_MS
+    ]
     if any(sung(event) for event in together):
         return True
     places: tuple[Rect, ...] = screen_rects(words, words.text, profile)

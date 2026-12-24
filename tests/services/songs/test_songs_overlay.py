@@ -70,12 +70,12 @@ def test_with_songs_draws_a_coloured_glow_under_white_letters_at_the_top() -> No
 
 
 def test_with_songs_skips_a_line_over_another_top_line_or_during_the_own_song_of_the_file() -> None:
-    lines: list[ShownLine] = [_line(1), _line(9), _line(11), _line(20), _line(31), _line(40)]
+    lines: list[ShownLine] = [_line(1), _line(8.6), _line(9), _line(11), _line(20), _line(31), _line(40)]
 
     changed, shown = with_songs(_EPISODE, lines, None)
 
-    assert shown == 3
-    assert sorted({start for start, *_ in _songs(changed)}) == [1000, 20000, 40000]
+    assert shown == 4
+    assert sorted({start for start, *_ in _songs(changed)}) == [1000, 8600, 20000, 40000]
 
 
 def test_a_second_pass_changes_nothing_and_an_edited_translation_replaces_the_line() -> None:

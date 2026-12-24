@@ -12,6 +12,7 @@ Domeny usług. Każda domena z wyborem silnika ma rejestr w `engines/`; reszta t
 - `llm/` — providerzy modeli językowych z leniwym rejestrem
 - `mal/` — logowanie do MyAnimeList oraz odczyt, zmiana i przeszukiwanie list właściciela
 - `media/` — neutralne rozpoznawanie kontenerów i ścieżek MKV/MP4
+- `songs/` — polskie napisy openingów, endingów i piosenek w scenach, dopisywane do gotowych napisów
 - `subtitles/` — klasyfikacja stylów ASS, split spoken/displayed, zapis ASS/SRT
 - `torrents/` — źródła wydań (Torrentio, Nyaa, Knaben, nekoBT, TsukiHime), rozpoznanie nazw i klient qBittorrent
 - `translation/` — tłumaczenie z rejestrem silników (deepl/google/llm)
