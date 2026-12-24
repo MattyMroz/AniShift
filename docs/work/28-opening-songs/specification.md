@@ -33,7 +33,8 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
   tego stylu przed wszystkim innym.
 - **P7. Zawsze u góry**, bo dół należy do dialogu, a na dole bywa japoński tekst. Linia, która nachodzi na inny napis u góry,
   jest pomijana.
-- **P8. Wygląd: poświata** w dwóch barwach policzonych z klatek piosenki. Właściciel wybiera ostatecznie z trzech próbek.
+- **P8. Wygląd: animowane karaoke jak u fansuberów.** Polskie słowa wchodzą, rozbłyskują i znikają w tempie śpiewanych
+  sylab, z blaskiem i cząsteczkami w barwach openingu. Właściciel wybiera efekt z nagrań.
 - **P9. Nic nowego do instalacji**: ffmpeg, biblioteka standardowa i to, co aplikacja już ma.
 
 ## Wymagania
@@ -62,9 +63,9 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 
 ## Poza zakresem
 
-- Piosenki bez wpisu w bazie, rozpoznawanie śpiewu, animowane sylaby, wybór stylu w ustawieniach, wypalanie w obraz.
+- Piosenki bez wpisu w bazie, rozpoznawanie śpiewu, wybór stylu w ustawieniach, wypalanie w obraz.
 
 ## Otwarte
 
-- Styl z trzech próbek: właściciel.
+- Efekt z nagrań: właściciel.
 - Który plik napisów włącza przy oglądaniu z lektorem: właściciel; do tego czasu oba.
