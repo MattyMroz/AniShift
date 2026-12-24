@@ -28,11 +28,13 @@ from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSna
 from anishift.cli.interactive.anime_view import (
     NO_BREAK,
     AnimeFrame,
+    cover_room,
     fit,
     highlighted_row,
     notice_lines,
     render_anime,
     shown_rows,
+    spaced_symbols,
 )
 from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
@@ -304,7 +306,7 @@ class ListModel:
     empty: str = ""
     message: str = ""
     state: tuple[str, ...] = ()
-    cover: tuple[int, int] | None = None
+    covers: tuple[tuple[int, int], ...] = ()
     stored: frozenset[int] = frozenset()
     marked: frozenset[int] = frozenset()
     found: str | None = None
@@ -319,6 +321,7 @@ class ListPainted:
     offset: int
     visible: int
     cover_id: int | None
+    cover_rows: int = 0
 
 
 # ── Words ─────────────────────────────────────────────────────────────────────
@@ -430,7 +433,7 @@ def shown_name(title: MalTitle) -> str:
 
 @lru_cache(maxsize=_NAMES_KEPT)
 def _name_cell(name: str) -> str:
-    return fit(safe_text(name), _TITLE_CAP)
+    return fit(spaced_symbols(safe_text(name)), _TITLE_CAP)
 
 
 def _mean(title: MalTitle) -> str:
@@ -530,8 +533,8 @@ def _anime_row(row: ListRow) -> AnimeRow:
         kind=kind,
         status=_status(row),
         eligible=row.listed is not None,
-        detail=safe_text(shown_name(title)),
-        original="" if shown_name(title) == title.name else safe_text(title.name),
+        detail=spaced_symbols(safe_text(shown_name(title))),
+        original="" if shown_name(title) == title.name else spaced_symbols(safe_text(title.name)),
         note=" · ".join(part for part in (_released(title), _genres(title)) if part),
     )
 
@@ -721,10 +724,12 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     if model.follow:
         offset = max(min(offset, cursor), cursor - visible + 1)
     window: Sequence[ListRow] = model.entries[offset : offset + visible]
-    covers: tuple[int | None, ...] = tuple(
+    pictures: tuple[int | None, ...] = tuple(
         row.title.mal_id if row.title.mal_id in model.stored else None for row in window
     )
-    highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), covers)
+    highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), pictures)
+    room: int = cover_room(replace(probe, fill=fill), columns, rows)
+    cover: tuple[int, int] | None = next((box for box in model.covers if box[1] <= room), None)
     frame: AnimeFrame = render_anime(
         replace(
             probe,
@@ -732,7 +737,7 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
             cursor=cursor - offset,
             described=_anime_row(model.entries[cursor]),
             fill=fill,
-            cover=model.cover,
+            cover=cover,
             highlight=highlight,
         ),
         columns,
@@ -741,5 +746,12 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     )
     followed: int = offset if highlight is None else min(max(offset + highlight, 0), total - 1)
     mal_id: int = model.entries[followed].title.mal_id
-    shown: bool = NATIVE_IMAGE_ANCHOR in frame.text.plain and mal_id in model.stored
-    return ListPainted(frame.text, offset, visible, mal_id if shown else None)
+    placed: bool = cover is not None and NATIVE_IMAGE_ANCHOR in frame.text.plain
+    shown: bool = placed and mal_id in model.stored
+    return ListPainted(
+        frame.text,
+        offset,
+        visible,
+        mal_id if shown else None,
+        cover[1] if cover is not None and placed else 0,
+    )

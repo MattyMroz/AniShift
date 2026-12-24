@@ -499,10 +499,13 @@ def test_120_columns_beside_a_cover_show_every_column_and_28_cells_of_the_title(
         (84, 40, True, ("Sezon", "Typ")),
         (76, 40, True, ("MAL", "Sezon", "Typ")),
         (70, 40, True, ("MAL", "Ocena", "Sezon", "Typ")),
-        (66, 40, False, ("Sezon", "Typ")),
-        (80, 24, False, ()),
-        (72, 24, False, ("Typ",)),
-        (50, 24, False, ("MAL", "Ocena", "Sezon", "Typ")),
+        (62, 40, True, ("MAL", "Ocena", "Sezon", "Typ")),
+        (50, 40, False, ("MAL", "Ocena", "Sezon", "Typ")),
+        (143, 26, True, ()),
+        (120, 24, True, ()),
+        (80, 20, False, ()),
+        (72, 20, False, ("Typ",)),
+        (50, 20, False, ("MAL", "Ocena", "Sezon", "Typ")),
     ],
 )
 def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_the_description(  # noqa: PLR0913, PLR0917
@@ -541,8 +544,31 @@ def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_t
 
     assert (NATIVE_IMAGE_ANCHOR in frame) is covered
     assert _header(frame).replace(NATIVE_IMAGE_ANCHOR, "").split() == [item for item in _COLUMNS if item not in hidden]
-    assert _title_cells(frame) >= 28
+    assert _title_cells(frame) >= (28 if columns != 62 else 12)
     assert {label for label, fact in facts.items() if fact in described} == set(hidden)
+
+
+@pytest.mark.parametrize(("rows", "high"), [(40, 13), (26, 13), (25, 11), (24, 11), (23, 9), (22, 9), (21, None)])
+def test_a_short_window_takes_a_smaller_cover_before_it_takes_none(
+    panel: StateController, owner: _Owner, tmp_path: Path, rows: int, high: int | None
+) -> None:
+    owner.entries = _shows(60)
+    _with_covers(panel, owner, tmp_path)
+    images: _Covers = cast("_Covers", panel._mal._covers[MalKind.ANIME].images)
+    frame: str = _frame(panel, 143, rows)
+
+    assert (NATIVE_IMAGE_ANCHOR in frame) is (high is not None)
+    assert images.rows == high
+
+
+def test_a_star_in_a_title_keeps_a_blank_cell_before_the_next_letter(panel: StateController, owner: _Owner) -> None:
+    owner.entries = (_entry(1, "Magical★Explorer"), _entry(2, "Lucky ☆ Day"), _entry(3, "Yoru♪"))
+    panel._mal.changed()
+    frame: str = _frame(panel)
+
+    assert "Magical★ Explorer" in frame
+    assert "Lucky ☆ Day" in frame
+    assert "Yoru♪" in frame
 
 
 @pytest.mark.parametrize(("columns", "rows"), [(120, 32), (80, 40), (80, 24), (62, 40)])
@@ -1374,9 +1400,13 @@ def test_a_cover_is_taken_only_from_a_plain_answer_of_a_bounded_size(status: int
 class _Covers:
     def __init__(self) -> None:
         self.prepared: list[int] = []
+        self.rows: int | None = None
 
-    def box(self) -> tuple[int, int]:
-        return (19, 13)
+    def boxes(self) -> tuple[tuple[int, int], ...]:
+        return (19, 13), (16, 11), (13, 9)
+
+    def resize(self, rows: int) -> None:
+        self.rows = rows
 
     def image(self, mal_id: int) -> NativeImage | None:
         del mal_id

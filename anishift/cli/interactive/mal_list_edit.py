@@ -30,7 +30,7 @@ from anishift.application import (
     entry_edited,
     list_notice_sentence,
 )
-from anishift.cli.interactive.anime_view import fit, notice_lines
+from anishift.cli.interactive.anime_view import fit, notice_lines, spaced_symbols
 from anishift.cli.interactive.mal_list_view import (
     MINUS,
     NO_VALUE,
@@ -661,7 +661,7 @@ class EntryForm:
             _Count(label, None if marked else number or 0, None if marked else limit, completed=completed)
             for label, number, limit in numbers
         )
-        self.title: str = f"ZAZNACZONE: {len(rows)}" if marked else safe_text(shown_name(title))
+        self.title: str = f"ZAZNACZONE: {len(rows)}" if marked else spaced_symbols(safe_text(shown_name(title)))
 
     @property
     def status(self) -> MalStatus | None:
