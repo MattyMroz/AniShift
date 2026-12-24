@@ -88,6 +88,18 @@ def test_update_setting_persists_one_field_and_adopts_it_in_memory(tmp_path: Pat
     assert updated is not service.settings_snapshot()
 
 
+def test_update_setting_stores_the_columns_of_a_table_in_their_order(tmp_path: Path) -> None:
+    saved: list[UserSettings] = []
+    service: AppService = _service(tmp_path, UserSettings(), saved.append)
+
+    service.update_setting("mal_anime_columns", ("studio", "progress"))
+    service.update_setting("season_columns", ())
+
+    assert service.settings_snapshot().mal_anime_columns == ("studio", "progress")
+    assert saved[-1].season_columns == ()
+    assert saved[-1].mal_manga_columns == UserSettings().mal_manga_columns
+
+
 def test_update_setting_refuses_unknown_secret_and_inactive_fields(tmp_path: Path) -> None:
     saved: list[UserSettings] = []
     service: AppService = _service(tmp_path, UserSettings(translation_engine="google"), saved.append)

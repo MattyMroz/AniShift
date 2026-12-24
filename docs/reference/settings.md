@@ -131,6 +131,17 @@ sama niczego nie usuwa obok źródła.
 - Wartości · domyślnie: włączone, wyłączone · włączone.
 - Przykład: okładka zabiera miejsce w wąskim oknie — wyłącz ją klawiszem `K`.
 
+### Kolumny Listy i sezonu (`mal_anime_columns`, `mal_manga_columns`, `season_columns`)
+
+- Co robi: nazwy kolumn obok tytułu, od lewej, osobno dla anime, mang i widoku sezonu. Ustawiasz je
+  klawiszem `W` na samej tabeli, więc w Ustawieniach nie mają wiersza. Nieznana nazwa jest pomijana,
+  a pusta lista zostawia sam tytuł.
+- Wartości: `mean`, `score`, `progress`, `season`, `type`, `studio`, `genres`, `aired`, `updated`; mangi mają
+  `volumes` i `start`, a nie mają `season` ani `studio`; sezon ma `start`, `score`, `progress`, `studio`, `type`
+  i `genres`.
+- Domyślnie: `mean, score, progress, season, type` · `mean, score, progress, volumes, start, type` ·
+  `start, score, progress, studio, type`.
+
 ## Pobieranie
 
 ### Źródła wydań (`source_tsukihime`, `source_torrentio`, `source_nyaa`, `source_knaben`, `source_nekobt`)

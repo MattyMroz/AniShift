@@ -325,6 +325,9 @@ _FIELDS_COVERED_ELSEWHERE: Final[dict[str, str]] = {
     "palantir_enrollment_base_url": "edited inside the connections category",
     "palantir_fallback_enrollment_base_url": "edited inside the connections category",
     "primary_model_alias": "deliberately hidden from the product surface",
+    "mal_anime_columns": "chosen with W on the table itself",
+    "mal_manga_columns": "chosen with W on the table itself",
+    "season_columns": "chosen with W on the table itself",
 }
 """Editable fields intentionally absent from the section layout, with the reason."""
 

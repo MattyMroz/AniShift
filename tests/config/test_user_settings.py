@@ -15,6 +15,7 @@ from anishift.config.user_settings import (
     load_user_settings,
     save_user_settings,
     tts_profile_key,
+    update_user_settings,
 )
 from anishift.services.translation.errors import TranslationConfigError
 from anishift.services.tts.engines.elevenbytes.constants import DALLIN_VOICE_ID
@@ -161,6 +162,43 @@ def test_covers_switch_defaults_on_and_saves_off(config_file: Path) -> None:
 
     save_user_settings(UserSettings(show_covers=False))
 
+    assert load_user_settings().show_covers is False
+
+
+def test_columns_survive_a_restart_in_the_chosen_order_and_an_empty_choice_too(config_file: Path) -> None:
+    del config_file
+    save_user_settings(UserSettings(mal_anime_columns=("studio", "progress"), season_columns=()))
+
+    loaded: UserSettings = load_user_settings()
+    assert loaded.mal_anime_columns == ("studio", "progress")
+    assert loaded.season_columns == ()
+    assert loaded.mal_manga_columns == UserSettings().mal_manga_columns
+
+
+@pytest.mark.parametrize(
+    ("stored", "loaded"),
+    [
+        (["studio", 5, None, "", "progress", "studio"], ("studio", "progress")),
+        ("studio", UserSettings().mal_anime_columns),
+        (None, UserSettings().mal_anime_columns),
+    ],
+)
+def test_damaged_columns_are_left_out_and_the_rest_stays(
+    config_file: Path, stored: object, loaded: tuple[str, ...]
+) -> None:
+    config_file.write_text(json.dumps({"mal_anime_columns": stored}), encoding="utf-8")
+
+    assert load_user_settings().mal_anime_columns == loaded
+
+
+def test_a_change_from_another_window_does_not_drop_the_columns(config_file: Path) -> None:
+    del config_file
+    other_window: UserSettings = load_user_settings()
+    save_user_settings(UserSettings(mal_anime_columns=("studio",)))
+
+    update_user_settings(other_window, lambda stored: setattr(stored, "show_covers", False))
+
+    assert load_user_settings().mal_anime_columns == ("studio",)
     assert load_user_settings().show_covers is False
 
 

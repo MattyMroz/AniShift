@@ -96,6 +96,15 @@ DEFAULT_SUBTITLE_PRIORITY: Final[tuple[str, ...]] = ("pol", "eng")
 DEFAULT_POLISH_WAIT_H: Final[int] = 2
 """Default subscription wait for confirmed Polish subtitles, in hours."""
 
+DEFAULT_MAL_ANIME_COLUMNS: Final[tuple[str, ...]] = ("mean", "score", "progress", "season", "type")
+"""Columns of the owner's anime beside the title, from the left."""
+
+DEFAULT_MAL_MANGA_COLUMNS: Final[tuple[str, ...]] = ("mean", "score", "progress", "volumes", "start", "type")
+"""Columns of the owner's manga beside the title, from the left."""
+
+DEFAULT_SEASON_COLUMNS: Final[tuple[str, ...]] = ("start", "score", "progress", "studio", "type")
+"""Columns of a season beside the title, from the left; the start stands before the title while it is the first."""
+
 TEMPO_RANGE: Final[tuple[float, float]] = (0.5, 2.0)
 """Allowed inclusive range for the speech tempo multiplier."""
 
@@ -275,6 +284,9 @@ class UserSettings:
     source_knaben: bool = True
     source_nekobt: bool = True
     show_covers: bool = True
+    mal_anime_columns: tuple[str, ...] = DEFAULT_MAL_ANIME_COLUMNS
+    mal_manga_columns: tuple[str, ...] = DEFAULT_MAL_MANGA_COLUMNS
+    season_columns: tuple[str, ...] = DEFAULT_SEASON_COLUMNS
     subscription_polish_wait_h: int = DEFAULT_POLISH_WAIT_H
     mode: Mode = "auto"
     processing_order_policy: ProcessingOrderPolicy = "ready_first"
@@ -591,6 +603,15 @@ def _clean_language_tuple(raw: dict[str, Any], key: str) -> None:
         raw.pop(key, None)
         return
     raw[key] = tuple(dict.fromkeys(item.strip().casefold() for item in value))
+
+
+def _clean_names(raw: dict[str, Any], key: str) -> None:
+    """Keep the usable names of a list as a tuple, or drop a field that is not a list."""
+    value: object = raw.get(key)
+    if not isinstance(value, list):
+        raw.pop(key, None)
+        return
+    raw[key] = tuple(dict.fromkeys(item for item in value if isinstance(item, str) and item))
 
 
 def _clean_free_string(raw: dict[str, Any], key: str) -> None:
@@ -921,6 +942,8 @@ def load_user_settings(fallback: UserSettings | None = None) -> UserSettings:  #
     _clean_bool(filtered, "elevenbytes_vpn_enabled")
     for source in ("tsukihime", "torrentio", "nyaa", "knaben", "nekobt"):
         _clean_bool(filtered, f"source_{source}")
+    for columns in ("mal_anime_columns", "mal_manga_columns", "season_columns"):
+        _clean_names(filtered, columns)
     _clean_integer(filtered, "subscription_polish_wait_h", 0, 48)
     _clean_string(filtered, "tts_output_profile", _TTS_OUTPUT_PROFILES)
     _clean_tts_bitrate(filtered)
