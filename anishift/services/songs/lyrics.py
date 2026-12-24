@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import replace
 from typing import Final
 
@@ -58,8 +57,15 @@ def sung_lines(karaoke: str) -> tuple[SongLine, ...]:
         line for event in events if not _legend(event) for line in (_line(event),) if line is not None
     }
     lines: list[SongLine] = sorted(found, key=lambda line: (line.start_ms, -line.end_ms, line.source))
-    kept: tuple[SongLine, ...] = tuple(_without_repeated_backing(_without_echoes(lines)))
-    logger.info("Song lyrics read", events=len(events), lines=len(kept))
+    voiced: list[SongLine] = _without_echoes(lines)
+    kept: tuple[SongLine, ...] = tuple(_without_repeated_backing(voiced))
+    logger.info(
+        "Song lyrics read",
+        events=len(events),
+        lines=len(kept),
+        echoes_removed=len(lines) - len(voiced),
+        repeats_removed=len(voiced) - len(kept),
+    )
     return kept
 
 
@@ -99,17 +105,13 @@ def _without_echoes(lines: list[SongLine]) -> list[SongLine]:
 
 
 def _without_repeated_backing(lines: list[SongLine]) -> list[SongLine]:
-    backing: set[str] = {
-        _key(line) for line in lines if any(other is not line and _backs(line, other) for other in lines)
-    }
-    seen: Counter[str] = Counter()
-    kept: list[SongLine] = []
-    for line in lines:
-        key: str = _key(line)
-        seen[key] += 1
-        if key not in backing or seen[key] == 1:
-            kept.append(line)
-    return kept
+    """Drop a line sung before only where it sounds under another line; sung alone it is the refrain."""
+    return [
+        line
+        for index, line in enumerate(lines)
+        if not any(_key(line) == _key(earlier) for earlier in lines[:index])
+        or not any(_backs(line, other) for other in lines[:index])
+    ]
 
 
 def _backs(line: SongLine, other: SongLine) -> bool:

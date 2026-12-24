@@ -75,10 +75,26 @@ def test_sung_lines_drop_repeated_backing_vocals_and_echoes_but_keep_the_refrain
         "la li la",
         "kawa mo yama mo",
         "fune ni noru",
+        "la li la",
         "fune ni noru",
         "nagai michi",
         "massugu",
     ]
+
+
+def test_sung_lines_keep_a_refrain_sung_alone_after_it_was_a_backing_vocal() -> None:
+    rows: list[str] = [
+        _row("Comment", 1, 6, "kawa mo yama mo"),
+        _row("Comment", 1, 4, "fune ni noru"),
+        _row("Comment", 20, 23, "fune ni noru"),
+        _row("Comment", 30, 35, "nagai michi"),
+        _row("Comment", 31, 34, "fune ni noru"),
+        _row("Comment", 40, 43, "fune ni noru"),
+    ]
+
+    lines: list[tuple[int, str]] = [(line.start_ms, line.source) for line in sung_lines(_HEADER + "".join(rows))]
+
+    assert [start for start, source in lines if source == "fune ni noru"] == [1000, 20_000, 40_000]
 
 
 def test_sung_lines_of_an_unreadable_file_is_a_source_error() -> None:
