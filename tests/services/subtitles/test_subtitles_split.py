@@ -1,10 +1,17 @@
 from pathlib import Path
 
 import pytest
-from pysubs2 import SSAEvent, SSAFile
+from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
-from anishift.services.subtitles.classifier import Category, StyleVerdict
-from anishift.services.subtitles.service import inherit_split, split_subtitles, spoken_groups, write_displayed
+from anishift.services.subtitles.classifier import Category, StyleVerdict, sung
+from anishift.services.subtitles.service import (
+    SONG_STYLE,
+    inherit_split,
+    sign_candidates,
+    split_subtitles,
+    spoken_groups,
+    write_displayed,
+)
 from anishift.services.subtitles.types import SubtitleSplit
 
 
@@ -358,6 +365,64 @@ def test_inherit_split_reads_the_lines_the_source_reads() -> None:
     assert inherited.decisions == decided.decisions == ("spoken", "displayed")
     assert inherited.subs is polish
     assert [line.text for line in inherited.spoken] == ["Cześć."]
+
+
+def _episode_file(*, song: bool) -> SSAFile:
+    subs: SSAFile = _subs(
+        [
+            _event("Dzień dobry, sąsiedzie.", style="Default", start=0),
+            _event("Znowu pada.", style="Default", start=2000),
+            _event(r"{\an8\pos(320,20)}Piekarnia", style="Sign", start=5000),
+        ]
+    )
+    subs.styles["Sign"] = SSAStyle()
+    if song:
+        subs.styles[SONG_STYLE] = SSAStyle()
+        for index in range(4):
+            line: SSAEvent = _event(r"{\an8}Niesie mnie wiatr.", style=SONG_STYLE, start=3000 + 1500 * index)
+            subs.events.insert(index, line)
+    return subs
+
+
+@pytest.mark.unit
+def test_split_subtitles_with_song_lines_reads_the_same_dialogue_and_signs_as_without_them() -> None:
+    plain: SubtitleSplit = split_subtitles(_episode_file(song=False), kind="ass")
+    subs: SSAFile = _episode_file(song=True)
+
+    split: SubtitleSplit = split_subtitles(subs, kind="ass")
+
+    assert [line.text for line in plain.spoken] == ["Dzień dobry, sąsiedzie.", "Znowu pada."]
+    assert [candidate.text for candidate in sign_candidates(plain)] == ["Piekarnia"]
+    assert (split.spoken, split.decisions, split.stats) == (plain.spoken, plain.decisions, plain.stats)
+    assert sign_candidates(split) == sign_candidates(plain)
+    assert split.subs.to_string("ass") == plain.subs.to_string("ass")
+    assert len(subs.events) == 7
+
+
+@pytest.mark.unit
+def test_split_subtitles_read_whole_leaves_song_lines_out() -> None:
+    subs: SSAFile = _episode_file(song=True)
+    every_style: set[str] = {event.style for event in subs.events}
+
+    split: SubtitleSplit = split_subtitles(subs, kind="ass", spoken_styles=every_style, verdicts=())
+
+    assert [line.text for line in split.spoken] == ["Dzień dobry, sąsiedzie.", "Znowu pada.", "Piekarnia"]
+
+
+@pytest.mark.unit
+def test_inherit_split_with_song_lines_in_the_translation_keeps_the_source_decisions() -> None:
+    source: SubtitleSplit = split_subtitles(_episode_file(song=False), kind="ass")
+
+    inherited: SubtitleSplit | None = inherit_split(source, _episode_file(song=True))
+
+    assert inherited is not None
+    assert inherited.decisions == source.decisions
+    assert sign_candidates(inherited) == sign_candidates(source)
+
+
+@pytest.mark.unit
+def test_song_style_name_is_a_song_for_the_classifier() -> None:
+    assert sung(_event("Niesie mnie wiatr.", style=SONG_STYLE))
 
 
 @pytest.mark.unit

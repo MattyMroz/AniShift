@@ -6,6 +6,7 @@ from anishift.services.subtitles.classifier import Category, StyleVerdict, class
 from anishift.services.subtitles.errors import SubtitleError
 from anishift.services.subtitles.parts import PART_SEPARATOR, SignPart, sign_parts
 from anishift.services.subtitles.service import (
+    SONG_STYLE,
     collapse_fbf,
     inherit_split,
     layout_translated,
@@ -47,6 +48,7 @@ from anishift.services.subtitles.types import (
 
 __all__ = [
     "PART_SEPARATOR",
+    "SONG_STYLE",
     "Category",
     "Decision",
     "DisplayedLine",
