@@ -40,7 +40,7 @@ from anishift.cli.interactive.mal_list_view import (
     shown_name,
     volumes_text,
 )
-from anishift.cli.interactive.menu import pack_keys, with_footer
+from anishift.cli.interactive.menu import pack_keys, paint_form
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, mark_inert, mark_target
 from anishift.cli.interactive.state_texts import safe_text
 from anishift.text.plural import plural
@@ -863,15 +863,6 @@ def _form_hint(form: EntryForm, *, asking: bool) -> str:
     return _ADD_HINT if form.adding and not form.touched else _SAVE_HINT
 
 
-def _fitted_block(title: Text, painted_rows: Sequence[Sequence[Text]], budget: int, pointed: int) -> list[Text]:
-    lines: list[Text] = [line for painted in painted_rows for line in painted]
-    if len(lines) + 2 <= budget:
-        return [title, Text(), *lines]
-    last: int = sum(map(len, painted_rows[: pointed + 1]))
-    first: int = max(last - max(budget, 1), 0)
-    return lines[first : first + max(budget, 1)]
-
-
 def render_form(form: EntryForm, columns: int, rows: int, message: str, *, asking: bool = False) -> Text:
     """Paint every choice of *form* in one centered block that no value moves, with *message* above its keys.
 
@@ -893,17 +884,10 @@ def render_form(form: EntryForm, columns: int, rows: int, message: str, *, askin
             [Text(line.value, style="brand_accent")] if line.options else painted
             for line, painted in zip(lines, values, strict=True)
         ]
-    title: Text = mark_inert(Text(fit(form.title, max(columns - 2, 1)), style="white_bold"))
+    title: Text = Text(fit(form.title, max(columns - 2, 1)), style="white_bold")
     painted_rows: list[list[Text]] = [
         _form_row(line, row, painted, label_cells, pointed=row == form.row)
         for row, (line, painted) in enumerate(zip(lines, values, strict=True))
     ]
-    block: list[Text] = _fitted_block(title, painted_rows, budget, form.row)
-    content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
-    for painted_line in block:
-        indent: int = (columns - title.cell_len) // 2 if painted_line is title else left
-        painted_line.truncate(max(columns - indent - 1, 1))
-        painted_line.pad_left(indent)
-        content.append_text(painted_line)
-        content.append("\n")
-    return with_footer(content, (*(Text(line, style="gray") for line in told), *hints), columns, rows)
+    footer: tuple[str | Text, ...] = (*(Text(line, style="gray") for line in told), *hints)
+    return paint_form(title, painted_rows, form.row, left, footer, columns, rows)

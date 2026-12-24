@@ -1916,7 +1916,7 @@ def test_the_footer_names_the_most_important_keys_and_shortens_like_the_others(p
 
     assert shown == (
         "+ \u2212 odcinek · 1\u20130 ocena · C obejrzane · Enter edytuj · Space zaznacz"
-        " · F filtr · T sortowanie · / szukaj · G mangi · ? klawisze · Esc wróć"
+        " · F filtr · T sortowanie · / szukaj · G mangi · W kolumny · ? klawisze · Esc wróć"
     )
     narrow: tuple[str, ...] = pack_footer(footer_segments(panel._actions()), 50)
     assert narrow[0].startswith("+ \u2212 odcinek · 1\u20130 ocena")
@@ -1954,7 +1954,7 @@ def test_an_empty_list_offers_only_the_keys_that_work(monkeypatch: pytest.Monkey
         panel.handle_key(key)
 
     assert owner.sent() == []
-    assert "F filtr · T sortowanie · / szukaj · G mangi · ? klawisze · Esc wróć" in _frame(panel)
+    assert "F filtr · T sortowanie · / szukaj · G mangi · W kolumny · ? klawisze · Esc wróć" in _frame(panel)
     panel.close()
 
 

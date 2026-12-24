@@ -336,7 +336,7 @@ def test_d_s_and_e_do_nothing_on_a_manga_and_stand_in_no_hint(
     assert actions >= WORDS[MalKind.MANGA].descriptions.keys()
     assert " · ".join(footer_segments(panel._actions())) == (
         "+ \u2212 rozdział · 1\u20130 ocena · C przeczytane · Enter edytuj · Space zaznacz"
-        " · F filtr · T sortowanie · / szukaj · G anime · ? klawisze · Esc wróć"
+        " · F filtr · T sortowanie · / szukaj · G anime · W kolumny · ? klawisze · Esc wróć"
     )
 
 

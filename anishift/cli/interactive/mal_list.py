@@ -32,6 +32,8 @@ from anishift.application import (
     stored_covers,
 )
 from anishift.cli.interactive.actions import HELD_KEY_S, ScreenActions
+from anishift.cli.interactive.anime_columns import ColumnChoice
+from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list_edit import (
     CONFIRM_ABOVE,
@@ -56,6 +58,7 @@ from anishift.cli.interactive.mal_list_edit import (
 )
 from anishift.cli.interactive.mal_list_rows import Found, KindView
 from anishift.cli.interactive.mal_list_view import (
+    COLUMN_CHOICES,
     FILTER_KEY,
     KIND_KEY,
     LOGIN_PATH,
@@ -67,6 +70,7 @@ from anishift.cli.interactive.mal_list_view import (
     ListPainted,
     found_actions,
     list_actions,
+    list_table,
     render_list,
     shown_name,
     state_parts,
@@ -547,8 +551,10 @@ class MalListTab:
         download: Callable[[str], bytes | None] = download_cover,
         run: Runner = _background,
         open_anime: Callable[[Opening], None] = lambda _: None,
+        columns: ChosenColumns | None = None,
     ) -> None:
         self._parent: ResidentSession = session
+        self._columns: ChosenColumns = columns or ChosenColumns()
         self._open_anime: Callable[[Opening], None] = open_anime
         self._opening: object = None
         self._visiting: bool = False
@@ -658,6 +664,11 @@ class MalListTab:
     def editing(self) -> bool:
         """Whether a form is open."""
         return self._form is not None
+
+    @property
+    def column_choice(self) -> ColumnChoice | None:
+        """Return the columns to choose from for the shown table, none while a field or a form takes the letters."""
+        return COLUMN_CHOICES[self._view.kind] if self.input is None and self._form is None else None
 
     def known(self) -> Mapping[int, ListRow] | None:
         """Return the anime entries by their MyAnimeList number and keep them fresh from the first call on."""
@@ -1675,13 +1686,15 @@ class MalListTab:
         view: KindView = self._view
         fetcher: CoverFetcher | None = self._fetchers.get(view.kind)
         stored: frozenset[int] = frozenset() if fetcher is None else fetcher.stored()
+        columns_shown: tuple[str, ...] = self._columns.names(COLUMN_CHOICES[view.kind])
         return ListModel(
             view.kind,
             view.filter,
             view.counts,
             view.order,
             view.shown,
-            view.widths,
+            view.widths(list_table(view.kind, columns_shown, found=view.found is not None)),
+            columns_shown,
             self.actions(),
             cursor=view.cursor,
             offset=view.offset,

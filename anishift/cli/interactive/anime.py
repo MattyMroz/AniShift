@@ -54,6 +54,7 @@ from anishift.application import (
 from anishift.application.cancellation import EventCancellationToken
 from anishift.application.episode_commands import MAX_EPISODE_KEYS
 from anishift.cli.interactive.actions import BLURAY, Action, ScreenActions, footer_segments, help_lines
+from anishift.cli.interactive.anime_columns import SEASON_CHOICE, ColumnChoice, table_of
 from anishift.cli.interactive.anime_panel import AnimePanel
 from anishift.cli.interactive.anime_releases import (
     UNKNOWN_PREVIOUS_WARNING,
@@ -94,6 +95,7 @@ from anishift.cli.interactive.anime_view import (
     overflows,
     shown_rows,
 )
+from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import COVER_ROWS
 from anishift.cli.interactive.pointer import Click, ClickKind
 from anishift.cli.interactive.state_texts import MARKING_WATCHED, state_word
@@ -227,7 +229,7 @@ _NO_HELP: Final[frozenset[_Screen]] = frozenset({_Screen.QUERY, _Screen.BUSY, _S
 class AnimeController:
     """Own one ephemeral release search while AppService owns the network boundary."""
 
-    def __init__(  # noqa: PLR0915 - one line for each piece of the shown state
+    def __init__(  # noqa: PLR0913, PLR0915 - one line for each piece of the shown state
         self,
         service: AppService,
         invalidate: Callable[[], None],
@@ -235,8 +237,10 @@ class AnimeController:
         resident: ResidentSession | None = None,
         season_covers: SeasonCovers | None = None,
         open_browser: Callable[[str], bool] = webbrowser.open,
+        columns: ChosenColumns | None = None,
     ) -> None:
         self._service: AppService = service
+        self._columns_chosen: ChosenColumns = columns or ChosenColumns()
         self._resident: ResidentSession | None = resident
         self._acquisition: AcquisitionService | ResidentSession | None = resident or service.acquisition
         self._invalidate: Callable[[], None] = invalidate
@@ -300,7 +304,7 @@ class AnimeController:
             clock=self._now,
             run=self._run_aside,
             changed=self._season_changed,
-            tell=self._tell_season,
+            tell=self.tell_season,
             covers=season_covers,
             open_browser=open_browser,
         )
@@ -452,7 +456,8 @@ class AnimeController:
                 self._view.selection = None
         self._invalidate()
 
-    def _tell_season(self, notice: str) -> None:
+    def tell_season(self, notice: str) -> None:
+        """Say *notice* under the season, unless another screen is shown by now."""
         with self._lock:
             if self._screen is not _Screen.SEASON:
                 return
@@ -1369,7 +1374,9 @@ class AnimeController:
         shown: bool = self._screen is _Screen.SEASON and not self._details_open
         self._view.heading = self._season.heading() if shown else None
         self._view.subheading = self._season.subheading(self._columns) if shown else None
-        self._view.widths = self._season.widths() if shown else ()
+        names: tuple[str, ...] = self._columns_chosen.names(SEASON_CHOICE)
+        self._view.columns = names if shown else None
+        self._view.widths = self._season.widths(table_of(AnimeScreen.SEASON, names)) if shown else ()
         if self._screen is not _Screen.SEASON:
             return
         self._view.cursor = self._season.cursor
@@ -1626,6 +1633,12 @@ class AnimeController:
                 self._stop_work()
                 self._screen = self._busy_return
                 self._worker = None
+
+    @property
+    def column_choice(self) -> ColumnChoice | None:
+        """Return the columns to choose from while a season is shown."""
+        with self._lock:
+            return SEASON_CHOICE if self._screen is _Screen.SEASON and not self._details_open else None
 
     @property
     def input_focused(self) -> bool:

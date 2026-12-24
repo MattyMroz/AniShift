@@ -17,6 +17,7 @@ from rich.text import Text
 
 from anishift.application import COVER_HOST, BroadcastSeason, ListRow, SeasonName, SeasonTitle, entry_title
 from anishift.cli.interactive.actions import HELD_KEY_S
+from anishift.cli.interactive.anime_columns import Table
 from anishift.cli.interactive.anime_season_view import (
     FORMAT_KINDS,
     SeasonFormat,
@@ -107,7 +108,6 @@ class _Rows:
     known: Mapping[int, ListRow] | None
     subscribed: Collection[int]
     by_id: Mapping[int, AnimeRow]
-    widths: tuple[int, ...]
 
 
 # ── Seasons ───────────────────────────────────────────────────────────────────
@@ -262,6 +262,7 @@ class SeasonView:
         self._readings: dict[BroadcastSeason, _Reading] = {}
         self._chosen: dict[BroadcastSeason, int] = {}
         self._rows: _Rows | None = None
+        self._measured: tuple[_Rows, Table, tuple[int, ...]] | None = None
         self._ended: bool = False
         self._trailer: tuple[str, float] = ("", 0.0)
 
@@ -454,9 +455,14 @@ class SeasonView:
         built: _Rows | None = self._built(known, subscribed)
         return () if built is None else tuple(built.by_id[title.candidate.anilist_id] for title in self.shown)
 
-    def widths(self) -> tuple[int, ...]:
-        """Return the column widths of the whole season, the same for every format."""
-        return () if self._rows is None or not self.shown else self._rows.widths
+    def widths(self, table: Table) -> tuple[int, ...]:
+        """Return the widths of the columns of *table* over the whole season, the same for every format."""
+        rows: _Rows | None = self._rows
+        if rows is None or not self.shown:
+            return ()
+        if self._measured is None or self._measured[0] is not rows or self._measured[1] is not table:
+            self._measured = rows, table, column_widths(rows.by_id.values(), table)
+        return self._measured[2]
 
     def _built(self, known: Mapping[int, ListRow] | None, subscribed: Collection[int]) -> _Rows | None:
         titles: tuple[SeasonTitle, ...] | None = self._reading.titles
@@ -467,7 +473,7 @@ class SeasonView:
             return held
         rows: tuple[AnimeRow, ...] = season_rows(titles, self.season, known, subscribed)
         by_id: dict[int, AnimeRow] = {title.candidate.anilist_id: row for title, row in zip(titles, rows, strict=True)}
-        self._rows = _Rows(titles, known, subscribed, by_id, column_widths(rows))
+        self._rows = _Rows(titles, known, subscribed, by_id)
         return self._rows
 
     def fetch_covers(self, visible: range, centre: int) -> None:

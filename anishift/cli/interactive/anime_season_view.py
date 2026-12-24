@@ -7,15 +7,15 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from rich.cells import cell_len
 from rich.text import Text
 
 from anishift.application import BroadcastSeason, ListRow, SeasonTitle, TitleStatus, entry_title
-from anishift.cli.interactive.actions import ARROWS, Action, ScreenActions
+from anishift.cli.interactive.actions import ARROWS, COLUMNS, Action, ScreenActions
+from anishift.cli.interactive.anime_columns import Table
 from anishift.cli.interactive.anime_rows import listed_cells
 from anishift.cli.interactive.anime_state import AnimeRow
-from anishift.cli.interactive.anime_view import fit, spaced_symbols
-from anishift.cli.interactive.mal_list_view import NO_VALUE, SEASONS, TITLE_CAP, genres_text
+from anishift.cli.interactive.anime_view import column_width, spaced_symbols
+from anishift.cli.interactive.mal_list_view import NO_VALUE, SEASONS, genres_text
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
 
@@ -40,8 +40,6 @@ FORMAT_KEY: Final[str] = "season_format:"
 _ORDER_KEY: Final[str] = "text:g"
 """Key a click on the sort name sends."""
 
-_STUDIO_CAP: Final[int] = 18
-"""Widest studio cell of the table, so a title of many studios does not hide the column of the whole season."""
 
 _MONTHS: Final[tuple[str, ...]] = (
     "sty",
@@ -204,6 +202,7 @@ def _season_row(
         progress=progress,
         studio=safe_text(", ".join(title.studios)) or NO_VALUE,
         kind=_KINDS.get(kind, kind),
+        genres=safe_text(", ".join(title.genres)) or NO_VALUE,
         detail=name,
         original="" if romaji == name else romaji,
         note=" · ".join(note for note in notes if note),
@@ -222,13 +221,9 @@ def season_rows(
     )
 
 
-def column_widths(rows: Sequence[AnimeRow]) -> tuple[int, ...]:
-    """Return the cells each column needs over all *rows*, with the longest titles and studios cut."""
-    cells: tuple[tuple[str, ...], ...] = tuple(
-        (row.date, fit(row.title, TITLE_CAP), row.score, row.progress, fit(row.studio, _STUDIO_CAP), row.kind)
-        for row in rows
-    )
-    return tuple(max(map(cell_len, column)) for column in zip(*cells, strict=True))
+def column_widths(rows: Collection[AnimeRow], table: Table) -> tuple[int, ...]:
+    """Return the cells each column of *table* needs over all *rows*."""
+    return tuple(column_width(column, map(column.value, rows)) for column in table.columns)
 
 
 # ── Actions ───────────────────────────────────────────────────────────────────
@@ -243,7 +238,7 @@ def season_actions(title: SeasonTitle | None, *, listed: bool, subscribed: bool,
     """Return the actions with the cursor on *title*, with N while the MyAnimeList list is *listed*."""
     again: tuple[Action, ...] = (("R", "odśwież"),)
     if title is None:
-        footer: tuple[Action, ...] = (*again, *_VIEW) if failed else _VIEW
+        footer: tuple[Action, ...] = (*(again if failed else ()), *_VIEW, COLUMNS)
         return ScreenActions(footer, (*(() if failed else again), ("/", "szukaj")), _DESCRIPTIONS)
     status: TitleStatus = title.candidate.status
     on_title: tuple[Action, ...] = (
@@ -253,4 +248,5 @@ def season_actions(title: SeasonTitle | None, *, listed: bool, subscribed: bool,
         *(_ADD if listed else ()),
     )
     undo: tuple[Action, ...] = (("Ctrl+Z", "cofnij"),) if listed else ()
-    return ScreenActions((*on_title, *_VIEW), (*again, *undo, ("/", "szukaj"), ("C", "kopiuj")), _DESCRIPTIONS)
+    more: tuple[Action, ...] = (*again, *undo, ("/", "szukaj"), ("C", "kopiuj"))
+    return ScreenActions((*on_title, *_VIEW, COLUMNS), more, _DESCRIPTIONS)

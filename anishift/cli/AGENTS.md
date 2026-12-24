@@ -18,10 +18,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - `interactive/mal_list.py` — zakładka Lista (`MalListTab`) i logowanie w Ustawieniach (`MalAccount`); render w
   `mal_list_view.py`. Lista idzie poleceniami `list_*` z własnych sesji poza wątkiem interfejsu, nigdy w `status`
   ani w zdarzeniu (`list_changed` niesie tylko rewizję). Tabela dostaje tylko wiersze widocznego okna; szerokości
-  kolumn liczy się raz na filtr, a kolejność alfabetyczną (`KindView._places`) raz na zestaw nazw, więc ruch kursora nie
-  przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
+  kolumn liczy się raz na zestaw wpisów i wybór kolumn (`KindView.widths`), a kolejność alfabetyczną (`KindView._places`)
+  raz na zestaw nazw, więc ruch kursora nie przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
   numer MAL (`KindView.chosen_id`, ustawia go tylko `point`) i czeka na swój tytuł, gdy lista jest chwilowo pusta. `/`
-  filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `_spec`,
+  filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `table_of`,
   `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, najpierw komunikat
   i stan połączenia (`_notice`: obok siebie albo stan pod spodem), a w pozostałych opis wpisu pod kursorem
   (`AnimeSnapshot.described`), od ukrytych kolumn (`_description`). W niskim oknie `_mal_notice_rows` oddaje wiersze
@@ -74,20 +74,33 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Testy przejść między zakładkami: `test_interactive_mal_list_links.py`.
   - Opisy klawiszy Listy leżą w `mal_list_view.WORDS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
     co innego w innych zakładkach.
+- `interactive/anime_columns.py` — jedyny opis kolumn wszystkich tabel panelu (`Column`, `Table`): etykieta, pole wiersza,
+  wyrównanie, limit szerokości i kolejność znikania. Z niego biorą się nagłówki, szerokości, opis ukrytych wartości i okno
+  wyboru, więc nowa kolumna Listy to wpis w `MAL_ANIME_CHOICE` i jej wartość w `mal_list_view._VALUES`.
+  - Klawisz `W` (`actions.COLUMNS`) otwiera okno `ColumnForm` z `interactive/column_form.py` nad Listą i sezonem; trzyma je
+    `StateController` (`_columns_form`), a nie zakładka, i zapisuje przy każdym wyjściu (`_close_columns`), także przez
+    kliknięcie zakładki, schowanie i zamknięcie panelu. Podpowiedź `W kolumny` stoi w stopce tylko wtedy, gdy nie dokłada
+    linii i nie wypiera innej (`pack_footer`), bo dodatkowa linia przesunęłaby tabelę.
+  - Wybór leży w `settings.json` (`mal_anime_columns`, `mal_manga_columns`, `season_columns`), a układ początkowy w
+    `config/user_settings.py`. `ChosenColumns` czyta plik od nowa przy każdym otwarciu okna, żeby drugie okno panelu nie
+    cofnęło wyboru z pierwszego. Nieznaną nazwę pomija `ColumnChoice.known`.
+  - Układ początkowy znika w kolejności `ColumnChoice.leaving`, każdy inny od końca (`_leaving`). Kolumny `kept` nie
+    znikają nigdy.
+  - Testy: `test_interactive_columns.py`.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` →
   `anime_season` → `anime_season_view` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
   `AnimePanel` posiada zaznaczenie, kopiowanie i wiersze.
 - `interactive/anime_season.py` — widok sezonu w zakładce Anime (`SeasonView`: sezon, format, kolejność, kursor i odczyty;
   `SeasonCovers`: okładki), a słowa, wiersze i stopka w czystym `anime_season_view.py`. `anime.py` ma tylko przejścia
-  (`_Screen.SEASON`, `_season_key`, `_from_season`), tabela to `AnimeScreen.SEASON` w `anime_view._spec`.
+  (`_Screen.SEASON`, `_season_key`, `_from_season`), tabela to `SEASON_CHOICE` w `anime_columns.py`.
   - Odpowiedź trafia do swojego sezonu (`_Reading`), a widok pokazuje tylko wybrany, więc spóźniony odczyt niczego nie
     podmieni. Odczyt idzie własnym połączeniem, bo `cancel()` przerywa odczyty wspólnego. Panel pamięta odpowiedź godzinę,
     także nieudaną, bo rezydent trzyma tylko 4 sezony; `R` pyta zawsze. Po `←→` odczyt czeka `_SETTLE_S`, żeby
     przytrzymana strzałka nie zużyła limitu AniList na sezony, które tylko mija.
   - `←→` zmienia tu sezon, a nie zakładkę (`AnimeController.takes_arrows`); pomoc `?` zdejmuje wtedy strzałki z `Tab zakładki`.
-  - Wiersze i szerokości (`SeasonView.rows`, `widths`) buduje się raz na odpowiedź, listę MAL i subskrypcje, dla całego
-    sezonu, więc filtr nie rusza kolumn, a ruch kursora nie przelicza tytułów.
+  - Wiersze i szerokości (`SeasonView.rows`, `widths`) buduje się raz na odpowiedź, listę MAL i subskrypcje, a szerokości
+    też na wybór kolumn, dla całego sezonu, więc filtr nie rusza kolumn, a ruch kursora nie przelicza tytułów.
   - Okładki sezonu pobiera panel (`CoverFetcher` z `mal_list.py`) do `config/season-covers/`, bo z `config/covers/` rezydent
     usuwa każdą okładkę spoza swoich tytułów. Odcinki otwarte z sezonu biorą okładkę stamtąd (`season_covers`).
   - Po końcu rezydenta (`end`) widok o nic nie pyta, bo nowe połączenie uruchomiłoby następnego.

@@ -23,8 +23,11 @@ Najważniejsze: wybór jest prosty jak lista z krzyżykami, a tabela po zmianie 
 - **K5. Układ początkowy** to dzisiejsze kolumny w dzisiejszej kolejności. Kto nic nie zmieni, nie zobaczy różnicy.
 - **K6. Osobny wybór** dla listy anime, listy mang i sezonu. Wyniki szukania w MAL używają wyboru swojej listy. Wybór
   przeżywa zamknięcie programu i drugie otwarte okno go nie kasuje.
-- **K7. Za wąskie okno:** kolumny znikają od końca, a Ocena i Odcinki na samym końcu; potem działa W4. Wartości ukryte z
-  braku miejsca stoją w opisie pod tabelą. Kolumna wyłączona przez właściciela nie wraca w opisie, chyba że stoi tam dziś.
+- **K7. Za wąskie okno:** kolumny znikają od końca, a Ocena i Odcinki na samym końcu; potem działa W4. Układ początkowy
+  zachowuje swoją dotychczasową kolejność znikania, żeby nikt nie zobaczył różnicy (K5): Lista Typ, Sezon, MAL, Ocena;
+  Mangi Typ, Start, MAL, Tomy, Ocena; Sezon Studio, Odcinki, Ocena, Typ. Wraca ona też po `R`. Odcinki i Rozdziały na
+  listach oraz Start w sezonie nie znikają nigdy, chyba że właściciel sam je wyłączył. Wartości ukryte z braku miejsca
+  stoją w opisie pod tabelą. Kolumna wyłączona przez właściciela nie wraca w opisie, chyba że stoi tam dziś.
 - **K8. Szerokość:** Studio najwyżej 18 znaków, Gatunki najwyżej 30, bez ikonek, bo ikonki stoją w opisie. Kolumny mają jedną
   szerokość dla całej tabeli i nie skaczą przy przewijaniu.
 - **K9. Studio na Liście** pochodzi z MAL w tym samym zapytaniu co reszta listy. Tytuł bez studia ma `–`. Do pierwszego

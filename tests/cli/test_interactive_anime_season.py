@@ -265,7 +265,7 @@ def test_the_footer_names_the_keys_in_two_lines_at_80_columns(panel: StateContro
 
     assert lines[-3:-1] == [
         "Enter odcinki · T zwiastun · S subskrybuj · N na listę · ←→ sezon",
-        "F formaty · G sortowanie · ? klawisze · Esc wróć",
+        "F formaty · G sortowanie · W kolumny · ? klawisze · Esc wróć",
     ]
 
 

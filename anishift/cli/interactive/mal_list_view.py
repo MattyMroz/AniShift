@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
 from functools import lru_cache
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -23,12 +23,21 @@ from anishift.application import (
     MalTitle,
     entry_title,
 )
-from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions, footer_segments
+from anishift.cli.interactive.actions import COLUMNS, PANEL_ACTIONS, Action, ScreenActions, footer_segments
+from anishift.cli.interactive.anime_columns import (
+    MAL_ANIME_CHOICE,
+    MAL_MANGA_CHOICE,
+    TITLE_CAP,
+    ColumnChoice,
+    Table,
+    table_of,
+)
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import (
     EMPTY_KEY,
     NO_BREAK,
     AnimeFrame,
+    column_width,
     cover_room,
     fit,
     highlighted_row,
@@ -44,13 +53,13 @@ from anishift.cli.interactive.state_texts import date_time, safe_text
 from anishift.text.plural import plural
 
 __all__ = [
+    "COLUMN_CHOICES",
     "FILTER_KEY",
     "KIND_KEY",
     "LOGIN_PATH",
     "MINUS",
     "NO_VALUE",
     "SEASONS",
-    "TITLE_CAP",
     "WORDS",
     "KindWords",
     "ListFilter",
@@ -61,6 +70,7 @@ __all__ = [
     "found_actions",
     "genres_text",
     "list_actions",
+    "list_table",
     "progress_text",
     "render_list",
     "score_text",
@@ -81,8 +91,6 @@ _SORT_KEY: Final[str] = "text:t"
 KIND_KEY: Final[str] = "text:g"
 """Key that switches between anime and manga, sent too by a click on the kind that is not shown."""
 
-TITLE_CAP: Final[int] = 48
-"""Widest title cell of the table, so one very long title does not stretch every row."""
 
 _NAMES_KEPT: Final[int] = 8192
 """Title cells kept in memory, because every filter, order and change measures the whole list again."""
@@ -269,6 +277,11 @@ _TABLES: Final[Mapping[tuple[MalKind, bool], AnimeScreen]] = MappingProxyType(
 )
 """Table of each kind: the owner's list, or the titles found in MyAnimeList."""
 
+COLUMN_CHOICES: Final[Mapping[MalKind, ColumnChoice]] = MappingProxyType(
+    {MalKind.ANIME: MAL_ANIME_CHOICE, MalKind.MANGA: MAL_MANGA_CHOICE}
+)
+"""Columns to choose from for both tables of each kind."""
+
 
 # ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -301,6 +314,7 @@ class ListModel:
     order: ListOrder
     entries: Sequence[ListRow]
     widths: tuple[int, ...]
+    columns: tuple[str, ...]
     actions: ScreenActions
     cursor: int = 0
     offset: int = 0
@@ -488,14 +502,28 @@ def genres_text(genres: Iterable[str]) -> str:
     return " · ".join(label.replace(" ", NO_BREAK) for label in labels)
 
 
-def _released(title: MalTitle) -> str:
-    word: str = WORDS[title.kind].released
+def _names(names: Iterable[str]) -> str:
+    return safe_text(", ".join(names)) or NO_VALUE
+
+
+def _dates(title: MalTitle) -> str:
     first, last = (".".join(reversed((date or "").split("-"))) for date in (title.start_date, title.end_date))
     if first and last:
-        return f"{word} {first}" if first == last else f"{word} {first}–{last}"
+        return first if first == last else f"{first}–{last}"
     if first:
-        return f"{word} od {first}"
-    return f"{word} do {last}" if last else ""
+        return f"od {first}"
+    return f"do {last}" if last else ""
+
+
+def _released(title: MalTitle) -> str:
+    dates: str = _dates(title)
+    return f"{WORDS[title.kind].released} {dates}" if dates else ""
+
+
+def _updated(listed: MalListed | None) -> str:
+    if listed is None or listed.updated_at is None:
+        return NO_VALUE
+    return f"{listed.updated_at.astimezone():%d.%m.%Y}"
 
 
 def _status(row: ListRow) -> str:
@@ -504,40 +532,42 @@ def _status(row: ListRow) -> str:
     return WORDS[row.title.kind].filters[ListFilter(row.listed.status.value)]
 
 
-def _cells(row: ListRow, *, found: bool = False) -> tuple[str, ...]:
+_VALUES: Final[Mapping[str, Callable[[ListRow], str]]] = MappingProxyType(
+    {
+        "title": lambda row: _name_cell(shown_name(row.title)),
+        "mean": lambda row: _mean(row.title),
+        "score": lambda row: score_text(row.listed),
+        "progress": lambda row: progress_text(row.title, row.listed),
+        "volumes": lambda row: volumes_text(row.title, row.listed),
+        "status": _status,
+        "season": lambda row: _season(row.title),
+        "start": lambda row: _start(row.title),
+        "type": lambda row: _type(row.title),
+        "studio": lambda row: _names(row.title.studios),
+        "genres": lambda row: _names(row.title.genres),
+        "aired": lambda row: _dates(row.title) or NO_VALUE,
+        "updated": lambda row: _updated(row.listed),
+    }
+)
+"""Text of every column in one entry."""
+
+
+def list_table(kind: MalKind, columns: tuple[str, ...], *, found: bool) -> Table:
+    """Return the table of *kind* with the chosen *columns*: the owner's list, or the titles *found* in MyAnimeList."""
+    return table_of(_TABLES[kind, found], columns)
+
+
+def column_widths(entries: Collection[ListRow], table: Table) -> tuple[int, ...]:
+    """Return the cells each column of *table* needs over all *entries*."""
+    return tuple(column_width(column, map(_VALUES[column.name], entries)) for column in table.columns)
+
+
+def _anime_row(row: ListRow, table: Table) -> AnimeRow:
     title: MalTitle = row.title
-    anime: bool = title.kind is MalKind.ANIME
-    beside: tuple[str, ...] = () if anime else (volumes_text(title, row.listed),)
-    return (
-        _name_cell(shown_name(title)),
-        _mean(title),
-        score_text(row.listed),
-        progress_text(title, row.listed),
-        *((_status(row),) if found else beside),
-        _season(title) if anime else _start(title),
-        _type(title),
-    )
-
-
-def column_widths(entries: Sequence[ListRow], *, found: bool = False) -> tuple[int, ...]:
-    """Return the cells each column needs over all *entries*."""
-    cells: tuple[tuple[str, ...], ...] = tuple(_cells(row, found=found) for row in entries)
-    return tuple(max(map(cell_len, column)) for column in zip(*cells, strict=True))
-
-
-def _anime_row(row: ListRow) -> AnimeRow:
-    title: MalTitle = row.title
-    name, mean, score, progress, *volumes, date, kind = _cells(row)
+    cells: dict[str, Any] = {column.row_field: _VALUES[column.name](row) for column in table.columns}
     return AnimeRow(
         str(title.mal_id),
-        name,
-        mean=mean,
-        score=score,
-        progress=progress,
-        ready="".join(volumes),
-        date=date,
-        kind=kind,
-        status=_status(row),
+        **cells,
         eligible=row.listed is not None,
         detail=spaced_symbols(safe_text(shown_name(title))),
         original="" if shown_name(title) == title.name else spaced_symbols(safe_text(title.name)),
@@ -678,7 +708,7 @@ def list_actions(kind: MalKind, *, listed: bool) -> ScreenActions:
         ("R", "odśwież"),
         *PANEL_ACTIONS,
     )
-    footer: tuple[Action, ...] = (*(words.entry_actions if listed else ()), *_VIEW_ACTIONS, words.other_kind)
+    footer: tuple[Action, ...] = (*(words.entry_actions if listed else ()), *_VIEW_ACTIONS, words.other_kind, COLUMNS)
     return ScreenActions(footer, more, words.descriptions)
 
 
@@ -687,10 +717,10 @@ def found_actions(kind: MalKind, row: ListRow | None) -> ScreenActions:
     words: KindWords = WORDS[kind]
     more: tuple[Action, ...] = (("Ctrl+Z", "cofnij"), *PANEL_ACTIONS)
     if row is None:
-        return ScreenActions((("N", "szukaj"),), more, words.descriptions)
+        return ScreenActions((("N", "szukaj"), COLUMNS), more, words.descriptions)
     if row.listed is None:
-        return ScreenActions((("Enter", "dodaj"), ("N", "szukaj")), more, words.descriptions)
-    entry: tuple[Action, ...] = (("Enter", "edytuj"), *words.entry_actions[:3], ("N", "szukaj"))
+        return ScreenActions((("Enter", "dodaj"), ("N", "szukaj"), COLUMNS), more, words.descriptions)
+    entry: tuple[Action, ...] = (("Enter", "edytuj"), *words.entry_actions[:3], ("N", "szukaj"), COLUMNS)
     return ScreenActions(entry, (("Del", "usuń z listy"), *more), words.descriptions)
 
 
@@ -701,11 +731,12 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     """Paint the tab in *columns* x *rows*, building only the rows of the shown window."""
     width: int = max(columns - 4, 1)
     total: int = len(model.entries)
-    table: AnimeScreen = _TABLES[model.kind, model.found is not None]
+    screen: AnimeScreen = _TABLES[model.kind, model.found is not None]
+    table: Table = table_of(screen, model.columns)
     heading, subheading = _headings(model, width)
     kinds: dict[bool, ListRow] = {} if model.found is None else {row.listed is None: row for row in model.entries}
     probe: AnimeSnapshot = AnimeSnapshot(
-        table if total else AnimeScreen.DETAILS,
+        screen if total else AnimeScreen.DETAILS,
         "",
         selected=frozenset(map(str, model.marked)),
         controls=footer_segments(model.actions),
@@ -717,6 +748,7 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
         field_label=WORDS[model.kind].asking if model.asking else "Szukaj",
         rendered_field=model.field,
         widths=model.widths,
+        columns=model.columns,
     )
     fill: bool = max(total, 1) > shown_rows(probe, columns, rows)
     if not total:
@@ -736,9 +768,9 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     room: int = cover_room(replace(probe, fill=fill), columns, rows)
     snapshot: AnimeSnapshot = replace(
         probe,
-        items=tuple(map(_anime_row, window)),
+        items=tuple(_anime_row(row, table) for row in window),
         cursor=cursor - offset,
-        described=_anime_row(model.entries[cursor]),
+        described=_anime_row(model.entries[cursor], table),
         fill=fill,
         highlight=highlight,
     )

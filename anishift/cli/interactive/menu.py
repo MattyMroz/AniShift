@@ -138,6 +138,38 @@ def _pack(segments: Sequence[str], width: int) -> list[str]:
     return lines
 
 
+def _fitted_block(title: Text, painted_rows: Sequence[Sequence[Text]], budget: int, pointed: int) -> list[Text]:
+    lines: list[Text] = [line for painted in painted_rows for line in painted]
+    if len(lines) + 2 <= budget:
+        return [title, Text(), *lines]
+    last: int = sum(map(len, painted_rows[: pointed + 1]))
+    first: int = max(last - max(budget, 1), 0)
+    return lines[first : first + max(budget, 1)]
+
+
+def paint_form(  # noqa: PLR0913, PLR0917
+    title: Text,
+    painted_rows: Sequence[Sequence[Text]],
+    pointed: int,
+    left: int,
+    footer: Sequence[str | Text],
+    columns: int,
+    rows: int,
+) -> Text:
+    """Center *title* over a form of *painted_rows* at *left*; a low window gets only the rows up to *pointed*."""
+    mark_inert(title)
+    budget: int = rows - len(footer) - 1
+    block: list[Text] = _fitted_block(title, painted_rows, budget, pointed)
+    content: Text = Text("\n" * max(min((rows - len(block) - 3) // 2, budget - len(block)), 0))
+    for line in block:
+        indent: int = (columns - title.cell_len) // 2 if line is title else left
+        line.truncate(max(columns - indent - 1, 1))
+        line.pad_left(indent)
+        content.append_text(line)
+        content.append("\n")
+    return with_footer(content, footer, columns, rows)
+
+
 def with_footer(content: Text, hints: Sequence[str | Text], columns: int, rows: int) -> Text:
     """Pin centered keyboard hints above the shared application status line."""
     width: int = max(columns - 2, 1)

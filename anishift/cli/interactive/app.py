@@ -31,6 +31,7 @@ from anishift.application.results import DISPLAYED_ABSENCE_NOTE
 from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS, run_exit_code
 from anishift.cli.interactive.anime import AnimeController
 from anishift.cli.interactive.anime_season import SeasonCovers
+from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.home import HomeAction, brand_for_geometry, centered_block, working_directory_label
 from anishift.cli.interactive.mal_list import CoverStore
@@ -265,10 +266,12 @@ class _InteractiveApplication:
         return CoverStore(images, directory)
 
     def _new_state(self, resident: ResidentSession) -> StateController:
+        columns: ChosenColumns = ChosenColumns(self._service)
         state: StateController = StateController(
             resident,
             self._renderer.invalidate,
             covers=self._covers,
+            columns=columns,
             list_covers={
                 MalKind.ANIME: self._list_covers(mal_covers_dir),
                 MalKind.MANGA: self._list_covers(mal_manga_covers_dir),
@@ -277,7 +280,13 @@ class _InteractiveApplication:
         )
         season_covers: SeasonCovers = SeasonCovers(self._list_covers(season_covers_dir), self._renderer.invalidate)
         state.attach_anime(
-            AnimeController(self._service, self._renderer.invalidate, resident=resident, season_covers=season_covers)
+            AnimeController(
+                self._service,
+                self._renderer.invalidate,
+                resident=resident,
+                season_covers=season_covers,
+                columns=columns,
+            )
         )
         return state
 

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
+from rich.cells import cell_len
 from rich.console import Console
 from rich.spinner import Spinner
 from rich.text import Text
 
 from anishift.cli.interactive.actions import ACTION_NOTICES, BLURAY, pack_footer
+from anishift.cli.interactive.anime_columns import TITLE_FLOOR, Column, Table, table_of
 from anishift.cli.interactive.anime_state import (
     AnimeRow,
     AnimeScreen,
@@ -80,17 +82,10 @@ _MARGIN: Final[int] = 4
 _COVER_GAP: Final[int] = 2
 """Blank cells between the cover slot and the table, and the fewest left of the slot and right of the table."""
 
-_TITLE_FLOOR: Final[int] = 12
-"""Fewest title cells kept before optional table columns are dropped."""
 
 _TIGHT_SYMBOL: Final[re.Pattern[str]] = re.compile(r"([\u25a0-\u27bf])(?=[^\s\ufe0e\ufe0f\u200d])")
 """Symbol, like a star, that terminals count as one cell and draw wider, with a character right after it."""
 
-_RELEASE_TITLE_FLOOR: Final[int] = 40
-"""Fewest release name cells kept before optional release columns are dropped."""
-
-_LIST_TITLE_FLOOR: Final[int] = 28
-"""Fewest title cells of the MyAnimeList table kept before its optional columns are dropped."""
 
 _COLORS: Final[dict[NoticeKind, str]] = {
     NoticeKind.INFO: "gray",
@@ -155,22 +150,6 @@ class AnimeFrame:
     def selected_text(self, selection: tuple[TextPoint, TextPoint] | None) -> str:
         """Copy text in reading order while omitting markers, borders and padding."""
         return selected_text(self.cells, selection)
-
-
-@dataclass(frozen=True, slots=True)
-class _Table:
-    labels: tuple[str, ...]
-    values: Callable[[AnimeRow], tuple[str, ...]]
-    prefix: int
-    title: int
-    minimums: tuple[int, ...] = (0, 0, 0, 0)
-    whole_status: bool = False
-    optional: tuple[int, ...] = ()
-    right: tuple[int, ...] = ()
-    floor: int = _TITLE_FLOOR
-    drops_empty: bool = False
-    progress: int | None = None
-    season: int | None = None
 
 
 class _Canvas:
@@ -248,6 +227,15 @@ def fit(value: str, width: int) -> str:
         result.append(grapheme)
         used += size
     return "".join(result) + ("…" if width else "")
+
+
+def column_width(column: Column, values: Iterable[str]) -> int:
+    """Return the cells *column* needs over all *values*, with the ones wider than its limit cut."""
+    shown: set[str] = set(values)
+    needed: int = max(map(cell_len, shown), default=0)
+    if column.most is None or needed <= column.most:
+        return needed
+    return max(cell_len(fit(value, column.most)) for value in shown)
 
 
 def spaced_symbols(value: str) -> str:
@@ -464,135 +452,23 @@ def _list(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int) -> int:
     return canvas.columns - prefix
 
 
-def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each screen
-    if screen in {AnimeScreen.ENTRIES, AnimeScreen.TITLES}:
-        return _Table(
-            ("Premiera", "Tytuł", "Ocena", "Odcinki", "Typ", "Status"),
-            lambda item: (item.date, item.title, item.score, item.progress, item.kind, item.status),
-            2,
-            1,
-            (0,) * 6,
-            optional=(3, 2),
-            right=(2,),
-            drops_empty=True,
-            progress=3,
-        )
-    if screen is AnimeScreen.SEASON:
-        return _Table(
-            ("Start", "Tytuł", "Ocena", "Odcinki", "Studio", "Typ"),
-            lambda item: (item.date, item.title, item.score, item.progress, item.studio, item.kind),
-            2,
-            1,
-            (0,) * 6,
-            optional=(4, 3, 2, 5),
-            right=(2,),
-            floor=_LIST_TITLE_FLOOR,
-            drops_empty=True,
-            progress=3,
-        )
-    if screen is AnimeScreen.RELEASES:
-        return _Table(
-            ("Wydanie", "Obraz", "Audio", "Napisy", "Rozmiar", "Seedy", "Jakość", "Pewność"),
-            lambda item: (
-                item.title,
-                item.image,
-                item.audio,
-                item.subtitles,
-                item.size,
-                item.seeds.rjust(5),
-                item.quality.rjust(6),
-                item.confidence,
-            ),
-            8,
-            0,
-            (0, 5, 0, 0, 0, 5, 6, 7),
-            optional=(4, 3, 2, 1, 5),
-            right=(4,),
-            floor=_RELEASE_TITLE_FLOOR,
-        )
-    if screen is AnimeScreen.SUBSCRIPTIONS:
-        return _Table(
-            ("Tytuł", "Odcinki", "Gotowe", "Stan"),
-            lambda item: (item.title, item.number, item.ready, item.status),
-            2,
-            0,
-            whole_status=True,
-            optional=(2, 1),
-            progress=1,
-        )
-    if screen is AnimeScreen.LIBRARY:
-        return _Table(
-            ("Tytuł", "Odcinki", "Stan"),
-            lambda item: (item.title, item.number, item.status),
-            2,
-            0,
-            (0, 0, 0),
-            optional=(1,),
-            right=(1,),
-        )
-    if screen is AnimeScreen.LIST:
-        return _Table(
-            ("Tytuł", "MAL", "Ocena", "Odcinki", "Sezon", "Typ"),
-            lambda item: (item.title, item.mean, item.score, item.progress, item.date, item.kind),
-            6,
-            0,
-            (0,) * 6,
-            optional=(5, 4, 1, 2),
-            right=(1, 2),
-            floor=_LIST_TITLE_FLOOR,
-            progress=3,
-            season=4,
-        )
-    if screen is AnimeScreen.MANGA_LIST:
-        return _Table(
-            ("Tytuł", "MAL", "Ocena", "Rozdziały", "Tomy", "Start", "Typ"),
-            lambda item: (item.title, item.mean, item.score, item.progress, item.ready, item.date, item.kind),
-            6,
-            0,
-            (0,) * 7,
-            optional=(6, 5, 1, 4, 2),
-            right=(1, 2),
-            floor=_LIST_TITLE_FLOOR,
-            progress=3,
-        )
-    if screen in {AnimeScreen.FOUND, AnimeScreen.MANGA_FOUND}:
-        counted: tuple[str, ...] = (
-            ("Odcinki", "Na liście", "Sezon") if screen is AnimeScreen.FOUND else ("Rozdziały", "Na liście", "Start")
-        )
-        return _Table(
-            ("Tytuł", "MAL", "Ocena", *counted, "Typ"),
-            lambda item: (item.title, item.mean, item.score, item.progress, item.status, item.date, item.kind),
-            2,
-            0,
-            (0,) * 7,
-            optional=(6, 5, 1, 2),
-            right=(1, 2),
-            floor=_LIST_TITLE_FLOOR,
-            progress=3,
-            season=5,
-        )
-    return _Table(
-        ("Nr", "Tytuł", "Emisja", "Stan"),
-        lambda item: (item.number, item.title, item.date, item.status),
-        6,
-        1,
-        whole_status=True,
-    )
+def _spec(snapshot: AnimeSnapshot) -> Table:
+    return table_of(snapshot.screen, snapshot.columns)
 
 
 def _values(snapshot: AnimeSnapshot, item: AnimeRow, now: float) -> list[str]:
-    values: list[str] = list(_spec(snapshot.screen).values(item))
+    values: list[str] = list(_spec(snapshot).values(item))
     if snapshot.screen is AnimeScreen.EPISODES and item.key in snapshot.searching:
         values[-1] = f"{spinner_frame(now)} Szukam"
     return values
 
 
 def _widths(  # noqa: PLR0913
-    snapshot: AnimeSnapshot, spec: _Table, limit: int, now: float, visible: int, *, whole: bool = False
+    snapshot: AnimeSnapshot, spec: Table, limit: int, now: float, visible: int, *, whole: bool = False
 ) -> tuple[list[int], list[int]]:
     widths: list[int] = [
-        max(Text(label).cell_len, minimum)
-        for label, minimum in zip(spec.labels, snapshot.widths or spec.minimums, strict=True)
+        max(Text(column.label).cell_len, needed)
+        for column, needed in zip(spec.columns, snapshot.widths or (0,) * len(spec.columns), strict=True)
     ]
     releases: bool = snapshot.screen is AnimeScreen.RELEASES
     measured: tuple[AnimeRow, ...] = (
@@ -609,30 +485,32 @@ def _widths(  # noqa: PLR0913
     shown: list[int] = [position for position in range(len(widths)) if position not in empty]
     floor: list[int] = list(widths)
     floor[spec.title] = min(widths[spec.title], spec.floor)
-    for position in spec.optional:
+    for position in spec.leaving:
         if _table_width(spec, floor, shown) <= limit:
             break
         if position in shown:
             shown.remove(position)
     total: int = _table_width(spec, widths, shown)
     if total > limit:
-        widths[spec.title] = max(widths[spec.title] - (total - limit), Text(spec.labels[spec.title]).cell_len)
+        label: str = spec.columns[spec.title].label
+        widths[spec.title] = max(widths[spec.title] - (total - limit), Text(label).cell_len)
     return widths, shown
 
 
-def _empty_columns(snapshot: AnimeSnapshot, spec: _Table) -> set[int]:
+def _empty_columns(snapshot: AnimeSnapshot, spec: Table) -> set[int]:
     if not spec.drops_empty:
         return set()
-    rows: list[tuple[str, ...]] = [spec.values(item) for item in snapshot.items]
-    return {position for position in spec.optional if not any(row[position] for row in rows)}
+    return {
+        position for position in spec.leaving if not any(spec.columns[position].value(item) for item in snapshot.items)
+    }
 
 
-def _table_width(spec: _Table, widths: list[int], shown: list[int]) -> int:
+def _table_width(spec: Table, widths: list[int], shown: list[int]) -> int:
     return spec.prefix + sum(widths[position] for position in shown) + 2 * (len(shown) - 1)
 
 
 def _table(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int, now: float, band: range | None) -> int:
-    spec: _Table = _spec(snapshot.screen)
+    spec: Table = _spec(snapshot)
     widths, shown, cover = _layout(canvas, snapshot, spec, now, visible)
     width: int = _table_width(spec, widths, shown)
     canvas.place(width)
@@ -646,8 +524,9 @@ def _table(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int, now: float, b
     column: int = spec.prefix
     for position in shown:
         columns.append((position, column, widths[position]))
-        label: str = spec.labels[position]
-        canvas.put(canvas.top - 1, column, label.rjust(widths[position]) if position in spec.right else label, "gray")
+        label: str = spec.columns[position].label
+        shown_label: str = label.rjust(widths[position]) if spec.columns[position].right else label
+        canvas.put(canvas.top - 1, column, shown_label, "gray")
         column += widths[position] + 2
     for index, item in enumerate(snapshot.items[snapshot.offset : snapshot.offset + visible], snapshot.offset):
         _item(canvas, snapshot, item, index, now, tuple(columns))
@@ -655,7 +534,7 @@ def _table(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int, now: float, b
 
 
 def _layout(
-    canvas: _Canvas, snapshot: AnimeSnapshot, spec: _Table, now: float, visible: int
+    canvas: _Canvas, snapshot: AnimeSnapshot, spec: Table, now: float, visible: int
 ) -> tuple[list[int], list[int], int]:
     """Return column widths, shown columns and cover columns: the title shortens first, then the cover goes."""
     limit, cover = _table_room(canvas, snapshot)
@@ -665,7 +544,7 @@ def _layout(
         if snapshot.widths
         else max((Text(_values(snapshot, item, now)[spec.title]).cell_len for item in snapshot.items), default=0)
     )
-    floor: int = _TITLE_FLOOR if snapshot.screen in _DESCRIBED_SCREENS else spec.floor
+    floor: int = TITLE_FLOOR if snapshot.screen in _DESCRIBED_SCREENS else spec.floor
     if not cover or (_table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(floor, longest)):
         return widths, shown, cover
     widths, shown = _widths(snapshot, spec, canvas.width - _MARGIN, now, visible)
@@ -685,7 +564,7 @@ def _cover_span(canvas: _Canvas, snapshot: AnimeSnapshot, now: float, visible: i
     """Return the first and the end cell of the cover slot and table block, or None when the slot is not beside it."""
     if snapshot.cover is None or snapshot.screen is AnimeScreen.QUERY or snapshot.screen in _LIST_SCREENS:
         return None
-    spec: _Table = _spec(snapshot.screen)
+    spec: Table = _spec(snapshot)
     widths, shown, cover = _layout(canvas, snapshot, spec, now, visible)
     if not cover:
         return None
@@ -703,7 +582,7 @@ def _footer_top(canvas: _Canvas, snapshot: AnimeSnapshot) -> int:
 def beside_cover(width: int, cover: tuple[int, int]) -> int | None:
     """Return the cells a list or table may take beside the cover slot, or None when too few are left."""
     narrowed: int = width - cover[0] - 3 * _COVER_GAP
-    return None if narrowed < _TITLE_FLOOR else narrowed
+    return None if narrowed < TITLE_FLOOR else narrowed
 
 
 def cover_columns(width: int, cover: tuple[int, int], block: int) -> tuple[int, int]:
@@ -765,13 +644,14 @@ def _item(  # noqa: PLR0913, PLR0917
         canvas.put(row, 2, ("*" if item.suggested else " ") + ("!" if item.uncertain else " "), "warning")
     searching: bool = item.key in snapshot.searching
     values: list[str] = _values(snapshot, item, now)
-    spec: _Table = _spec(snapshot.screen)
+    spec: Table = _spec(snapshot)
     for position, start, width in columns:
-        value: str = values[position].rjust(width) if position in spec.right else values[position]
-        if position == spec.season:
+        column: Column = spec.columns[position]
+        value: str = values[position].rjust(width) if column.right else values[position]
+        if column.seasonal:
             value = _season_cell(value, width)
         status: bool = position == len(values) - 1
-        begun: bool = position == spec.progress and value[:1].isdigit() and not value.startswith("0/")
+        begun: bool = column.counts and value[:1].isdigit() and not value.startswith("0/")
         canvas.put(
             row,
             start,
@@ -860,7 +740,7 @@ def _description(snapshot: AnimeSnapshot, canvas: _Canvas, now: float, visible: 
     item: AnimeRow | None = snapshot.described
     if item is None or room < 1:
         return [""] * room
-    spec: _Table = _spec(snapshot.screen)
+    spec: Table = _spec(snapshot)
     widths, shown, _cover = _layout(canvas, snapshot, spec, now, visible)
     cut: str = item.detail if Text(item.detail).cell_len > widths[spec.title] else ""
     parts: tuple[str, ...] = (*_hidden(spec, shown, _values(snapshot, item, now)), cut, item.original, item.note)
@@ -869,18 +749,18 @@ def _description(snapshot: AnimeSnapshot, canvas: _Canvas, now: float, visible: 
     return [*lines, *[""] * (room - len(lines))]
 
 
-def _hidden(spec: _Table, shown: list[int], values: list[str]) -> list[str]:
+def _hidden(spec: Table, shown: list[int], values: list[str]) -> list[str]:
     parts: list[str] = []
-    for position in sorted(set(spec.optional) - set(shown)):
-        if spec.drops_empty and not values[position]:
+    for position in sorted(set(spec.leaving) - set(shown)):
+        if spec.columns[position].described or (spec.drops_empty and not values[position]):
             continue
-        label: str = spec.labels[position]
+        label: str = spec.columns[position].label
         parts.append(f"{label if label.isupper() else label.lower()} {values[position].strip()}")
     return parts
 
 
 def _unshown(snapshot: AnimeSnapshot, item: AnimeRow, canvas: _Canvas, now: float, visible: int) -> str:
-    spec: _Table = _spec(snapshot.screen)
+    spec: Table = _spec(snapshot)
     widths, shown, _cover = _layout(canvas, snapshot, spec, now, visible)
     values: list[str] = _values(snapshot, item, now)
     releases: bool = snapshot.screen is AnimeScreen.RELEASES

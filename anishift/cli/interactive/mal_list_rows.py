@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
@@ -11,6 +11,7 @@ from typing import Any, Final
 from natsort import os_sort_keygen
 
 from anishift.application import ListPage, ListRow, MalKind, MalListed, MalSeason, MalStatus, title_matches
+from anishift.cli.interactive.anime_columns import Table
 from anishift.cli.interactive.mal_list_edit import Message, Operation
 from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, column_widths, shown_name, unwatched
 
@@ -122,8 +123,7 @@ class KindView:
         self.matched: list[ListRow] = []
         self.counts: dict[ListFilter, int] = dict.fromkeys(ListFilter, 0)
         self.shown: list[ListRow] = []
-        self.widths: tuple[int, ...] = ()
-        self._list_widths: tuple[int, ...] = ()
+        self._measured: tuple[object, Table, tuple[int, ...]] | None = None
         self.chosen_id: int | None = None
         self.cursor: int = 0
         self.offset: int = 0
@@ -147,7 +147,7 @@ class KindView:
         if rows == self.rows:
             return frozenset()
         self.rows = rows
-        self._list_widths = column_widths(tuple(rows.values()))
+
         names: set[str] = {shown_name(row.title) for row in rows.values()}
         if names != self._places.keys():
             self._places = {name: place for place, name in enumerate(sorted(names, key=_NAME_KEY))}
@@ -165,11 +165,10 @@ class KindView:
         lost: frozenset[int] = frozenset()
         if self.found is None:
             lost = self._arrange_list()
-            self.widths = self._list_widths
         else:
             found_rows: tuple[ListRow, ...] = self.found.rows or ()
             self.shown = [self.rows.get(row.title.mal_id) or replace(row, listed=None) for row in found_rows]
-            self.widths = column_widths(self.shown, found=True)
+
         if not self.shown:
             return lost
         found: int | None = self.place(self.chosen_id)
@@ -179,6 +178,14 @@ class KindView:
         self.point(found)
         self.offset = max(self.offset + found - before, 0)
         return lost
+
+    def widths(self, table: Table) -> tuple[int, ...]:
+        """Return the widths of the columns of *table* over the whole list, whatever the filter shows of it."""
+        source: Mapping[int, ListRow] | list[ListRow] = self.rows if self.found is None else self.shown
+        if self._measured is None or self._measured[0] is not source or self._measured[1] is not table:
+            entries: Collection[ListRow] = source.values() if isinstance(source, Mapping) else source
+            self._measured = source, table, column_widths(entries, table)
+        return self._measured[2]
 
     def _arrange_list(self) -> frozenset[int]:
         entries: Iterable[ListRow] = self.rows.values()
