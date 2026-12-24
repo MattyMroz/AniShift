@@ -381,6 +381,8 @@ def _episode_file(*, song: bool) -> SSAFile:
         for index in range(4):
             line: SSAEvent = _event(r"{\an8}Niesie mnie wiatr.", style=SONG_STYLE, start=3000 + 1500 * index)
             subs.events.insert(index, line)
+        spark: SSAEvent = _event(r"{\p1\pos(9,9)}m 0 0 l 4 0 4 4", style=f"{SONG_STYLE} Sparks", start=2000)
+        subs.events.append(spark)
     return subs
 
 
@@ -396,7 +398,7 @@ def test_split_subtitles_with_song_lines_reads_the_same_dialogue_and_signs_as_wi
     assert (split.spoken, split.decisions, split.stats) == (plain.spoken, plain.decisions, plain.stats)
     assert sign_candidates(split) == sign_candidates(plain)
     assert split.subs.to_string("ass") == plain.subs.to_string("ass")
-    assert len(subs.events) == 7
+    assert len(subs.events) == 8
 
 
 @pytest.mark.unit
@@ -421,8 +423,9 @@ def test_inherit_split_with_song_lines_in_the_translation_keeps_the_source_decis
 
 
 @pytest.mark.unit
-def test_song_style_name_is_a_song_for_the_classifier() -> None:
-    assert sung(_event("Niesie mnie wiatr.", style=SONG_STYLE))
+@pytest.mark.parametrize("style", [SONG_STYLE, f"{SONG_STYLE} Sparks"])
+def test_song_style_name_is_a_song_for_the_classifier(style: str) -> None:
+    assert sung(_event("Niesie mnie wiatr.", style=style))
 
 
 @pytest.mark.unit

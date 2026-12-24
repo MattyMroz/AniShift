@@ -72,6 +72,7 @@ __all__ = [
     "SONG_STYLE",
     "collapse_fbf",
     "inherit_split",
+    "is_song_style",
     "layout_translated",
     "load_subtitles",
     "normalize_subtitles",
@@ -89,7 +90,7 @@ __all__ = [
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 SONG_STYLE: Final[str] = "AniShift Song"
-"""Style of the song lines AniShift adds to a finished file; the classifier reads the name as a song too."""
+"""Beginning of every style name of the song lines AniShift adds; the classifier reads it as a song too."""
 
 _FBF_MAX_GAP_MS: Final[int] = 500
 """Maximum gap between consecutive identical events merged as one FBF run."""
@@ -346,7 +347,7 @@ def split_subtitles(
     spoken_styles: Collection[str] | None = None,
     verdicts: Sequence[StyleVerdict] | None = None,
 ) -> SubtitleSplit:
-    """Mark every Dialogue line spoken or displayed and build the spoken stream; lines of ``SONG_STYLE`` drop out."""
+    """Mark every Dialogue line spoken or displayed and build the spoken stream; AniShift song lines drop out."""
     subs = _without_songs(subs)
     dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
     every: Decision = "spoken"
@@ -370,12 +371,17 @@ def split_subtitles(
     return split
 
 
+def is_song_style(name: str) -> bool:
+    """Tell whether a style belongs to the song lines AniShift adds."""
+    return name.startswith(SONG_STYLE)
+
+
 def _without_songs(subs: SSAFile) -> SSAFile:
-    if SONG_STYLE not in subs.styles and all(event.style != SONG_STYLE for event in subs.events):
+    if not any(is_song_style(name) for name in (*subs.styles, *(event.style for event in subs.events))):
         return subs
     out: SSAFile = _copy_metadata(subs)
-    out.styles.pop(SONG_STYLE, None)
-    out.events = [event for event in subs.events if event.style != SONG_STYLE]
+    out.styles = {name: style for name, style in out.styles.items() if not is_song_style(name)}
+    out.events = [event for event in subs.events if not is_song_style(event.style)]
     logger.debug("Song lines left out of the split", events=len(subs.events) - len(out.events))
     return out
 
