@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import re
 from pathlib import Path
@@ -11,6 +10,7 @@ from string import ascii_lowercase, ascii_uppercase, digits
 from typing import TYPE_CHECKING, Final
 
 from pysubs2 import SSAFile
+from pysubs2.exceptions import Pysubs2Error
 
 from anishift.services.fonts import FontIndex, FontMatch, system_font_paths
 from anishift.services.fonts.index import family_name
@@ -105,13 +105,18 @@ def embedded_fonts(subtitle: Path, folder: Path) -> tuple[Path, ...]:
     text: str = subtitle.read_bytes().decode("utf-8-sig", errors="replace")
     if not _FONTS_SECTION.search(text):
         return ()
+    try:
+        carried: SSAFile = SSAFile.from_string(text, format_="ass")
+    except (Pysubs2Error, ValueError) as error:
+        logger.warning("Embedded fonts not read", subtitle=subtitle.name, error_class=type(error).__name__)
+        return ()
     folder.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
-    for number, lines in enumerate(SSAFile.from_string(text, format_="ass").fonts_opaque.values()):
+    for number, lines in enumerate(carried.fonts_opaque.values()):
         letters: str = "".join(lines).translate(_EMBEDDED_ALPHABET)
         try:
             data: bytes = base64.b64decode(letters + "=" * (-len(letters) % 4))
-        except binascii.Error:
+        except ValueError:
             logger.warning("Embedded font skipped", subtitle=subtitle.name, number=number)
             continue
         written.append(folder / f"embedded-{number}.ttf")

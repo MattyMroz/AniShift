@@ -106,10 +106,19 @@ def test_embedded_fonts_are_written_as_the_files_the_subtitles_carry(tmp_path: P
     assert [path.read_bytes() for path in embedded_fonts(subtitle, tmp_path / "fonts")] == cut
 
 
-def test_embedded_fonts_of_subtitles_without_whole_font_data_are_none(tmp_path: Path) -> None:
+@pytest.mark.parametrize("data", ["!!!!!", "zażółć", "\ufffd\ufffd"])
+def test_embedded_fonts_of_subtitles_without_whole_font_data_are_none(tmp_path: Path, data: str) -> None:
     assert embedded_fonts(_subtitle(tmp_path, _ASS), tmp_path / "fonts") == ()
-    torn: str = _ASS.replace("[Events]", "[Fonts]\nfontname: torn_0.ttf\n!!!!!\n\n[Events]")
+    torn: str = _ASS.replace("[Events]", f"[Fonts]\nfontname: torn_0.ttf\n{data}\n\n[Events]")
     assert embedded_fonts(_subtitle(tmp_path, torn), tmp_path / "fonts") == ()
+
+
+def test_embedded_fonts_of_subtitles_that_cannot_be_parsed_are_none(tmp_path: Path) -> None:
+    broken: str = (
+        _ASS.replace("[Events]", "[Fonts]\nfontname: a_0.ttf\n!!!!\n\n[Events]") + "Dialogue: 0,x,y,A,,0,0,0,,a\n"
+    )
+
+    assert embedded_fonts(_subtitle(tmp_path, broken), tmp_path / "fonts") == ()
 
 
 def _uuencoded(data: bytes) -> str:
