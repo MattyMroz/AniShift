@@ -27,7 +27,8 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
   poprawka, potem stop z wpisem w logu.
 - **P4. Dopisanie po gotowym odcinku**, bo tekst pojawia się zwykle po kilku dniach, lektor jest już wtedy nagrany, a awaria
   bazy nie zatrzyma odcinka.
-- **P5. Dwa pliki**: `.pl.ass` i `.displayed.pl.ass`. Zestaw, którego głównym wynikiem są same napisy, jest pomijany, bo jego
+- **P5. Dwa pliki**: `.pl.ass` i `.displayed.pl.ass`, bo właściciel z lektorem włącza same napisy ekranowe
+  (`.displayed.pl.ass`), a bez lektora pełne (`.pl.ass`). Zestaw, którego głównym wynikiem są same napisy, jest pomijany, bo jego
   zmiana psuje otwieranie z Biblioteki.
 - **P6. Własny styl `AniShift Song`**. Jego nazwa pasuje do reguły piosenek klasyfikatora, a podział napisów odrzuca linie
   tego stylu przed wszystkim innym.
@@ -68,4 +69,3 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 ## Otwarte
 
 - Efekt z nagrań: właściciel.
-- Który plik napisów włącza przy oglądaniu z lektorem: właściciel; do tego czasu oba.
