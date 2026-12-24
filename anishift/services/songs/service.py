@@ -36,8 +36,7 @@ class SongService:
 
         A song that fails is logged and left for the next call. Raise when the base or the season file fails.
         """
-        songs: tuple[Song, ...] = load_season(path)
-        saved: set[str] = {song.song_id for song in songs}
+        saved: set[str] = {song.song_id for song in load_season(path)}
         for entry in self._base.songs(anilist_id):
             if entry.song_id in saved:
                 continue
@@ -49,9 +48,8 @@ class SongService:
                 )
                 continue
             if song is not None:
-                songs = (*songs, song)
-                save_season(path, songs)
-        return songs
+                _add_song(path, song)
+        return load_season(path)
 
     def places(self, video: Path, songs: Iterable[Song]) -> tuple[tuple[Song, Place], ...]:
         """Return the songs an episode plays, by time; of two versions heard at one time only the closer one stays."""
@@ -90,6 +88,13 @@ class SongService:
             lines=tuple(replace(line, polish=text) for line, text in zip(lines, texts, strict=True)),
             fingerprint=fingerprint,
         )
+
+
+def _add_song(path: Path, song: Song) -> None:
+    """Read the season file again before the write, because the owner may have edited it while the song was prepared."""
+    songs: tuple[Song, ...] = load_season(path)
+    if all(saved.song_id != song.song_id for saved in songs):
+        save_season(path, (*songs, song))
 
 
 def _overlap(place: Place, other: Place) -> bool:

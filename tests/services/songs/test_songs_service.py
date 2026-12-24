@@ -100,6 +100,42 @@ def test_update_season_translates_each_song_once_and_keeps_the_edits_of_the_owne
 
 @pytest.mark.unit
 @pytest.mark.usefixtures("heard")
+def test_update_season_keeps_an_edit_made_while_a_new_song_is_prepared(tmp_path: Path) -> None:
+    path: Path = tmp_path / "7.json"
+    base: _Base = _Base(_entry("first", "OP1"))
+    SongService(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
+
+    class _Owner(_Model):
+        def complete(self, request: LlmRequest) -> LlmResponse:
+            path.write_text(path.read_text(encoding="utf-8").replace("i rzeka", "i strumień"), encoding="utf-8")
+            return super().complete(request)
+
+    base.listed = (_entry("first", "OP1"), _entry("second", "OP2"))
+    songs: tuple[Song, ...] = SongService(base, _Owner(), tmp_path).update_season(path, 7, about="Bajka.")
+
+    assert [song.lines[0].polish for song in songs] == ["i strumień", "i rzeka"]
+    assert load_season(path) == songs
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("heard")
+def test_update_season_keeps_the_song_another_pass_saved_meanwhile(tmp_path: Path) -> None:
+    path: Path = tmp_path / "7.json"
+    base: _Base = _Base(_entry("first", "OP1"))
+
+    class _Other(_Model):
+        def complete(self, request: LlmRequest) -> LlmResponse:
+            SongService(base, _Model(), tmp_path).update_season(path, 7, about="Bajka.")
+            path.write_text(path.read_text(encoding="utf-8").replace("i rzeka", "i strumień"), encoding="utf-8")
+            return super().complete(request)
+
+    songs: tuple[Song, ...] = SongService(base, _Other(), tmp_path).update_season(path, 7, about="Bajka.")
+
+    assert [song.lines[0].polish for song in songs] == ["i strumień"]
+
+
+@pytest.mark.unit
+@pytest.mark.usefixtures("heard")
 def test_update_season_leaves_a_failed_song_for_the_next_call(tmp_path: Path) -> None:
     path: Path = tmp_path / "7.json"
     base: _Base = _Base(_entry("first", "OP1"), _entry("second", "OP2"), broken="first")
