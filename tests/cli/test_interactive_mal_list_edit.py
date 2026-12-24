@@ -1453,6 +1453,31 @@ def test_a_found_title_added_on_the_phone_meanwhile_asks_before_it_takes_the_sco
     assert owner.listed("Kuroi Tokei") == (MalStatus.CURRENT, 8, 4)
 
 
+@pytest.mark.parametrize("columns", [69, 72, 74, 120])
+def test_the_first_change_of_a_new_entry_moves_nothing_in_its_form(
+    panel: StateController, owner: _Editing, tmp_path: Path, columns: int
+) -> None:
+    owner.outside = tuple(
+        replace(row, title=replace(row.title, picture_url=f"https://cdn.myanimelist.net/{row.title.mal_id}.jpg"))
+        for row in owner.outside
+    )
+    _with_covers(panel, owner, tmp_path)
+    _keys(panel, "text:n", "text:kuroi", "enter", "enter")
+
+    def places() -> list[tuple[int, int]]:
+        _frame(panel, columns, 20)
+        lines: list[str] = _frame(panel, columns, 20).splitlines()
+        marks: tuple[str, ...] = (NATIVE_IMAGE_ANCHOR, "Oglądam", "brak · 1")
+        return [(row, line.index(mark)) for row, line in enumerate(lines) for mark in marks if mark in line]
+
+    before: list[tuple[int, int]] = places()
+    _keys(panel, "left")
+
+    assert "Esc zapisz i wróć" in _frame(panel)
+    assert len(before) >= 2
+    assert places() == before
+
+
 def _end_resident(controller: StateController) -> None:
     session: Any = SimpleNamespace(command=lambda _kind: {"subscriptions": []}, library=lambda: (), close=lambda: None)
     controller._receive(session, {"event": "state_changed", "payload": {"shutting_down": True}})

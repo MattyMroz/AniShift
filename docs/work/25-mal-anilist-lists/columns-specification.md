@@ -11,7 +11,7 @@ Najważniejsze: wybór jest prosty jak lista z krzyżykami, a tabela po zmianie 
 
 ## Ustalenia
 
-- **K1. Klawisz `W`** (widok) otwiera okno `KOLUMNY: LISTA`, `KOLUMNY: MANGI` albo `KOLUMNY: SEZON`, zależnie od tabeli. Stoi w
+- **K1. Klawisz `W`** (widok) otwiera okno kolumn anime, mang albo sezonu, zależnie od tabeli. Stoi w
   stopce `?`, a w zwykłej stopce tylko wtedy, gdy się zmieści. W polu szukania i w formularzu `w` to zwykła litera. `K` dalej
   pokazuje i chowa okładki.
 - **K2. Okno** wygląda jak okno sortowania: ścieżka `Lista › Kolumny` na środku, wiersze `[x] Nazwa`, stopka z klawiszami. `↑↓` wybiera, `Space`

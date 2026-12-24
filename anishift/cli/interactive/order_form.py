@@ -11,11 +11,11 @@ from anishift.cli.interactive.mal_list_view import ListOrder
 from anishift.cli.interactive.menu import paint_choices
 from anishift.cli.interactive.pointer import CRUMB_SEPARATOR
 
-__all__ = ["OrderForm", "render_orders"]
+__all__ = ["ORDER_CLICK", "OrderForm", "render_orders"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-_CLICK_KEY: Final[str] = "order:"
+ORDER_CLICK: Final[str] = "order:"
 """Prefix of the key a click on a row sends, followed by the row."""
 
 _HINT: Final[str] = "↑↓ wybierz · Enter sortuj · Esc wróć bez zmian"
@@ -43,8 +43,8 @@ class OrderForm:
         if key in {"up", "down"}:
             self.row = (self.row + (1 if key == "down" else -1)) % len(self._orders)
             return None
-        if key.startswith(_CLICK_KEY):
-            self.row = int(key.removeprefix(_CLICK_KEY))
+        if key.startswith(ORDER_CLICK):
+            self.row = int(key.removeprefix(ORDER_CLICK))
         elif key not in {"enter", "space"}:
             return None
         return self._orders[self.row][0]
@@ -56,4 +56,4 @@ class OrderForm:
 def render_orders(form: OrderForm, columns: int, rows: int) -> Text:
     """Paint every order of *form* in one centered block."""
     title: str = CRUMB_SEPARATOR.join((form.name, "Sortowanie"))
-    return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=True)
+    return paint_choices(title, form.lines(), form.row, ORDER_CLICK, _HINT, columns, rows, exclusive=True)

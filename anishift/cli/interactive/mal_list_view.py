@@ -93,6 +93,9 @@ KIND_KEY: Final[str] = "text:g"
 """Key that switches between anime and manga, sent too by a click on the kind that is not shown."""
 
 
+_MOST_FILTER_LINES: Final[int] = 3
+"""Lines of filters beside a cover; more of them would leave no room for the rows, so the cover goes instead."""
+
 _NAMES_KEPT: Final[int] = 8192
 """Title cells kept in memory, because every filter, order and change measures the whole list again."""
 
@@ -736,6 +739,8 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     table: Table = table_of(screen, model.columns)
     beside: int | None = beside_cover(columns, model.covers[0]) if total and model.covers else None
     heading, subheading = _headings(model, beside or width)
+    if beside and model.found is None and heading.plain.count("\n") >= _MOST_FILTER_LINES:
+        return render_list(replace(model, covers=()), columns, rows, now)
     kinds: dict[bool, ListRow] = {} if model.found is None else {row.listed is None: row for row in model.entries}
     probe: AnimeSnapshot = AnimeSnapshot(
         screen if total else AnimeScreen.DETAILS,

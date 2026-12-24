@@ -281,6 +281,7 @@ def _keys(controller: StateController, *keys: str) -> None:
 def _sort(controller: StateController, order: ListOrder) -> None:
     orders: list[ListOrder] = list(WORDS[controller._mal._view.kind].orders)
     _keys(controller, "text:t", f"order:{orders.index(order)}")
+    controller._mal._orders_clicked = float("-inf")
 
 
 def test_the_tab_stands_between_anime_and_subscriptions_and_opens_on_watching(panel: StateController) -> None:
@@ -655,7 +656,7 @@ def test_every_filter_stays_whole_and_clickable_beside_the_cover(
     _frame(panel, columns, 40)
     frame: Text = panel.render(columns, 40)
     lines: list[str] = frame.plain.splitlines()
-    assert any(NATIVE_IMAGE_ANCHOR in line for line in lines)
+    assert any(NATIVE_IMAGE_ANCHOR in line for line in lines) is (columns > 50)
     for name in ("Wszystko", "Oglądam", "Obejrzane", "Odłożone", "Porzucone", "Planowane"):
         row: int = next(index for index, line in enumerate(lines) if f"{name} " in line)
         click: Click = click_at(frame, TextPoint(row, lines[row].index(name)))
@@ -671,11 +672,29 @@ def test_the_second_click_on_an_order_never_moves_the_cursor_of_the_list(
     monkeypatch.setattr("anishift.cli.interactive.mal_list.time.monotonic", lambda: clock[0])
     owner.entries = _shows(20)
     _frame(panel)
-    _sort(panel, ListOrder.TITLE)
+    _keys(panel, "text:t", "order:1")
     clock[0] += 0.2
     assert panel._mal.select(1) is False
+    for below in ("mal_filter:completed", "text:g"):
+        panel.handle_key(below)
+    assert (panel._mal._view.filter, panel._mal._view.kind) == (ListFilter.CURRENT, MalKind.ANIME)
     clock[0] += 0.5
     assert panel._mal.select(1) is True
+    panel.handle_key("mal_filter:completed")
+    assert panel._mal._view.filter is ListFilter.COMPLETED
+
+
+@pytest.mark.parametrize(("columns", "shown"), [(50, False), (80, True)])
+def test_filters_on_a_line_each_give_up_the_cover_instead_of_the_rows(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int, *, shown: bool
+) -> None:
+    owner.entries = _shows(300)
+    _with_covers(panel, owner, tmp_path)
+    _frame(panel, columns, 24)
+    lines: list[str] = _frame(panel, columns, 24).splitlines()
+
+    assert any(NATIVE_IMAGE_ANCHOR in line for line in lines) is shown
+    assert sum("Wszystko" in line or "Planowane" in line for line in lines) <= 2
 
 
 @pytest.mark.parametrize("found", [False, True])

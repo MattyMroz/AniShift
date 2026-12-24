@@ -907,6 +907,12 @@ def _form_hint(form: EntryForm, *, asking: bool) -> str:
     return _ADD_HINT if form.adding and not form.touched else _SAVE_HINT
 
 
+def _form_hints(form: EntryForm, width: int, *, asking: bool) -> tuple[str, ...]:
+    hints: tuple[str, ...] = pack_keys((_form_hint(form, asking=asking),), width)
+    needed: int = max(len(pack_keys((hint,), width)) for hint in (_ADD_HINT, _SAVE_HINT))
+    return (*hints, *("",) * (needed - len(hints)))
+
+
 def render_form(  # noqa: PLR0913
     form: EntryForm,
     columns: int,
@@ -921,7 +927,7 @@ def render_form(  # noqa: PLR0913
     No value moves the form. The choices tell what they are, so only 2 numbers get names. A low window closes the gaps,
     then shows the chosen values with their names, then as many rows as fit with the one under the cursor among them.
     """
-    hints: tuple[str, ...] = pack_keys((_form_hint(form, asking=asking),), max(columns - 2, 1))
+    hints: tuple[str, ...] = _form_hints(form, max(columns - 2, 1), asking=asking)
     told: list[str] = notice_lines(message, max(columns - 2, 1)) or [""]
     budget: int = rows - len(hints) - len(told) - 1
     cover: tuple[int, int] | None = next(
