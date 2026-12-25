@@ -8,7 +8,7 @@ from copy import copy
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
-from pysubs2 import Color
+from pysubs2 import Color, SSAStyle
 
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.services.fonts import FontFace, letter_shape, polish_missing, read_faces
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
-    from pysubs2 import SSAEvent, SSAFile, SSAStyle
+    from pysubs2 import SSAEvent, SSAFile
 
     from anishift.services.fonts import FontIndex, FontMatch, LetterShape
     from anishift.services.subtitles.types import Decision, LayoutReport
@@ -78,6 +78,9 @@ _RE_CLONE: Final[re.Pattern[str]] = re.compile(rf"(?P<source>.+) \({_CLONE_LABEL
 _RE_NAMED_RESET: Final[re.Pattern[str]] = re.compile(r"\\r([^\\}]+)")
 """ASS ``\\r<style>`` reset naming the style it restores, inside one override block."""
 
+_FALLBACK_STYLE: Final[str] = "Default"
+"""Style that libass draws a line with when the file does not define the style of the line."""
+
 _RE_COLOR: Final[re.Pattern[str]] = re.compile(r"\\(?:[1-4]c|c(?!lip))[^\\})]*")
 """ASS color override of a text, its border or its shadow, inside one override block."""
 
@@ -126,12 +129,12 @@ class DialogueFont:
 
 def restyle_dialogue(subs: SSAFile, decisions: Sequence[Decision], font: DialogueFont, report: LayoutReport) -> SSAFile:
     """Return a copy whose spoken lines use their style's clone in the owner's mpv look."""
-    spoken: Counter[str] = _spoken_counts(subs, decisions)
-    clones: dict[str, str] = _clone_names(subs, spoken)
-    if not clones:
+    spoken: dict[str, SSAStyle] = _spoken_styles(subs, decisions)
+    if not spoken:
         return subs
+    clones: dict[str, str] = _clone_names(subs.styles, spoken)
     out: SSAFile = copy(subs)
-    out.styles = _with_clones(subs.styles, clones, font, RenderProfile.from_subs(subs, None))
+    out.styles = _with_clones(subs.styles, spoken, clones, font, RenderProfile.from_subs(subs, None))
     out.events = _restyled_events(subs.events, decisions, clones)
     report.restyled_styles += len(clones)
     return out
@@ -230,24 +233,22 @@ def _another_kind(shape: LetterShape | None, own: LetterShape) -> bool:
     return unlike >= _LIKELY
 
 
-def _spoken_counts(subs: SSAFile, decisions: Sequence[Decision]) -> Counter[str]:
+def _spoken_styles(subs: SSAFile, decisions: Sequence[Decision]) -> dict[str, SSAStyle]:
     dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
-    return Counter(
-        event.style
+    fallback: SSAStyle = subs.styles.get(_FALLBACK_STYLE, SSAStyle())
+    return {
+        event.style: subs.styles.get(event.style, fallback)
         for event, decision in zip(dialogue, decisions, strict=True)
-        if decision == "spoken" and event.style in subs.styles
-    )
+        if decision == "spoken"
+    }
 
 
-def _clone_names(subs: SSAFile, spoken: Counter[str]) -> dict[str, str]:
-    taken: set[str] = set(subs.styles)
+def _clone_names(styles: Mapping[str, SSAStyle], spoken: Mapping[str, SSAStyle]) -> dict[str, str]:
+    taken: set[str] = set(styles)
     clones: dict[str, str] = {}
-    for style in subs.styles:
-        if style not in spoken:
-            continue
-        name: str = _clone_name(style, taken)
-        taken.add(name)
-        clones[style] = name
+    for style in spoken:
+        clones[style] = _clone_name(style, taken)
+        taken.add(clones[style])
     return clones
 
 
@@ -270,15 +271,17 @@ def _clone_name(style: str, taken: set[str]) -> str:
 
 def _with_clones(
     styles: Mapping[str, SSAStyle],
+    spoken: Mapping[str, SSAStyle],
     clones: Mapping[str, str],
     font: DialogueFont,
     profile: RenderProfile,
 ) -> dict[str, SSAStyle]:
     result: dict[str, SSAStyle] = {}
-    for name, style in styles.items():
-        result[name] = style
-        if name in clones:
-            result[clones[name]] = _mpv_look(_family_copy(style, font), profile)
+    for name in dict.fromkeys((*styles, *spoken)):
+        if name in styles:
+            result[name] = styles[name]
+        if name in spoken:
+            result[clones[name]] = _mpv_look(_family_copy(spoken[name], font), profile)
     return result
 
 

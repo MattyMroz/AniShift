@@ -196,6 +196,20 @@ def test_restyle_dialogue_draws_flashbacks_and_overlaps_in_the_color_of_the_main
 
 
 @pytest.mark.unit
+def test_restyle_dialogue_gives_a_line_of_an_undefined_style_the_look_of_the_other_dialogue() -> None:
+    subs: SSAFile = _subs()
+    subs.styles["Default"].italic = True
+    subs.events.append(SSAEvent(start=6000, end=7000, style="default top", text="Up here"))
+
+    restyled: SSAFile = restyle_dialogue(subs, (*_DECISIONS, "spoken"), _FONT, LayoutReport())
+
+    assert list(restyled.styles) == ["Default", "Default (dialog)", "Sign", "default top (dialog)"]
+    assert restyled.styles["default top (dialog)"] == restyled.styles["Default (dialog)"]
+    assert restyled.events[-1].style == "default top (dialog)"
+    assert clone_source(restyled.events[-1].style) == "default top"
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -401,17 +415,22 @@ _SIGN_DECISIONS: Final[tuple[Decision, ...]] = ("spoken", *("displayed",) * 7)
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("translation", "expected"),
+    ("source", "translation", "expected"),
     [
-        ("Cześć <s1>wam</s1>", r"Cześć {\i1}wam{\i0}"),
-        (r"Hello <s1>there</s1>", r"Hello {\i1}there{\i0}"),
+        (r"{\3c&H00FF00&}Hello {\i1}there{\i0}", "Cześć <s1>wam</s1>", r"Cześć {\i1}wam{\i0}"),
+        (r"{\3c&H00FF00&}Hello {\i1}there{\i0}", "Hello <s1>there</s1>", r"Hello {\i1}there{\i0}"),
+        (
+            r"Hello {\c&H0000FF&}my{\c} dear {\i1}friend{\i0} now.",
+            "Teraz <s1>mój</s1> <s2>druhu</s2> kochany, dzień dobry.",
+            r"Teraz mój {\i1}druhu{\i0} kochany, dzień dobry.",
+        ),
     ],
 )
 def test_translated_dialogue_keeps_italics_without_colors_while_a_sign_keeps_its_color(
-    translation: str, expected: str
+    source: str, translation: str, expected: str
 ) -> None:
     subs: SSAFile = _signs()
-    subs.events[0].text = r"{\3c&H00FF00&}Hello {\i1}there{\i0}"
+    subs.events[0].text = source
     split = split_subtitles(subs, kind="ass", spoken_styles={"Default"})
 
     laid_out = layout_translated(split, {0: translation, 1: "POKÓJ 12"}, fonts=None, dialogue_font=_FONT)
