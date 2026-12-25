@@ -15,7 +15,7 @@ from typing import Any, Final
 
 import httpx
 import pytest
-from conftest import HANG_GUARD_S, hidden_window_options, memory_settings_store
+from conftest import CLIENT_GUARD_S, hidden_window_options, memory_settings_store
 
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
@@ -70,13 +70,13 @@ from anishift.services.tts.types import (
     SynthesizedRequest,
 )
 
-FLOW_S: Final[float] = 5 * HANG_GUARD_S
+FLOW_S: Final[float] = 5 * CLIENT_GUARD_S
 _DIAL_S: Final[float] = 3.0
 _SEEDING: Final[frozenset[str]] = frozenset({"stalledUP", "uploading"})
 
 
 def wait_for(predicate: Callable[[], bool], label: str) -> None:
-    deadline: float = time.monotonic() + HANG_GUARD_S
+    deadline: float = time.monotonic() + CLIENT_GUARD_S
     while not predicate():
         assert time.monotonic() < deadline, label
         time.sleep(0.05)
@@ -206,11 +206,11 @@ def private_client(
         requests.append(request)
 
     with (
-        httpx.Client(trust_env=False, timeout=HANG_GUARD_S, event_hooks={"request": [record]}) as http,
+        httpx.Client(trust_env=False, timeout=CLIENT_GUARD_S, event_hooks={"request": [record]}) as http,
         monkeypatch.context() as patch,
     ):
         patch.setattr(subprocess, "Popen", hidden)
-        patch.setattr(process_module, "_REQUEST_TIMEOUT_S", HANG_GUARD_S)
+        patch.setattr(process_module, "_REQUEST_TIMEOUT_S", CLIENT_GUARD_S)
         patch.setattr(qbittorrent_module, "DEFAULT_TRACKERS", ())
         manager: ManagedQBittorrent = ManagedQBittorrent(root, http=http)
         try:
@@ -235,7 +235,7 @@ def private_client(
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{manager._state.port}/api/v2/",
                 trust_env=False,
-                timeout=HANG_GUARD_S,
+                timeout=CLIENT_GUARD_S,
             ) as api:
                 api.post("auth/login", data={"username": "admin", "password": manager._password()}).raise_for_status()
                 yield manager, api, peer
@@ -245,10 +245,10 @@ def private_client(
             manager.close()
             for child in children:
                 try:
-                    child.wait(timeout=HANG_GUARD_S)
+                    child.wait(timeout=CLIENT_GUARD_S)
                 except subprocess.TimeoutExpired:
                     child.terminate()
-                    child.wait(timeout=HANG_GUARD_S)
+                    child.wait(timeout=CLIENT_GUARD_S)
             assert all(child.poll() is not None for child in children)
             assert not tuple(root.rglob("*.mmdb"))
             logs: tuple[Path, ...] = tuple(root.rglob("*.log"))
@@ -527,7 +527,7 @@ def resident(
     finally:
         client.close()
         owner.request_shutdown()
-        thread.join(HANG_GUARD_S)
+        thread.join(CLIENT_GUARD_S)
         server.close()
         service.close()
         assert not thread.is_alive()

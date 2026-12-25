@@ -888,7 +888,7 @@ def test_controller_active_cancellation_kills_worker_immediately(tmp_path: Path)
                 "cancelled-active",
                 "x",
                 tmp_path / "cancelled-active.wav",
-                deadline_s=30.0,
+                deadline_s=2 * HANG_GUARD_S,
                 cancel=cancellation,
             ),
         )

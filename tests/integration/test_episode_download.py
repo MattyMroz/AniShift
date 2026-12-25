@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from conftest import HANG_GUARD_S, requires_binaries
+from conftest import CLIENT_GUARD_S, requires_binaries
 from episode_download_support import (
     FLOW_S,
     Catalog,
@@ -101,7 +101,7 @@ def test_selected_pack_survives_owner_and_qb_restart_to_two_library_results_with
             unordered.write_bytes(b"unrequested-fragment")
             assert service.discover().groups == ()
             assert service.discover(changed_paths=(unordered,)).groups == ()
-            deadline: float = time.monotonic() + HANG_GUARD_S
+            deadline: float = time.monotonic() + CLIENT_GUARD_S
             while not owner.state.acquisitions[0].content_started:
                 assert time.monotonic() < deadline, "content start before restart"
                 _record(owner.state, times, start)

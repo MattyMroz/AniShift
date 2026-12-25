@@ -246,7 +246,7 @@ def test_a_command_can_execute_after_its_client_times_out_without_an_answer(tmp_
     executed: threading.Event = threading.Event()
 
     def delayed(request: ControlRequest) -> ControlResponse:
-        assert release.wait(_TIMEOUT_S)
+        assert release.wait(local_control.DEFAULT_TIMEOUT_S / 2)
         executed.set()
         return _echo(request)
 
@@ -273,7 +273,7 @@ def test_a_timed_out_client_never_takes_the_late_answer_as_the_next_result(tmp_p
     def delayed(request: ControlRequest) -> ControlResponse:
         if request.payload.get("echo") != "first":
             return _echo(request)
-        assert release.wait(_TIMEOUT_S)
+        assert release.wait(local_control.DEFAULT_TIMEOUT_S / 2)
         answered.set()
         return ControlResponse.refused(ControlErrorCode.REFUSED, "first only", "first_only")
 
@@ -596,7 +596,7 @@ def test_a_silent_client_is_dropped_after_the_handshake_deadline(tmp_path: Path)
     try:
         assert silent.poll(_TIMEOUT_S)
         challenge: bytes = silent.recv_bytes()
-        dropped: bool = _closed_within(silent, _TIMEOUT_S)
+        dropped: bool = _closed_within(silent, local_control.DEFAULT_TIMEOUT_S / 2)
         client = ControlClient(endpoint, key, timeout_s=_TIMEOUT_S)
         try:
             answer: Mapping[str, object] = client.call("echo", {"echo": "value"})
@@ -636,7 +636,7 @@ def test_a_peer_that_never_answers_the_challenge_refuses_the_client_in_time(tmp_
         listener.close()
 
     assert refusal.value.code is ControlErrorCode.REFUSED
-    assert elapsed < _TIMEOUT_S
+    assert elapsed < local_control.DEFAULT_TIMEOUT_S / 2
 
 
 def test_a_stale_socket_file_is_cleared_and_a_missing_one_is_tolerated(

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import BASE_PYTHON
 
 from anishift.services.composition.commands import (
     CommandOutcome,
@@ -351,7 +352,7 @@ def test_streaming_runner_cancels_a_process_that_never_prints() -> None:
 
     with pytest.raises(CompositionCancelledError):
         StreamingRunner(shutdown_grace_s=1.0).run(
-            (sys.executable, "-c", _SILENT_SLEEP),
+            (BASE_PYTHON, "-c", _SILENT_SLEEP),
             operation="merge",
             timeout_s=30.0,
             cancel=cancel,
@@ -361,7 +362,7 @@ def test_streaming_runner_cancels_a_process_that_never_prints() -> None:
 def test_streaming_runner_times_out_a_process_that_never_prints() -> None:
     with pytest.raises(CompositionProcessError):
         StreamingRunner(shutdown_grace_s=1.0).run(
-            (sys.executable, "-c", _SILENT_SLEEP),
+            (BASE_PYTHON, "-c", _SILENT_SLEEP),
             operation="burn",
             timeout_s=0.5,
         )

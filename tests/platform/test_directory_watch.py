@@ -36,7 +36,8 @@ def test_power_callback_registers_and_forwards_resume_notifications() -> None:
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows root replacement notifications")
-def test_native_watcher_reopens_a_replaced_library_root(tmp_path: Path) -> None:
+def test_native_watcher_reopens_a_replaced_library_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(watch_module, "FALLBACK_INTERVAL_S", 2 * HANG_GUARD_S)
     root: Path = tmp_path / "library"
     root.mkdir()
     changes: queue.Queue[DirectoryChange] = queue.Queue()

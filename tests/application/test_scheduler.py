@@ -1111,7 +1111,7 @@ def test_cancelling_one_context_leaves_the_independent_context_succeeding(tmp_pa
                 tmp_path,
                 "run-cancelled",
                 cancelled_plan,
-                lambda run_root: _FakeHandler(run_root, delays={"cancelled-task": 5.0}),
+                lambda run_root: _FakeHandler(run_root, delays={"cancelled-task": 2 * HANG_GUARD_S}),
             )
             kept_handle, _, _ = _submit(coordinator, stack, tmp_path, "run-kept", kept_plan, _FakeHandler)
             assert _wait_until(lambda: "cancelled-task" in cancelled_handler.started)
@@ -1437,7 +1437,7 @@ def test_a_user_cancel_before_the_drain_stays_a_cancellation_and_not_a_pause(tmp
                 tmp_path,
                 "run-cancelled",
                 plan,
-                lambda run_root: _FakeHandler(run_root, delays={"active": 60.0}),
+                lambda run_root: _FakeHandler(run_root, delays={"active": 2 * HANG_GUARD_S}),
             )
             assert _wait_until(lambda: "active" in handler.started)
             handle.cancel()

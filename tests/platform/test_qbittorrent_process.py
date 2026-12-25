@@ -16,7 +16,7 @@ from typing import Final, cast
 
 import httpx
 import pytest
-from conftest import HANG_GUARD_S, hidden_window_options
+from conftest import CLIENT_GUARD_S, hidden_window_options
 from loguru import logger as loguru_logger
 
 from anishift.platform import qbittorrent_process as processes
@@ -40,7 +40,7 @@ def _encode(value: object) -> bytes:
 
 
 def _until(condition: Callable[[], bool]) -> bool:
-    deadline: float = time.monotonic() + HANG_GUARD_S
+    deadline: float = time.monotonic() + CLIENT_GUARD_S
     while not condition():
         if time.monotonic() >= deadline:
             return False
@@ -296,7 +296,7 @@ def test_released_hashes_and_a_concurrent_receipt_save_never_block_each_other(tm
                     failures.append("read")
         finally:
             stop.set()
-            writer.join(HANG_GUARD_S)
+            writer.join(CLIENT_GUARD_S)
     assert failures == []
 
 
@@ -388,12 +388,12 @@ def test_termination_ends_only_a_process_whose_identity_is_still_owned() -> None
         processes._terminate_process(process.pid, lambda seen: False)
         assert process.poll() is None
         processes._terminate_process(process.pid, lambda seen: seen == identity)
-        assert process.wait(timeout=HANG_GUARD_S) == 1
+        assert process.wait(timeout=CLIENT_GUARD_S) == 1
         assert processes._process_identity(process.pid) is None
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=HANG_GUARD_S)
+            process.wait(timeout=CLIENT_GUARD_S)
 
 
 def test_an_open_own_window_keeps_ownership_and_blocks_only_the_automatic_close(
@@ -613,8 +613,8 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             monkeypatch.setattr(processes, "_START_TIMEOUT_S", 5.0)
         else:
             occupied.close()
-            monkeypatch.setattr(processes, "_START_TIMEOUT_S", HANG_GUARD_S)
-            monkeypatch.setattr(processes, "_REQUEST_TIMEOUT_S", HANG_GUARD_S)
+            monkeypatch.setattr(processes, "_START_TIMEOUT_S", CLIENT_GUARD_S)
+            monkeypatch.setattr(processes, "_REQUEST_TIMEOUT_S", CLIENT_GUARD_S)
         child: subprocess.Popen[bytes] = launch(command, **kwargs, **hidden_window_options())
         children.append(child)
         return child
@@ -650,7 +650,7 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
                 entered.add(name)
                 if {"one.bin", "two.bin"}.issubset(entered):
                     parallel.set()
-            if not release.wait(HANG_GUARD_S):
+            if not release.wait(CLIENT_GUARD_S):
                 self.send_error(503)
                 return
             start: int = 0
@@ -721,7 +721,7 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
                 assert first.preferences()["queueing_enabled"] is False
                 for name in hashes:
                     first.add_torrent(base + name + ".torrent", save_path=tmp_path / "downloads", category="AniShift")
-            assert parallel.wait(HANG_GUARD_S), entered
+            assert parallel.wait(CLIENT_GUARD_S), entered
             release.set()
             assert _until(lambda: sum(item.progress == 1.0 for item in first.torrents("AniShift")) == 2)
             assert _until(downloaded)
@@ -739,7 +739,7 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             first.finish_transfers()
             assert first_child is not None
             assert processes._process_identity(first_child.pid) is None
-            assert first_child.wait(timeout=HANG_GUARD_S) == 0
+            assert first_child.wait(timeout=CLIENT_GUARD_S) == 0
             assert first.release_completed(completed_hashes) == completed_hashes
             assert second.preferences()["save_path"] == second_preferences["save_path"]
             assert second_child is not None
@@ -753,10 +753,10 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             for child in children:
                 if child is not None and child.poll() is None:
                     child.terminate()
-                    child.wait(timeout=HANG_GUARD_S)
+                    child.wait(timeout=CLIENT_GUARD_S)
             server.shutdown()
             server.server_close()
-            server_thread.join(HANG_GUARD_S)
+            server_thread.join(CLIENT_GUARD_S)
 
 
 def test_prepare_reconnects_a_running_own_client_without_starting_another(

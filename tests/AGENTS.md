@@ -12,6 +12,8 @@ Testy pytest. Konwencje testowe całego drzewa; komenda bramki jakości i marker
 - Pomocnik oczekiwania ma zwracać sukces przy pierwszej obserwacji warunku, nie oceniać go drugi raz: `run_result` wraca chwilowo do `running` przy ponowieniu odroczonej relokacji. Plik przekazany do Auto bywa otwarty przez sondę `mkvmerge`; test usuwający go na Windows używa `_unlink_when_released`. `application/test_automation.py`
 - Test, który czeka na rezydenta, wątek albo zdarzenie, czeka na trwały fakt (zapis w `owner.state`, zlecenie w atrapie), nigdy na stan trwający chwilę, i nie czyta `state.json` w trakcie pracy ownera: odczyt blokuje podmianę pliku na Windows. Przed scaleniem taki test przechodzi 200 razy z `-n 6` przy obciążonej maszynie (`uv run --with pytest-repeat`). `application/test_selective_lifecycle.py`
 
+- Czekanie na zdarzenie ma limit `HANG_GUARD_S` (25 s), bo jest krótszy od zapasowych zegarów programu (30 s i więcej); dłuższy limit doczekuje drogi zapasowej i przepuszcza błąd. Zegar programu, który test ma wyprzedzić, ustawiasz na `2 * HANG_GUARD_S`. `CLIENT_GUARD_S` (60 s) jest tylko dla prawdziwego qBittorrenta. `conftest.py`
+
 ## Konwencje
 
 - Zakaz opisowej prozy obejmuje testy, wszystkie pomocnicze moduły Python w ich

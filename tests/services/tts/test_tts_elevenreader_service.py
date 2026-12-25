@@ -598,8 +598,12 @@ def test_synthesize_document_cancel_while_page_hangs_stops_quickly_and_cleans(
 def test_synthesize_document_hung_page_times_out_at_deadline_and_cleans(tmp_path: Path, engine_for: EngineFor) -> None:
     site = FakeSite(texts=TEXTS, char_count=10_000, hang_on="press_play")
 
+    async def scenario() -> None:
+        async with asyncio.timeout(HANG_GUARD_S):
+            await _record_past(engine_for(site), site, _request(tmp_path, deadline_s=60.0), 60.0)
+
     with pytest.raises(TtsTimeoutError, match="deadline"):
-        _run(_record_past(engine_for(site), site, _request(tmp_path, deadline_s=60.0), 60.0))
+        _run(scenario())
 
     _assert_cleaned(site)
     assert site.pages[0].closed
