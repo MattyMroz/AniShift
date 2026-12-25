@@ -34,11 +34,14 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Słowa różne dla anime i mang (filtry, kolejności, stopka, pomoc, odpowiedzi) stoją tylko w `mal_list_view.WORDS`.
   - Okna wyboru (kolumny w `column_form.py`, kolejność w `order_form.py`) rysuje wspólne `menu.paint_choices`: `[x]`,
     gdy można zaznaczyć kilka, `●`, gdy tylko jedno. Powtórzenia klawisza, który zamknął okno, nie trafiają w listę pod nim (`_orders_closed`).
-  - Każdy wybór z listy, także w Ustawieniach (`_mark_option`), działa tak samo: kliknięcie albo `Space` przestawia znak
-    i od razu zapisuje, a okno zostaje; `Enter` zaznacza i wraca, `Esc` wraca (właściciel, 2026-12-25).
+  - Każda lista ze znakami, także w Ustawieniach (`_mark_option`) i Ręcznym, działa tak samo: kliknięcie albo `Space`
+    przestawia znak i od razu działa, a lista zostaje; `Enter` zaznacza i wraca, `Esc` wraca (właściciel, 2026-12-25).
+    Kolumny zapisują się dopiero przy zamknięciu okna. W Wyniku i przy odcinkach w Ręcznym `Enter` też przestawia znak, bo
+    obok stoją wiersze z działaniem. Źródło i czytanie w Ręcznym wybiera `Enter` albo podwójne kliknięcie, bo to krok dalej.
 - Prawy przycisk myszy kopiuje zaznaczenie, a bez zaznaczenia wkleja schowek (`ClickKind.PASTE`) do otwartego pola tekstu.
   Pole zgłasza widok przez `open_field`; bez niego schowka nie czytasz. Schowek systemu czyta tylko
-  `anime_clipboard.read_text`, a zapisuje `copy_text`; `get_app().clipboard` to pamięć samego panelu.
+  `anime_clipboard.read_text`, a zapisuje `copy_text`; `get_app().clipboard` to pamięć samego panelu. Z pola
+  z kluczem (`TextInput.secret`) nic nie wychodzi do schowka systemu.
 - `interactive/mal_list_edit.py` — zmiany z zakładki Lista: `Operation` (jedna zmiana jednego albo wielu wpisów i jej
   cofnięcie), `Speech` (wiersz komunikatu), `EntryForm` (formularz). Testy: `test_interactive_mal_list_edit.py` i na
   prawdziwym rezydencie `tests/application/test_mal_list_panel.py`.

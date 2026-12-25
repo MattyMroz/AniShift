@@ -853,12 +853,16 @@ class ManualController:
                 self._input.place(index, anchor)
 
     def select(self, index: int) -> bool:
-        """Move the cursor to a clicked list row without choosing it and report whether it stands there."""
+        """Move the cursor to a clicked row, marking an episode or a product, and report whether it stands there."""
         with self._lock:
             if not 0 <= index < self._row_count():
                 return False
             self._selected = index
             self._feedback = None
+            if self._screen is _Screen.GROUPS and index < len(self._group_ids):
+                self._handle_groups("space")
+            elif self._screen is _Screen.PRODUCTS and index < len(self._product_rows):
+                self._handle_products("space")
             return True
 
     def view_key(self) -> tuple[object, ...]:
@@ -1132,10 +1136,9 @@ class ManualController:
         content: Text = _header("WYBIERZ ODCINKI", columns, rows, end - start)
         left: int = _left_padding(columns, shown)
         for index in range(start, end):
-            marker: str = (
-                f"{'●' if self._group_ids[index] in self._selected_groups else '○'} " if index < len(labels) else "  "
-            )
-            _append_row(content, left, shown[index], index == self._selected, marker, index=index)
+            episode: bool = index < len(labels)
+            marker: str = f"{'●' if self._group_ids[index] in self._selected_groups else '○'} " if episode else "  "
+            _append_row(content, left, shown[index], index == self._selected, marker, index=index, opens=not episode)
         every: str = "A odznacz wszystkie" if self._selected_groups else "A zaznacz wszystkie"
         on_group: bool = self._selected < len(self._group_ids)
         hint: str = f"Space zaznacz · {every} · Esc wróć" if on_group else f"Enter wybierz · {every} · Esc wróć"
@@ -1169,12 +1172,9 @@ class ManualController:
         content: Text = _header("WYNIK ODCINKA", columns, rows, len(entries))
         left: int = _left_padding(columns, shown)
         for index, _label in enumerate(entries):
-            marker: str = (
-                f"{'●' if rows_offered[index][0] in self._product_selection else '○'} "
-                if index < len(rows_offered)
-                else "  "
-            )
-            _append_row(content, left, shown[index], index == self._selected, marker, index=index)
+            product: bool = index < len(rows_offered)
+            marker: str = f"{'●' if rows_offered[index][0] in self._product_selection else '○'} " if product else "  "
+            _append_row(content, left, shown[index], index == self._selected, marker, index=index, opens=not product)
         return self._finish(content, columns, rows, _MULTI_HINT)
 
     def _render_sources(self, columns: int, rows: int) -> Text:

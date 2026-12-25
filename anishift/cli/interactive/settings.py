@@ -703,7 +703,7 @@ class SettingsController:
             self._editor.input.place(index, anchor)
 
     def select(self, index: int) -> bool:
-        """Point at a clicked row, marking a clicked option, and report whether the cursor stands there."""
+        """Point at a clicked row, marking a clicked option or product, and report whether the cursor stands there."""
         self._discard_armed = False
         if self._busy:
             return False
@@ -714,6 +714,12 @@ class SettingsController:
                 self._mark_option(editor)
             return editor.selected == index
         output: bool = self._category is _Category.OUTPUT
+        if output and 0 <= index < len(_PRODUCTS):
+            stored: bool = self._commit_pending()
+            if stored:
+                self._selected = index
+                self._toggle_output_product(index)
+            return stored
         if not 0 <= index < (len(_PRODUCTS) + 2 if output else len(self._items)) or index == self._selected:
             return index == self._selected
         key: str = "" if output else self._items[index].key
@@ -1659,6 +1665,7 @@ class SettingsController:
             kind=_EditorKind.PASSWORD,
             action=_EditorAction.ADD_KEY if connection.key_list else _EditorAction.UPDATE_SECRET,
             setting_id=connection.secret_id,
+            input=TextInput(pristine=True, secret=True),
         )
 
     def _open_key_remove_confirmation(self, number: str) -> None:
@@ -2065,7 +2072,7 @@ class SettingsController:
                 _truncate_right(label, max(columns - left - 4, 1)),
                 style="brand_accent" if index == self._selected else "white_bold",
             )
-            mark_row(content, index)
+            mark_row(content, index, opens=False)
             content.append("\n")
         if has_below:
             content.append(" " * left + "↓ więcej\n", style="gray")
@@ -2490,7 +2497,7 @@ def _stepped_value(spec: SettingSpec, current: SettingValue, direction: int) -> 
 def _append_editor_buffer(content: Text, editor: _Editor, columns: int, left: int) -> None:
     content.append(" " * left)
     content.append_text(mark_inert(Text(f"{POINTER} ", style="brand_accent")))
-    content.append_text(editor.input.render(max(columns - left - 4, 1), masked=editor.kind is _EditorKind.PASSWORD))
+    content.append_text(editor.input.render(max(columns - left - 4, 1), masked=editor.input.secret))
     content.append("\n")
 
 

@@ -236,7 +236,7 @@ _CLOSE_LOG: Final[Click] = Click(ClickKind.KEY, key="escape")
 _COLUMNS_KEY: Final[str] = f"text:{COLUMNS[0].lower()}"
 """Key opening the choice of columns on a table that has one."""
 
-_CLOSING_KEYS: Final[frozenset[str]] = frozenset({"enter", "escape", "interrupt"})
+_CLOSING_KEYS: Final[frozenset[str]] = frozenset({"enter", "escape", "backspace", "interrupt"})
 """Keys closing the choice of columns, whose repeats must not reach the table under it."""
 
 _COLUMNS_UNSAVED: Final[str] = "Kolumny zostaną tylko do zamknięcia panelu · nie udało się ich zapisać"

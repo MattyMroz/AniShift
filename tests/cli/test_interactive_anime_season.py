@@ -592,10 +592,11 @@ def test_g_and_a_click_open_every_order_of_the_season_and_the_cursor_keeps_its_t
     assert _names(panel) == ["Alpha", "Bravo Shorts", "Kuroi Tokei", "Lost Umi", "Shiroi Film"]
 
 
-def test_leaving_the_orders_of_the_season_changes_nothing(panel: StateController) -> None:
+@pytest.mark.parametrize("key", ["escape", "backspace"])
+def test_leaving_the_orders_of_the_season_changes_nothing(panel: StateController, key: str) -> None:
     _press(panel, "down")
     before: list[str] = _names(panel)
-    _press(panel, "text:g", "down", "escape")
+    _press(panel, "text:g", "down", key)
 
     assert "Sortowanie: popularność" in _frame(panel)
     assert _names(panel) == before

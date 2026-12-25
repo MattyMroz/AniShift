@@ -46,8 +46,8 @@ from anishift.cli.interactive.pointer import (
     selected_text,
 )
 from anishift.cli.interactive.progress import RichRunProgress, render_material_progress
+from anishift.cli.interactive.settings import _CONNECTIONS, SettingsController
 from anishift.cli.interactive.settings import _PRODUCTS as _SETTINGS_PRODUCTS
-from anishift.cli.interactive.settings import SettingsController
 from anishift.cli.interactive.state import StateController
 from anishift.cli.interactive.state_library import UNRECOGNIZED_KEY
 from anishift.cli.resident import ResidentSession
@@ -458,16 +458,17 @@ def _manual(
     return application, controller, copied
 
 
-def test_manual_click_moves_the_cursor_without_toggling_the_episode(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_every_manual_click_on_an_episode_changes_its_mark(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     application, controller, _copied = _manual(monkeypatch, tmp_path)
     label: str = controller._labels[controller._group_ids[4]]
 
     _click(application, _point(application._render_frame(100, 40), label))
 
     assert controller._selected == 4
+    assert controller._selected_groups == {controller._group_ids[4]}
+    _click(application, _point(application._render_frame(100, 40), label))
     assert controller._selected_groups == set()
+    assert controller._screen is _ManualScreen.GROUPS
 
 
 def test_manual_click_in_a_windowed_narrow_list_lands_on_the_painted_row(
@@ -836,21 +837,23 @@ def test_settings_click_on_the_back_row_points_at_it_without_leaving(monkeypatch
     assert application._mode is _Mode.SETTINGS
 
 
-def test_settings_click_on_the_output_screen_moves_without_toggling(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_click_on_the_output_screen_marks_a_product_but_only_points_at_an_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     application, _copied = _application(monkeypatch, _Mode.SETTINGS)
     service: FakeSettingsService = FakeSettingsService()
     controller: SettingsController = _settings(service, "output")
     application._settings = controller
-    products: object = set(controller._output_products)
+    products: set[object] = set(controller._output_products)
     frame: Text = application._render_frame(100, 30)
 
     for target, label in ((2, _SETTINGS_PRODUCTS[2][1]), (len(_SETTINGS_PRODUCTS), "Przywróć domyślne")):
         _click(application, _point(frame, label))
         assert controller._selected == target
 
-    assert controller._output_products == products
+    assert controller._output_products == products ^ {_SETTINGS_PRODUCTS[2][0]}
     assert controller._editor is None
-    assert service.preset_saves == 0
+    assert service.preset_saves == 1
 
 
 def test_library_click_invalidates_late_results_of_the_previous_row(
@@ -1089,7 +1092,9 @@ def test_a_quick_second_click_on_the_same_row_opens_it_once() -> None:
 
     assert first == Click(ClickKind.ROW, 1)
     assert second == Click(ClickKind.OPEN)
-    assert third == Click(ClickKind.ROW, 1)
+    assert third == Click()
+    clock.now += DOUBLE_CLICK_SECONDS * 2
+    assert _press(gesture, frame, Point(5, 2)) == Click(ClickKind.ROW, 1)
 
 
 def test_a_quick_second_click_opens_by_screen_line_even_when_the_rows_moved() -> None:
@@ -1407,10 +1412,8 @@ def test_a_right_click_pastes_the_clipboard_into_the_open_field(
 def test_a_right_click_copies_the_text_selected_in_a_field_and_never_replaces_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    kept: list[str] = []
     monkeypatch.setattr(interactive_app, "read_text", lambda: "other")
-    monkeypatch.setattr(interactive_app, "copy_text", kept.append)
-    application, _copied = _application(monkeypatch, _Mode.MANUAL)
+    application, copied = _application(monkeypatch, _Mode.MANUAL)
     controller: ManualController = _manual_at(tmp_path / "manual", _ManualScreen.INPUT)
     application._manual = controller
     controller._input.reset("C:/napisy/anime")
@@ -1420,8 +1423,28 @@ def test_a_right_click_copies_the_text_selected_in_a_field_and_never_replaces_it
     _right_press(application, Point(5, 5))
 
     assert controller._input.text == "C:/napisy/anime"
-    assert kept == ["napisy"]
+    assert copied == ["napisy"]
+    assert "Skopiowano zaznaczenie" in application._render_frame(80, 24).plain
     assert controller._screen is _ManualScreen.INPUT
+
+
+def test_a_right_click_never_copies_a_selected_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interactive_app, "read_text", lambda: "other")
+    application, copied = _application(monkeypatch, _Mode.SETTINGS)
+    controller: SettingsController = SettingsController(cast("AppService", FakeSettingsService()), lambda: None)
+    application._settings = controller
+    controller._connection = next(iter(_CONNECTIONS))
+    controller._open_password_editor()
+    editor = controller._editor
+    assert editor is not None
+    editor.input.reset("secret-value")
+    editor.input.place(6, 0)
+    application._render_frame(80, 24)
+
+    _right_press(application, Point(5, 5))
+
+    assert copied == []
+    assert editor.input.text == "secret-value"
 
 
 def test_a_right_click_pastes_into_a_settings_field_but_not_into_its_list(monkeypatch: pytest.MonkeyPatch) -> None:

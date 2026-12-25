@@ -57,11 +57,12 @@ def is_edit_key(key: str) -> bool:
 
 
 class TextInput:
-    """One text buffer with ordinary editing and an optional replace-on-first-type value."""
+    """One text buffer with ordinary editing, an optional replace-on-first-type value or a *secret* never copied."""
 
-    def __init__(self, text: str = "", *, pristine: bool = False) -> None:
+    def __init__(self, text: str = "", *, pristine: bool = False, secret: bool = False) -> None:
         self._buffer: Buffer = Buffer(document=Document(text, len(text)), multiline=False)
         self.pristine: bool = pristine
+        self.secret: bool = secret
 
     @property
     def text(self) -> str:

@@ -31,9 +31,16 @@ def header(title: str, columns: int, rows: int, content_rows: int) -> Text:
 
 
 def append_row(  # noqa: PLR0913
-    content: Text, left: int, label: str | Text, active: bool, marker: str = "  ", *, index: int | None = None
+    content: Text,
+    left: int,
+    label: str | Text,
+    active: bool,
+    marker: str = "  ",
+    *,
+    index: int | None = None,
+    opens: bool = True,
 ) -> None:
-    """Append one selectable row using the shared pointer and palette, tagged with its list ``index``."""
+    """Append one selectable row tagged with its list ``index``; a row a click marks (``opens=False``) never opens."""
     content.append(" " * left)
     pointer: Text = Text(f"{POINTER} " if active else "  ", style="brand_accent" if active else "white_bold")
     content.append_text(mark_inert(pointer.append(marker)))
@@ -42,7 +49,7 @@ def append_row(  # noqa: PLR0913
     else:
         content.append(label, style="brand_accent" if active else "white_bold")
     if index is not None:
-        mark_row(content, index)
+        mark_row(content, index, opens=opens)
     content.append("\n")
 
 

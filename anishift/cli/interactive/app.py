@@ -30,7 +30,7 @@ from anishift.application.events import sanitize_event_message
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE
 from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS, run_exit_code
 from anishift.cli.interactive.anime import AnimeController
-from anishift.cli.interactive.anime_clipboard import copy_text, read_text
+from anishift.cli.interactive.anime_clipboard import read_text
 from anishift.cli.interactive.anime_season import SeasonCovers
 from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
@@ -494,7 +494,8 @@ class _InteractiveApplication:
         elif click.kind is ClickKind.PASTE:
             field: TextInput | None = self._open_field()
             if field is not None and field.selected:
-                copy_text(field.selected_text)
+                if not field.secret:
+                    self._frame_selection.copy_value(field.selected_text)
             elif field is not None:
                 self._handle_key(f"paste:{read_text().strip()}")
 
