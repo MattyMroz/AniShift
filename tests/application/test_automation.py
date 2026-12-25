@@ -684,6 +684,7 @@ def test_async_url_add_is_observed_once_through_owner_ipc_before_content_starts(
     choice: ReleaseChoice = ReleaseChoice(release, parse_release_name(release.title))
     store: WatchStateStore = WatchStateStore(tmp_path / "control" / WATCH_STATE_FILE_NAME)
     repeating: bool = scenario in {"reacquire", "reacquire_failed"}
+    continues: bool = scenario in {"appears", "pause"} or repeating
     if repeating:
         store.save(
             WatchState(
@@ -816,7 +817,7 @@ def test_async_url_add_is_observed_once_through_owner_ipc_before_content_starts(
             assert response == (
                 {"operation_id": "repeat-async-add"} if repeating else {"count": count, "directory": str(tmp_path)}
             )
-            if scenario == "appears" or repeating:
+            if continues:
                 assert started.wait(_TIMEOUT_S)
                 assert _await(lambda: owner.state.acquisitions[-1].content_started)
                 assert panel.call("set_auto", {"enabled": False})["auto_enabled"] is False
@@ -833,7 +834,7 @@ def test_async_url_add_is_observed_once_through_owner_ipc_before_content_starts(
             assert saved.acquisitions[-1].state is (
                 AcquisitionState.UNCERTAIN if scenario in {"exhausted", "partial"} else AcquisitionState.ACCEPTED
             )
-            assert saved.acquisitions[-1].content_started is (scenario == "appears" or repeating)
+            assert saved.acquisitions[-1].content_started is continues
             if repeating:
                 assert saved.acquisitions[0].operation_id == previous.operation_id
                 assert saved.acquisitions[0].release_title == previous.release_title
