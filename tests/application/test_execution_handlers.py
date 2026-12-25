@@ -819,20 +819,24 @@ def test_subtitle_handler_splits_spoken_and_displayed_outputs(tmp_path: Path) ->
     assert all(output.path.is_file() for output in result.outputs)
 
 
-def test_srt_split_keeps_captions_out_of_speech_even_when_translated_in_small_letters(tmp_path: Path) -> None:
+@pytest.mark.parametrize("polish_format", ["srt", "ass"])
+def test_split_of_a_translated_srt_keeps_captions_out_of_speech_even_in_small_letters(
+    tmp_path: Path, polish_format: str
+) -> None:
     captions: tuple[str, ...] = ("Stary młyn", "Pora obiadu", "Zamknięte", "Trzy lata temu")
-    english: tuple[str, ...] = ("Hello.", "OLD MILL", "LUNCH TIME", "CLOSED", "THREE YEARS AGO")
-    for name, texts in (("source.srt", english), ("full.srt", ("Cześć.", *captions))):
+    english: tuple[str, ...] = (*("Hello.",) * 20, "OLD MILL", "LUNCH TIME", "CLOSED", "THREE YEARS AGO")
+    polish: tuple[str, ...] = (*("Cześć.",) * 20, *captions)
+    for name, texts in (("source.srt", english), (f"full.{polish_format}", polish)):
         subs: SSAFile = SSAFile()
-        subs.events = [SSAEvent(start=n * 3000, end=n * 3000 + 2000, text=text) for n, text in enumerate(texts)]
+        subs.events = [SSAEvent(start=n * 3007, end=n * 3007 + 2003, text=text) for n, text in enumerate(texts)]
         subs.save(str(tmp_path / name))
     inputs: dict[str, Artifact] = {
-        "full": _ready("full", ArtifactKind.FULL_PL, tmp_path / "full.srt"),
+        "full": _ready("full", ArtifactKind.FULL_PL, tmp_path / f"full.{polish_format}"),
         "source": _ready("source", ArtifactKind.SOURCE_SUBTITLES, tmp_path / "source.srt"),
     }
     outputs: dict[str, Artifact] = {
-        "spoken": _output("spoken", ArtifactKind.SPOKEN_PL, subtitle_format="srt"),
-        "displayed": _output("displayed", ArtifactKind.DISPLAYED_PL, subtitle_format="srt"),
+        "spoken": _output("spoken", ArtifactKind.SPOKEN_PL, subtitle_format=polish_format),
+        "displayed": _output("displayed", ArtifactKind.DISPLAYED_PL, subtitle_format=polish_format),
         "signs": _output("signs", ArtifactKind.SIGN_CANDIDATES),
     }
 
@@ -846,9 +850,30 @@ def test_srt_split_keeps_captions_out_of_speech_even_when_translated_in_small_le
         )
         written.update({output.artifact_id: output.path for output in result.outputs})
 
-    assert [visible_text(event.text) for event in load_subtitles(written["spoken"]).events] == ["Cześć."]
+    assert [visible_text(event.text) for event in load_subtitles(written["spoken"]).events] == ["Cześć."] * 20
     assert tuple(visible_text(event.text) for event in load_subtitles(written["displayed"]).events) == captions
     assert tuple(candidate.text for candidate in load_sign_candidates(written["signs"])) == captions
+
+
+def test_split_of_a_translated_srt_lays_polish_dialogue_out_as_srt(tmp_path: Path) -> None:
+    _write_srt(tmp_path / "source.srt", "I do not know, but we have to try.")
+    _write_srt(tmp_path / "full.srt", "Nie wiem, czy zdążymy na ostatni pociąg, ale musimy spróbować jeszcze raz.")
+    inputs: dict[str, Artifact] = {
+        "full": _ready("full", ArtifactKind.FULL_PL, tmp_path / "full.srt"),
+        "source": _ready("source", ArtifactKind.SOURCE_SUBTITLES, tmp_path / "source.srt"),
+    }
+    spoken: Artifact = _output("spoken", ArtifactKind.SPOKEN_PL, subtitle_format="srt")
+
+    result: TaskResult = SubtitleTaskHandler(run_root=tmp_path / "run").execute(
+        _task(TaskKind.SPLIT_SUBTITLES, ("full", "source"), ("spoken",)),
+        ArtifactSnapshot(inputs, {"spoken": spoken}),
+        NeverCancelledToken(),
+        _ProgressSink(),
+    )
+
+    assert load_subtitles(result.outputs[0].path).events[0].text == (
+        "Nie wiem, czy zdążymy na ostatni pociąg,\\Nale musimy spróbować jeszcze raz."
+    )
 
 
 def test_saved_joint_split_executes_with_confirmed_absence_without_rewriting_before_execution(tmp_path: Path) -> None:

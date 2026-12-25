@@ -1389,12 +1389,8 @@ class _GroupPlanner:
         source: Artifact | None = self._ensure_source_subtitles()
         if source is None:
             return None
-        language: str | None = self._source_language(source.language)
-        action: TranslationAction = self.intent.translation_action
-        should_translate: bool = action is TranslationAction.TRANSLATE or (
-            action is TranslationAction.AUTO and language != "pol"
-        )
-        if action is TranslationAction.DO_NOT_TRANSLATE and language != "pol":
+        needs_translation: bool = self._needs_translation(source)
+        if self.intent.translation_action is TranslationAction.DO_NOT_TRANSLATE and needs_translation:
             self._problem(
                 "false_polish_product",
                 "A non-Polish or unknown subtitle source cannot be published as .pl without translation",
@@ -1408,7 +1404,7 @@ class _GroupPlanner:
             subtitle_format=output_format,
             language="pol",
         )
-        if should_translate:
+        if needs_translation:
             self._add_task(
                 TaskKind.TRANSLATE_SUBTITLES,
                 requires=self._with_font_container(source),
@@ -1455,7 +1451,12 @@ class _GroupPlanner:
                 )
             return
         translated_anyway: bool = needs_spoken or self._full_pl is not None
-        if not translated_anyway and selected is not None and self._starts_or_ends_as_srt(selected):
+        if (
+            selected is not None
+            and not translated_anyway
+            and self._needs_translation(selected)
+            and self._starts_or_ends_as_srt(selected)
+        ):
             self._displayed_pl = self._absent_displayed(selected)
             return
         full: Artifact | None = self._ensure_full_pl()
@@ -1492,6 +1493,10 @@ class _GroupPlanner:
         if source is None or (self._subtitle_format(full) == "srt" and self._subtitle_format(source) != "srt"):
             return (full,)
         return full, source
+
+    def _needs_translation(self, source: Artifact | _EmbeddedTrack) -> bool:
+        polish: bool = self._source_language(source.language) == "pol"
+        return self.intent.translation_action is TranslationAction.TRANSLATE or not polish
 
     def _starts_or_ends_as_srt(self, selected: Artifact | _EmbeddedTrack) -> bool:
         planned: bool = isinstance(selected, Artifact) and selected.state is ArtifactState.MISSING

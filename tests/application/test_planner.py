@@ -1320,6 +1320,7 @@ def _srt_group(source: str) -> InspectedSourceGroup:
         "sidecar": _artifact(ArtifactKind.SOURCE_SUBTITLES, "1.srt", language="eng", subtitle_format="srt"),
         "ready_full": _artifact(ArtifactKind.FULL_PL, "1.pl.srt", language="pol", subtitle_format="srt"),
         "ass_sidecar": _artifact(ArtifactKind.SOURCE_SUBTITLES, "1.ass", language="eng", subtitle_format="ass"),
+        "polish_sidecar": _artifact(ArtifactKind.SOURCE_SUBTITLES, "1.srt", language="pol", subtitle_format="srt"),
     }
     return _group(video, extra[source], tracks=tracks) if source in extra else _group(video, tracks=tracks)
 
@@ -1358,13 +1359,16 @@ def test_displayed_from_srt_subtitles_is_planned_absent_without_translation(
     assert [(problem.code, problem.is_blocking) for problem in plan.problems] == [("displayed_cues_absent", False)]
 
 
-def test_displayed_from_ready_polish_srt_is_split_without_translation() -> None:
+@pytest.mark.parametrize(
+    ("source", "prepared"), [("ready_full", ()), ("polish_sidecar", (TaskKind.NORMALIZE_SUBTITLES,))]
+)
+def test_displayed_from_polish_srt_is_split_without_translation(source: str, prepared: tuple[TaskKind, ...]) -> None:
     products: ProductIntent = ProductIntent(frozenset({ProductKind.DISPLAYED_PL}))
 
-    plan: ExecutionPlan = plan_auto((_srt_group("ready_full"),), _preset(products), _settings())
+    plan: ExecutionPlan = plan_auto((_srt_group(source),), _preset(products), _settings())
 
     assert plan.problems == ()
-    assert _task_kinds(plan) == (TaskKind.SPLIT_SUBTITLES, TaskKind.PUBLISH_ARTIFACT)
+    assert _task_kinds(plan) == (*prepared, TaskKind.SPLIT_SUBTITLES, TaskKind.PUBLISH_ARTIFACT)
 
 
 @pytest.mark.parametrize("output_format", [SubtitleOutputFormat.PRESERVE, SubtitleOutputFormat.ASS])

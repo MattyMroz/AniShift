@@ -84,6 +84,9 @@ _FBF_MAX_GAP_MS: Final[int] = 500
 _COPY_WINDOW_MS: Final[int] = 500
 """Largest start distance, or gap after the original ends, at which an equal line in another form is a copy."""
 
+_TIME_ROUNDING_MS: Final[int] = 5
+"""Largest shift of a time saved as ASS, which keeps hundredths of a second."""
+
 _SIGN_ECHO_MS: Final[int] = 2000
 """Largest distance between a sign's screen window and the start or end of a spoken line it echoes."""
 
@@ -356,7 +359,8 @@ def inherit_split(source: SubtitleSplit, subs: SSAFile, kind: SubtitleKind = "as
 
 def _same_event(event: SSAEvent, original: SSAEvent) -> bool:
     same_style: bool = event.style == original.style or clone_source(event.style) == original.style
-    return same_style and (event.start, event.end, event.layer) == (original.start, original.end, original.layer)
+    shift: int = max(abs(event.start - original.start), abs(event.end - original.end))
+    return same_style and event.layer == original.layer and shift <= _TIME_ROUNDING_MS
 
 
 def _split_with(
