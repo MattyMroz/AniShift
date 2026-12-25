@@ -1,6 +1,6 @@
 # Co lektor czyta, a co jest tylko na ekranie
 
-Stan: przyjęta przez właściciela 2026-12-25, reguły działają w aplikacji (`anishift/services/subtitles/roles.py`), a wszystkie liczby niżej pochodzą z niej. Tego samego dnia właściciel zmienił jedną decyzję: krótki podpis wersalikami nie jest już wyjątkiem i lektor może go przeczytać w pauzie, jak każdy szyld. „Dziś” i „przed zmianą” znaczą w tym dokumencie stan sprzed tych reguł. Zgłoszenie: [#16](https://github.com/MattyMroz/AniShift/issues/16).
+Stan: przyjęta przez właściciela 2026-12-25, reguły działają w aplikacji (`anishift/services/subtitles/roles.py`), a wszystkie liczby niżej pochodzą z niej. Tego samego dnia właściciel zmienił jedną decyzję: krótki podpis wersalikami nie jest już wyjątkiem i lektor może go przeczytać w pauzie, jak każdy szyld. Podpisy w plikach SRT doszły osobną zmianą z tej samej propozycji (sekcja „Pliki SRT”). „Dziś” i „przed zmianą” znaczą w tym dokumencie stan sprzed tych reguł. Zgłoszenie: [#16](https://github.com/MattyMroz/AniShift/issues/16).
 
 ## Cel
 
@@ -67,6 +67,19 @@ Postać, która „mówi” tylko napisem na ekranie, na przykład potwór bez g
 
 Liczby stoją tylko w definicjach „mało”, „średnio” i „dużo”, na początku pliku `roles.py`. Najważniejsze: zwyczaj pliku z reguły 2 zaczyna się od czterech różnych podpisów bez kropki, wykrzyknika i pytajnika, które są blisko połową wszystkich linii wersalikami, a dla linii z takim znakiem potrzeba pięciu i ponad połowy.
 
+## Pliki SRT
+
+Plik SRT nie ma stylów ani pola aktora, więc działa w nim tylko reguła 2, z tymi samymi progami. Podpis wersalikami w pliku ze zwyczajem podpisów zostaje na ekranie, a lektor może go przeczytać w pauzie. Każda inna linia jest kwestią, także stopka i długi krzyk wersalikami w pliku bez takiego zwyczaju. Decyzja zapada na pliku źródłowym, więc podpis zostaje podpisem także wtedy, gdy przekład ma małe litery. Dokument SRT czytany jako książka jest czytany w całości, bo jego tytuły rozdziałów wersalikami to treść.
+
+Sprawdzone pliki: 10 gotowych napisów SRT i 283 ścieżki SRT w 28 z 123 gotowych plików wideo, razem 93 745 linii.
+
+- 3316 linii przestaje być kwestią. Zgubionych kwestii: 0.
+- W ścieżkach wideo to 3162 linie. 645 przeczytał autor reguł, w tym wszystkie polskie i angielskie. Pozostałe 2517 w innych językach stoi w czasie, w którym inna ścieżka tego samego odcinka ma napis z ekranu. 4 wątpliwe miejsca sprawdzono na klatkach filmu: wszystkie widać na ekranie.
+- W gotowych napisach SRT to 154 linie w 9 z 10 plików. Lektor przeczyta w pauzach około 106 z nich (szacunek jak wyżej, 15 znaków na sekundę).
+- Pliki ASS zapisane jako SRT (183 ze zbioru i 100 gotowych): żadna kwestia nie ginie, choć SRT gubi pole aktora, które chroni krzyk znanej postaci.
+
+Napisy ekranowe z SRT powstają, gdy ten sam przebieg robi lektora albo pełne polskie napisy, i wtedy, gdy polski plik SRT już jest. Zamówione same z obcego pliku nie powstają, jak dotąd, bo kosztowałyby przekład całego pliku ([#47](https://github.com/MattyMroz/AniShift/issues/47)).
+
 ## Przypadki brzegowe
 
 Przykłady są wymyślone. „Czyta” znaczy: lektor czyta jak kwestię. „Ekran” znaczy: linia zostaje na ekranie, a lektor może ją przeczytać tylko w pauzie. „Nigdy” znaczy: także nie w pauzie.
@@ -94,6 +107,13 @@ Przykłady są wymyślone. „Czyta” znaczy: lektor czyta jak kwestię. „Ekr
 | Podpis ze znakiem zdania obok pięciu innych | „KTO TO BYŁ?” | ekran |
 | Wersaliki w pliku bez takiego zwyczaju | „PUŚĆ MNIE!” | czyta |
 | Krzyk postaci znanej z dialogu, w pliku ze zwyczajem | „PUŚĆ MNIE!” i „PUŚĆ MNIE”, pole `Anna` | czyta |
+| SRT: podpis wersalikami w pliku z takim zwyczajem | „STARY MŁYN” | ekran |
+| SRT: ten sam podpis, a przekład ma małe litery | „OLD MILL” i „Stary młyn” | ekran |
+| SRT: odgłos w gwiazdkach w pliku z takim zwyczajem | „*BUM BUM*” | nigdy |
+| SRT: kwestia obok podpisów | „Puść mnie!” | czyta |
+| SRT: wersaliki w pliku bez takiego zwyczaju, także długie | „PUŚĆ MNIE!”, „PUŚĆ MNIE STĄD NATYCHMIAST” | czyta |
+| SRT: stopka | „Korekta: Jan Nowak” | czyta, jak dziś |
+| SRT czytany jako książka | „ROZDZIAŁ PIERWSZY” | czyta |
 | Zdanie w piśmie bez wielkich liter z łacińskim skrótem | „我在NASA工作” | czyta |
 | Jąkanie | „J-J-J...” | czyta |
 | Skrót | „OK, OK.” | czyta |
@@ -121,13 +141,12 @@ Przykłady są wymyślone. „Czyta” znaczy: lektor czyta jak kwestię. „Ekr
 | Zapowiedź następnego odcinka złożona z kilku plansz | pięć plansz przez 20 sekund | ekran |
 | Ciąg napisów, któremu brakuje jednej cechy piosenki | cztery różne teksty w kółko; krócej niż pół minuty; zdania z kropkami; długie przerwy; ktoś mówi w tym czasie | ekran |
 
-Każdy z tych przypadków sprawdza `tests/services/subtitles/test_subtitles_roles.py`, a `Sign Holder` starszy test w `test_subtitles_split.py`.
+Każdy z tych przypadków sprawdza `tests/services/subtitles/test_subtitles_roles.py`, a `Sign Holder` starszy test w `test_subtitles_split.py`. Podpis SRT z przekładem małymi literami sprawdza `tests/application/test_execution_handlers.py`, a książkę `tests/application/test_tts_handler.py`.
 
 ## Niezmienne
 
 - Wszystko, co jest napisem z ekranu, dalej jest tłumaczone i zostaje w pełnym pliku polskich napisów.
 - Zasada, tempo i wagi czytania w pauzie (`sign_narration`) zostają bez zmian. Zmienia się tylko to, co reguła 4 z niego wyłącza.
-- Plik SRT dalej jest czytany w całości, bo nie ma osobnej warstwy ekranu.
 - Rysunki, karaoke, ręczny wybór stylów, wyrównanie do środka ekranu i pliki bez żadnej kwestii działają jak dziś.
 - Decyzje zapadają raz, na pliku źródłowym, a polski przekład je dziedziczy.
 
@@ -142,12 +161,13 @@ Każdy z tych przypadków sprawdza `tests/services/subtitles/test_subtitles_role
 - **Podpis z jednego słowa do trzech liter** („BUM”): 20 linii w gotowych odcinkach i 17 z 34 napisów, które w zbiorze zostają czytane. Tak samo wyglądają skróty.
 - **Szyld i zastrzeżenie w stylu dialogu, które zdradza tylko wygląd:** 10 linii w zbiorze i żadna w gotowych odcinkach. To 5 szyldów, 3 zastrzeżenia o fikcji i 2 podziękowania dla wspierających. Reguła wyglądu uciszyłaby je, ale zabrałaby głos z telefonu (sekcja „Odrzucone”).
 - **Plik z mniej niż czterema różnymi podpisami:** działa dzisiejsza reguła, więc krótki podpis bywa czytany. W gotowych odcinkach to 6 linii.
+- **Podpis ze znakiem zdania w pliku SRT z czterema podpisami bez znaku:** 3 linie w jednym gotowym odcinku zostają kwestiami. Próg jest ten sam co w ASS.
+- **Szyld małymi literami i stopka w SRT:** lektor je czyta jak dziś, bo w SRT działa tylko reguła 2.
 - **Napis z ekranu zapisany jak zwykłe zdanie** w stylu dialogu, bez pola aktora i bez zmian wyglądu: nic w pliku go nie zdradza.
 - **Jedna linia z podpisem i kwestią naraz** („WYJŚCIE” i pod spodem „Tędy!”): lektor czyta całość, bo gubienie kwestii jest gorsze. W zbiorze jest 10 takich linii.
 
 ## Odłożone
 
-- Podpisy wersalikami w napisach SRT (75 w 5 sprawdzonych odcinkach): ta sama reguła, ale osobną zmianą, bo SRT nie ma podziału na lektora i ekran.
 - Piosenka w stylu dialogu rozpoznawana po jej miejscu w pliku wideo. Rozdział nazwany jak czołówka albo tyłówka ma 94 ze 109 gotowych plików, ale odłożona praca nad napisami piosenek (gałąź `feat/opening-songs`) ustaliła, że rozdziały często mylą miejsce, i znajduje piosenkę po dźwięku. Gdy ta praca wróci, jej wynik jest najlepszą poszlaką.
 - Osobna ścieżka „tylko napisy z ekranu” z tego samego pliku wideo jako gotowa odpowiedź: ma ją 30 ze 109 gotowych plików.
 - Rozdzielanie linii, która jest naraz podpisem i kwestią.
@@ -165,6 +185,7 @@ Każdy z tych przypadków sprawdza `tests/services/subtitles/test_subtitles_role
 - Komenda pomiaru pokazuje: zgubione kwestie 0, przeczytane napisy z ekranu najwyżej 34, przeczytane linie piosenek najwyżej 406, style dobrze rozpoznane co najmniej 968 z 973. Sprawdza wykonawca.
 - Lista linii, które zmieniły rolę w gotowych odcinkach, to 394 linie przyjętej propozycji i 10 linii piosenek śpiewanych w scenie. Sprawdza wykonawca.
 - `tests/services/subtitles/test_regression_classifier.py` przechodzi bez obniżania progu i bez nowych wyjątków, a `tests/scripts/subtitle_quality/test_quality_split.py` pilnuje liczb z pierwszego punktu. Oba pomijają się, gdy zbioru nie ma na dysku.
+- W plikach SRT na dysku żadna kwestia nie ginie. Sprawdza wykonawca.
 - Przypadki brzegowe z tabeli przechodzą jako testy aplikacji.
 - Właściciel słucha jednego gotowego odcinka z wieloma podpisami przed zmianą i po zmianie.
 
