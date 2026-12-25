@@ -26,7 +26,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   podpowiedzi, pomoc `?`. Nowy element powstaje tylko dla rzeczy, której panel nie ma, i jest wymieniony niżej.
 - **Z2.** Innych zakładek się nie zmienia, poza klawiszem `E` z W18.
 - **Z3.** Żadna informacja z W3 nie znika po to, żeby było luźniej. Kolumna znika wyłącznie z braku miejsca.
-- **Z4.** Znak o niepewnej szerokości (★, ▲, emoji) nie stoi w tabeli.
+- **Z4.** Znak o niepewnej szerokości (★, ▲, emoji) nie stoi w tabeli jako nasz znak. Gdy jest w tytule, dostaje po sobie
+  spację, bo terminal rysuje go szerzej, niż liczy, i zasłania następną literę.
 
 ## Wymagania: widok
 
@@ -47,7 +48,9 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   Liczby pobranych odcinków Lista nie pokazuje, bo widać ją w Subskrypcjach. Brak wartości to `–`, nigdy zielona. Kolumny mają jedną szerokość dla całej listy danego rodzaju, więc ani przewijanie, ani zmiana
   filtra, sortowania czy szukanego tekstu nie rusza tabeli.
 - **W4. Szerokość.** Przy 120 kolumnach z okładką widać wszystkie kolumny, a tytuł ma co najmniej 28 znaków. Gdy tytuł
-  miałby mniej, znikają kolejno: Typ, Sezon, MAL, Ocena, a dopiero po nich okładka. Tytuł i Odcinki zostają zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś `gotowe 0` w Subskrypcjach.
+  miałby mniej, znikają kolejno: Typ, Sezon, MAL, Ocena. Potem tytuł skraca się do 12 znaków i dopiero wtedy znika
+  okładka. Tytuł i Odcinki zostają zawsze. Ukryte wartości wybranego wiersza stoją w opisie pod tabelą, tak jak dziś
+  `gotowe 0` w Subskrypcjach.
 - **W5. Pod tabelą** są dwa osobne miejsca. Pierwsza linia należy do komunikatu, pytania o drugie naciśnięcie i stanu
   połączenia; opis wiersza nigdy jej nie zajmuje ani nie obcina. Gdy komunikat i stan nie mieszczą się obok siebie, stan
   zajmuje następną linię, a opis ma o jedną mniej. Następne linie opisują wybrany wiersz: ukryte kolumny, bo ich wartości
@@ -59,7 +62,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   mieści, ucina się od końca, czyli od gatunków. W niskim oknie najpierw znikają linie opisu, a filtry i co najmniej
   jeden wiersz tabeli zostają.
 - **W6. Okładka** jak w Bibliotece: jedna, przy tabeli, idzie za kursorem i myszą. Okładka z MAL wypełnia ramkę przez
-  przycięcie, bez pasków po bokach. Brak okładki nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
+  przycięcie, bez pasków po bokach. Ma 13 wierszy, a w niskim albo bardzo wąskim oknie 11 albo 9; w jeszcze mniejszym jej nie
+  ma. Kursor nigdy nie zmienia jej rozmiaru ani miejsca. Brak okładki tytułu nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
   najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
 - **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
   ostatnio zmienione. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy odcinek, niż właściciel obejrzał, także

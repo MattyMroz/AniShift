@@ -7,6 +7,7 @@ import math
 import os
 import threading
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -24,6 +25,9 @@ logger = get_logger(__name__)
 
 COVER_ROWS: Final[int] = 13
 """Text rows of the cover slot, odd so the slot has a middle row, the same for every cover."""
+
+_SHORT_ROWS: Final[tuple[int, ...]] = (11, 9)
+"""Text rows of the slots for a window too short for the whole one, each with its own payload."""
 
 COVER_ASPECT: Final[float] = 0.72
 """Width to height ratio of an AniList cover, 460 x 636 pixels."""
@@ -50,24 +54,35 @@ _SIXEL_END: Final[str] = "\x1b\\"
 """String terminator closing every SIXEL payload."""
 
 
-def cover_box(cell: tuple[int, int]) -> tuple[int, int]:
+@dataclass(frozen=True, slots=True)
+class _Shape:
+    cell: NativeCell
+    rows: int
+
+    @property
+    def box(self) -> tuple[int, int]:
+        return cover_box(self.cell.size, self.rows)
+
+    @property
+    def pixels(self) -> tuple[int, int]:
+        """Return the pixel size of a cover, which fills its slot and never reaches a cell past it."""
+        columns, rows = self.box
+        return math.floor(columns * self.cell.pixels[0]), math.floor(rows * self.cell.pixels[1])
+
+
+def cover_box(cell: tuple[int, int], rows: int = COVER_ROWS) -> tuple[int, int]:
     """Return the columns and rows of the cover slot for one cell size."""
-    return math.ceil(COVER_ROWS * cell[1] * COVER_ASPECT / cell[0]), COVER_ROWS
+    return math.ceil(rows * cell[1] * COVER_ASPECT / cell[0]), rows
 
 
-def cover_payload(path: Path, cell: NativeCell, *, cropped: bool = False) -> str | None:
+def cover_payload(path: Path, cell: NativeCell, *, cropped: bool = False, rows: int = COVER_ROWS) -> str | None:
     """Fill the slot with one cover and encode it as SIXEL, or return None for a bad file."""
+    size: tuple[int, int] = _Shape(cell, rows).pixels
     try:
         with Image.open(path) as source:
-            return encode_sixel(filled_cover(source.convert("RGB"), _pixels(cell), cropped=cropped).convert("RGBA"))
+            return encode_sixel(filled_cover(source.convert("RGB"), size, cropped=cropped).convert("RGBA"))
     except OSError, ValueError, Image.DecompressionBombError:
         return None
-
-
-def _pixels(cell: NativeCell) -> tuple[int, int]:
-    """Return the pixel size of a cover, which fills its slot and never reaches a cell past it."""
-    columns, rows = cover_box(cell.size)
-    return math.floor(columns * cell.pixels[0]), math.floor(rows * cell.pixels[1])
 
 
 def filled_cover(picture: Image.Image, size: tuple[int, int], *, cropped: bool = False) -> Image.Image:
@@ -108,20 +123,37 @@ class CoverImages:
         self._unencoded: dict[int, None] = {}
         self._wanted: int | None = None
         self._worker: threading.Thread | None = None
-        self._held: NativeCell | None = None
+        self._held: _Shape | None = None
+        self._rows: int = COVER_ROWS
 
     def box(self) -> tuple[int, int] | None:
         """Return the columns and rows of the cover slot, or None with covers off or without SIXEL."""
         cell: NativeCell | None = self._cell()
         return None if cell is None or not self._shown() else cover_box(cell.size)
 
+    def boxes(self) -> tuple[tuple[int, int], ...]:
+        """Return the columns and rows of every slot a cover can take, the largest first, or none like *box*."""
+        cell: NativeCell | None = self._cell()
+        if cell is None or not self._shown():
+            return ()
+        return tuple(cover_box(cell.size, rows) for rows in (COVER_ROWS, *_SHORT_ROWS))
+
+    def resize(self, rows: int) -> None:
+        """Make every later cover *rows* high, one of the heights *boxes* returns."""
+        with self._lock:
+            self._rows = rows
+
+    def _shape(self) -> _Shape | None:
+        cell: NativeCell | None = self._cell()
+        return None if cell is None else _Shape(cell, self._rows)
+
     def image(self, anilist_id: int) -> NativeImage | None:
         """Return the cover held in memory, else None and prepare it before any other, calling *changed* when ready."""
-        cell: NativeCell | None = self._cell()
-        if cell is None:
+        shape: _Shape | None = self._shape()
+        if shape is None:
             return None
         with self._lock:
-            self._hold(cell)
+            self._hold(shape)
             if anilist_id in self._ready:
                 return self._ready[anilist_id]
             self._wanted = anilist_id
@@ -130,21 +162,21 @@ class CoverImages:
 
     def prepare(self, anilist_ids: Iterable[int]) -> None:
         """Queue covers for the thread anishift-cover, which reads every stored payload before it encodes any."""
-        cell: NativeCell | None = self._cell()
-        if cell is None or not self._shown():
+        shape: _Shape | None = self._shape()
+        if shape is None or not self._shown():
             return
         with self._lock:
-            self._hold(cell)
+            self._hold(shape)
             for anilist_id in anilist_ids:
                 if anilist_id not in self._ready and anilist_id not in self._unencoded:
                     self._unread[anilist_id] = None
             if self._unread:
                 self._start()
 
-    def _hold(self, cell: NativeCell) -> None:
-        if cell == self._held:
+    def _hold(self, shape: _Shape) -> None:
+        if shape == self._held:
             return
-        self._held = cell
+        self._held = shape
         self._ready.clear()
         self._unread.clear()
         self._unencoded.clear()
@@ -157,21 +189,21 @@ class CoverImages:
     def _run(self) -> None:
         while (step := self._next()) is not None:
             anilist_id, read, encode = step
-            cell: NativeCell | None = self._cell()
-            if cell is None:
+            shape: _Shape | None = self._shape()
+            if shape is None:
                 self._stop()
                 return
-            payload: str | None = self._read(anilist_id, cell) if read else None
+            payload: str | None = self._read(anilist_id, shape) if read else None
             if payload is None and not encode:
                 with self._lock:
-                    if cell == self._held:
+                    if shape == self._held:
                         self._unencoded[anilist_id] = None
                 continue
             if payload is None:
-                payload = self._encode(anilist_id, cell)
-            image: NativeImage | None = None if payload is None else _static(payload, cell.size)
+                payload = self._encode(anilist_id, shape)
+            image: NativeImage | None = None if payload is None else _static(payload, shape.box)
             with self._lock:
-                held: bool = cell == self._held
+                held: bool = shape == self._held
                 if held:
                     self._ready.setdefault(anilist_id, image)
                 wanted: bool = held and anilist_id == self._wanted
@@ -200,11 +232,11 @@ class CoverImages:
             self._unencoded.clear()
             self._worker = None
 
-    def _stored(self, anilist_id: int, cell: NativeCell) -> Path:
-        return self._directory() / COVER_PAYLOADS / cover_payload_name(anilist_id, _pixels(cell))
+    def _stored(self, anilist_id: int, shape: _Shape) -> Path:
+        return self._directory() / COVER_PAYLOADS / cover_payload_name(anilist_id, shape.pixels)
 
-    def _read(self, anilist_id: int, cell: NativeCell) -> str | None:
-        stored: Path = self._stored(anilist_id, cell)
+    def _read(self, anilist_id: int, shape: _Shape) -> str | None:
+        stored: Path = self._stored(anilist_id, shape)
         try:
             if stored.stat().st_mtime_ns < (self._directory() / cover_name(anilist_id)).stat().st_mtime_ns:
                 return None
@@ -213,11 +245,13 @@ class CoverImages:
             return None
         return payload if payload.startswith(_SIXEL_START) and payload.endswith(_SIXEL_END) else None
 
-    def _encode(self, anilist_id: int, cell: NativeCell) -> str | None:
-        payload: str | None = cover_payload(self._directory() / cover_name(anilist_id), cell, cropped=self._cropped)
+    def _encode(self, anilist_id: int, shape: _Shape) -> str | None:
+        payload: str | None = cover_payload(
+            self._directory() / cover_name(anilist_id), shape.cell, cropped=self._cropped, rows=shape.rows
+        )
         if payload is None:
             return None
-        stored: Path = self._stored(anilist_id, cell)
+        stored: Path = self._stored(anilist_id, shape)
         temporary: Path = stored.with_name(f"{stored.name}.{os.getpid()}.tmp")
         try:
             stored.parent.mkdir(parents=True, exist_ok=True)
@@ -230,6 +264,6 @@ class CoverImages:
         return payload
 
 
-def _static(payload: str, cell: tuple[int, int]) -> NativeImage:
-    columns, rows = cover_box(cell)
+def _static(payload: str, box: tuple[int, int]) -> NativeImage:
+    columns, rows = box
     return NativeImage((payload,), (_STATIC_SECONDS,), _STATIC_SECONDS, columns, rows, rows, opaque=True)

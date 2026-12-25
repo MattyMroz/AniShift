@@ -148,6 +148,7 @@ class AnimeSnapshot:
     field_label: str = "Zakres"
     selection: tuple[TextPoint, TextPoint] | None = None
     controls: tuple[str, ...] = ()
+    other_controls: tuple[tuple[str, ...], ...] = ()
     global_status: str = ""
     status_kind: NoticeKind = NoticeKind.WARNING
     rendered_field: Text | None = None
