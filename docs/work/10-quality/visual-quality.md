@@ -16,7 +16,7 @@ Podstawa:
 2. Reguły mają trzy poziomy. **Nienaruszalne** nie łamiemy nigdy. **Unikane za wszelką cenę** łamiemy tylko wtedy, gdy nie ma innego wyjścia, i zawsze to raportujemy. **Ważone** cechy porównujemy ze sobą: wygrywa wariant, który w sumie najmniej szkodzi.
 3. Ważność cech to **wagi**, nie kolejka. Duża szkoda w mniej ważnej cesze może przeważyć małą szkodę w ważniejszej. Tak działa logika rozmyta, o którą prosił właściciel: „trochę / średnio / bardzo”, a nie jedna granica.
 4. Profesjonaliści oceniają napis względem **obrazu**. AniShift obrazu nie widzi, więc za obraz podstawia **angielski typesetting**: zakłada, że typesetter dopasował go do kadru. To przybliżenie ma znane słabe strony (sekcja 9).
-5. Dialogi dostają czcionkę wybraną przez właściciela, dołączoną do MKV. Szyldy zostają w czcionkach typesettera.
+5. Dialogi dostają czcionkę wybraną przez właściciela, dołączoną do MKV. Szyldy o wyraźnie innym charakterze liter (szeryfowe, odręczne) zostają w czcionkach typesettera (§2.1.4).
 6. Ostatecznie ocenia człowiek, patrząc na kadr, a przy ruchu i szybkim tempie na krótki fragment w mpv. Liczby służą tylko do znajdowania przypadków do obejrzenia.
 
 ## 1. Kto ogląda i w jakich warunkach
@@ -39,7 +39,7 @@ Tych reguł program nie łamie nigdy, także w wyjściu awaryjnym. Wariant, któ
 1. Żaden wyraz ani znak (grafem) nie jest rozcięty między wiersze.
 2. Program nie zmienia, nie skraca ani nie gubi treści przekładu. Zmienia tylko układ: rozmiar, ściśnięcie, podział na wiersze, miejsce cięcia.
 3. Położenie, ruch, obrót, maska (`\clip`), kolory i przezroczystość szyldu zostają jak w oryginale.
-4. Czcionka szyldu zostaje czcionką typesettera. Wyjątki: style dialogowe (sekcja 5) i szyldy bez pracy typesettera, gdy ustawiona jest czcionka dialogów (zmiana 20.10, decyzja właściciela: „jeśli typesetter tylko klepnął domyślnego Ariala, po co go zostawiać”). Szyld bez pracy typesettera to zdarzenie wyświetlane, którego krój jest popularną czcionką systemową (zamknięta lista rodzin: Arial, Times New Roman, Verdana, Georgia, Trebuchet MS, Tahoma, Segoe UI i podobne — także gdy wydanie dołączyło ją do MKV, jak robi Crunchyroll) albo nie należy do czcionek dołączonych do odcinka i które nie ma śladów dopasowania do obrazu: maski `\clip`/`\iclip`, perspektywy i pochylenia `\frx`/`\fry`/`\fax`/`\fay`, rozmycia `\blur`/`\be` > 0, animacji `\t`, ruchu `\move`, gradientu (zmiana `\c` wewnątrz słowa) ani kopii warstwowej tego samego tekstu. Taki szyld dostaje czcionkę dialogów tym samym klonem stylu co dialog; kolor, obrys, położenie, `\an`, `\frz` i rozmiar zostają.
+4. Bez ustawionej czcionki dialogów czcionka szyldu się nie zmienia. Gdy jest ustawiona, szyld zachowuje czcionkę typesettera, jeśli ta jest dołączona do odcinka, ma wszystkie polskie litery i wyraźnie różni się rodzajem liter od czcionki dialogów (szeryfy, kontrast kresek, odręczność; decyzja właściciela 24.12, reguła w [text-layout.md](text-layout.md) §3.3). Pozostałe szyldy i piosenki dostają czcionkę dialogów klonem stylu, bo „jeśli typesetter tylko klepnął domyślnego Ariala, po co go zostawiać” (właściciel, 20.10); kolor, obrys, położenie, `\an`, `\frz` i rozmiar zostają.
 5. Litery szyldu nie są większe niż w oryginale. Powiększanie nie ma podstawy, bo program nie wie, czy obok jest miejsce.
 6. Rysunki (`\p`) i karaoke openingów oraz endingów zostają nietknięte.
 7. Napis identyczny z angielskim zostaje bajtowo identyczny. Wyjątek: linia dialogu przeniesiona do klonu stylu z czcionką właściciela (sekcja 5) zmienia tylko nazwę stylu.
@@ -83,9 +83,9 @@ Jak cechy działają razem, na przykładach z galerii:
 
 **Szyld wielowierszowy w oryginale.** Zachowujemy liczbę wierszy oryginału, a polski tekst dzielimy na tyle samo wierszy z cięciami po sensie. Zmiana liczby wierszy szyldu wielowierszowego jest odłożona: potrzebuje osobnej reguły aktywacji, a galeria nie pokazała jeszcze przypadku, który by jej wymagał.
 
-**Szyld w czcionce bez polskich liter.** Program nie zmienia czcionki szyldu (reguła 2.1.4), więc libass dorysuje brakujące litery z czcionki zastępczej. Zostaje to raportowane jako szkoda „jednolity krój: bardzo źle”. Czy dla takich szyldów wolno użyć całej czcionki zastępczej, rozstrzyga właściciel (sekcja 12, punkt 6).
+**Szyld w czcionce bez polskich liter.** Gdy ustawiona jest czcionka dialogów, cały szyld dostaje ją (reguła 2.1.4), więc słowo nie miesza krojów. Bez niej libass dorysuje brakujące litery z czcionki zastępczej.
 
-**Środki, których nie używamy:** odstępy między literami (`\fsp`; Shisha nie użyła ich w żadnym z 45 szyldów), zmiana czcionki szyldu (poza szyldami bez pracy typesettera, reguła 2.1.4), przesuwanie szyldu, skracanie tekstu przez program.
+**Środki, których nie używamy:** odstępy między literami (`\fsp`; Shisha nie użyła ich w żadnym z 45 szyldów), zmiana czcionki szyldu inna niż w regule 2.1.4, przesuwanie szyldu (poza środkowaniem tekstu na ramce, [text-layout.md](text-layout.md) §3.3), skracanie tekstu przez program.
 
 ## 4. Dialog: kiedy wygląda dobrze
 
@@ -113,7 +113,7 @@ Decyzja właściciela z 18.10: dialogi mają jego czcionkę. Czcionki wydań to 
 
 Wymagania:
 
-1. Dla stylu, w którym większość linii czyta lektor, tworzymy jego kopię z czcionką właściciela i przenosimy do niej linie czytane. Linie szyldów zostają w stylu oryginalnym, więc zachowują czcionkę typesettera także po resecie `\r` i pozostają bajtowo identyczne.
+1. Dla stylu, w którym większość linii czyta lektor, tworzymy jego kopię z czcionką właściciela i przenosimy do niej linie czytane. Linie szyldów nie trafiają do tego klonu; o ich czcionce decyduje reguła 2.1.4.
 2. Lokalne zmiany czcionki w linii dialogu (`\fn`, np. pismo odręczne) zostają, bo to zamierzony efekt typesettera.
 3. Plik czcionki dołączamy do MKV jako załącznik. Odcinek wygląda tak samo w każdym odtwarzaczu, bez instalowania czcionki.
 4. Każdy dołączany wariant czcionki musi mieć wszystkie polskie litery. Panel sprawdza plik już przy wyborze w Ustawieniach; jeśli plik później zniknie albo nie przejdzie sprawdzenia, przetwarzanie trwa bez podmiany, a plan pokazuje ostrzeżenie.
@@ -170,7 +170,7 @@ Przełącznik w panelu „Lektor a napisy ekranowe”: **nie czyta** / **czyta i
 
 ## 8. Wypalanie do MP4
 
-Wypalony napis musi wyglądać jak w MKV, w tych samych czcionkach. Wyjątek: litery brakujące w czcionce szyldu FFmpeg dorysowuje Arialem, a mpv właściciela Officiną, więc same te litery mogą się różnić. Fakt z 18.10: wypalanie przekazuje FFmpeg plik ASS bez katalogu czcionek, więc szyldy wychodzą Arialem ([fonts.md](research/fonts.md)). To błąd do naprawy razem z czcionką dialogów, bo oba wymagają katalogu czcionek odcinka.
+Wypalony napis musi wyglądać jak w MKV, w tych samych czcionkach. Wyjątek: litery brakujące w czcionce szyldu FFmpeg dorysowuje Arialem, a mpv właściciela Officiną, więc same te litery mogą się różnić. Fakt z 18.10: wypalanie przekazuje FFmpeg plik ASS bez katalogu czcionek, więc szyldy wychodzą Arialem ([fonts.md](research/fonts.md)). To błąd do naprawy razem z czcionką dialogów, bo oba wymagają katalogu czcionek odcinka. Stan z 24.12: wypalanie dostaje załączniki MKV i czcionkę dialogów, a czcionka, której nie ma ani tam, ani w samym pliku napisów, ani w systemie, zmienia się na czcionkę dialogów w całym wypalanym pliku, także w dialogu i karaoke.
 
 ## 9. Czego program nie widzi i jak to zastępujemy
 
@@ -214,4 +214,4 @@ Otwarte:
 3. **Trzy wiersze dialogu:** w raporcie z 18.10 przyjąłeś wybór modelu dla przypadku 07 (trzy wiersze). Wytyczne (Netflix, BBC, Karamitroglou) traktują dwa wiersze jako maksimum, więc ten dokument dopuszcza trzy tylko w ratunku (sekcja 4). Propozycja: zostać przy ratunku i pokazać 07 na galerii.
 4. **Limit długości tłumaczenia:** czy wprowadzić. Shisha skraca szyldy po sensie („CARD DECLINED” → „Odmowa”); program tego nie robi.
 5. **Plik czcionki dialogów:** Officina Bold i Bold Italic z folderu mpv (to, co dziś faktycznie widzisz), czy inna czcionka?
-6. **Szyld w czcionce bez polskich liter:** zostawić mieszanie krojów czy dla całego takiego szyldu użyć czcionki zastępczej? Propozycja: na razie zostawić i raportować liczbę przypadków, decyzja po galerii.
+6. **Szyld w czcionce bez polskich liter:** rozstrzygnięte, cały szyld dostaje czcionkę dialogów (reguła 2.1.4).

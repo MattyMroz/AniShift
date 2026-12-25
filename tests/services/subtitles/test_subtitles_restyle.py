@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from fontTools.ttLib import TTFont  # type: ignore[import-untyped]
 from pysubs2 import Alignment, Color, SSAEvent, SSAFile, SSAStyle
 
 from anishift.errors import ErrorCode
+from anishift.services.fonts import FontIndex
 from anishift.services.subtitles.errors import SubtitleError
 from anishift.services.subtitles.restyle import (
     DialogueFont,
@@ -29,7 +32,7 @@ if TYPE_CHECKING:
     from anishift.services.subtitles.types import Decision
 
 _SYSTEM_FONTS: Final[Path] = Path("C:/Windows/Fonts")
-_NEEDED: Final[tuple[str, ...]] = ("arial.ttf", "arialbd.ttf", "marlett.ttf", "times.ttf")
+_NEEDED: Final[tuple[str, ...]] = ("arial.ttf", "arialbd.ttf", "marlett.ttf", "times.ttf", "timesbd.ttf")
 _needs_fonts = pytest.mark.skipif(
     not all((_SYSTEM_FONTS / name).is_file() for name in _NEEDED), reason="Windows system fonts are not available"
 )
@@ -407,6 +410,67 @@ def test_restyle_signs_keeps_drawings_and_karaoke_in_their_style() -> None:
 
 
 @pytest.mark.unit
+@_needs_fonts
+@pytest.mark.parametrize(
+    ("style", "text", "kept"),
+    [
+        ("Serif", "Shop", True),
+        ("Serif", r"Sh{\b1}op{\r}", True),
+        ("Vertical", "Shop", True),
+        ("Plain", "Shop", False),
+        ("Plain", r"{\fnTimes New Roman}Shop", True),
+        ("Plain", r"Our {\fnTimes New Roman}shop", False),
+        ("Serif", r"Our {\fnArial}shop", False),
+        ("Serif", r"Our {\rPlain}shop", False),
+        ("Missing", "Shop", False),
+        ("Song", "Shop", False),
+    ],
+)
+def test_restyle_signs_keeps_a_sign_drawn_whole_in_attached_fonts_of_another_kind(
+    style: str, text: str, kept: bool
+) -> None:
+    clones: dict[int, str] = _sign_clones(style, text, tuple(_SYSTEM_FONTS / name for name in _NEEDED))
+
+    assert (0 not in clones) == kept
+
+
+@pytest.mark.unit
+@_needs_fonts
+def test_restyle_signs_redraws_a_sign_whose_font_is_only_installed_in_the_system() -> None:
+    assert 0 in _sign_clones("Serif", "Shop", (_SYSTEM_FONTS / "arial.ttf",), (_SYSTEM_FONTS / "times.ttf",))
+    assert 0 in _sign_clones("Serif", "Shop", (), (_SYSTEM_FONTS / "times.ttf",))
+
+
+@pytest.mark.unit
+@_needs_fonts
+def test_restyle_signs_redraws_a_sign_whose_drawn_variant_lacks_a_polish_letter(tmp_path: Path) -> None:
+    bold: Any = TTFont(_SYSTEM_FONTS / "timesbd.ttf")
+    for table in bold["cmap"].tables:
+        table.cmap.pop(ord("ż"), None)
+    bold.save(tmp_path / "bold.ttf")
+    files: tuple[Path, ...] = (_SYSTEM_FONTS / "times.ttf", tmp_path / "bold.ttf")
+
+    assert 0 not in _sign_clones("Serif", "Shop", files)
+    assert 0 in _sign_clones("Serif", r"{\b1}Shop", files)
+
+
+def _sign_clones(style: str, text: str, attached: tuple[Path, ...], system: tuple[Path, ...] = ()) -> dict[int, str]:
+    families: dict[str, str] = {
+        "Serif": "Times New Roman",
+        "Song": "Times New Roman",
+        "Vertical": "@Times New Roman",
+        "Plain": "Arial",
+        "Missing": "Zmyślony Szeryf",
+    }
+    subs: SSAFile = SSAFile()
+    subs.styles.update({name: SSAStyle(fontname=family) for name, family in families.items()})
+    subs.events.append(SSAEvent(end=1000, style=style, text=text))
+    dialogue: DialogueFont = DialogueFont("Arial", (_SYSTEM_FONTS / "arialbd.ttf",))
+    index: FontIndex = FontIndex.build((*attached, *dialogue.files), system)
+    return restyle_signs(subs, ("displayed",), dialogue, index=index, attached=frozenset(attached))[1]
+
+
+@pytest.mark.unit
 def test_restyle_signs_reuses_the_dialogue_clone_of_the_sign_style() -> None:
     subs: SSAFile = _signs()
     subs.styles["Sign (dialog)"] = SSAStyle(fontname=_FAMILY)
@@ -438,6 +502,29 @@ def test_layout_with_episode_fonts_draws_plain_signs_with_the_dialogue_font_and_
     assert r"\pos(960,100)\c&H0000FF&\frz5" in events[1].text
     assert rf"\fn{_FAMILY}" in events[7].text
     assert laid_out.report.signs_restyled == 2
+
+
+@pytest.mark.integration
+@_needs_fonts
+def test_layout_keeps_the_attached_serif_font_of_a_sign_and_moves_dialogue_in_it_to_the_dialogue_font() -> None:
+    subs: SSAFile = SSAFile()
+    subs.styles["Serif"] = SSAStyle(fontname="Times New Roman")
+    subs.events.append(SSAEvent(end=1000, style="Serif", text="Where are we going now?"))
+    subs.events.append(SSAEvent(end=1000, style="Serif", text=r"{\pos(100,100)}Night Harbor"))
+    split = replace(split_subtitles(subs, kind="ass"), decisions=("spoken", "displayed"))
+
+    laid_out = layout_translated(
+        split,
+        {0: "Dokąd teraz idziemy?", 1: "Nocna przystań"},
+        fonts=FontSources(episode=(_SYSTEM_FONTS / "times.ttf",), system=()),
+        dialogue_font=DialogueFont("Arial", (_SYSTEM_FONTS / "arialbd.ttf",)),
+    )
+
+    assert [laid_out.subs.styles[event.style].fontname for event in laid_out.subs.events] == [
+        "Arial",
+        "Times New Roman",
+    ]
+    assert laid_out.report.signs_restyled == 0
 
 
 @pytest.mark.integration
