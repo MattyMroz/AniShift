@@ -24,6 +24,7 @@ from anishift.services.subtitles.linebreak import DialogueLayout, layout_dialogu
 from anishift.services.subtitles.parts import PART_SEPARATOR, SignPart, sign_parts
 from anishift.services.subtitles.restyle import (
     clone_source,
+    drop_dialogue_colors,
     restyle_dialogue,
     restyle_signs,
     with_family,
@@ -535,14 +536,8 @@ def layout_translated(
 ) -> TranslatedLayout:
     """Lay out unbroken translations, keyed by Dialogue index with sign parts separated, on a copy of the split file."""
     report: LayoutReport = LayoutReport()
-    source: SSAFile = split.subs
-    plain: dict[int, str] = {}
     index: FontIndex | None = _font_index(fonts, dialogue_font)
-    attached: frozenset[Path] = frozenset(fonts.episode if fonts is not None else ())
-    if dialogue_font is not None:
-        source = restyle_dialogue(source, split.decisions, dialogue_font, report)
-    if dialogue_font is not None and split.kind == "ass":
-        source, plain = restyle_signs(source, split.decisions, dialogue_font, index=index, attached=attached)
+    source, plain = _restyled(split, fonts, dialogue_font, index, report)
     profile: RenderProfile = RenderProfile.from_subs(source, index)
     texts: dict[int, str] = _event_translations(split, translations)
     out: SSAFile = _copy_metadata(source)
@@ -585,7 +580,25 @@ def layout_translated(
     for position, fitted in fit_signs(source, out, signs, profile, report, guessed=guessed, parted=parted).items():
         out.events[position] = out.events[position].copy()
         out.events[position].text = fitted
+    if dialogue_font is not None:
+        out.events = drop_dialogue_colors(out.events, split.decisions)
     return TranslatedLayout(out, report)
+
+
+def _restyled(
+    split: SubtitleSplit,
+    fonts: FontSources | None,
+    dialogue_font: DialogueFont | None,
+    index: FontIndex | None,
+    report: LayoutReport,
+) -> tuple[SSAFile, dict[int, str]]:
+    if dialogue_font is None:
+        return split.subs, {}
+    source: SSAFile = restyle_dialogue(split.subs, split.decisions, dialogue_font, report)
+    if split.kind != "ass":
+        return source, {}
+    attached: frozenset[Path] = frozenset(fonts.episode if fonts is not None else ())
+    return restyle_signs(source, split.decisions, dialogue_font, index=index, attached=attached)
 
 
 def _sign_text(pieces: list[tuple[SignPart, str]], style: SSAStyle | None, *, wrapped: bool) -> str:

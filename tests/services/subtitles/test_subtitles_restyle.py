@@ -15,6 +15,7 @@ from anishift.services.subtitles.errors import SubtitleError
 from anishift.services.subtitles.restyle import (
     DialogueFont,
     clone_source,
+    drop_dialogue_colors,
     restyle_dialogue,
     restyle_signs,
     with_family,
@@ -169,7 +170,7 @@ def test_restyle_dialogue_draws_the_clone_in_the_owner_mpv_look_at_the_script_si
 
 
 @pytest.mark.unit
-def test_restyle_dialogue_keeps_the_colors_that_set_a_style_apart_from_the_main_dialogue() -> None:
+def test_restyle_dialogue_draws_flashbacks_and_overlaps_in_the_color_of_the_main_dialogue() -> None:
     subs: SSAFile = _subs()
     subs.styles["Flashback"] = SSAStyle(
         fontname="Trebuchet MS",
@@ -191,11 +192,43 @@ def test_restyle_dialogue_keeps_the_colors_that_set_a_style_apart_from_the_main_
     assert [
         (styles[name].primarycolor, styles[name].outlinecolor, styles[name].backcolor)
         for name in ("Default (dialog)", "Flashback (dialog)", "Overlap (dialog)")
-    ] == [
-        (Color(255, 255, 255, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 128)),
-        (Color(255, 255, 255, 0), Color(0, 4, 67), Color(0, 4, 67)),
-        (Color(246, 209, 123), Color(0, 0, 0, 0), Color(0, 0, 0, 128)),
-    ]
+    ] == [(Color(255, 255, 255, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 128))] * 3
+
+
+@pytest.mark.unit
+def test_restyle_dialogue_gives_a_line_of_an_undefined_style_the_look_of_the_other_dialogue() -> None:
+    subs: SSAFile = _subs()
+    subs.styles["Default"].italic = True
+    subs.events.append(SSAEvent(start=6000, end=7000, style="default top", text="Up here"))
+
+    restyled: SSAFile = restyle_dialogue(subs, (*_DECISIONS, "spoken"), _FONT, LayoutReport())
+
+    assert list(restyled.styles) == ["Default", "Default (dialog)", "Sign", "default top (dialog)"]
+    assert restyled.styles["default top (dialog)"] == restyled.styles["Default (dialog)"]
+    assert restyled.events[-1].style == "default top (dialog)"
+    assert clone_source(restyled.events[-1].style) == "default top"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (r"{\c&H0000FF&}Hello", "Hello"),
+        (r"{\i1\3c&H00FF00&}Hello{\i0\c}", r"{\i1}Hello{\i0}"),
+        (r"{\1c&HFF&\2c&HFF&\4c&HFF&\fad(10,10)}Hello", r"{\fad(10,10)}Hello"),
+        (r"{\t(0,500,\1c&H0000FF&)}Hello", r"{\t(0,500,)}Hello"),
+        (r"{\clip(0,0,10,10)}Hello{}", r"{\clip(0,0,10,10)}Hello{}"),
+    ],
+)
+def test_drop_dialogue_colors_leaves_every_other_tag_of_a_spoken_line(text: str, expected: str) -> None:
+    line: SSAEvent = SSAEvent(text=text)
+    note: SSAEvent = SSAEvent(text=text, type="Comment")
+    sign: SSAEvent = SSAEvent(text=text)
+
+    events: list[SSAEvent] = drop_dialogue_colors([note, line, sign], ("spoken", "displayed"))
+
+    assert [event.text for event in events] == [text, expected, text]
+    assert line.text == text
 
 
 @pytest.mark.unit
@@ -378,6 +411,32 @@ def _signs() -> SSAFile:
 
 
 _SIGN_DECISIONS: Final[tuple[Decision, ...]] = ("spoken", *("displayed",) * 7)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("source", "translation", "expected"),
+    [
+        (r"{\3c&H00FF00&}Hello {\i1}there{\i0}", "Cześć <s1>wam</s1>", r"Cześć {\i1}wam{\i0}"),
+        (r"{\3c&H00FF00&}Hello {\i1}there{\i0}", "Hello <s1>there</s1>", r"Hello {\i1}there{\i0}"),
+        (
+            r"Hello {\c&H0000FF&}my{\c} dear {\i1}friend{\i0} now.",
+            "Teraz <s1>mój</s1> <s2>druhu</s2> kochany, dzień dobry.",
+            r"Teraz mój {\i1}druhu{\i0} kochany, dzień dobry.",
+        ),
+    ],
+)
+def test_translated_dialogue_keeps_italics_without_colors_while_a_sign_keeps_its_color(
+    source: str, translation: str, expected: str
+) -> None:
+    subs: SSAFile = _signs()
+    subs.events[0].text = source
+    split = split_subtitles(subs, kind="ass", spoken_styles={"Default"})
+
+    laid_out = layout_translated(split, {0: translation, 1: "POKÓJ 12"}, fonts=None, dialogue_font=_FONT)
+
+    assert laid_out.subs.events[0].text == expected
+    assert r"\c&H0000FF&" in laid_out.subs.events[1].text
 
 
 @pytest.mark.unit

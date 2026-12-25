@@ -168,6 +168,8 @@ Przełącznik w panelu „Lektor a napisy ekranowe”: **nie czyta** / **czyta i
 6. Bloki komentarzy w linii (np. `{**-san}`) nie są wyróżnieniem i nie tworzą znaczników.
 7. Stan obecny dla punktu 4: gdy tłumacz pominie znacznik, wyróżnienie trafia na granicę słów w miejscu proporcjonalnym. Usuwanie takiego wyróżnienia jest odłożone, bo wymaga odróżnienia pominięcia od uszkodzonej odpowiedzi tłumacza.
 
+8. Dialog jest w jednym kolorze: biały tekst i czarna obwódka, także we wspomnieniach, przy dwóch mówiących naraz i gdy oryginał ma inaczej. Wyróżnia go najwyżej kursywa (decyzja właściciela 25.12). Kolory z oryginału zachowują tylko szyldy i piosenki. Bez ustawionej czcionki dialogów wygląd dialogu zostaje z pliku.
+
 ## 8. Wypalanie do MP4
 
 Wypalony napis musi wyglądać jak w MKV, w tych samych czcionkach. Wyjątek: litery brakujące w czcionce szyldu FFmpeg dorysowuje Arialem, a mpv właściciela Officiną, więc same te litery mogą się różnić. Fakt z 18.10: wypalanie przekazuje FFmpeg plik ASS bez katalogu czcionek, więc szyldy wychodzą Arialem ([fonts.md](research/fonts.md)). To błąd do naprawy razem z czcionką dialogów, bo oba wymagają katalogu czcionek odcinka. Stan z 24.12: wypalanie dostaje załączniki MKV i czcionkę dialogów, a czcionka, której nie ma ani tam, ani w samym pliku napisów, ani w systemie, zmienia się na czcionkę dialogów w całym wypalanym pliku, także w dialogu i karaoke.
