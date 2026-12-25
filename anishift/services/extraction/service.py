@@ -50,6 +50,9 @@ __all__ = [
 _RE_GUI_PROGRESS: Final[re.Pattern[str]] = re.compile(r"^#GUI#progress\s+(\d+)%")
 """One ``--gui-mode`` progress line of mkvextract."""
 
+_TAG_DURATION: Final[re.Pattern[str]] = re.compile(r"(\d+):(\d{2}):(\d{2})\.(\d{1,9})")
+"""Length of one track as mkvmerge writes it in the ``tag_duration`` property."""
+
 _IDENTIFY_TIMEOUT_S: Final[float] = 120.0
 """Upper bound for ``mkvmerge -J`` on one file."""
 
@@ -102,7 +105,7 @@ def parse_media_info(path: Path, payload: str) -> MediaInfo:
             raise _fail(ErrorCode.EXTRACTION_FAILED, msg)
         tracks = tuple(_parse_track(track) for track in raw["tracks"])
         attachments = tuple(_parse_attachment(attachment) for attachment in raw.get("attachments", []))
-        duration_us: int = _parse_duration_us(container)
+        duration_us: int = _picture_duration_us(raw["tracks"], _parse_duration_us(container))
     except KeyError as exc:
         msg = f"{path}: identify JSON is missing field {exc}"
         raise _fail(ErrorCode.EXTRACTION_FAILED, msg) from exc
@@ -164,6 +167,27 @@ def _parse_duration_us(container: dict[str, Any]) -> int:
     if duration_ns < 0:
         raise ValueError("container.properties.duration")
     return duration_ns // 1000
+
+
+def _picture_duration_us(tracks: list[dict[str, Any]], container_us: int) -> int:
+    # A cover image is a video track of one frame, so only the longest one is the film.
+    picture_us: int = max(
+        (
+            _tag_duration_us(track.get("properties", {}).get("tag_duration"))
+            for track in tracks
+            if track.get("type") == "video"
+        ),
+        default=0,
+    )
+    return picture_us if 0 < picture_us <= container_us else container_us
+
+
+def _tag_duration_us(value: object) -> int:
+    clock: re.Match[str] | None = _TAG_DURATION.fullmatch(str(value))
+    if clock is None:
+        return 0
+    hours, minutes, seconds, fraction = clock.groups()
+    return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1_000_000 + int(f"{fraction:0<6}"[:6])
 
 
 def identify(path: Path) -> MediaInfo:

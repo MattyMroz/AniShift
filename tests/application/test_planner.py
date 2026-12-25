@@ -1037,6 +1037,21 @@ def test_manual_external_source_audio_replaces_embedded_audio_for_mix() -> None:
     assert external_audio.artifact_id in _task(plan, TaskKind.MIX_NARRATION).requires
 
 
+def test_manual_narration_longer_than_the_picture_is_accepted() -> None:
+    mkv = _artifact(ArtifactKind.VIDEO_MKV, "1.mkv", duration_us=10_000_000)
+    narration = _artifact(ArtifactKind.NARRATION_AUDIO, "1.eac3", audio_codec="eac3", duration_us=12_140_000)
+    group = _group(mkv, narration)
+    intent = _manual(
+        group,
+        ProductIntent(frozenset({ProductKind.MP4}), mp4_audio_source=Mp4AudioSource.NARRATION),
+        selected_audio_artifact_id=narration.artifact_id,
+    )
+
+    plan = plan_manual((group,), {group.group_id: intent}, _settings())
+
+    assert "audio_duration_mismatch" not in {problem.code for problem in plan.problems}
+
+
 def test_manual_audio_is_revalidated_against_preferred_video_duration() -> None:
     mkv = _artifact(ArtifactKind.VIDEO_MKV, "1.mkv", duration_us=10_000_000)
     mp4 = _artifact(ArtifactKind.VIDEO_MP4, "1.mp4", duration_us=12_000_001)

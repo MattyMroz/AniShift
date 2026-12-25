@@ -37,7 +37,7 @@ Podstawa:
 Tych reguł program nie łamie nigdy, także w wyjściu awaryjnym. Wariant, który wymagałby ich złamania, w ogóle nie powstaje.
 
 1. Żaden wyraz ani znak (grafem) nie jest rozcięty między wiersze.
-2. Program nie zmienia, nie skraca ani nie gubi treści przekładu. Zmienia tylko układ: rozmiar, ściśnięcie, podział na wiersze, miejsce cięcia.
+2. Program nie zmienia, nie skraca ani nie gubi treści przekładu. Zmienia tylko układ: rozmiar, ściśnięcie, podział na wiersze, miejsce cięcia. Wyjątek (decyzja właściciela 25.12): numer odcinka, rozdziału albo części, który źródło szyldu ma cyfrą, wraca na ekran jako cyfra, choć tłumacz napisał go słowem; lektor dostaje słowo.
 3. Położenie, ruch, obrót, maska (`\clip`), kolory i przezroczystość szyldu zostają jak w oryginale.
 4. Bez ustawionej czcionki dialogów czcionka szyldu się nie zmienia. Gdy jest ustawiona, szyld zachowuje czcionkę typesettera, jeśli ta jest dołączona do odcinka, ma wszystkie polskie litery i wyraźnie różni się rodzajem liter od czcionki dialogów (szeryfy, kontrast kresek, odręczność; decyzja właściciela 24.12, reguła w [text-layout.md](text-layout.md) §3.3). Pozostałe szyldy i piosenki dostają czcionkę dialogów klonem stylu, bo „jeśli typesetter tylko klepnął domyślnego Ariala, po co go zostawiać” (właściciel, 20.10); kolor, obrys, położenie, `\an`, `\frz` i rozmiar zostają.
 5. Litery szyldu nie są większe niż w oryginale. Powiększanie nie ma podstawy, bo program nie wie, czy obok jest miejsce.

@@ -52,6 +52,7 @@ from anishift.services.subtitles.types import (
     TranslatedLayout,
 )
 from anishift.text.markers import strip_span_markers
+from anishift.text.ordinals import numbers_as_words
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -414,6 +415,7 @@ def _sign_weight(
     edge: float = screen_edge(first, profile.styles.get(first.style), profile.play_res_y)
     key: str = _text_key(text)
     words: list[str] = key.split()
+    read: str = _text_key(numbers_as_words(text))
     weight_for, weight_against = static_weights(
         height=_line_height(first, profile),
         centre=max(1.0 - edge, float(title_like(text))),
@@ -424,7 +426,8 @@ def _sign_weight(
         ),
         edge=edge,
         echo=any(
-            _text_key(line.text) == key and (_near(line.start, start, end) or _near(line.end, start, end))
+            _text_key(numbers_as_words(line.text)) == read
+            and (_near(line.start, start, end) or _near(line.end, start, end))
             for line in spoken
         ),
         sound=len(words) > 1 and len(set(words)) == 1,

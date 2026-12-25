@@ -175,6 +175,18 @@ def test_displayed_translated_as_strings() -> None:
     assert result.displayed == ("PL:Sign one", "PL:Sign two")
 
 
+def test_displayed_keeps_the_figures_of_the_source_and_spoken_keeps_the_words() -> None:
+    class _Wordy(_FakeEngine):
+        def translate_batch(self, texts, **_):  # type: ignore[no-untyped-def]
+            return [BatchedLine(text="Odcinek dwunasty", ok=True) for _text in texts]
+
+    service = TranslationService(_config(), engine_factory=_single_engine_factory(_Wordy()))
+    result = service.translate_file(_spoken("Episode 12"), _displayed((1, "Episode 12")), target_lang="pl")
+
+    assert result.displayed == ("Odcinek 12",)
+    assert [line.text for line in result.spoken] == ["Odcinek dwunasty"]
+
+
 def test_translate_file_preserves_chronological_context_across_streams() -> None:
     engine = _FakeEngine(spoken_policy="preserve")
     service = TranslationService(_config(), engine_factory=_single_engine_factory(engine))

@@ -313,6 +313,22 @@ def test_signs_are_read_in_free_pauses_and_rejected_signs_stay_out_of_the_manife
     assert manifest.tempo == 1.25
 
 
+def test_narrator_gets_the_number_of_an_episode_sign_in_words(tmp_path: Path) -> None:
+    task, snapshot = _signed_synthesis(tmp_path)
+    write_sign_candidates(
+        (SignCandidate(3, 1000, 4000, "Odcinek 12: Druga próba", "odcinek 12 druga próba", 0.9, 0.0),),
+        tmp_path / "signs.json",
+    )
+    service = _Tts(tmp_path)
+    handler = TtsTaskHandler(
+        service, run_root=tmp_path / "run", group_ranks={"group-1": 0}, audio=_Preparer(), sign_narration="smart"
+    )
+
+    handler.execute(task, snapshot, NeverCancelledToken(), _Progress())
+
+    assert [request.text for request in service.batches[1].requests] == ["Odcinek dwunasty: Druga próba"]
+
+
 class _WatchedPreparer(_Preparer):
     def __init__(self, progress: _Progress) -> None:
         super().__init__()
