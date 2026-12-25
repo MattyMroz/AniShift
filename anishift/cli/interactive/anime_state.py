@@ -37,6 +37,7 @@ class AnimeScreen(StrEnum):
 
     QUERY = "query"
     TITLES = "titles"
+    SEASON = "season"
     ENTRIES = "entries"
     EPISODES = "episodes"
     RELEASES = "releases"
@@ -90,6 +91,7 @@ class AnimeRow:
     mean: str = ""
     score: str = ""
     original: str = ""
+    studio: str = ""
 
     @property
     def copy_text(self) -> str:
@@ -100,6 +102,7 @@ class AnimeRow:
                 self.number,
                 self.title,
                 self.date,
+                self.studio,
                 self.kind,
                 self.status,
                 self.image,
@@ -184,6 +187,7 @@ class AnimeViewState:
     query_focused: bool = True
     selection: tuple[TextPoint, TextPoint] | None = None
     controls: tuple[str, ...] = ()
+    other_controls: tuple[tuple[str, ...], ...] = ()
     global_status: str = ""
     status_kind: NoticeKind = NoticeKind.WARNING
     busy: str = ""
@@ -192,6 +196,9 @@ class AnimeViewState:
     bluray: bool = False
     cover: tuple[int, int] | None = None
     highlight: int | None = None
+    heading: Text | None = None
+    subheading: Text | None = None
+    widths: tuple[int, ...] = ()
 
     def snapshot(self, width: int = 80) -> AnimeSnapshot:
         """Freeze local values without changing state or reading a clock."""
@@ -214,6 +221,7 @@ class AnimeViewState:
             editing_range=self.range_input is not None,
             selection=self.selection,
             controls=self.controls,
+            other_controls=self.other_controls,
             global_status=self.global_status,
             status_kind=self.status_kind,
             rendered_field=editor.render(
@@ -228,6 +236,10 @@ class AnimeViewState:
             bluray=self.bluray,
             cover=self.cover,
             highlight=self.highlight,
+            heading=self.heading,
+            subheading=self.subheading,
+            widths=self.widths,
+            described=self.items[self.cursor] if self.screen is AnimeScreen.SEASON else None,
         )
 
     def toggle(self) -> None:

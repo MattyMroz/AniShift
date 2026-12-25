@@ -36,6 +36,7 @@ __all__ = [
     "relocation_journal_dir",
     "repo_root",
     "run_journal_dir",
+    "season_covers_dir",
     "task_dir",
     "tmp_dir",
     "torrent_data_dir",
@@ -151,6 +152,11 @@ def mal_covers_dir() -> Path:
 def mal_manga_covers_dir() -> Path:
     """Return the cache of MyAnimeList manga covers, whose numbers overlap with those of the anime."""
     return config_dir() / "mal-manga-covers"
+
+
+def season_covers_dir() -> Path:
+    """Return the panel's cache of AniList covers of whole seasons, which the resident does not prune."""
+    return config_dir() / "season-covers"
 
 
 def covers_dir() -> Path:

@@ -147,6 +147,7 @@ class SeasonTitle:
     studios: tuple[str, ...]
     next_airing: EpisodeAiring | None
     trailer_id: str | None
+    start_month: int | None = None
 
     def trailer_url(self) -> str | None:
         """Return the YouTube address of the trailer, or ``None`` without one."""

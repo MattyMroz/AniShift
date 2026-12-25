@@ -79,6 +79,21 @@ def test_season_titles_two_pages_reads_every_title_with_its_fields() -> None:
     assert first.studios == ("Studio",)
     assert first.next_airing == EpisodeAiring(1, datetime.fromtimestamp(1_799_500_000, tz=UTC))
     assert first.trailer_url() == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert first.start_month == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("raw", "month"),
+    [({"year": 2027, "month": 2, "day": None}, 2), ({"year": 2027, "month": None, "day": None}, None)]
+    + [({"year": 2027, "month": bad, "day": None}, None) for bad in (0, 13, "2", True)]
+    + [(None, None)],
+)
+def test_season_titles_start_without_a_day_keeps_its_month(raw: object, month: int | None) -> None:
+    (title,) = _read(_page([_node(1, startDate=raw)]))
+
+    assert title.candidate.start is None
+    assert title.start_month == month
 
 
 @pytest.mark.unit

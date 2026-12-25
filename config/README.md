@@ -39,6 +39,9 @@ the code:
   because MyAnimeList and AniList numbers overlap. `mal-manga-covers/` does the same for manga, whose numbers overlap
   with those of the anime. The panel fetches the covers of the whole list ahead and keeps each folder under
   320 MB, oldest first.
+- `season-covers/` caches the AniList cover images of the seasons shown in the Anime tab, apart from `covers/`
+  because the resident deletes there every cover outside its own titles. The panel fetches a whole season ahead and
+  keeps the folder under 320 MB, oldest first; deleting it only makes the panel download the covers again.
 
 `ANISHIFT_CONFIG_DIR` replaces this directory entirely, so a test or a second
 account can keep its own preferences and watch state elsewhere.
