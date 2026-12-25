@@ -362,7 +362,7 @@ def test_t_opens_every_order_with_the_current_one_marked_under_the_cursor(panel:
     frame: str = _frame(panel)
 
     assert "Lista \u203a Sortowanie" in frame
-    assert [line.strip() for line in frame.splitlines() if "●" in line] == [f"{POINTER} ● ocena"]
+    assert [line.strip() for line in frame.splitlines() if "●" in line] == [f"{POINTER} ● Ocena"]
     assert frame.count("○") == len(ListOrder) - 1
     assert "[x]" not in frame
     assert panel.cover() is None
@@ -673,7 +673,7 @@ def test_a_marked_order_sorts_at_once_and_its_window_stays_until_esc(
 
     assert panel._mal.choosing_order
     assert panel._mal._view.order is ListOrder.TITLE
-    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● tytuł"]
+    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● Tytuł"]
     assert not panel._mal.select(1)
     _keys(panel, "escape")
     assert "Sortowanie: tytuł" in _frame(panel)

@@ -35,8 +35,8 @@ class OrderForm[Order: StrEnum]:
         self.row: int = tuple(orders).index(current)
 
     def lines(self) -> tuple[tuple[str, bool], ...]:
-        """Return the label of every row and whether it is the current order."""
-        return tuple((label, order is self.current) for order, label in self._orders)
+        """Return the label of every row, with a capital first letter, and whether it is the current order."""
+        return tuple((label[:1].upper() + label[1:], order is self.current) for order, label in self._orders)
 
     def handle(self, key: str) -> Order | None:
         """Move by one *key* or mark the order it chooses and return it."""

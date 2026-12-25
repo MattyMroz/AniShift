@@ -66,7 +66,8 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   ma. Kursor nigdy nie zmienia jej rozmiaru ani miejsca. Brak okładki tytułu nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
   najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
 - **W7. Kolejność.** `T` albo kliknięcie „Sortowanie” otwiera okno wyboru jak przy kolumnach: domyślna, tytuł, ocena,
-  średnia MAL, data emisji, sezon, ile odcinków zostało, ostatnio zmienione. Bieżąca ma `●`, reszta `○`, bo wybiera się
+  średnia MAL, data emisji, sezon, ile odcinków zostało, ostatnio zmienione. W oknie nazwy zaczynają się wielką literą,
+  jak kolumny, a po „Sortowanie:” małą, bo tam stoją w środku zdania. Bieżąca ma `●`, reszta `○`, bo wybiera się
   jedną; `↑↓` wybiera, kliknięcie albo `Space` zaznacza i sortuje od razu, a okno zostaje, `Enter` zaznacza i wraca, `Esc`
   wraca, tak samo jak w kolumnach i Ustawieniach. Nowa kolejność pokazuje listę od góry, a ta sama zostawia miejsce na
   liście. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy

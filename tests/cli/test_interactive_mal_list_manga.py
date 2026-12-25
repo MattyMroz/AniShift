@@ -369,13 +369,13 @@ def test_the_orders_of_manga_leave_the_season_out(panel: StateController) -> Non
 
     assert "Mangi \u203a Sortowanie" in frame
     assert [re.split("[●○] ", line)[1].strip() for line in frame.splitlines() if re.search("[●○] ", line)] == [
-        "domyślne",
-        "tytuł",
-        "ocena",
-        "średnia MAL",
-        "data startu",
-        "ile rozdziałów zostało",
-        "ostatnio zmienione",
+        "Domyślne",
+        "Tytuł",
+        "Ocena",
+        "Średnia MAL",
+        "Data startu",
+        "Ile rozdziałów zostało",
+        "Ostatnio zmienione",
     ]
 
 
