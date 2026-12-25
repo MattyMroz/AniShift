@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Final
+
+from anishift.text.markers import SPAN_MARKER
 
 __all__ = ["numbers_as_figures", "numbers_as_words"]
 
@@ -83,10 +86,16 @@ _ROUND_HUNDREDS: Final[tuple[str, ...]] = (
 """Masculine ordinals of the round hundreds."""
 
 _NUMBERED_TITLE: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?P<title>(?P<feminine>{_FEMININE})|{_MASCULINE})\s+(?P<number>[1-9][0-9]*)(?![0-9]|[.,:/-][0-9])",
+    rf"\b(?P<title>(?P<feminine>{_FEMININE})|{_MASCULINE})\s+(?P<number>[1-9][0-9]*)"
+    r"(?![\w%]|[.,:][0-9]|\s*[-–—/]\s*[0-9])",
     re.IGNORECASE,
 )
-"""A title word followed by a whole number in figures."""
+"""A title word followed by a whole number in figures, not by a range, a fraction or a label such as ``12A``."""
+
+_TITLE: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:(?P<feminine>{_FEMININE})|{_MASCULINE})(?:\s|{SPAN_MARKER.pattern})+", re.IGNORECASE
+)
+"""A title word with the space and the style markers before its number."""
 
 
 # ── Numbers ───────────────────────────────────────────────────────────────────
@@ -98,14 +107,37 @@ def numbers_as_words(text: str) -> str:
 
 
 def numbers_as_figures(text: str, source: str) -> str:
-    """Write the ordinal after every title word in figures when *source* has that number in figures."""
-    figures: set[int] = {int(found) for found in re.findall(r"[0-9]+", source)}
-    ordinals: dict[int, str] = {number: _ordinal(number) for number in figures if 1 <= number <= _LARGEST}
-    for number, ordinal in sorted(ordinals.items(), key=lambda pair: len(pair[1].split()), reverse=True):
-        for titles, form in ((_MASCULINE, ordinal), (_FEMININE, _feminine(ordinal))):
-            words: str = r"\s+".join(form.split())
-            text = re.sub(rf"\b({titles})(\s+){words}\b", rf"\g<1>\g<2>{number}", text, flags=re.IGNORECASE)
-    return text
+    """Write the ordinal after a title word in figures when *source* shows that number and *text* lost it."""
+    missing: list[int] = _lost_numbers(text, source)
+    written: list[str] = []
+    done: int = 0
+    for title in _TITLE.finditer(text):
+        for number in missing:
+            ordinal: str = _feminine(_ordinal(number)) if title["feminine"] else _ordinal(number)
+            words: re.Match[str] | None = re.compile(rf"{r'\s+'.join(ordinal.split())}\b", re.IGNORECASE).match(
+                text, title.end()
+            )
+            if words is not None:
+                written += [text[done : title.end()], str(number)]
+                done = words.end()
+                missing.remove(number)
+                break
+    return "".join([*written, text[done:]])
+
+
+def _lost_numbers(text: str, source: str) -> list[int]:
+    shown: Counter[int] = Counter(_numbers(text))
+    lost: list[int] = []
+    for number in _numbers(source):
+        if shown[number]:
+            shown[number] -= 1
+        elif 1 <= number <= _LARGEST:
+            lost.append(number)
+    return lost
+
+
+def _numbers(text: str) -> list[int]:
+    return [int(figures) for figures in re.findall(r"[0-9]+", SPAN_MARKER.sub("", text))]
 
 
 def _worded(match: re.Match[str]) -> str:

@@ -102,6 +102,19 @@ def test_frame_by_frame_series_and_copies_in_other_styles_form_one_sign_group() 
     assert weights[1] == weights[2] == weights[3] == weights[4]
 
 
+def test_sign_with_a_figure_is_a_repeat_of_the_line_that_says_the_number() -> None:
+    def against(line: str) -> float:
+        events: str = (
+            f"Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{line}\n"
+            "Dialogue: 0,0:00:03.00,0:00:06.00,Sign,,0,0,0,,{\\pos(320,40)}Odcinek 12: Druga próba\n"
+        )
+        weight: SignWeight | None = split_subtitles(SSAFile.from_string(_HEADER + events), kind="ass").sign_weights[1]
+        assert weight is not None
+        return weight.weight_against
+
+    assert against("Odcinek dwunasty: Druga próba") > against("Odcinek trzynasty: Druga próba")
+
+
 def test_songs_karaoke_and_sound_effects_are_never_sign_candidates() -> None:
     split: SubtitleSplit = _split()
 
