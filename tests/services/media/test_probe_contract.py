@@ -121,6 +121,29 @@ def test_missing_or_und_language_maps_to_none() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("picture", "expected_us"),
+    [
+        ("00:23:40.045000000", 1_420_045_000),
+        ("00:59:00.000000000", 1_479_980_000),
+        ("00:00:00.000000000", 1_479_980_000),
+        ("unknown", 1_479_980_000),
+        (None, 1_479_980_000),
+    ],
+)
+def test_mkv_duration_is_the_length_of_the_picture_when_another_track_runs_longer(
+    picture: str | None, expected_us: int
+) -> None:
+    raw: dict[str, Any] = json.loads(_mkv_payload())
+    raw["container"]["properties"]["duration"] = 1_479_980_000_000
+    if picture is not None:
+        raw["tracks"][0]["properties"]["tag_duration"] = picture
+    raw["tracks"][2]["properties"]["tag_duration"] = "00:24:39.980000000"
+
+    assert parse_mkv_catalog(Path("episode.mkv"), json.dumps(raw)).duration_us == expected_us
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("start_ns", [None, 0, 5_005_000_000, -5_005_000_000])
 def test_mkv_track_start_survives_legacy_and_neutral_mapping(start_ns: int | None) -> None:
     raw: dict[str, Any] = json.loads((DATA_DIR / "youjo-senki-ii-01.json").read_text(encoding="utf-8"))

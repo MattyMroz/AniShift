@@ -346,6 +346,31 @@ def test_an_odd_sized_portrait_or_tiny_cover_image_is_still_a_real_picture(
     assert _cover_image_state(tmp_path) == (ArtifactState.READY, ())
 
 
+@pytest.mark.parametrize(
+    ("narration_us", "state", "warnings"),
+    [
+        (1_420_000_000, ArtifactState.READY, ()),
+        (1_480_000_000, ArtifactState.READY, ()),
+        (1_360_000_000, ArtifactState.INVALID, ("audio_duration_mismatch",)),
+    ],
+)
+def test_narration_is_refused_only_when_it_ends_before_the_picture(
+    tmp_path: Path, narration_us: int, state: ArtifactState, warnings: tuple[str, ...]
+) -> None:
+    video = tmp_path / "1.mkv"
+    video.write_bytes(b"video")
+    (tmp_path / "1.eac3").write_bytes(b"audio")
+    workspace = WorkspaceInspector(
+        _FakeProbe({video: _catalog(video, duration_us=1_420_000_000)}),
+        runner=_FakeRunner(narration_us),
+        ffmpeg=Path("ffmpeg.exe"),
+    ).inspect(discover_groups(tmp_path), cancel=NeverCancelledToken())
+    states = {artifact.kind: artifact.state for artifact in workspace.groups[0].artifacts}
+
+    assert states[ArtifactKind.NARRATION_AUDIO] is state
+    assert tuple(warning.code for warning in workspace.warnings) == warnings
+
+
 def test_external_audio_within_tolerance_is_fully_decoded(tmp_path: Path) -> None:
     group = _inspect_video(tmp_path, duration_us=10_000_000)
     audio = tmp_path / "external voice.anything"

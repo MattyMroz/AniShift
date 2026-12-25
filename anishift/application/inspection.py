@@ -57,7 +57,7 @@ _DEFAULT_PROBE_TIMEOUT_SECONDS: Final[float] = 120.0
 """Default upper bound for one media or audio inspection subprocess."""
 
 NARRATION_DURATION_TOLERANCE_US: Final[int] = 10_000_000
-"""Accepted gap between a narration track and its container; a truncated render is off by far more."""
+"""Accepted gap between a narration track and the picture; a truncated render is off by far more."""
 
 
 _MAX_INSPECTION_WORKERS: Final[int] = 8
@@ -557,11 +557,11 @@ class WorkspaceInspector:
             )
             return invalid, warning
         video_duration_us: int | None = _catalog_video_duration(catalogs)
-        if video_duration_us is not None and abs(duration_us - video_duration_us) > self._audio_tolerance_us:
+        if video_duration_us is not None and video_duration_us - duration_us > self._audio_tolerance_us:
             invalid, _, warning = self._invalid(
                 artifact,
                 "audio_duration_mismatch",
-                "Audio duration differs from video beyond tolerance",
+                "Audio ends before the video beyond tolerance",
             )
             return invalid, warning
         return replace(artifact, state=ArtifactState.READY, duration_us=duration_us), None
