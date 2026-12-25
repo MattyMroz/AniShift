@@ -614,7 +614,8 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             monkeypatch.setattr(processes, "_START_TIMEOUT_S", 5.0)
         else:
             occupied.close()
-            monkeypatch.setattr(processes, "_START_TIMEOUT_S", 15.0)
+            monkeypatch.setattr(processes, "_START_TIMEOUT_S", HANG_GUARD_S)
+            monkeypatch.setattr(processes, "_REQUEST_TIMEOUT_S", HANG_GUARD_S)
         child: subprocess.Popen[bytes] = launch(command, **kwargs, **hidden_window_options())
         children.append(child)
         return child

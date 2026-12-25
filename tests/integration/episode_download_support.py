@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import hidden_window_options, memory_settings_store
+from conftest import HANG_GUARD_S, hidden_window_options, memory_settings_store
 
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
@@ -38,6 +38,7 @@ from anishift.application.watch_state import WatchStateStore
 from anishift.config.presets import default_preset_file
 from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
+from anishift.platform import qbittorrent_process as process_module
 from anishift.platform.binaries import Binary, require_binary
 from anishift.platform.local_control import ControlClient, ControlServer, control_endpoint
 from anishift.platform.qbittorrent_process import ManagedQBittorrent
@@ -201,10 +202,11 @@ def private_client(
         requests.append(request)
 
     with (
-        httpx.Client(trust_env=False, timeout=5, event_hooks={"request": [record]}) as http,
+        httpx.Client(trust_env=False, timeout=HANG_GUARD_S, event_hooks={"request": [record]}) as http,
         monkeypatch.context() as patch,
     ):
         patch.setattr(subprocess, "Popen", hidden)
+        patch.setattr(process_module, "_REQUEST_TIMEOUT_S", HANG_GUARD_S)
         patch.setattr(qbittorrent_module, "DEFAULT_TRACKERS", ())
         manager: ManagedQBittorrent = ManagedQBittorrent(root, http=http)
         try:
@@ -229,7 +231,7 @@ def private_client(
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{manager._state.port}/api/v2/",
                 trust_env=False,
-                timeout=5,
+                timeout=HANG_GUARD_S,
             ) as api:
                 api.post("auth/login", data={"username": "admin", "password": manager._password()}).raise_for_status()
                 yield manager, api, peer
