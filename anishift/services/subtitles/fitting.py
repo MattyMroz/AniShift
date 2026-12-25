@@ -96,6 +96,9 @@ _RE_PREFIX: Final[re.Pattern[str]] = re.compile(r"^(?:\{[^}]*\})*")
 _RE_POS: Final[re.Pattern[str]] = re.compile(rf"\\pos\(\s*({_RE_NUMBER.pattern})\s*,\s*({_RE_NUMBER.pattern})\s*\)")
 """Static anchor override of an event."""
 
+_POSITION_DIGITS: Final[int] = 3
+"""Decimal places a moved anchor is written with; shifts equal to that many places are the same shift."""
+
 _RE_AXIS_SCALE: Final[re.Pattern[str]] = re.compile(rf"\\fsc([xy])\s*({_RE_NUMBER.pattern})")
 """Horizontal or vertical scale override of a drawing."""
 
@@ -201,7 +204,7 @@ class _Prepared:
 
 @dataclass(frozen=True, slots=True)
 class _Scene:
-    """Events of both files with the fitted texts so far and the rectangles of neighbours already measured."""
+    """Events of both files with the fitted texts so far and the neighbours and source texts already measured."""
 
     source: SSAFile
     target: SSAFile
@@ -210,6 +213,7 @@ class _Scene:
     buckets: Mapping[int, Sequence[int]]
     fitted: dict[int, str]
     boxes: dict[int, tuple[Rect, ...]]
+    origins: dict[int, Rect | None]
     guessed: Mapping[int, str]
     parted: Mapping[int, Parts]
 
@@ -228,7 +232,7 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
     parted: Mapping[int, Parts] = MappingProxyType({}),
 ) -> dict[int, str]:
     """Return new texts of ``signs``: ``guessed`` as they are without break markers, ``parted`` with their parts."""
-    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, guessed, parted)
+    scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, {}, guessed, parted)
     objects: list[_Fitted] = []
     groups: list[tuple[int, ...]] = _objects(source, target, signs)
     for group in groups:
@@ -286,6 +290,8 @@ def _grown_panels(
             if not _sits_on(source, panel):
                 continue
             letters: tuple[float, float] = letter_size(scene.source[member.index], scene.profile)
+            if letters[1] <= 0:
+                continue
             wanted: tuple[float, ...] = tuple(
                 min(max(0.0, room), _ROOMY_MARGIN * size)
                 for room, size in zip(_margins(source, panel.rect), letters * 2, strict=True)
@@ -316,6 +322,7 @@ def _centered_texts(
         dict.fromkeys(before, shift)
         for panel, before in _standing(panels, scene)
         if (shift := _shift_to_center(panel, before, scene, texts))
+        and not _reached_by_another_text(panel, before, scene)
     ]
     shifts: dict[int, float] = _whole_objects(groups, objects)
     return {index: _raised(texts[index], shift) for index, shift in shifts.items()}
@@ -325,7 +332,9 @@ def _whole_objects(groups: Sequence[Mapping[int, float]], objects: Sequence[tupl
     """Return the shifts of the groups left after dropping any that would move only some events of one sign."""
     while True:
         shifts: dict[int, float] = {index: shift for group in groups for index, shift in group.items()}
-        uneven: list[tuple[int, ...]] = [item for item in objects if len({shifts.get(one, 0.0) for one in item}) > 1]
+        uneven: list[tuple[int, ...]] = [
+            item for item in objects if len({round(shifts.get(one, 0.0), _POSITION_DIGITS) for one in item}) > 1
+        ]
         torn: set[int] = {index for item in uneven for index in item}
         whole: list[Mapping[int, float]] = [group for group in groups if not torn & group.keys()]
         if len(whole) == len(groups):
@@ -334,13 +343,12 @@ def _whole_objects(groups: Sequence[Mapping[int, float]], objects: Sequence[tupl
 
 
 def _standing(panels: Sequence[_Panel], scene: _Scene) -> list[tuple[_Panel, dict[int, Rect]]]:
-    """Return each panel with the source texts whose smallest panel it is, unless another text reaches onto it."""
+    """Return each panel that is the smallest one under any source text, with those texts."""
     by_time: defaultdict[int, list[_Panel]] = defaultdict(list)
     for panel in panels:
         for bucket in _time_buckets(scene.source[panel.index]):
             by_time[bucket].append(panel)
     homes: defaultdict[int, dict[int, Rect]] = defaultdict(dict)
-    shared: set[int] = set()
     for index in sorted({index for bucket in by_time for index in scene.buckets.get(bucket, ())}):
         event: SSAEvent = scene.source[index]
         near: dict[int, _Panel] = {
@@ -349,19 +357,37 @@ def _standing(panels: Sequence[_Panel], scene: _Scene) -> list[tuple[_Panel, dic
             for panel in by_time.get(bucket, ())
             if _together(event, scene.source[panel.index])
         }
-        rect: Rect | None = _union(screen_rects(event, event.text, scene.profile)) if near else None
+        rect: Rect | None = _source_rect(index, scene) if near else None
         if rect is None:
             continue
-        reached: list[_Panel] = [panel for panel in near.values() if _area(_intersection(rect, panel.rect)) > 0]
         home: _Panel | None = min(
-            (panel for panel in reached if _sits_on(rect, panel)),
+            (panel for panel in near.values() if _sits_on(rect, panel)),
             key=lambda panel: (_area(panel.rect), -panel.index),
             default=None,
         )
-        shared.update(panel.index for panel in reached if panel is not home)
         if home is not None:
             homes[home.index][index] = rect
-    return [(panel, homes[panel.index]) for panel in panels if panel.index in homes and panel.index not in shared]
+    return [(panel, homes[panel.index]) for panel in panels if panel.index in homes]
+
+
+def _reached_by_another_text(panel: _Panel, before: Mapping[int, Rect], scene: _Scene) -> bool:
+    shown: list[SSAEvent] = [scene.source[index] for index in (panel.index, *before)]
+    others: set[int] = {
+        index for event in shown for bucket in _time_buckets(event) for index in scene.buckets.get(bucket, ())
+    }
+    return any(
+        any(_together(scene.source[index], event) for event in shown)
+        and (rect := _source_rect(index, scene)) is not None
+        and _area(_intersection(rect, panel.rect)) > 0
+        for index in others - before.keys()
+    )
+
+
+def _source_rect(index: int, scene: _Scene) -> Rect | None:
+    if index not in scene.origins:
+        event: SSAEvent = scene.source[index]
+        scene.origins[index] = _union(screen_rects(event, event.text, scene.profile))
+    return scene.origins[index]
 
 
 def _shift_to_center(panel: _Panel, before: Mapping[int, Rect], scene: _Scene, texts: Mapping[int, str]) -> float:
@@ -375,6 +401,8 @@ def _shift_to_center(panel: _Panel, before: Mapping[int, Rect], scene: _Scene, t
     if source is None or laid_out is None:
         return 0.0
     letters: float = min(letter_size(scene.source[index], scene.profile)[1] for index in before)
+    if letters <= 0:
+        return 0.0
     shift: float = _too_low(laid_out, final.rect)
     placed: bool = _seen_off_center(_too_low(source, panel.rect) / letters)
     return shift if _seen_off_center(shift / letters) and not placed else 0.0
@@ -390,7 +418,7 @@ def _movable(events: Sequence[SSAEvent], captions: Sequence[SSAEvent], profile: 
 
 
 def _raised(text: str, shift: float) -> str:
-    return _RE_POS.sub(lambda found: f"\\pos({found[1]},{float(found[2]) - shift:.3f})", text)
+    return _RE_POS.sub(lambda found: f"\\pos({found[1]},{float(found[2]) - shift:.{_POSITION_DIGITS}f})", text)
 
 
 def _too_low(text: Rect, panel: Rect) -> float:
@@ -407,7 +435,7 @@ def _together(first: SSAEvent, second: SSAEvent) -> bool:
 
 
 def _sits_on(text: Rect, panel: _Panel) -> bool:
-    return _area(_intersection(text, panel.rect)) >= _PANEL_SHARE * _area(text)
+    return 0 < _PANEL_SHARE * _area(text) <= _area(_intersection(text, panel.rect))
 
 
 def _margins(text: Rect, panel: Rect) -> tuple[float, float, float, float]:

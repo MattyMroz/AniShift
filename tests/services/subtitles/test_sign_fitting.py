@@ -785,6 +785,86 @@ def test_text_shown_there_at_another_time_does_not_hold_a_text_on_its_panel() ->
     assert r"\pos(960,560.000)" in fit_signs(subs, translated, [1], profile, LayoutReport())[1]
 
 
+@pytest.mark.unit
+def test_rows_shown_with_a_row_from_an_earlier_drawing_of_their_panel_keep_their_places() -> None:
+    places: list[str] = [r"{\an8\pos(960,455)}", r"{\an8\pos(960,498)}", r"{\an8\pos(960,541)}"]
+    captions: list[SSAEvent] = [
+        _caption(f"{places[0]}New game", 0, 2000),
+        _caption(f"{places[1]}Continue", 0, 1000),
+        _caption(rf"{places[2]}Exit the game\Nto the menu", 0, 2000),
+    ]
+    targets: list[str] = [f"{places[0]}Nowa gra", f"{places[1]}Wczytaj", f"{places[2]}Wyjście"]
+    boxes: list[SSAEvent] = [SSAEvent(text=_PANEL_BOX, start=start, end=start + 1000) for start in (0, 1000)]
+    subs, translated, profile = _files(
+        [*boxes, *captions], [_PANEL_BOX, _PANEL_BOX, *targets], {"Default": SSAStyle(fontsize=40.0)}, _FULL_HD
+    )
+
+    fitted: dict[int, str] = fit_signs(subs, translated, [2, 3, 4], profile, LayoutReport())
+
+    assert [_position(fitted[index]) for index in (2, 3, 4)] == [_position(place) for place in places]
+
+
+@pytest.mark.unit
+def test_text_shown_when_nothing_is_drawn_holds_the_texts_it_is_shown_with() -> None:
+    first, second = r"{\an8\pos(960,455)}", r"{\an8\pos(960,498)}"
+    subs, translated, profile = _files(
+        [
+            SSAEvent(text=_PANEL_BOX, end=1000),
+            _caption(rf"{second}{_SOURCE}", 0, 2000),
+            _caption(f"{first}Kamil", 1000, 2000),
+        ],
+        [_PANEL_BOX, f"{second}Brat", f"{first}Kamil"],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    assert _position(fit_signs(subs, translated, [1, 2], profile, LayoutReport())[1]) == _position(second)
+
+
+@pytest.mark.unit
+def test_same_text_on_two_panels_alike_stands_in_the_middle_of_both() -> None:
+    boxes: list[str] = [
+        rf"{{\an7\pos({x},{y})\p1}}m 0 0 l 300 0 300 110 0 110" for x, y in ((600, 340.4), (1000, 411.7))
+    ]
+    places: list[str] = [r"{\an2\pos(750,434.4)}", r"{\an2\pos(1150,505.7)}"]
+    subs, translated, profile = _files(
+        [*(SSAEvent(text=box, end=1000) for box in boxes), *(_caption(place + _SOURCE) for place in places)],
+        [*boxes, *(f"{place}Brat" for place in places)],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    fitted: dict[int, str] = fit_signs(subs, translated, [2, 3], profile, LayoutReport())
+
+    assert [_position(fitted[index]) for index in (2, 3)] == [r"\pos(750,415.400)", r"\pos(1150,486.700)"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("left", "width"), [(660, 600), (870, 180)])
+def test_text_that_starts_with_a_flat_letter_leaves_itself_and_its_panel_alone(left: int, width: int) -> None:
+    box: str = rf"{{\an7\pos({left},440)\p1}}m 0 0 l {width} 0 {width} 200 0 200"
+    flat: str = r"{\an2\pos(960,580)\fscx0\fscy0}.{\fscx100\fscy100}"
+
+    fitted, _, _ = _in_arial(
+        [SSAEvent(text=box, end=1000), _caption(flat + _SOURCE)], [box, f"{flat}Najmłodszy z braci"]
+    )
+
+    assert fitted[0] == box
+    assert _position(fitted[1]) == r"\pos(960,580)"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("flat", [r"\fscx0", r"\fscy0"])
+def test_text_squeezed_to_nothing_does_not_stretch_a_panel_far_from_it(flat: str) -> None:
+    place: str = rf"{{\an2\pos(200,200){flat}}}"
+
+    fitted, _, _ = _in_arial(
+        [SSAEvent(text=_PANEL_BOX, end=1000), _caption(place + _SOURCE)], [_PANEL_BOX, f"{place}Brat"]
+    )
+
+    assert fitted[0] == _PANEL_BOX
+
+
 @pytest.mark.integration
 def test_middle_of_a_panel_is_measured_to_the_ink_of_the_letters_not_to_their_lines() -> None:
     place: str = r"{\an8\pos(960,500)}"
