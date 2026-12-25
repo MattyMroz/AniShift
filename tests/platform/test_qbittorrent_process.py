@@ -16,13 +16,12 @@ from typing import Final, cast
 
 import httpx
 import pytest
-from conftest import hidden_window_options
+from conftest import HANG_GUARD_S, hidden_window_options
 from loguru import logger as loguru_logger
 
 from anishift.platform import qbittorrent_process as processes
 from anishift.platform.binaries import Binary, bundled_binary_path, external_bin_root
 from anishift.platform.qbittorrent_process import ManagedQBittorrent
-from anishift.services.torrents import TorrentInfo
 from anishift.services.torrents.errors import TorrentClientError
 
 _TIMEOUT_S: Final[float] = 30.0
@@ -39,6 +38,22 @@ def _encode(value: object) -> bytes:
     if isinstance(value, dict):
         return b"d" + b"".join(_encode(key) + _encode(value[key]) for key in sorted(value)) + b"e"
     raise TypeError(type(value).__name__)
+
+
+def _until(condition: Callable[[], bool]) -> bool:
+    deadline: float = time.monotonic() + HANG_GUARD_S
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _holds(path: Path, data: bytes) -> bool:
+    try:
+        return path.read_bytes() == data
+    except FileNotFoundError, PermissionError:
+        return False
 
 
 def _receipt(
@@ -612,6 +627,9 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
     release: threading.Event = threading.Event()
     torrents: dict[str, bytes] = {}
 
+    def downloaded() -> bool:
+        return all(_holds(tmp_path / "downloads" / name, data) for name in ("one.bin", "two.bin"))
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             del format, args
@@ -705,18 +723,8 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
                     first.add_torrent(base + name + ".torrent", save_path=tmp_path / "downloads", category="AniShift")
             assert parallel.wait(_TIMEOUT_S), entered
             release.set()
-            deadline: float = time.monotonic() + _TIMEOUT_S
-            entries: tuple[TorrentInfo, ...] = ()
-            while time.monotonic() < deadline:
-                entries = first.torrents("AniShift")
-                if sum(item.progress == 1.0 for item in entries) == 2 and all(
-                    (tmp_path / "downloads" / name).is_file() for name in ("one.bin", "two.bin")
-                ):
-                    break
-                time.sleep(0.1)
-            assert sum(item.progress == 1.0 for item in entries) == 2, entries
-            assert (tmp_path / "downloads/one.bin").read_bytes() == data
-            assert (tmp_path / "downloads/two.bin").read_bytes() == data
+            assert _until(lambda: sum(item.progress == 1.0 for item in first.torrents("AniShift")) == 2)
+            assert _until(downloaded)
             first.finish_transfers()
             assert first.version() == second.version()
             assert second.torrents("AniShift") == ()
@@ -724,13 +732,10 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             first = ManagedQBittorrent(tmp_path / "first", http=http)
             assert len(first.torrents("AniShift")) == 3
             first.transfer_action(hashes["blocked.bin"], "cancel")
-            deadline = time.monotonic() + _TIMEOUT_S
-            while len(first.torrents("AniShift")) > 2 and time.monotonic() < deadline:
-                time.sleep(0.1)
+            assert _until(lambda: len(first.torrents("AniShift")) == 2)
             completed_hashes: frozenset[str] = frozenset({hashes["one.bin"], hashes["two.bin"]})
             assert first.release_completed(completed_hashes) == completed_hashes
-            assert (tmp_path / "downloads/one.bin").read_bytes() == data
-            assert (tmp_path / "downloads/two.bin").read_bytes() == data
+            assert _until(downloaded)
             first.finish_transfers()
             assert first_child is not None
             assert processes._process_identity(first_child.pid) is None
