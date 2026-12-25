@@ -92,7 +92,7 @@ def test_install_fonts_updates_an_existing_clone_and_keeps_a_chosen_font(
         "fatal: Not possible to fast-forward, aborting.",
     ],
 )
-def test_install_fonts_skips_at_once_without_access_to_the_repository(
+def test_install_fonts_skips_without_access_to_the_repository(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: str
 ) -> None:
     seen: dict[str, Any] = _prepare(monkeypatch, tmp_path, UserSettings(), error)
