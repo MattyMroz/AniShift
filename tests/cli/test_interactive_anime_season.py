@@ -583,7 +583,7 @@ def test_g_and_a_click_open_every_order_of_the_season_and_the_cursor_keeps_its_t
     assert _click(panel, "Sortowanie: popularność").key == "text:g"
     window: str = _frame(panel)
     assert "Sezon \u203a Sortowanie" in window
-    assert [line.strip() for line in window.splitlines() if "●" in line] == [f"{POINTER} ● popularność"]
+    assert [line.strip() for line in window.splitlines() if "●" in line] == [f"{POINTER} ● Popularność"]
     _press(panel, "down", "enter")
     assert "Sortowanie: data startu" in _frame(panel)
     assert _names(panel) == ["Kuroi Tokei", "Alpha", "Bravo Shorts", "Shiroi Film", "Lost Umi"]
@@ -608,7 +608,7 @@ def test_a_marked_order_of_the_season_sorts_at_once_and_its_window_stays_until_e
     panel: StateController, choice: tuple[str, ...]
 ) -> None:
     _press(panel, "down", "text:g", *choice)
-    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● tytuł"]
+    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● Tytuł"]
     assert not panel.select(1)
     _press(panel, "escape")
 
