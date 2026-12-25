@@ -73,7 +73,14 @@ from anishift.cli.interactive.anime_rows import (
     title_rows,
 )
 from anishift.cli.interactive.anime_season import SeasonCovers, SeasonView
-from anishift.cli.interactive.anime_season_view import FORMAT_KEY, SeasonFormat, longest_actions, season_actions
+from anishift.cli.interactive.anime_season_view import (
+    FORMAT_KEY,
+    ORDERS,
+    SeasonFormat,
+    SeasonOrder,
+    longest_actions,
+    season_actions,
+)
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeViewState, NoticeKind
 from anishift.cli.interactive.anime_texts import (
     COMMAND_FAILED,
@@ -98,6 +105,7 @@ from anishift.cli.interactive.anime_view import (
 )
 from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import COVER_ROWS
+from anishift.cli.interactive.order_form import OrderForm
 from anishift.cli.interactive.pointer import Click, ClickKind
 from anishift.cli.interactive.state_texts import MARKING_WATCHED, state_word
 from anishift.cli.interactive.subscription_texts import (
@@ -429,8 +437,6 @@ class AnimeController:
             self._season.next_format()
         elif key.startswith(FORMAT_KEY):
             self._season.choose_format(SeasonFormat(key.removeprefix(FORMAT_KEY)))
-        elif folded == "text:g":
-            self._season.next_order()
         elif folded == "text:r":
             self._season.refresh()
         elif folded == "text:t":
@@ -441,6 +447,21 @@ class AnimeController:
         self._view.selection = None
         self._follow_cursor = True
         return AnimeResult.CONTINUE
+
+    def season_orders(self) -> OrderForm[SeasonOrder] | None:
+        """Return the window with every order of the season, or None on another screen."""
+        with self._lock:
+            if self._screen is not _Screen.SEASON:
+                return None
+            return OrderForm(SEASON_CHOICE.name, ORDERS, self._season.order)
+
+    def sort_season(self, order: SeasonOrder) -> None:
+        """Order the season by *order*."""
+        with self._lock:
+            self._season.choose_order(order)
+            self._notice = ""
+            self._view.selection = None
+            self._follow_cursor = True
 
     def _read_season(self, season: BroadcastSeason, /, *, refresh: bool) -> tuple[SeasonTitle, ...]:
         if self._resident is None:

@@ -364,10 +364,9 @@ class SeasonView:
         formats: tuple[SeasonFormat, ...] = tuple(SeasonFormat)
         self.choose_format(formats[(formats.index(self.format) + 1) % len(formats)])
 
-    def next_order(self) -> None:
-        """Order the titles in the way that follows; the cursor stays on the title it was moved to, else at the top."""
-        orders: tuple[SeasonOrder, ...] = tuple(SeasonOrder)
-        self.order = orders[(orders.index(self.order) + 1) % len(orders)]
+    def choose_order(self, order: SeasonOrder) -> None:
+        """Order the titles by *order*; the cursor stays on the title it was moved to, else at the top."""
+        self.order = order
         self._arrange()
 
     def point(self, index: int) -> None:

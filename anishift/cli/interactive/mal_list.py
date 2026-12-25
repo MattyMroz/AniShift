@@ -581,7 +581,7 @@ class MalListTab:
         self._sending: list[Operation] = []
         self._undo: list[Operation] = []
         self._form: EntryForm | None = None
-        self._orders: OrderForm | None = None
+        self._orders: OrderForm[ListOrder] | None = None
         self._orders_closed: bool = False
         self._orders_clicked: float = float("-inf")
         self._asking: bool = False

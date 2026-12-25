@@ -87,7 +87,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("F", "filtr"): "Pokazuje następny status listy z liczbą wpisów",
     ("F", "formaty"): "Przełącza TV i krótkie TV, wszystkie formaty i same filmy",
     ("T", "sortowanie"): "Otwiera wybór kolejności listy",
-    ("G", "sortowanie"): "Zmienia kolejność: popularność, data startu, tytuł",
+    ("G", "sortowanie"): "Otwiera listę kolejności: popularność, data startu, tytuł",
     ("T", "zwiastun"): "Otwiera zwiastun z YouTube w przeglądarce",
     (ARROWS, "sezon"): "Pokazuje poprzedni albo następny sezon",
     ("R", "odśwież"): "Czyta listę z MyAnimeList od nowa",

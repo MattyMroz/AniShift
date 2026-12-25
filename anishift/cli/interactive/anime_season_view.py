@@ -22,6 +22,8 @@ from anishift.cli.interactive.state_texts import date_time, safe_text
 __all__ = [
     "FORMAT_KEY",
     "FORMAT_KINDS",
+    "ORDERS",
+    "ORDER_KEY",
     "SeasonFormat",
     "SeasonOrder",
     "column_widths",
@@ -38,7 +40,7 @@ __all__ = [
 FORMAT_KEY: Final[str] = "season_format:"
 """Prefix of the key a click on a format sends, followed by the format value."""
 
-_ORDER_KEY: Final[str] = "text:g"
+ORDER_KEY: Final[str] = "text:g"
 """Key a click on the sort name sends."""
 
 
@@ -102,7 +104,7 @@ class SeasonFormat(StrEnum):
 
 
 class SeasonOrder(StrEnum):
-    """Order of the season, in the order G steps through."""
+    """Order of the season, in the order its window lists them."""
 
     POPULARITY = "popularity"
     START = "start"
@@ -119,7 +121,7 @@ _FORMATS: Final[Mapping[SeasonFormat, str]] = MappingProxyType(
 )
 """Shown names of the formats."""
 
-_ORDERS: Final[Mapping[SeasonOrder, str]] = MappingProxyType(
+ORDERS: Final[Mapping[SeasonOrder, str]] = MappingProxyType(
     {SeasonOrder.POPULARITY: "popularność", SeasonOrder.START: "data startu", SeasonOrder.TITLE: "tytuł"}
 )
 """Shown names of the orders."""
@@ -169,7 +171,7 @@ def _order_parts(
     for value in shown:
         count: str = f" {counts[value]}" if value in counts else ""
         _append_part(line, f"{_FORMATS[value]}{count}", f"{FORMAT_KEY}{value}", chosen=value is chosen)
-    _append_part(line, f"Sortowanie: {_ORDERS[order]}", _ORDER_KEY, chosen=False)
+    _append_part(line, f"Sortowanie: {ORDERS[order]}", ORDER_KEY, chosen=False)
     return line
 
 

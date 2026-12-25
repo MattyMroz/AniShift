@@ -414,8 +414,8 @@ def test_every_format_keeps_the_columns_of_the_whole_season(panel: StateControll
     owner.seasons[_FALL] = _many(120)
     _press(panel, "down")
     places: set[str] = set()
-    for key in ("down", "end", "text:f", "pagedown", "text:f", "text:g"):
-        _press(panel, key)
+    for keys in (("down",), ("end",), ("text:f",), ("pagedown",), ("text:f",), ("text:g", "down", "enter")):
+        _press(panel, *keys)
         places.add(_header(_frame(panel)))
 
     assert len(places) == 1
@@ -521,7 +521,7 @@ def test_n_on_a_title_without_a_mal_number_says_so(panel: StateController) -> No
 
 def test_enter_opens_the_episodes_and_esc_returns_to_the_same_title(panel: StateController, owner: _Owner) -> None:
     owner.extras = (replace(drafts._entry(50), relation="PREQUEL"),)
-    _press(panel, "down", "text:f", "text:g", "text:g")
+    _press(panel, "down", "text:f", "text:g", "up", "enter")
     _press(panel, "home")
     assert _chosen(panel) == "Alpha"
     _press(panel, "enter")
@@ -578,17 +578,44 @@ def test_a_season_without_films_says_so(panel: StateController) -> None:
     assert "Brak tytułów w tym formacie · F następny" in _frame(panel)
 
 
-def test_g_orders_by_popularity_the_start_and_the_title_and_keeps_the_cursor(panel: StateController) -> None:
+def test_g_and_a_click_open_every_order_of_the_season_and_the_cursor_keeps_its_title(panel: StateController) -> None:
     _press(panel, "down", "text:f", "down", "down")
     assert _click(panel, "Sortowanie: popularność").key == "text:g"
+    window: str = _frame(panel)
+    assert "Sezon \u203a Sortowanie" in window
+    assert [line.strip() for line in window.splitlines() if "●" in line] == [f"{POINTER} ● popularność"]
+    _press(panel, "down", "enter")
     assert "Sortowanie: data startu" in _frame(panel)
     assert _names(panel) == ["Kuroi Tokei", "Alpha", "Bravo Shorts", "Shiroi Film", "Lost Umi"]
     assert _chosen(panel) == "Bravo Shorts"
-    _press(panel, "text:g")
+    _press(panel, "text:g", "down", "enter")
     assert _names(panel) == ["Alpha", "Bravo Shorts", "Kuroi Tokei", "Lost Umi", "Shiroi Film"]
-    _press(panel, "text:g")
-    assert _names(panel)[0] == "Alpha"
-    assert _chosen(panel) == "Bravo Shorts"
+
+
+def test_leaving_the_orders_of_the_season_changes_nothing(panel: StateController) -> None:
+    _press(panel, "down")
+    before: list[str] = _names(panel)
+    _press(panel, "text:g", "down", "escape")
+
+    assert "Sortowanie: popularność" in _frame(panel)
+    assert _names(panel) == before
+    assert _anime(panel)._screen is _Screen.SEASON
+
+
+def test_the_second_click_on_an_order_of_the_season_changes_nothing_under_it(
+    monkeypatch: pytest.MonkeyPatch, panel: StateController
+) -> None:
+    clock: list[float] = [100.0]
+    monkeypatch.setattr("anishift.cli.interactive.state.time.monotonic", lambda: clock[0])
+    _press(panel, "down", "text:g", "order:2")
+    clock[0] += 0.2
+    panel.handle_key("season_format:films")
+    assert not panel.select(1)
+    assert "Sortowanie: tytuł" in _frame(panel)
+    assert len(_names(panel)) == 3
+    clock[0] += 0.5
+    panel.handle_key("season_format:films")
+    assert _names(panel) == ["Shiroi Film"]
 
 
 def test_an_anilist_outage_is_told_and_r_reads_again(panel: StateController, owner: _Owner) -> None:
@@ -753,7 +780,7 @@ def test_the_cursor_its_title_and_the_footer_stay_in_every_window(
 ) -> None:
     owner.seasons[_FALL] = _many(130)
     _press(panel, "down")
-    for key in ["down"] * 25 + ["pagedown", "end", "home", "up", "text:t", "text:f", "text:g"]:
+    for key in ["down"] * 25 + ["pagedown", "end", "home", "up", "text:t", "text:f"]:
         _press(panel, key)
         frame: str = _frame(panel, columns, rows)
         lines: list[str] = frame.splitlines()

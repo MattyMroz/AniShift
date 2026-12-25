@@ -139,7 +139,7 @@ def seasons(monkeypatch: pytest.MonkeyPatch, window: _Window, tmp_path: Path) ->
 
 def _press(controller: StateController, *keys: str) -> None:
     for key in keys:
-        controller._mal._pressed = controller._columns_closed = ("", 0.0)
+        controller._mal._pressed = controller._window_closed = ("", 0.0)
         controller.handle_key(key)
 
 
@@ -213,13 +213,13 @@ def test_w_is_a_letter_in_a_field_and_does_nothing_in_the_form_the_help_and_othe
     assert panel._help
     _press(panel, "text:?", "tab", "text:w")
 
-    assert panel._columns_form is None
+    assert panel._window is None
 
 
 def test_w_types_into_the_search_of_the_anime_tab(seasons: StateController) -> None:
     _press(seasons, "text:/", "text:w")
 
-    assert seasons._columns_form is None
+    assert seasons._window is None
     assert season._anime(seasons)._query == "w"
 
 
@@ -346,7 +346,7 @@ def test_a_held_key_that_closes_the_window_does_not_reach_the_table(
         assert results == [StateResult.CONTINUE] * 4
         assert controller._tab == tab
         assert not controller._mal.editing
-        assert controller._columns_form is None
+        assert controller._window is None
     assert season._anime(seasons)._screen == "season"
 
 
@@ -360,7 +360,7 @@ def test_a_click_shows_and_hides_a_column(panel: StateController) -> None:
     _press(panel, click.key)
 
     assert "[x] Studio" in _offered(panel)
-    assert _row_of(panel, "Studio") == panel._columns_form.row  # type: ignore[union-attr]
+    assert _row_of(panel, "Studio") == panel._window.row  # type: ignore[union-attr]
     _press(panel, click.key)
     assert "[ ] Studio" in _offered(panel)
 
@@ -369,11 +369,11 @@ def test_a_clicked_tab_saves_and_every_other_panel_key_waits(panel: StateControl
     _press(panel, "text:w", "space")
     for key in ("tab", "text:o", "text:k", "text:l", "text:m", "text:u", "text:?", "text:w", "delete"):
         assert panel.handle_key(key) is StateResult.CONTINUE
-        assert panel._columns_form is not None
+        assert panel._window is not None
     _press(panel, tab_key(_Tab.SUBSCRIPTIONS))
 
     assert panel._tab == _Tab.SUBSCRIPTIONS
-    assert panel._columns_form is None
+    assert panel._window is None
     assert len(window.saved) == 1
 
 

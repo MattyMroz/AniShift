@@ -901,7 +901,7 @@ def _state(probe: _Probe) -> tuple[object, ...]:
         frozenset(panel._marks),
         panel._help,
         panel._log is not None,
-        panel._columns_form is not None,
+        panel._window is not None,
         panel._history_open,
         panel._history_input is not None,
         frozenset(panel._cancelled),

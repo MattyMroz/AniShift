@@ -84,9 +84,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   wyrównanie, limit szerokości i kolejność znikania. Z niego biorą się nagłówki, szerokości, opis ukrytych wartości i okno
   wyboru, więc nowa kolumna Listy to wpis w `MAL_ANIME_CHOICE` i jej wartość w `mal_list_view._VALUES`.
   - Klawisz `W` (`actions.COLUMNS`) otwiera okno `ColumnForm` z `interactive/column_form.py` nad Listą i sezonem; trzyma je
-    `StateController` (`_columns_form`), a nie zakładka, i zapisuje przy każdym wyjściu (`_close_columns`), także przez
+    `StateController` (`_window`), a nie zakładka, i zapisuje przy każdym wyjściu (`_close_window`), także przez
     kliknięcie zakładki, schowanie i zamknięcie panelu. Podpowiedź `W kolumny` stoi w stopce tylko wtedy, gdy nie dokłada
-    linii i nie wypiera innej (`pack_footer`), bo dodatkowa linia przesunęłaby tabelę.
+    linii i nie wypiera innej (`pack_footer`), bo dodatkowa linia przesunęłaby tabelę. W tym samym `_window` stoi okno sortowania sezonu
+    (`G`, `OrderForm`), takie jak na Liście.
   - Wybór leży w `settings.json` (`mal_anime_columns`, `mal_manga_columns`, `season_columns`), a układ początkowy w
     `config/user_settings.py`. `ChosenColumns` czyta plik od nowa przy każdym otwarciu okna, żeby drugie okno panelu nie
     cofnęło wyboru z pierwszego. Nieznaną nazwę pomija `ColumnChoice.known`.
