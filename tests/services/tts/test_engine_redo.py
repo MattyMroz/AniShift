@@ -5,6 +5,7 @@ import base64
 import json
 import math
 import re
+import time
 from array import array
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
@@ -26,7 +27,7 @@ from anishift.services.tts.engines.elevenreader.host import (
 from anishift.services.tts.engines.elevenreader.types import LibraryState, PlayerState, UploadedRead
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     from engine_host import DocumentResult
@@ -57,6 +58,7 @@ MS_PER_CHAR = 20.0
 LOUD_SAMPLE = 3000
 PAUSE_NOISE = 200
 SAMPLES_PER_FRAME = 160
+DEADLINE_S = 60.0
 VOICE_ID = "T5l58N8RNz5DKoClpKIJ"
 TOKEN = "token-redo"  # noqa: S105
 
@@ -133,6 +135,7 @@ class Site:
     loud_pauses: set[int] = field(default_factory=set)
     refused: set[int] = field(default_factory=set)
     on_upload: Callable[[int], None] | None = None
+    on_hang: Callable[[], None] | None = None
     uploads: list[list[str]] = field(default_factory=list)
     account: dict[str, object] = field(default_factory=lambda: {"default_voice_id": "other", "playback_speed_rate": 1})
 
@@ -209,6 +212,8 @@ class Page:
             message: str = "fake page closed"
             raise TtsProviderUnavailableError(message)
         if self.take in self.site.hangs:
+            if self.site.on_hang is not None:
+                self.site.on_hang()
             await asyncio.Event().wait()
 
     def watch_stream(self, recorder: StreamRecorder, on_url: Callable[[str], None]) -> None:
@@ -251,9 +256,11 @@ def _fast_and_heard(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(redo, "mono_pcm", fill_pcm)
 
 
-def record(
-    tmp_path: Path, site: Site, mode: Redo, cancel: Cancellation | None = None, deadline_s: float = 60.0
-) -> DocumentResult:
+def pass_time(seconds: float) -> None:
+    asyncio.get_running_loop().time = lambda: time.monotonic() + seconds  # type: ignore[method-assign]
+
+
+def record(tmp_path: Path, site: Site, mode: Redo, cancel: Cancellation | None = None) -> DocumentResult:
     def factory(root: Path) -> ChromeSession:
         del root
         return cast("ChromeSession", Session(site))
@@ -261,7 +268,7 @@ def record(
     async def run() -> DocumentResult:
         engine = make_engine(tmp_path / "home", factory, mode)
         try:
-            request = make_request(PARTS, tmp_path / "out" / "doc.mp3", deadline_s)
+            request = make_request(PARTS, tmp_path / "out" / "doc.mp3", DEADLINE_S)
             return await engine.synthesize_document(request, cancel=cancel or Cancellation())
         finally:
             await engine.close()
@@ -532,10 +539,18 @@ def test_page_call_hanging_into_the_deadline_keeps_the_speech_and_reads_only_the
     def script(take: int, parts: list[str]) -> list[str]:
         return parts if take else parts[:3]
 
-    monkeypatch.setattr(service, "POLL_S", 0.1)
-    site = Site(script=script, stalls={0}, hangs={0})
+    pause: Callable[[float], Awaitable[None]] = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda _: pause(0))
+    monkeypatch.setattr(service, "POLL_S", DEADLINE_S / 2)
+    site = Site(
+        script=script,
+        stalls={0},
+        hangs={0},
+        on_upload=lambda _: pass_time(0.0),
+        on_hang=lambda: pass_time(DEADLINE_S / 2),
+    )
 
-    result = record(tmp_path, site, Redo.LINE, deadline_s=1.0)
+    result = record(tmp_path, site, Redo.LINE)
 
     assert site.uploads[1] == list(PARTS[3:5])
     assert fills(result.recording) == [1, 2, 3, fill_of(1, 0), fill_of(1, 1)]

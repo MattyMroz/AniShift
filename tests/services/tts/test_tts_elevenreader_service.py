@@ -155,6 +155,16 @@ async def _record(engine: ElevenReaderTtsEngine, request: DocumentSynthesisReque
     return await engine.synthesize_document(request, cancel=TtsCancellation())
 
 
+async def _record_past(
+    engine: ElevenReaderTtsEngine, site: FakeSite, request: DocumentSynthesisRequest, seconds: float
+) -> EngineDocumentResult:
+    recording = asyncio.create_task(_record(engine, request))
+    await asyncio.to_thread(site.hung.wait)
+    loop: asyncio.AbstractEventLoop = engine._hub._loop
+    loop.call_soon_threadsafe(setattr, loop, "time", lambda: time.monotonic() + seconds)
+    return await recording
+
+
 def _assert_cleaned(site: FakeSite) -> None:
     assert site.account["default_voice_id"] == "previous-voice"
     assert site.account["playback_speed_rate"] == 1.5
@@ -587,14 +597,9 @@ def test_synthesize_document_cancel_while_page_hangs_stops_quickly_and_cleans(
 
 def test_synthesize_document_hung_page_times_out_at_deadline_and_cleans(tmp_path: Path, engine_for: EngineFor) -> None:
     site = FakeSite(texts=TEXTS, char_count=10_000, hang_on="press_play")
-    engine = engine_for(site)
-
-    async def scenario() -> None:
-        async with asyncio.timeout(5.0):
-            await _record(engine, _request(tmp_path, deadline_s=0.2))
 
     with pytest.raises(TtsTimeoutError, match="deadline"):
-        _run(scenario())
+        _run(_record_past(engine_for(site), site, _request(tmp_path, deadline_s=60.0), 60.0))
 
     _assert_cleaned(site)
     assert site.pages[0].closed
@@ -1339,10 +1344,12 @@ def test_recording_timed_out_before_speech_stops_only_its_browser(tmp_path: Path
 def test_recording_reaching_its_deadline_after_speech_ends_with_what_came(
     tmp_path: Path, engine_for: EngineFor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(service, "POLL_S", 0.1)
-    site = FakeSite(texts=TEXTS, held={0})
+    pause: Callable[[float], Coroutine[object, object, None]] = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda _: pause(0))
+    monkeypatch.setattr(service, "POLL_S", 30.0)
+    site = FakeSite(texts=TEXTS, hang_on="check_page_speed")
 
-    result = _run(_record(engine_for(site), _request(tmp_path, deadline_s=1.0)))
+    result = _run(_record_past(engine_for(site), site, _request(tmp_path, deadline_s=60.0), 30.0))
 
     assert all(timing.spoken for timing in result.parts)
     assert site.sessions[0].alive
