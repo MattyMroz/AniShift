@@ -125,11 +125,16 @@ class _SelectiveNetwork(_TorrentNetwork):
         self.per_hash[info_hash] = tuple(replace(item, priority=int(item.index in selected)) for item in files)
         return self.per_hash[info_hash]
 
-    def finish(self, info_hash: str) -> None:
+    def finish(self, info_hash: str, *, whole: bool = True) -> None:
         self.per_hash[info_hash] = tuple(
             replace(item, progress=1.0) if item.priority > 0 else item for item in self.per_hash[info_hash]
         )
-        self.tracked[info_hash] = replace(self.tracked[info_hash], progress=1.0, state="stalledUP", amount_left=0)
+        current: TorrentInfo = self.tracked[info_hash]
+        self.tracked[info_hash] = (
+            replace(current, progress=1.0, state="stalledUP", amount_left=0)
+            if whole
+            else replace(current, progress=0.9)
+        )
 
     def resume(self, info_hash: str) -> None:
         if self.metadata_on_resume and not self.per_hash.get(info_hash):
@@ -235,6 +240,17 @@ def _until(condition: Callable[[], bool]) -> None:
         time.sleep(0.01)
 
 
+def _make_automatic(owner: AutomationOwner) -> None:
+    _until(
+        lambda: owner._on_owner(
+            lambda: (
+                not owner._transfers_inspecting
+                and owner._replace_acquisition(replace(owner.state.acquisitions[0], origin=RequestOrigin.BACKGROUND))
+            )
+        )
+    )
+
+
 def _state(setup: _Setup) -> WatchState:
     deadline: float = time.monotonic() + _TIMEOUT_S
     while True:
@@ -274,9 +290,7 @@ def test_repeated_pause_preserves_ownership_of_an_unsent_resume(setup: _Setup, m
         _until(lambda: bool(setup.network.metadata_added))
         setup.network.deliver(_HASH)
         _until(lambda: owner.state.acquisitions[0].content_started)
-        owner._on_owner(
-            lambda: owner._replace_acquisition(replace(owner.state.acquisitions[0], origin=RequestOrigin.BACKGROUND))
-        )
+        _make_automatic(owner)
         assert owner.handle(_request("set_auto", {"enabled": False}, command_id="pause-1")).ok
         _until(lambda: owner.state.acquisitions[0].action_sent and not owner.state.acquisitions[0].action_pending)
         monkeypatch.setattr(setup.network, "torrents", gated)
@@ -684,6 +698,7 @@ def test_a_restart_at_every_boundary_adds_and_admits_once_and_starts_only_select
             )
 
     setup.network.lose_metadata_response = boundary == "uncertain"
+    setup.network.hidden = boundary == "uncertain"
     if boundary in {"bound", "selected"}:
         setup.network.before_select = interrupt
     with _running(setup) as owner:
@@ -700,6 +715,7 @@ def test_a_restart_at_every_boundary_adds_and_admits_once_and_starts_only_select
     interrupted: AcquisitionConfirmation = _stored(setup)
     setup.network.before_select = None
     setup.network.lose_metadata_response = False
+    setup.network.hidden = False
     if boundary in {"sent", "uncertain"}:
         setup.network.deliver(_HASH)
     if paused:
@@ -897,9 +913,7 @@ def test_a_paused_automatic_transfer_gets_its_lost_selection_back_but_stays_stop
 ) -> None:
     with _running(setup) as owner:
         _start_content(setup, owner)
-        owner._on_owner(
-            lambda: owner._replace_acquisition(replace(owner.state.acquisitions[0], origin=RequestOrigin.BACKGROUND))
-        )
+        _make_automatic(owner)
         assert owner.handle(_request("set_auto", {"enabled": False}, command_id="pause-1")).ok
         _until(lambda: owner.state.acquisitions[0].action_sent and not owner.state.acquisitions[0].action_pending)
     stops: int = setup.network.actions.count((_HASH, "stop"))
@@ -1130,9 +1144,7 @@ def test_the_end_of_a_global_pause_never_restarts_a_selection_whose_priorities_c
         _until(lambda: bool(setup.network.metadata_added))
         setup.network.deliver(_HASH)
         _until(_starts(setup))
-        owner._on_owner(
-            lambda: owner._replace_acquisition(replace(owner.state.acquisitions[0], origin=RequestOrigin.BACKGROUND))
-        )
+        _make_automatic(owner)
         owner.handle(_request("set_auto", {"enabled": False}, command_id="pause-1"))
         _until(lambda: (_HASH, "stop") in setup.network.actions and not _view(owner)["action_pending"])
         setup.network.per_hash[_HASH] = tuple(replace(item, priority=1) for item in setup.network.per_hash[_HASH])
@@ -1437,9 +1449,7 @@ def test_an_owner_stop_right_after_the_start_is_never_undone(setup: _Setup) -> N
 def test_the_global_pause_right_after_the_start_keeps_an_automatic_transfer_stopped(setup: _Setup) -> None:
     with _running(setup) as owner:
         _start_content(setup, owner)
-        owner._on_owner(
-            lambda: owner._replace_acquisition(replace(owner.state.acquisitions[0], origin=RequestOrigin.BACKGROUND))
-        )
+        _make_automatic(owner)
         assert owner.handle(_request("set_auto", {"enabled": False}, command_id="pause-1")).ok
         _until(lambda: owner.state.acquisitions[0].action_sent and not owner.state.acquisitions[0].action_pending)
         time.sleep(0.2)
