@@ -8,7 +8,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from copy import copy
 from dataclasses import asdict, dataclass, replace
-from itertools import accumulate, pairwise
+from itertools import accumulate, cycle, pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
@@ -34,7 +34,7 @@ from anishift.text.gaps import DASHES, gaps
 from anishift.text.morphology import modifies, verb
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
@@ -104,11 +104,17 @@ _RE_DRAWING_LEVEL: Final[re.Pattern[str]] = re.compile(r"\\p([1-9][0-9]*)")
 _MAX_DRAWING_LEVEL: Final[int] = 31
 """Highest drawing or clip precision level measured, the widest shift libass applies; a higher one is unmeasured."""
 
+_RE_AFTER_DRAWING: Final[re.Pattern[str]] = re.compile(r"\\p0(?![0-9])[^}]*\}[^{]*[^{\s]")
+"""Text written in an event after its drawing, whose digits are no points."""
+
 _RE_ANIMATED: Final[re.Pattern[str]] = re.compile(r"\\(?:move|t)\s*\(")
 """Motion or animation that keeps a drawing from being a still panel."""
 
 _RE_POINT: Final[re.Pattern[str]] = re.compile(r"-?[0-9]+(?:\.[0-9]*)?")
 """Coordinate of a drawing command."""
+
+_RE_BLOCK_OR_POINT: Final[re.Pattern[str]] = re.compile(rf"{RE_TAG_BLOCK.pattern}|({_RE_POINT.pattern})")
+"""Override block of a drawing, left alone, or one captured coordinate."""
 
 _RE_INK: Final[re.Pattern[str]] = re.compile(
     r"\\(alpha|[134]a|bord|shad|r)(?![a-z])\s*(?:&H([0-9A-Fa-f]{1,2})&?|(\d+(?:\.\d*)?|\.\d+))?"
@@ -230,12 +236,10 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
 
 @dataclass(frozen=True, slots=True)
 class _Panel:
-    """A still drawing under a sign: its canvas box, scale, anchor and alignment."""
+    """A still drawing under a sign: its canvas box and alignment."""
 
     index: int
     rect: Rect
-    scale: tuple[float, float]
-    anchor: tuple[float, float]
     alignment: int
 
 
@@ -299,7 +303,7 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
     points: list[float] = [float(point) for point in _RE_POINT.findall(RE_TAG_BLOCK.sub("", event.text))]
     if style is None or position is None or level is None or _RE_ANIMATED.search(tags) or len(points) < 4:  # noqa: PLR2004
         return None
-    if int(level[1]) > _MAX_DRAWING_LEVEL:
+    if int(level[1]) > _MAX_DRAWING_LEVEL or _RE_AFTER_DRAWING.search(event.text):
         return None
     scales: dict[str, float] = {"x": float(style.scalex), "y": float(style.scaley)}
     scales |= {axis: float(value) for axis, value in _RE_AXIS_SCALE.findall(tags)}
@@ -313,26 +317,31 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
     place: int = alignment(event, profile)
     left: float = anchor[0] - width * ((place - 1) % 3) / 2
     top: float = anchor[1] - height * (2 - (place - 1) // 3) / 2
-    return _Panel(index, Rect(left, top, left + width, top + height), (scales["x"], scales["y"]), anchor, place)
+    return _Panel(index, Rect(left, top, left + width, top + height), place)
 
 
 def _resized(text: str, panel: _Panel, box: Rect) -> str:
-    old_width: float = panel.rect.right - panel.rect.left
-    old_height: float = panel.rect.bottom - panel.rect.top
-    scale_x: float = panel.scale[0] * (box.right - box.left) / old_width
-    scale_y: float = panel.scale[1] * (box.bottom - box.top) / old_height
+    """Return the drawing with its points stretched to the box; libass scales the box of an opaque-box style twice."""
+    stretch: tuple[float, float] = (
+        (box.right - box.left) / (panel.rect.right - panel.rect.left),
+        (box.bottom - box.top) / (panel.rect.bottom - panel.rect.top),
+    )
+    points: list[float] = [float(point) for point in _RE_POINT.findall(RE_TAG_BLOCK.sub("", text))]
+    origin: tuple[float, float] = (min(points[0::2]), min(points[1::2]))
     column: float = ((panel.alignment - 1) % 3) / 2
     row: float = (2 - (panel.alignment - 1) // 3) / 2
     x: float = box.left + (box.right - box.left) * column
     y: float = box.top + (box.bottom - box.top) * row
-    tags: str = f"BBpos({x:.3f},{y:.3f})BBfscx{scale_x:.3f}BBfscy{scale_y:.3f}".replace("BB", chr(92))
+    axes: Iterator[int] = cycle((0, 1))
 
-    def block(found: re.Match[str]) -> str:
-        cleaned: str = _RE_AXIS_SCALE.sub("", _RE_POS.sub("", found[0]))
-        return cleaned
+    def stretched(found: re.Match[str]) -> str:
+        if found[1] is None:
+            return _RE_POS.sub(f"\\\\pos({x:.3f},{y:.3f})", found[0])
+        axis: int = next(axes)
+        value: float = origin[axis] + (float(found[1]) - origin[axis]) * stretch[axis]
+        return f"{value:.3f}".rstrip("0").rstrip(".")
 
-    stripped: str = RE_TAG_BLOCK.sub(block, text)
-    return "{" + tags + "}" + stripped
+    return _RE_BLOCK_OR_POINT.sub(stretched, text)
 
 
 def _union(rects: Sequence[Rect]) -> Rect | None:
