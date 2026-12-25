@@ -14,6 +14,14 @@ pytestmark = pytest.mark.unit
 
 _FEW_CAPTIONS: Final = ("STARY MŁYN",)
 _MANY_CAPTIONS: Final = ("STARY MŁYN", "PORA OBIADU", "ZAMKNIĘTE", "TRZY LATA TEMU", "DWORZEC", "NOWY DZIEŃ")
+_SOUNDS: Final = (
+    "[DRZWI SKRZYPIĄ]",
+    "(MUZYKA GRA)",
+    "- [GRZMOT]\\N- [KROKI]",
+    "[WZDYCHA] (KASZLE)",
+    "*TRZASK DRZWI*",
+    "♪ KWIATY ŚPIĄ ♪",
+)
 _VERBS: Final = ("PUŚĆ", "ZOSTAW", "ŁAPCIE", "BIERZCIE", "WOŁAJCIE")
 
 
@@ -36,8 +44,8 @@ def _split(*lines: SSAEvent, captions: tuple[str, ...] = ()) -> SubtitleSplit:
 
 def _srt(*texts: str) -> SSAFile:
     subs: SSAFile = SSAFile()
-    subs.events = [_line(f"Zwykłe zdanie numer {n}.", start=n * 5000) for n in range(20)]
-    subs.events.extend(_line(text, start=200_000 + n * 5000) for n, text in enumerate(texts))
+    subs.events = [_line(f"Zwykłe zdanie numer {n}.", start=n * 5000) for n in range(40)]
+    subs.events.extend(_line(text, start=300_000 + n * 5000) for n, text in enumerate(texts))
     return subs
 
 
@@ -148,7 +156,47 @@ def test_split_srt_reads_captions_in_capitals_only_in_pauses(texts: tuple[str, .
     split: SubtitleSplit = split_subtitles(_srt(*texts), kind="srt")
 
     assert _fates(split, len(texts)) == fates
-    assert len(split.spoken) == 20 + fates.count("spoken")
+    assert len(split.spoken) == 40 + fates.count("spoken")
+
+
+@pytest.mark.parametrize("text", ["UCIEKAJ!", "PUŚĆ MNIE", "ANNA: CHODŹ TU!", "ANNA: OK"])
+def test_split_srt_for_the_deaf_reads_shouts_beside_described_sounds(text: str) -> None:
+    split: SubtitleSplit = split_subtitles(_srt(*_SOUNDS, text), kind="srt")
+
+    assert _fates(split, 7) == ["spoken"] * 7
+
+
+def test_split_srt_reads_a_shout_beside_capitals_said_by_a_named_speaker() -> None:
+    said: tuple[str, ...] = tuple(f"ANNA: {text}" for text in _MANY_CAPTIONS)
+
+    split: SubtitleSplit = split_subtitles(_srt("ANNA: Chodź tu.", *said, "UCIEKAJ!"), kind="srt")
+
+    assert _fates(split, 8) == ["spoken"] * 8
+
+
+@pytest.mark.parametrize("mark", [".", ""])
+def test_split_srt_written_wholly_in_capitals_is_read_whole(mark: str) -> None:
+    subs: SSAFile = SSAFile()
+    subs.events = [_line(f"{verb} MNIE{mark}", start=n * 5000) for n, verb in enumerate(_VERBS * 8)]
+
+    assert split_subtitles(subs, kind="srt").stats.spoken_events == 40
+
+
+@pytest.mark.parametrize(
+    ("others", "text", "fate"),
+    [
+        pytest.param(("ANNA: Chodź tu.",), "ANNA: OK", "spoken", id="name-of-a-speaker"),
+        pytest.param(("ANNA:\\NChodź tu.",), "ANNA: PUŚĆ MNIE!", "spoken", id="shout-after-the-name"),
+        pytest.param(("- ANNA: I co teraz?",), "- ANNA: OK\\N- JAN: OK", "spoken", id="two-speakers"),
+        pytest.param((), "ANNA: OK", "pause", id="name-seen-only-in-capitals"),
+        pytest.param(("DZIEŃ 2: PRZYJAZD\\NChodź tu.",), "DZIEŃ 2: PRZYJAZD", "pause", id="caption-with-a-colon"),
+        pytest.param(("SALDO: 100 JENÓW\\NTak mało?",), "SALDO: 100 JENÓW", "pause", id="caption-with-a-number"),
+    ],
+)
+def test_split_srt_reads_capitals_after_the_name_of_a_speaker(others: tuple[str, ...], text: str, fate: str) -> None:
+    split: SubtitleSplit = split_subtitles(_srt(*_MANY_CAPTIONS, *others, text), kind="srt")
+
+    assert _fates(split, 1) == [fate]
 
 
 def test_split_srt_with_chosen_styles_is_read_whole() -> None:
