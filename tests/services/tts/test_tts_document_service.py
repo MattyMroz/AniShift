@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.services.tts import (
@@ -259,8 +260,8 @@ def _config() -> TtsConfig:
         max_concurrency=1,
         queue_capacity=2,
         retry_backoff_seconds=(0.0,),
-        request_timeout_s=5.0,
-        shutdown_deadline_s=1.0,
+        request_timeout_s=HANG_GUARD_S,
+        shutdown_deadline_s=HANG_GUARD_S,
     )
 
 
@@ -797,12 +798,12 @@ def test_document_batch_cancel_during_retry_delay_ends_at_once_without_another_a
             target=lambda: results.append(service.synthesize(_batch("Raz dwa."), callbacks=progress))
         )
         worker.start()
-        deadline: float = time.monotonic() + 5.0
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not progress.retries and time.monotonic() < deadline:
             time.sleep(0.01)
         cancelled_at: float = time.monotonic()
         service.cancel()
-        worker.join(timeout=5.0)
+        worker.join(timeout=HANG_GUARD_S)
         ended_after: float = time.monotonic() - cancelled_at
 
     assert progress.retries

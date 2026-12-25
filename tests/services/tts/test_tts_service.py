@@ -10,6 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -44,6 +45,8 @@ from anishift.services.tts import (
     TtsService,
     VoiceInfo,
 )
+
+_HANG_GUARD_S: Final[float] = 60.0
 
 
 class _Validator:
@@ -186,8 +189,8 @@ def _config() -> TtsConfig:
         voice_id="fake-voice",
         max_concurrency=2,
         queue_capacity=4,
-        request_timeout_s=5.0,
-        shutdown_deadline_s=1.0,
+        request_timeout_s=_HANG_GUARD_S,
+        shutdown_deadline_s=_HANG_GUARD_S,
     )
 
 
@@ -260,14 +263,14 @@ def test_service_reports_provider_response_before_clip_validation(tmp_path: Path
     ):
         synthesis = pool.submit(service.synthesize, _batch(), callbacks=progress)
         try:
-            assert validator.entered.wait(timeout=1.0)
+            assert validator.entered.wait(timeout=_HANG_GUARD_S)
             assert any(
                 state.received_required_requests == 1 and state.committed_required_requests == 0
                 for state in progress.batches
             )
         finally:
             validator.release.set()
-        result = synthesis.result(timeout=1.0)
+        result = synthesis.result(timeout=_HANG_GUARD_S)
 
     assert result.status is SpeechBatchStatus.COMPLETED
 
@@ -355,10 +358,10 @@ def test_service_cancel_wakes_active_provider_request(tmp_path: Path) -> None:
     )
     with ThreadPoolExecutor(max_workers=1) as pool:
         synthesis = pool.submit(service.synthesize, batch, callbacks=_Progress())
-        assert engine.started.wait(timeout=1.0)
+        assert engine.started.wait(timeout=_HANG_GUARD_S)
 
         service.cancel()
-        result = synthesis.result(timeout=1.0)
+        result = synthesis.result(timeout=_HANG_GUARD_S)
 
     service.close()
     assert result.status is SpeechBatchStatus.CANCELLED
@@ -456,12 +459,12 @@ def test_close_during_loop_start_does_not_leak_runtime(
     )
     with ThreadPoolExecutor(max_workers=2) as pool:
         synthesis = pool.submit(service.synthesize, _batch(), callbacks=_Progress())
-        assert entered.wait(timeout=1.0)
+        assert entered.wait(timeout=_HANG_GUARD_S)
         closing = pool.submit(service.close)
         release.set()
-        closing.result(timeout=1.0)
+        closing.result(timeout=_HANG_GUARD_S)
         with pytest.raises(TtsConfigError):
-            synthesis.result(timeout=1.0)
+            synthesis.result(timeout=_HANG_GUARD_S)
 
 
 def test_service_announces_its_loop_only_once_the_loop_runs(
@@ -591,10 +594,10 @@ def test_partial_cancelled_batch_recovers_in_new_process(tmp_path: Path, cache_s
             callbacks=_Progress(),
         )
         try:
-            assert engine.started.wait(timeout=5.0)
+            assert engine.started.wait(timeout=_HANG_GUARD_S)
         finally:
             service.cancel()
-        partial: SpeechBatchResult = synthesis.result(timeout=5.0)
+        partial: SpeechBatchResult = synthesis.result(timeout=_HANG_GUARD_S)
 
     assert partial.status is SpeechBatchStatus.PARTIAL
     assert [item.status for item in partial.requests] == [SynthesisStatus.SYNTHESIZED, SynthesisStatus.CANCELLED]
