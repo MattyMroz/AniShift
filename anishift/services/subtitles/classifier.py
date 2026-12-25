@@ -23,7 +23,7 @@ __all__ = [
     "dedup_animation",
     "dialogue_style",
     "main_dialogue_style",
-    "note_style",
+    "screen_style",
     "sung",
     "written_in_capitals",
 ]
@@ -253,9 +253,9 @@ def dialogue_style(style: str, category: Category) -> bool:
     return category is Category.DIALOG or (category is Category.UNCERTAIN and bool(_RE_DLG.search(style)))
 
 
-def note_style(style: str) -> bool:
-    """Tell whether a style name suggests a translator note or a credit."""
-    return bool(_RE_NOTE.search(style))
+def screen_style(style: str) -> bool:
+    """Tell whether a style name suggests text that nobody says: a sign, a translator note or a credit."""
+    return bool(_RE_SIGN.search(style) or _RE_NOTE.search(style))
 
 
 def written_in_capitals(text: str) -> bool:

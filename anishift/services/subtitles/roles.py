@@ -12,7 +12,7 @@ from anishift.services.subtitles.classifier import (
     Category,
     dialogue_style,
     main_dialogue_style,
-    note_style,
+    screen_style,
     sung,
     written_in_capitals,
 )
@@ -250,7 +250,7 @@ def _speech(event: SSAEvent, file: _File) -> bool:
 
 
 def _speech_in_rare_style(event: SSAEvent, file: _File) -> bool:
-    if note_style(event.style) or not _looks_like_main(event.style, file) or _dressed(event, file):
+    if screen_style(event.style) or not _looks_like_main(event.style, file) or _dressed(event, file):
         return False
     if _shown_role(event, file) is not Role.SIGN or _in_capitals(event):
         return False

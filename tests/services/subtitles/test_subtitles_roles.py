@@ -20,6 +20,7 @@ def _split(*lines: SSAEvent, captions: tuple[str, ...] = ()) -> SubtitleSplit:
     subs: SSAFile = SSAFile()
     subs.styles["Default"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.BOTTOM_CENTER)
     subs.styles["Top"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.TOP_CENTER)
+    subs.styles["Sign"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.TOP_CENTER)
     subs.styles["Kartka"] = SSAStyle(fontname="Georgia", fontsize=70, alignment=Alignment.MIDDLE_CENTER)
     subs.styles["Magda"] = SSAStyle(fontname="Georgia", fontsize=30, alignment=Alignment.TOP_CENTER)
     subs.styles["Napisy"] = SSAStyle(fontname="Georgia", fontsize=70, alignment=Alignment.MIDDLE_CENTER)
@@ -85,6 +86,7 @@ def _fates(split: SubtitleSplit, last: int) -> list[str]:
         pytest.param(_line("no i co", style="Top", name="Anna"), (), "spoken", id="character-in-rare-dialogue-style"),
         pytest.param(_line("Rozdział szósty", style="Top"), (), "pause", id="title-in-rare-dialogue-style"),
         pytest.param(_line(r"{\fnGeorgia}Czekaj!", style="Top"), (), "pause", id="rare-dialogue-style-other-look"),
+        pytest.param(_line("Wstęp wzbroniony!", style="Sign"), (), "pause", id="sentence-in-style-named-sign"),
         pytest.param(_line("Czekaj!", style="Kartka", name="Anna"), (), "pause", id="message-in-other-style"),
         pytest.param(_line("Tłumacz: co on mówi?"), (), "spoken", id="sentence-starting-like-credit"),
         pytest.param(_line("Tłumacz: Nie wiem"), (), "spoken", id="answer-starting-like-credit"),
