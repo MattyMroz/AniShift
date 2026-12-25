@@ -50,11 +50,14 @@ def test_numbers_as_figures_restores_the_number_of_the_source(figures: str, word
         "Odcinek 1-2",
         "Odcinek 1–2",
         "Odcinek 1 – 2",
+        "Odcinek 1—2",
+        "Odcinek 1~2",
         "Część 1 / 2",
         "Odcinek 12A",
         "Test 3D",
         "Test 5%",
         "Odcinek 3951",
+        "Odcinek 20261225",
         "12 odcinek",
         "Sala 3",
         "Tomek 2",
@@ -77,6 +80,9 @@ def test_numbers_as_words_leaves_other_text(text: str) -> None:
         ("Podtom pierwszy", "Volume 1"),
         ("Odcinek drugiego dnia", "Episode 2"),
         ("Część pierwsza: 1 raz", "Part One: 1 time"),
+        ("Odcinek pierwszy", "Episode <s1>One</s1>"),
+        ("Odcinek pierwszy", "Episode 0"),
+        ("Odcinek pierwszy", f"Episode {'1' * 5000}"),
     ],
 )
 def test_numbers_as_figures_leaves_a_number_the_source_does_not_show_after_a_title(text: str, source: str) -> None:
@@ -97,6 +103,9 @@ def test_numbers_as_figures_keeps_capitals_and_line_breaks() -> None:
         ("Odcinek dwudziesty Pierwszy dzień z 21", "Episode 20\nDay 1 of 21", "Odcinek 20 Pierwszy dzień z 21"),
         ("Odcinek pierwszy, część druga", "Episode 1, Part 2", "Odcinek 1, część 2"),
         ("Odcinek pierwszy", "Episode 01", "Odcinek 1"),
+        ("Dzień dwudziesty, odcinek dwudziesty pierwszy", "Day 20, Episode 21", "Dzień dwudziesty, odcinek 21"),
+        ("Sezon dwudziesty, odcinek dwudziesty drugi", "Season 20 Episode 22", "Sezon 20, odcinek 22"),
+        ("Odcinek 2, część druga", "Episode 2, Part 2", "Odcinek 2, część 2"),
     ],
 )
 def test_numbers_as_figures_takes_the_number_that_belongs_to_the_title(text: str, source: str, expected: str) -> None:

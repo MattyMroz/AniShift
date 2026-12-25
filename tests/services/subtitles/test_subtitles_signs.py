@@ -113,6 +113,7 @@ def test_sign_with_a_figure_is_a_repeat_of_the_line_that_says_the_number() -> No
         return weight.weight_against
 
     assert against("Odcinek dwunasty: Druga próba") > against("Odcinek trzynasty: Druga próba")
+    assert against("Odcinek 12: Druga próba") == against("Odcinek dwunasty: Druga próba")
 
 
 def test_songs_karaoke_and_sound_effects_are_never_sign_candidates() -> None:

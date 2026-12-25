@@ -86,11 +86,14 @@ _ROUND_HUNDREDS: Final[tuple[str, ...]] = (
 """Masculine ordinals of the round hundreds."""
 
 _NUMBERED_TITLE: Final[re.Pattern[str]] = re.compile(
-    rf"\b(?P<title>(?P<feminine>{_FEMININE})|{_MASCULINE})\s+(?P<number>[1-9][0-9]*)"
-    r"(?![\w%]|[.,:][0-9]|\s*[-–—/]\s*[0-9])",
+    rf"\b(?P<title>(?P<feminine>{_FEMININE})|{_MASCULINE})\s+(?P<number>[1-9][0-9]{{0,3}})"
+    r"(?![\w%]|[.,:][0-9]|\s*[-‑–—−~〜/]\s*[0-9])",  # noqa: RUF001 - every dash a range is written with
     re.IGNORECASE,
 )
 """A title word followed by a whole number in figures, not by a range, a fraction or a label such as ``12A``."""
+
+_FIGURES: Final[re.Pattern[str]] = re.compile(r"(?<![0-9])[0-9]{1,4}(?![0-9])")
+"""One whole number short enough to be a number of a title."""
 
 _TITLE: Final[re.Pattern[str]] = re.compile(
     rf"\b(?:(?P<feminine>{_FEMININE})|{_MASCULINE})(?:\s|{SPAN_MARKER.pattern})+", re.IGNORECASE
@@ -112,7 +115,8 @@ def numbers_as_figures(text: str, source: str) -> str:
     written: list[str] = []
     done: int = 0
     for title in _TITLE.finditer(text):
-        for number in missing:
+        # The larger number first, because "dwudziesty" also begins "dwudziesty pierwszy".
+        for number in sorted(missing, reverse=True):
             ordinal: str = _feminine(_ordinal(number)) if title["feminine"] else _ordinal(number)
             words: re.Match[str] | None = re.compile(rf"{r'\s+'.join(ordinal.split())}\b", re.IGNORECASE).match(
                 text, title.end()
@@ -137,7 +141,7 @@ def _lost_numbers(text: str, source: str) -> list[int]:
 
 
 def _numbers(text: str) -> list[int]:
-    return [int(figures) for figures in re.findall(r"[0-9]+", SPAN_MARKER.sub("", text))]
+    return [int(figures) for figures in _FIGURES.findall(SPAN_MARKER.sub("", text))]
 
 
 def _worded(match: re.Match[str]) -> str:
