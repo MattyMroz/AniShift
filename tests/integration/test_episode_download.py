@@ -8,8 +8,17 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
-from conftest import requires_binaries
-from episode_download_support import Catalog, make_pack, private_client, resident, seed_ready, wait_for
+from conftest import HANG_GUARD_S, requires_binaries
+from episode_download_support import (
+    FLOW_S,
+    Catalog,
+    Swarm,
+    make_pack,
+    private_client,
+    resident,
+    seed_ready,
+    wait_for,
+)
 
 from anishift.application import automation as automation_module
 from anishift.application import watch as watch_module
@@ -63,25 +72,15 @@ def test_selected_pack_survives_owner_and_qb_restart_to_two_library_results_with
     receiver_requests: list[httpx.Request] = []
     times: dict[str, float] = {}
     priorities: list[list[int]] = []
-    peer_attempts: int = 0
     catalog: Catalog = Catalog(info_hash)
     with (
-        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, peer),
+        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, _peer),
         private_client(tmp_path / "receiver", monkeypatch, receiver_requests) as (receiver, api, receiver_peer),
     ):
         version: str = receiver.version()
         seed.set_preferences({"max_ratio": -1, "max_seeding_time": -1, "max_inactive_seeding_time": -1})
-        seed_api.post(
-            "torrents/add",
-            files={"torrents": ("fixture.torrent", torrent)},
-            data={
-                "savepath": str(tmp_path / "seed-data"),
-                "category": "AniShift",
-                "stopped": "false",
-                "autoTMM": "false",
-                "contentLayout": "Original",
-            },
-        ).raise_for_status()
+        swarm: Swarm = Swarm(api, seed_api, receiver_peer, tmp_path / "seed-data")
+        swarm.share({info_hash: torrent})
         wait_for(lambda: seed_ready(seed), "local seeder")
         seed.set_preferences({"up_limit": 1024})
         start: float = time.monotonic()
@@ -102,17 +101,11 @@ def test_selected_pack_survives_owner_and_qb_restart_to_two_library_results_with
             unordered.write_bytes(b"unrequested-fragment")
             assert service.discover().groups == ()
             assert service.discover(changed_paths=(unordered,)).groups == ()
-            deadline: float = time.monotonic() + 45
+            deadline: float = time.monotonic() + HANG_GUARD_S
             while not owner.state.acquisitions[0].content_started:
                 assert time.monotonic() < deadline, "content start before restart"
                 _record(owner.state, times, start)
-                api.post(
-                    "torrents/addPeers", data={"hashes": info_hash, "peers": f"127.0.0.1:{peer}"}
-                ).raise_for_status()
-                seed_api.post(
-                    "torrents/addPeers", data={"hashes": info_hash, "peers": f"127.0.0.1:{receiver_peer}"}
-                ).raise_for_status()
-                peer_attempts += 1
+                swarm.dial(info_hash)
                 time.sleep(0.1)
             _record(owner.state, times, start)
             assert receiver.torrents("AniShift")[0].progress < 1
@@ -143,8 +136,7 @@ def test_selected_pack_survives_owner_and_qb_restart_to_two_library_results_with
             _download(client, 3)
             assert service.discover().groups == ()
             assert service.discover(changed_paths=(unordered,)).groups == ()
-            deadline = time.monotonic() + 150
-            next_peer: float = 0.0
+            deadline = time.monotonic() + FLOW_S
             while time.monotonic() < deadline:
                 _record(owner.state, times, start)
                 transfer: AcquisitionConfirmation = owner.state.acquisitions[0]
@@ -165,15 +157,8 @@ def test_selected_pack_survives_owner_and_qb_restart_to_two_library_results_with
                     selected: list[TorrentFile] = [item for item in files if f" - {number:02}." in item.name]
                     if len(selected) == 2 and all(item.progress == 1 for item in selected):
                         times.setdefault(f"E{number}:complete", round(time.monotonic() - start, 4))
-                if time.monotonic() >= next_peer and not receiver.released_hashes(frozenset({info_hash})):
-                    api.post(
-                        "torrents/addPeers", data={"hashes": info_hash, "peers": f"127.0.0.1:{peer}"}
-                    ).raise_for_status()
-                    seed_api.post(
-                        "torrents/addPeers", data={"hashes": info_hash, "peers": f"127.0.0.1:{receiver_peer}"}
-                    ).raise_for_status()
-                    peer_attempts += 1
-                    next_peer = time.monotonic() + 0.5
+                if not receiver.released_hashes(frozenset({info_hash})):
+                    swarm.dial(info_hash)
                 time.sleep(0.05)
             else:
                 pytest.fail(
@@ -246,7 +231,7 @@ def test_selected_pack_survives_owner_and_qb_restart_to_two_library_results_with
             json.dumps(
                 {
                     "q05_seconds_from_first_D": times,
-                    "peer_attempts": peer_attempts,
+                    "peer_attempts": swarm.dials,
                     "version": version,
                     "metadata_adds": len(adds),
                     "ipc_status_bytes": len(json.dumps(status).encode()),
