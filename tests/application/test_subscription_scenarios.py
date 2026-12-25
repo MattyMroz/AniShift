@@ -123,15 +123,12 @@ def _refused() -> TorrentClientError:
 class _Network(_SelectiveNetwork):
     def __init__(self) -> None:
         super().__init__()
-        self.refused_cancel: bool = False
         self.releasing: bool = True
         self.blocked: tuple[str, str] | None = None
         self.entered: threading.Event = threading.Event()
         self.release: threading.Event = threading.Event()
 
     def transfer_action(self, info_hash: str, action: str) -> None:
-        if action == "cancel" and self.refused_cancel:
-            raise _refused()
         if (info_hash, action) == self.blocked:
             self.blocked = None
             self.entered.set()
@@ -578,13 +575,13 @@ def test_three_attempts_on_own_transfers_each_wait_for_the_confirmed_cancel_and_
     with _running(world, _following()) as owner:
         for index, (info_hash, how) in enumerate(zip(hashes, order, strict=True), start=1):
             _reaches(owner, TargetState.ATTEMPTING)
-            world.network.refused_cancel = index == 1
+            world.network.blocked = (info_hash, "cancel") if index == 1 else None
             _fail(world, owner, info_hash, how)
             if index == 1:
                 _reaches(owner, TargetState.DUE)
                 _check(owner, "before-cancel")
                 early = len(_attempts(owner.state))
-                world.network.refused_cancel = False
+                world.network.release.set()
             _until(_failed(owner, info_hash))
             world.probe.video = True
             _check(owner, f"after-{index}")
@@ -632,6 +629,7 @@ def test_a_release_without_subtitles_is_replaced_by_the_next_ranked_one(
         _until(_failed(owner, _FIRST))
         _check(owner, "after-bare")
         _reaches(owner, TargetState.ATTEMPTING)
+        world.network.releasing = False
         _download(world, owner, _SECOND)
         _reaches(owner, TargetState.SATISFIED)
         saved: WatchState = _stored(owner, world)
@@ -2157,11 +2155,13 @@ def test_a_client_outage_is_measured_anew_after_two_hours_without_reads(
     assert [item for item in messages if "qBittorrent" in item] == [_CLIENT_SILENT]
 
 
-def _failing(monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures: int) -> list[bool]:
+def _failing(
+    monkeypatch: pytest.MonkeyPatch, world: _World, step: str, failures: int, healed: threading.Event | None = None
+) -> list[bool]:
     refused: list[bool] = []
 
     def refuse() -> None:
-        refused.append(len(refused) < failures)
+        refused.append(len(refused) < failures and (healed is None or not healed.is_set()))
         if refused[-1] and step == "disk":
             raise OSError(28, "No space left on device")
         if refused[-1] and step in {"denied", "folder"}:
@@ -2260,7 +2260,8 @@ def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_i
     messages: list[str] = _published(monkeypatch)
     monkeypatch.setattr(automation_module, "PUBLICATION_RETRY_S", 0.02, raising=False)
     monkeypatch.setattr(automation_module, "TRANSFER_BACKOFF_CEILING_S", 0.02)
-    refused: list[bool] = _failing(monkeypatch, world, step, 12)
+    healed: threading.Event = threading.Event()
+    refused: list[bool] = _failing(monkeypatch, world, step, 1000, healed)
     world.season.offered[3] = _offered(_FIRST, _SECOND)
     with _running(world, _following(policy=_impatient())) as owner:
         _reaches(owner, TargetState.ATTEMPTING)
@@ -2272,6 +2273,7 @@ def test_a_fault_of_this_computer_keeps_the_release_until_a_later_try_finishes_i
         _until(lambda: len(refused) >= 9)
         _check(owner, "while-refused")
         open_target: SubscriptionTarget = _target(owner)
+        healed.set()
         if step in {"silent", "folder"}:
             _download(world, owner, _FIRST)
         _reaches(owner, TargetState.SATISFIED)

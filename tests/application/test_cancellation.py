@@ -4,6 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application.cancellation import (
     CancellationToken,
@@ -44,18 +45,18 @@ def test_final_commit_is_serialized_with_concurrent_cancellation() -> None:
 
     def action() -> None:
         entered.set()
-        assert release.wait(timeout=1.0)
+        assert release.wait(timeout=HANG_GUARD_S)
 
     commit_thread = threading.Thread(target=lambda: committed.append(token.commit_if_active(action)))
     commit_thread.start()
-    assert entered.wait(timeout=1.0)
+    assert entered.wait(timeout=HANG_GUARD_S)
     cancel_thread = threading.Thread(target=token.cancel)
     cancel_thread.start()
     cancel_thread.join(timeout=0.01)
     assert cancel_thread.is_alive() is True
     release.set()
-    commit_thread.join(timeout=1.0)
-    cancel_thread.join(timeout=1.0)
+    commit_thread.join(timeout=HANG_GUARD_S)
+    cancel_thread.join(timeout=HANG_GUARD_S)
 
     assert committed == [True]
     assert token.is_cancelled() is True

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import DATA_DIR
+from conftest import BASE_PYTHON, DATA_DIR
 
 from anishift.application.cancellation import CancellationToken, NeverCancelledToken
 from anishift.errors import ErrorCode, UnsupportedMediaError
@@ -197,14 +196,14 @@ class _CancelsAfterFirstPoll:
 
 
 def test_subprocess_runner_terminates_on_cancel() -> None:
-    command = (sys.executable, "-c", "import time; time.sleep(5)")
+    command = (BASE_PYTHON, "-c", "import time; time.sleep(5)")
     with pytest.raises(ProcessExecutionError) as raised:
         SubprocessRunner().run(command, cancel=_CancelsAfterFirstPoll(), timeout_s=2.0)
     assert raised.value.reason is ProcessFailureReason.CANCELLED
 
 
 def test_subprocess_runner_terminates_on_timeout() -> None:
-    command = (sys.executable, "-c", "import time; time.sleep(5)")
+    command = (BASE_PYTHON, "-c", "import time; time.sleep(5)")
     with pytest.raises(ProcessExecutionError) as raised:
         SubprocessRunner().run(command, cancel=NeverCancelledToken(), timeout_s=0.01)
     assert raised.value.reason is ProcessFailureReason.TIMED_OUT

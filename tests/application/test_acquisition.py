@@ -13,6 +13,7 @@ from typing import Any, Final, cast
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 from fakes import FakeEpisodeCatalogue
 from pydantic import ValidationError
 from test_episode_search import controlled, empty_response, search_service
@@ -160,7 +161,7 @@ class _TitleCatalog:
     def season_titles(self, season: BroadcastSeason) -> tuple[SeasonTitle, ...]:
         self.seasons_asked.append(season)
         self.season_entered.set()
-        assert self.season_released.wait(10)
+        assert self.season_released.wait(HANG_GUARD_S)
         if self.season_fails:
             raise TitleCatalogError(
                 context=ErrorContext(code=ErrorCode.TITLE_CATALOG_FAILED, message="AniList rejected the request")
@@ -809,7 +810,7 @@ def test_season_titles_two_callers_at_once_share_one_read(
     class Watched(Future[tuple[SeasonTitle, ...]]):
         def result(self, timeout: float | None = None) -> tuple[SeasonTitle, ...]:
             waiting.set()
-            return super().result(10)
+            return super().result(HANG_GUARD_S)
 
     monkeypatch.setattr(acquisition_module, "Future", Watched)
     titles: _TitleCatalog = _TitleCatalog()
@@ -819,11 +820,11 @@ def test_season_titles_two_callers_at_once_share_one_read(
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         leader: Future[tuple[SeasonTitle, ...]] = pool.submit(service.season_titles, _WINTER)
-        assert titles.season_entered.wait(10)
+        assert titles.season_entered.wait(HANG_GUARD_S)
         follower: Future[tuple[SeasonTitle, ...]] = pool.submit(service.season_titles, _WINTER)
-        assert waiting.wait(10)
+        assert waiting.wait(HANG_GUARD_S)
         titles.season_released.set()
-        problems: list[BaseException | None] = [leader.exception(10), follower.exception(10)]
+        problems: list[BaseException | None] = [leader.exception(HANG_GUARD_S), follower.exception(HANG_GUARD_S)]
 
     assert titles.seasons_asked == [_WINTER]
     if fails:

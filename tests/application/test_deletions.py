@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from test_automation import _await, _real_service, _request, _serving
 from test_subscription_scenarios import _published
 
@@ -84,7 +85,7 @@ def _owned(
         yield owner
     finally:
         owner.request_shutdown()
-        thread.join(20)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -218,7 +219,7 @@ def test_commands_are_answered_while_a_slow_bin_holds_every_running_deletion(tmp
     recycle: Callable[..., RecycleResult] = _bin(tmp_path)
 
     def held(path: Path, identity: _Identity) -> RecycleResult:
-        assert release.wait(20)
+        assert release.wait(HANG_GUARD_S)
         return recycle(path, identity)
 
     with _owned(tmp_path, held) as owner:
@@ -229,11 +230,11 @@ def test_commands_are_answered_while_a_slow_bin_holds_every_running_deletion(tmp
         pressing: threading.Thread = threading.Thread(target=press)
         pressing.start()
         try:
-            pressing.join(10)
+            pressing.join(HANG_GUARD_S)
             assert [answer.ok for answer in answers] == [True] * len(stems)
         finally:
             release.set()
-            pressing.join(20)
+            pressing.join(HANG_GUARD_S)
         assert _await(lambda: not owner._deleting)
         assert not list((tmp_path / "ready").iterdir())
 
@@ -273,12 +274,12 @@ def test_fast_repeated_del_recycles_every_set_while_downloads_and_the_folder_kee
             for thread in presses:
                 thread.start()
             for thread in presses:
-                thread.join(20)
+                thread.join(HANG_GUARD_S)
             assert {stem: answer.reason for stem, answer in answers.items()} == dict.fromkeys(stems, "")
             assert _await(lambda: not owner._deleting)
         finally:
             stopped.set()
-            background.join(20)
+            background.join(HANG_GUARD_S)
         assert [(item["problem"], item["remaining"]) for item in _entries(owner)] == [(None, 0)] * len(stems)
         assert not list((tmp_path / folder).iterdir())
 
@@ -396,7 +397,7 @@ def test_deletions_that_stop_without_a_panel_are_told_in_one_notification(
         _episode(tmp_path / "ready", stem)
 
     def refuse(_path: Path, _identity: _Identity) -> RecycleResult:
-        assert release.wait(20)
+        assert release.wait(HANG_GUARD_S)
         return RecycleResult("refused", "recycle_refused")
 
     with _owned(tmp_path, refuse) as owner:

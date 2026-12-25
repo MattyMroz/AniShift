@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Final, cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from rich.text import Text
 from test_anime_episodes import _searching_panel
 
@@ -73,7 +74,7 @@ def test_observe_loss_keeps_open_offer(tmp_path: Path, monkeypatch: pytest.Monke
         observed: ResidentSession | None = panel._session
         assert observed is not None
         observed.close()
-        deadline: float = monotonic() + 5
+        deadline: float = monotonic() + HANG_GUARD_S
         while (panel._session is observed or not panel._connected) and monotonic() < deadline:
             time.sleep(0.01)
         assert panel._session is not observed
@@ -93,7 +94,7 @@ def test_catalog_session_closed_expires_offer(tmp_path: Path) -> None:
     with _searching_panel(tmp_path) as (controller, _panel, session, _release, _owner):
         session.interrupt_reads()
         controller.refresh_offer()
-        deadline: float = monotonic() + 5
+        deadline: float = monotonic() + HANG_GUARD_S
         while controller._screen is not _Screen.PROBLEM and monotonic() < deadline:
             time.sleep(0.01)
         assert "Oferta wygasła — otwórz ponownie" in controller.render(80, 24).plain
@@ -113,7 +114,7 @@ def _cancel_row(controller: StateController) -> None:
     controller.handle_key("delete")
     for thread in threading.enumerate():
         if thread.name == "anishift-processing-cancel" and thread not in known:
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
     controller._cancelled.clear()
 
 
@@ -222,7 +223,7 @@ def test_processing_renders_named_owner_download_states_without_invented_measure
         assert calls == [("transfer", {"info_hash": "hash", "action": "cancel"})]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -265,7 +266,7 @@ def test_processing_toggles_one_download_with_w(
         assert calls == [("transfer", {"info_hash": "hash", "action": action})]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 _BLUE_BOX: Final[dict[str, object]] = {
@@ -316,7 +317,7 @@ def test_processing_names_a_keyed_row_after_its_entry_and_episode_and_another_af
         assert "Kiss" not in frame
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_processing_asks_once_for_the_episode_titles_of_each_keyed_entry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -343,7 +344,7 @@ def test_processing_asks_once_for_the_episode_titles_of_each_keyed_entry(monkeyp
         assert asked == [[7], []]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -403,7 +404,7 @@ def test_processing_tells_a_download_the_owner_has_not_started_from_a_stopped_on
         assert calls == ([] if command is None else [("transfer", {"info_hash": "hash", "action": command})])
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -450,7 +451,7 @@ def test_processing_only_allows_cancel_for_metadata_and_client_errors(
         assert calls == [("transfer", {"info_hash": "hash", "action": "cancel"})]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_metadata_stop_refusal_has_a_polish_explanation() -> None:
@@ -488,7 +489,7 @@ def test_processing_labels_predecessor_wait_without_attention_warning(monkeypatc
         assert "Do sprawdzenia" not in frame
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _failed_row(group_id: str, **fields: object) -> dict[str, object]:
@@ -570,7 +571,7 @@ def test_processing_names_the_failed_step_and_reason_under_the_cursor(
         assert "Błąd w kroku" not in moved
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_processing_names_the_failed_step_of_the_row_under_the_mouse(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -590,7 +591,7 @@ def test_processing_names_the_failed_step_of_the_row_under_the_mouse(monkeypatch
         assert line not in controller.render(100, 24, hovered=1).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_download_handoff_keeps_selection_until_real_task_start_and_removes_finished_material(
@@ -653,7 +654,7 @@ def test_download_handoff_keeps_selection_until_real_task_start_and_removes_fini
         assert len(calls) == 2
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("request_state", ["accepted", "running"])
@@ -708,7 +709,7 @@ def test_local_admitted_material_is_preparing_before_progress_restore_and_first_
         assert controller._processing_rows() == []
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_download_clock_tracks_observed_activity_freezes_and_drops_removed_materials(
@@ -763,7 +764,7 @@ def test_download_clock_tracks_observed_activity_freezes_and_drops_removed_mater
         assert controller._download_timers == {}
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("columns", [80, 120])
@@ -811,7 +812,7 @@ def test_live_new_admission_starts_zero_and_reconnect_preserves_last_display_val
         assert ("37%" if stage == "download" else "  0%") in controller.render(columns, 24).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("stage", ["processing", "downloaded"])
@@ -857,7 +858,7 @@ def test_global_pause_marks_only_automatic_processing_as_held(
         assert ("Przygotowanie" in frame) is not automatic
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("columns", [80, 120])
@@ -915,7 +916,7 @@ def test_download_numeric_display_retains_samples_and_freezes_until_verified_res
         assert " |   0% | 00:00:00.000" in receive()
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_reconnected_task_keeps_verified_percentage_and_elapsed_for_the_same_preview(
@@ -952,7 +953,7 @@ def test_reconnected_task_keeps_verified_percentage_and_elapsed_for_the_same_pre
         assert "42% | 00:00:07.000" in controller.render(120, 24).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_replayed_start_displays_zero_without_claiming_a_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1037,7 +1038,7 @@ def test_processing_hides_uncertain_downloads_and_handoffs_without_changing_live
         assert all(item["acquisition_state"] == "uncertain" for item in hidden)
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -1072,7 +1073,7 @@ def test_processing_footer_names_the_explicit_owner_action_and_current_pause_sta
         assert calls == [("set_auto", {"enabled": not snapshot["auto_enabled"]})]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(("columns", "rows"), [(80, 24), (120, 40)])
@@ -1177,7 +1178,7 @@ def test_processing_only_shows_live_material_bars_from_a_mixed_legacy_snapshot( 
         assert len(calls) == 1
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("state", ["accepted", "paused", "failed", "partial", "cancelled", "succeeded", "running"])
@@ -1210,7 +1211,7 @@ def test_processing_requires_live_request_and_distinguishes_preparing_from_start
         assert ("%" in frame) is (state in {"accepted", "running"})
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.integration
@@ -1263,7 +1264,7 @@ def test_reopened_state_restores_progress_and_keeps_settings_available_without_r
     controller: StateController = StateController(session, refreshed.set)
     controller.show_processing()
     try:
-        deadline: float = time.monotonic() + 5.0
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while "37%" not in controller.render(120, 35).plain and time.monotonic() < deadline:
             refreshed.wait(0.05)
             refreshed.clear()
@@ -1289,7 +1290,7 @@ def test_reopened_state_restores_progress_and_keeps_settings_available_without_r
         controller.close()
         session.close()
         server.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
     assert not controller._thread.is_alive()
 
 
@@ -1357,7 +1358,7 @@ def test_new_progress_preview_discards_old_percentage_and_uses_only_source_label
         assert calls == before
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("connected_client", [False, True])
@@ -1412,7 +1413,7 @@ def test_processing_excludes_saved_downloads_regardless_of_client_measurement(
     controller: StateController = StateController(session, refreshed.set)
     controller.show_processing()
     try:
-        deadline: float = time.monotonic() + 5
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not controller._connected and time.monotonic() < deadline:
             refreshed.wait(0.05)
             refreshed.clear()
@@ -1440,7 +1441,7 @@ def test_processing_excludes_saved_downloads_regardless_of_client_measurement(
         controller.close()
         session.close()
         server.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _row(subscription_id: str, title: str, *, aired: int = 1, paused: bool = False) -> SubscriptionRow:
@@ -1583,7 +1584,7 @@ def test_library_details_refresh_preserves_selection_without_reopening_or_discon
         assert any("\u276f" in line and "Episode 10" in line for line in controller.render(120, 35).plain.splitlines())
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("tab", [state_module._Tab.PROGRESS, state_module._Tab.FILES])
@@ -1630,7 +1631,7 @@ def test_deletion_operations_are_not_selectable_materials(monkeypatch: pytest.Mo
         assert calls == []
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("context", ["empty", "library", "deletion", "uncertain", "healthy"])
@@ -1705,7 +1706,7 @@ def test_library_never_mentions_or_retries_a_relocation_whatever_its_history(
         assert "P ponów pozostałe pliki" not in frames
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_merged_library_is_naturally_ordered_and_preserves_missing_selection(
@@ -1732,7 +1733,7 @@ def test_merged_library_is_naturally_ordered_and_preserves_missing_selection(
         assert "Episode 3" in controller.render(80, 24).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -1752,7 +1753,7 @@ def test_library_details_keep_provenance_without_missing_result_header(
         assert state_texts.LIBRARY_PROBLEMS["library_result_missing"] not in frame
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_library_deletion_snapshot_removes_ghost_and_restore_returns_material(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1824,11 +1825,11 @@ def test_library_deletion_snapshot_removes_ghost_and_restore_returns_material(mo
         assert "Episode B" in controller.render(80, 24).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _await_state_action(controller: StateController) -> None:
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._busy and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not controller._busy
@@ -1925,7 +1926,7 @@ def test_subscription_refusals_translate_machine_reasons(reason: str, text: str)
 
 
 def _await(condition: Callable[[], bool], refreshed: threading.Event) -> None:
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while not condition() and time.monotonic() < deadline:
         refreshed.wait(0.05)
         refreshed.clear()
@@ -1961,7 +1962,7 @@ def test_a_panel_notice_disappears_once_the_resident_state_moves_on(tmp_path: Pa
         controller.close()
         session.close()
         server.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_notification_refusal_is_visible_across_unrelated_panel_refreshes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2046,7 +2047,7 @@ def test_library_return_keeps_identity_and_detached_scroll_after_an_inactive_ref
         assert "\u276f Episode 38" in controller.render(80, 24).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_history_does_not_address_hidden_processing_rows_or_drop_a_search_during_loading(
@@ -2093,7 +2094,7 @@ def test_history_does_not_address_hidden_processing_rows_or_drop_a_search_during
         assert controller._history_query == "Book"
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -2118,7 +2119,7 @@ def test_compact_panel_keeps_heading_and_tabs_without_blank_lines(monkeypatch: p
         assert spaced[2].strip() == lines[1].strip()
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("columns", [80, 100, 120])
@@ -2166,7 +2167,7 @@ def test_processing_aligns_bars_and_percentages_of_downloads_and_processing(
         assert len({line.index(" | ") for line in lines}) == 1
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _processing_lines(monkeypatch: pytest.MonkeyPatch, columns: int, downloads: tuple[str, ...]) -> list[str]:
@@ -2203,7 +2204,7 @@ def _processing_lines(monkeypatch: pytest.MonkeyPatch, columns: int, downloads: 
         return [line.rstrip() for line in controller.render(columns, 30).plain.splitlines() if "%" in line]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("columns", [80, 120, 200])
@@ -2235,7 +2236,7 @@ def test_processing_rows_with_different_state_words_start_names_in_one_column(
         lines: list[str] = [line for line in controller.render(columns, 30).plain.splitlines() if "%" in line]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
     words: tuple[str, ...] = ("Błąd przetwarzania", "Brak napisów", "Nagrywanie")
     rows: dict[str, str] = {word: next(line for line in lines if word in line) for word in words}
@@ -2336,7 +2337,7 @@ def test_processing_preserves_selected_identity_when_material_counts_change(
         assert calls == [("cancel", {"run_id": "run-1"})]
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(("columns", "rows"), [(120, 40), (80, 24), (80, 8)])
@@ -2377,7 +2378,7 @@ def test_each_panel_tab_retains_contextual_actions_and_owner_counts_at_feasible_
             assert "Title" in frame
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _rendered_transfers(tmp_path: Path, snapshot: dict[str, object]) -> str:
@@ -2392,7 +2393,7 @@ def _rendered_transfers(tmp_path: Path, snapshot: dict[str, object]) -> str:
     controller: StateController = StateController(session, refreshed.set)
     controller.show_processing()
     try:
-        deadline: float = time.monotonic() + 5.0
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not controller._connected and time.monotonic() < deadline:
             refreshed.wait(0.05)
             refreshed.clear()
@@ -2402,7 +2403,7 @@ def _rendered_transfers(tmp_path: Path, snapshot: dict[str, object]) -> str:
         controller.close()
         session.close()
         server.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("problem", ["The download destination could not be read", "Something took a name", "Refused"])
@@ -2522,9 +2523,9 @@ def test_a_real_panel_closes_itself_when_the_resident_announces_its_end(
     closed: bool = False
     exits: int = 0
     try:
-        assert attached.wait(5.0)
+        assert attached.wait(HANG_GUARD_S)
         assert renderers[0].exits == 0
-        deadline: float = monotonic() + 10.0
+        deadline: float = monotonic() + HANG_GUARD_S
         while panel.is_alive() and monotonic() < deadline:
             server.broadcast({"event": "state_changed", "payload": {**snapshot, "shutting_down": True}}, False)
             panel.join(0.2)
@@ -2532,7 +2533,7 @@ def test_a_real_panel_closes_itself_when_the_resident_announces_its_end(
         exits = renderers[0].exits
     finally:
         renderers[0].exit()
-        panel.join(5.0)
+        panel.join(HANG_GUARD_S)
         session.close()
         server.close()
 
@@ -2683,7 +2684,7 @@ def test_every_list_tab_pins_heading_and_keys_and_centers_its_content(
         assert abs(left - right) <= 1
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize(
@@ -2725,11 +2726,11 @@ def test_lost_observation_drops_the_panel_connections_before_reconnecting(
 
     controller: StateController = StateController(cast("ResidentSession", Session()), lambda: None)
     try:
-        deadline: float = monotonic() + 5
+        deadline: float = monotonic() + HANG_GUARD_S
         while len(observed) < 3 and monotonic() < deadline:
             time.sleep(0.01)
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
     assert len(observed) >= 3
     assert observed[1:3] == ([1, 2] if lost else [0, 0])

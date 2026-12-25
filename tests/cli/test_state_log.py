@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from conftest import HANG_GUARD_S
 from rich.cells import cell_len
 from rich.text import Text
 from test_panel_keys import _FIXTURES, _Probe
@@ -20,7 +21,6 @@ from anishift.cli.interactive.state_log import LogTail
 
 pytestmark = pytest.mark.unit
 
-_WAIT_S: Final[float] = 5.0
 
 _COLUMNS: Final[int] = 140
 
@@ -60,7 +60,7 @@ def _append(path: Path, *messages: str) -> None:
 
 
 def _until(condition: Callable[[], bool]) -> None:
-    deadline: float = time.monotonic() + _WAIT_S
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.01)
@@ -89,7 +89,7 @@ def build(monkeypatch: pytest.MonkeyPatch, log: Path) -> Iterator[Callable[[str]
     yield make
     for panel in built:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def _opened(probe: _Probe, *, text: str = "") -> str:
@@ -355,7 +355,7 @@ def test_new_entries_appear_in_the_open_log_by_themselves(build: Callable[[str],
     changed.clear()
 
     _append(log, "Second entry")
-    assert changed.wait(_WAIT_S)
+    assert changed.wait(HANG_GUARD_S)
     _until(lambda: "Second entry" in probe.panel.render(_COLUMNS, 30).plain)
 
     frame: list[str] = probe.panel.render(_COLUMNS, 30).plain.splitlines()

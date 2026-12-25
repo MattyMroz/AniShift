@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from rich.text import Text
 
 from anishift.application import (
@@ -162,7 +163,7 @@ def _settle(application: interactive_app._InteractiveApplication) -> None:
     worker: threading.Thread | None = application._worker
     if worker is None:
         return
-    worker.join(timeout=5)
+    worker.join(timeout=HANG_GUARD_S)
     assert not worker.is_alive()
 
 
@@ -272,7 +273,7 @@ def test_interrupting_a_batch_cancels_its_run_and_exits_cancelled(monkeypatch: p
         del service, plan
         sink.emit(RunEvent(run_id="run-1", sequence=1, kind=RunEventKind.RUN_STARTED))
         running.set()
-        assert release.wait(timeout=5)
+        assert release.wait(timeout=HANG_GUARD_S)
         return _result(GroupStatus.CANCELLED)
 
     monkeypatch.setattr(interactive_app, "prepare_auto_run", _accept([]))
@@ -287,7 +288,7 @@ def test_interrupting_a_batch_cancels_its_run_and_exits_cancelled(monkeypatch: p
     renderer: _Renderer = made[0]
 
     application._start_auto()
-    assert running.wait(timeout=5)
+    assert running.wait(timeout=HANG_GUARD_S)
     application._handle_key("interrupt")
     release.set()
     _settle(application)

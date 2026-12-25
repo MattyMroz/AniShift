@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from test_automation import _MOMENT, _await, _request
 from test_library_undo import _parking, _restore_parked
 from test_notification import _attention, _Narration, narration  # noqa: F401
@@ -511,7 +512,7 @@ def test_ctrl_z_orders_the_cancelled_release_again_once_the_cancellation_has_end
         _started(world, _FIRST)
         world.network.blocked = (_FIRST, "cancel")
         _cancel(owner, _FIRST, "del")
-        assert world.network.entered.wait(10)
+        assert world.network.entered.wait(HANG_GUARD_S)
         assert _undo(owner, "early").reason == "undo_cancelling"
         world.network.release.set()
         _until(_failed(owner, _FIRST))

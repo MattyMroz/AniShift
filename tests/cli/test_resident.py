@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from typing import Any, Final, cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from typer.testing import CliRunner
 
 import anishift.application as application_module
@@ -59,7 +60,7 @@ from anishift.platform.local_control import (
 from anishift.platform.process_lock import ProcessLock
 from anishift.services.torrents.errors import TorrentClientError
 
-_TIMEOUT_S: Final[float] = 15.0
+_TIMEOUT_S: Final[float] = HANG_GUARD_S
 _CLOSE_REFUSED: Final[str] = "The private torrent client did not finish shutting down"
 
 _WATCH_STUCK: Final[str] = "The workspace watcher did not finish closing"
@@ -744,7 +745,7 @@ def test_two_racing_residents_leave_exactly_one_owner(tmp_path: Path) -> None:
         for child in children:
             if child.poll() is None:
                 child.kill()
-                child.wait(timeout=10)
+                child.wait(timeout=HANG_GUARD_S)
 
     codes: list[int] = [int((tmp_path / f"code-{index}").read_text(encoding="utf-8")) for index in range(2)]
     assert sorted(codes) == sorted((EXIT_SUCCESS, EXIT_REFUSED))
@@ -784,7 +785,7 @@ def test_spawning_a_resident_detaches_it_from_this_process(monkeypatch: pytest.M
 
 
 def _awaited_client(state_dir: Path) -> ControlClient | None:
-    deadline: float = time.monotonic() + 30.0
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while time.monotonic() < deadline:
         client: ControlClient | None = connect(state_dir)
         if client is not None:

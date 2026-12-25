@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
@@ -78,7 +79,7 @@ class _Owner:
     def find_titles(self, query: str) -> tuple[TitleCandidate, ...]:
         self.searches.append(query)
         self.entered.set()
-        assert self.release.wait(5)
+        assert self.release.wait(HANG_GUARD_S)
         if self.failure:
             raise self.failure
         return self.titles
@@ -115,9 +116,9 @@ def _controller(owner: _Owner) -> AnimeController:
 def _settle(controller: AnimeController) -> None:
     worker: threading.Thread | None = controller._worker
     if worker is not None:
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
         assert not worker.is_alive()
-    deadline: float = monotonic() + 5
+    deadline: float = monotonic() + HANG_GUARD_S
     while controller._batch_running and monotonic() < deadline:
         threading.Event().wait(0.005)
     assert not controller._batch_running
@@ -166,7 +167,7 @@ def test_query_and_its_search_show_the_classic_heading_without_a_context_line(wi
     assert not "".join(lines[: field - 2]).strip()
     assert not lines[field - 1].strip()
     controller.handle_key("enter")
-    assert owner.entered.wait(5)
+    assert owner.entered.wait(HANG_GUARD_S)
     painted: Text = controller.render(width, 24)
     start: int = painted.plain.index("Szukam tytułu…")
     assert any(span.style == "brand_accent" and span.start <= start < span.end for span in painted.spans)
@@ -297,13 +298,13 @@ def test_escape_during_the_search_discards_a_late_result() -> None:
         controller.handle_key(key)
     worker: threading.Thread | None = controller._worker
     try:
-        assert owner.entered.wait(5)
+        assert owner.entered.wait(HANG_GUARD_S)
         assert str(controller._screen) == "busy"
         controller.handle_key("escape")
     finally:
         owner.release.set()
         assert worker is not None
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
     assert controller._screen is _Screen.QUERY
     assert not controller._candidates
 
@@ -485,7 +486,7 @@ def test_application_tab_cancels_pending_search_and_returns_to_an_idle_draft(
     try:
         for key in ("left", "left", "text:slime", "enter"):
             panel.handle_key(key)
-        assert owner.entered.wait(5)
+        assert owner.entered.wait(HANG_GUARD_S)
         worker = anime._worker
         panel.handle_key(leave)
         panel.handle_key(back)
@@ -494,7 +495,7 @@ def test_application_tab_cancels_pending_search_and_returns_to_an_idle_draft(
         assert not anime.input_focused
         owner.release.set()
         assert worker is not None
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
         assert not worker.is_alive()
         assert panel.render(80, 24).plain == before
         panel.handle_key("enter")
@@ -503,9 +504,9 @@ def test_application_tab_cancels_pending_search_and_returns_to_an_idle_draft(
     finally:
         owner.release.set()
         if worker is not None:
-            worker.join(5)
+            worker.join(HANG_GUARD_S)
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_correlated_results_clear_each_mark_once_and_survive_navigation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -519,7 +520,7 @@ def test_correlated_results_clear_each_mark_once_and_survive_navigation(monkeypa
 
     def download(keys: tuple[EpisodeKey, ...], *, command_id: str, bluray: bool = False) -> EpisodeBatch:
         entered.set()
-        assert released.wait(5)
+        assert released.wait(HANG_GUARD_S)
         return EpisodeBatch(
             command_id,
             "owner",
@@ -535,7 +536,7 @@ def test_correlated_results_clear_each_mark_once_and_survive_navigation(monkeypa
     monkeypatch.setattr(owner, "episode_download", download)
     controller.handle_key("text:d")
     try:
-        assert entered.wait(5)
+        assert entered.wait(HANG_GUARD_S)
         batch: EpisodeBatch | None = controller._pending_batch
         assert batch is not None
         payload: dict[str, object] = {
@@ -579,7 +580,7 @@ def test_panel_query_requires_focus_and_preserves_text_across_tabs(
         assert all(Text(line).cell_len <= size[0] for line in frame.splitlines())
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_live_app_mouse_routes_unicode_text_selection_and_copy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -624,7 +625,7 @@ def test_live_app_mouse_routes_unicode_text_selection_and_copy(monkeypatch: pyte
         assert anime._view.selection is None
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_typing_on_the_fresh_search_field_writes_every_letter_without_toggling_automation(
@@ -651,14 +652,14 @@ def test_typing_on_the_fresh_search_field_writes_every_letter_without_toggling_a
         assert not anime.input_focused
         for letter in "Overlord":
             panel.handle_key(f"text:{letter}")
-        deadline: float = monotonic() + 5
+        deadline: float = monotonic() + HANG_GUARD_S
         while panel._busy and monotonic() < deadline:
             threading.Event().wait(0.005)
         assert anime._query == "Overlord"
         assert calls == []
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
         session.close()
 
 
@@ -684,13 +685,13 @@ def test_global_resume_in_anime_uses_owner_without_download(monkeypatch: pytest.
     try:
         for key in ("tab:0", "text:o"):
             panel.handle_key(key)
-        deadline: float = monotonic() + 5
+        deadline: float = monotonic() + HANG_GUARD_S
         while panel._busy and monotonic() < deadline:
             threading.Event().wait(0.005)
         assert calls == ["set_auto"]
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
         session.close()
 
 
@@ -711,7 +712,7 @@ def test_a_right_click_pastes_the_clipboard_into_the_anime_search(monkeypatch: p
         assert anime._query == "Oshi no Ko!"
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_a_right_click_outside_a_text_field_never_reads_the_clipboard(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -730,7 +731,7 @@ def test_a_right_click_outside_a_text_field_never_reads_the_clipboard(monkeypatc
         _right_press(application)
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def _search_application(
@@ -787,7 +788,7 @@ def test_a_click_on_the_line_of_the_empty_search_field_focuses_it_and_shows_the_
         assert _block_caret(focused) == (row, prompt + 2)
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_a_click_inside_the_search_text_puts_the_caret_before_the_clicked_character(
@@ -812,7 +813,7 @@ def test_a_click_inside_the_search_text_puts_the_caret_before_the_clicked_charac
         assert anime._query_input.text == "slime"
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_a_loading_line_off_the_search_is_azure_like_the_search_one() -> None:

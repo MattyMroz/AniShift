@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from conftest import requires_binaries
-from episode_download_support import Catalog, make_pack, private_client, resident, wait_for
+from episode_download_support import FLOW_S, Catalog, Swarm, make_pack, private_client, resident, wait_for
 
 from anishift.application import automation as automation_module
 from anishift.application import watch as watch_module
@@ -88,20 +88,9 @@ def _subscribed(root: Path) -> WatchStateStore:
     return store
 
 
-def _seed(seed: ManagedQBittorrent, api: httpx.Client, root: Path, torrents: tuple[bytes, ...]) -> None:
+def _seed(seed: ManagedQBittorrent, swarm: Swarm, torrents: Mapping[str, bytes]) -> None:
     seed.set_preferences({"max_ratio": -1, "max_seeding_time": -1, "max_inactive_seeding_time": -1})
-    for torrent in torrents:
-        api.post(
-            "torrents/add",
-            files={"torrents": ("fixture.torrent", torrent)},
-            data={
-                "savepath": str(root),
-                "category": "AniShift",
-                "stopped": "false",
-                "autoTMM": "false",
-                "contentLayout": "Original",
-            },
-        ).raise_for_status()
+    swarm.share(torrents)
 
     def seeding() -> bool:
         entries = seed.torrents("AniShift")
@@ -112,17 +101,14 @@ def _seed(seed: ManagedQBittorrent, api: httpx.Client, root: Path, torrents: tup
     wait_for(seeding, "local seeder")
 
 
-def _follow(  # noqa: PLR0913, PLR0917
+def _follow(
     owner: AutomationOwner,
     receiver: ManagedQBittorrent,
-    apis: tuple[httpx.Client, httpx.Client],
-    peers: tuple[int, int],
+    swarm: Swarm,
     done: Callable[[WatchState], bool],
     priorities: list[list[int]],
 ) -> None:
-    api, seed_api = apis
-    deadline: float = time.monotonic() + 150
-    next_peer: float = 0.0
+    deadline: float = time.monotonic() + FLOW_S
     while time.monotonic() < deadline:
         if done(owner.state):
             return
@@ -139,17 +125,9 @@ def _follow(  # noqa: PLR0913, PLR0917
                 continue
             if files:
                 priorities.append([item.priority for item in files])
-            if time.monotonic() >= next_peer:
-                api.post(
-                    "torrents/addPeers", data={"hashes": transfer.info_hash, "peers": f"127.0.0.1:{peers[0]}"}
-                ).raise_for_status()
-                seed_api.post(
-                    "torrents/addPeers", data={"hashes": transfer.info_hash, "peers": f"127.0.0.1:{peers[1]}"}
-                ).raise_for_status()
-        if time.monotonic() >= next_peer:
-            next_peer = time.monotonic() + 0.5
+            swarm.dial(transfer.info_hash)
         time.sleep(0.05)
-    pytest.fail(json.dumps({"state": str(owner.state), "receiver": api.get("torrents/info").json()}))
+    pytest.fail(json.dumps({"state": str(owner.state), "receiver": str(listed), "dials": swarm.dials}))
 
 
 def _finished(state: WatchState) -> bool:
@@ -204,21 +182,22 @@ def test_a_due_target_downloads_its_release_across_a_lost_start_and_an_owner_res
     catalog: _AiredCatalog = _AiredCatalog(info_hash)
     store: WatchStateStore = _subscribed(tmp_path)
     with (
-        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, peer),
+        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, _peer),
         private_client(tmp_path / "receiver", monkeypatch, receiver_requests) as (receiver, api, receiver_peer),
     ):
-        _seed(seed, seed_api, tmp_path / "seed-data", (torrent,))
+        swarm: Swarm = Swarm(api, seed_api, receiver_peer, tmp_path / "seed-data")
+        _seed(seed, swarm, {info_hash: torrent})
         seed.set_preferences({"up_limit": 1024})
-        links: tuple[tuple[httpx.Client, httpx.Client], tuple[int, int]] = ((api, seed_api), (peer, receiver_peer))
+
         with resident(tmp_path, receiver, catalog, DefaultMediaProbe()) as (owner, _service, _client):
-            _follow(owner, receiver, *links, _started, priorities)
+            _follow(owner, receiver, swarm, _started, priorities)
             api.post("torrents/stop", data={"hashes": info_hash}).raise_for_status()
             wait_for(lambda: receiver.torrents("AniShift")[0].state == "stoppedDL", "lost start")
             wait_for(lambda: receiver.torrents("AniShift")[0].state != "stoppedDL", "repeated start")
             assert not owner.state.ready_groups
         seed.set_preferences({"up_limit": 0})
         with resident(tmp_path, receiver, catalog, DefaultMediaProbe()) as (owner, _service, client):
-            _follow(owner, receiver, *links, _finished, priorities)
+            _follow(owner, receiver, swarm, _finished, priorities)
             final: WatchState = owner.state
             listed: Mapping[str, object] = client.call("subscriptions_list")
 
@@ -254,21 +233,22 @@ def test_a_release_without_video_is_rejected_cancelled_and_replaced_by_the_next_
     store: WatchStateStore = _subscribed(tmp_path)
     workspace: Path = tmp_path / "workspace"
     with (
-        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, peer),
+        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, _peer),
         private_client(tmp_path / "receiver", monkeypatch, receiver_requests) as (receiver, api, receiver_peer),
     ):
-        _seed(seed, seed_api, tmp_path / "seed-data", (bad, good))
-        links: tuple[tuple[httpx.Client, httpx.Client], tuple[int, int]] = ((api, seed_api), (peer, receiver_peer))
+        swarm: Swarm = Swarm(api, seed_api, receiver_peer, tmp_path / "seed-data")
+        _seed(seed, swarm, {bad_hash: bad, good_hash: good})
+
         with resident(tmp_path, receiver, catalog, DefaultMediaProbe()) as (owner, _service, client):
 
             def cancelled(state: WatchState) -> bool:
                 target: SubscriptionTarget = state.subscriptions[0].targets[0]
                 return target.state is TargetState.DUE and target.attempts == 1 and not receiver.torrents("AniShift")
 
-            _follow(owner, receiver, *links, cancelled, priorities)
+            _follow(owner, receiver, swarm, cancelled, priorities)
             assert not list(workspace.glob("*.mkv"))
             client.call("subscription_check", {"subscription_id": "neko"}, command_id="check-again")
-            _follow(owner, receiver, *links, _finished, priorities)
+            _follow(owner, receiver, swarm, _finished, priorities)
             final: WatchState = owner.state
 
     assert _adds(receiver_requests) == [bad_hash, good_hash]
@@ -301,18 +281,19 @@ def test_a_pack_revealed_by_metadata_is_cancelled_before_content_without_spendin
     catalog: _AiredCatalog = _AiredCatalog(info_hash)
     _subscribed(tmp_path)
     with (
-        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, peer),
+        private_client(tmp_path / "seed", monkeypatch, seed_requests) as (seed, seed_api, _peer),
         private_client(tmp_path / "receiver", monkeypatch, receiver_requests) as (receiver, api, receiver_peer),
     ):
-        _seed(seed, seed_api, tmp_path / "seed-data", (torrent,))
-        links: tuple[tuple[httpx.Client, httpx.Client], tuple[int, int]] = ((api, seed_api), (peer, receiver_peer))
+        swarm: Swarm = Swarm(api, seed_api, receiver_peer, tmp_path / "seed-data")
+        _seed(seed, swarm, {info_hash: torrent})
+
         with resident(tmp_path, receiver, catalog, DefaultMediaProbe()) as (owner, _service, _client):
 
             def stopped(state: WatchState) -> bool:
                 target: SubscriptionTarget = state.subscriptions[0].targets[0]
                 return target.reason == "pack" and not receiver.torrents("AniShift")
 
-            _follow(owner, receiver, *links, stopped, priorities)
+            _follow(owner, receiver, swarm, stopped, priorities)
             final: WatchState = owner.state
 
     assert _adds(receiver_requests) == [info_hash]

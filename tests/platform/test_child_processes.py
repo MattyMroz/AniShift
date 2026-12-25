@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.platform.qbittorrent_process import _process_identity
 
@@ -50,8 +51,8 @@ time.sleep(30)
         children = json.loads(receipt)
         assert all(_process_identity(pid) is not None for pid in children)
         parent.terminate()
-        parent.wait(timeout=5)
-        deadline: float = time.monotonic() + 5.0
+        parent.wait(timeout=HANG_GUARD_S)
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while _process_identity(children[0]) is not None and time.monotonic() < deadline:
             time.sleep(0.02)
         assert _process_identity(children[0]) is None
@@ -60,7 +61,7 @@ time.sleep(30)
         (tmp_path / "stop").touch()
         if parent.poll() is None:
             parent.terminate()
-        parent.wait(timeout=5)
-        deadline = time.monotonic() + 5.0
+        parent.wait(timeout=HANG_GUARD_S)
+        deadline = time.monotonic() + HANG_GUARD_S
         while any(_process_identity(pid) is not None for pid in children) and time.monotonic() < deadline:
             time.sleep(0.02)

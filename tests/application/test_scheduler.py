@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application import recovery as recovery_module
 from anishift.application import scheduler as scheduler_module
@@ -119,7 +121,7 @@ class _FakeHandler:
         try:
             barrier: threading.Barrier | None = self.barriers.get(task.task_id)
             if barrier is not None:
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=HANG_GUARD_S)
             for kind in self.notifications.get(task.task_id, ()):
                 percentage: int | None = 50 if kind is WorkerNotificationKind.PROGRESS else None
                 progress.emit(WorkerNotification(kind, task.task_id, percentage, "worker update"))
@@ -169,8 +171,8 @@ class _FakeHandler:
             path.write_bytes(b"result")
         return ProducedArtifact(planned.artifact_id, path, metadata)
 
-    def wait_finished(self, task_id: str, timeout: float) -> bool:
-        deadline: float = time.monotonic() + timeout
+    def wait_finished(self, task_id: str) -> bool:
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while time.monotonic() < deadline:
             with self._lock:
                 if task_id in self.finished:
@@ -278,8 +280,8 @@ def _plan(
     return ExecutionPlan(groups, tuple(artifacts), ordered_tasks, problems)
 
 
-def _wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
-    deadline: float = time.monotonic() + timeout
+def _wait_until(condition: Callable[[], bool]) -> bool:
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while time.monotonic() < deadline:
         if condition():
             return True
@@ -540,9 +542,9 @@ def test_strict_natural_holds_later_result_and_group_event(tmp_path: Path) -> No
             target=lambda: captured.append(scheduler.run(plan, cancel=NeverCancelledToken(), events=sink))
         )
         thread.start()
-        assert handler.wait_finished("fast", 5.0)
-        hold.wait(timeout=5)
-        thread.join(timeout=5.0)
+        assert handler.wait_finished("fast")
+        hold.wait(timeout=HANG_GUARD_S)
+        thread.join(timeout=HANG_GUARD_S)
         assert thread.is_alive() is False
 
     group_events: tuple[str | None, ...] = tuple(
@@ -574,11 +576,11 @@ def test_strict_natural_keeps_later_durable_staging_private(tmp_path: Path) -> N
             target=lambda: captured.append(scheduler.run(plan, cancel=NeverCancelledToken(), events=sink))
         )
         thread.start()
-        assert handler.wait_finished("fast-durable", 1.0)
+        assert handler.wait_finished("fast-durable")
         assert destination.exists() is False
         assert "slow" not in handler.finished
-        hold.wait(timeout=5)
-        thread.join(timeout=2.0)
+        hold.wait(timeout=HANG_GUARD_S)
+        thread.join(timeout=HANG_GUARD_S)
         assert thread.is_alive() is False
 
     assert captured[0].succeeded is True
@@ -617,9 +619,9 @@ def test_cancel_rejects_noncooperative_late_durable_result(tmp_path: Path) -> No
 
         thread = threading.Thread(target=execute)
         thread.start()
-        assert handler.entered.wait(timeout=1.0)
+        assert handler.entered.wait(timeout=HANG_GUARD_S)
         token.cancel()
-        thread.join(timeout=2.0)
+        thread.join(timeout=HANG_GUARD_S)
         assert thread.is_alive() is False
         result: RunResult = captured[0]
 
@@ -709,13 +711,13 @@ def test_coordinator_failure_cancels_workers_before_join(
 
     def wait_for_cancel(self: _FakeHandler, task: PlanTask, cancel: CancellationToken) -> None:
         entered.set()
-        deadline: float = time.monotonic() + 1.0
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not cancel.is_cancelled() and time.monotonic() < deadline:
             time.sleep(0.002)
         observed_cancellation.append(cancel.is_cancelled())
         cancel.raise_if_cancelled()
 
-    deadline: float = time.monotonic() + 5.0
+    deadline: float = time.monotonic() + HANG_GUARD_S
 
     def interrupt_wait(*_: object, **__: object) -> bool:
         if entered.is_set():
@@ -760,7 +762,7 @@ def test_locked_publication_allows_other_group_to_finish(
 
     def wait_for_attempt(self: _FakeHandler, task: PlanTask, cancel: CancellationToken) -> None:
         if task.task_id == "independent":
-            assert attempted.wait(timeout=1.0)
+            assert attempted.wait(timeout=HANG_GUARD_S)
         original_wait(self, task, cancel)
 
     class ReleasingSink(_CollectingSink):
@@ -805,7 +807,7 @@ def test_cancel_during_publication_retry_preserves_existing_product(
             raise _LockedDestinationError
         return original_replace(staging, target)
 
-    deadline: float = time.monotonic() + 5.0
+    deadline: float = time.monotonic() + HANG_GUARD_S
 
     def cancel_after_attempt(*_: object) -> bool:
         assert time.monotonic() < deadline
@@ -947,10 +949,10 @@ def test_manual_request_takes_the_next_free_slot_before_buffered_background(tmp_
             assert _wait_until(
                 lambda: any(event.kind is RunEventKind.TASK_QUEUED for event in tuple(manual_sink.events))
             )
-            hold.wait(timeout=5)
+            hold.wait(timeout=HANG_GUARD_S)
 
-            assert manual_handle.result(timeout=5.0).succeeded is True
-            assert background_handle.result(timeout=5.0).succeeded is True
+            assert manual_handle.result(timeout=HANG_GUARD_S).succeeded is True
+            assert background_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert manual_handler.started["manual-task"] < background_handler.started["background-1"]
     finally:
         coordinator.close()
@@ -982,8 +984,8 @@ def test_every_context_starts_its_tasks_with_the_current_settings_and_only_its_o
                 lambda run_root: _FakeHandler(run_root, barriers={"manual-task": overlap}),
             )
 
-            assert manual_handle.result(timeout=5.0).succeeded is True
-            assert background_handle.result(timeout=5.0).succeeded is True
+            assert manual_handle.result(timeout=HANG_GUARD_S).succeeded is True
+            assert background_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert manual_handler.calls == ["manual-task"]
             assert background_handler.calls == ["background-task"]
             assert manual_handler.settings["manual-task"] == current
@@ -1009,8 +1011,8 @@ def test_shared_resource_limit_does_not_grow_with_the_number_of_plans(tmp_path: 
                 origin=RequestOrigin.BACKGROUND,
             )
 
-            assert first_handle.result(timeout=5.0).succeeded is True
-            assert second_handle.result(timeout=5.0).succeeded is True
+            assert first_handle.result(timeout=HANG_GUARD_S).succeeded is True
+            assert second_handle.result(timeout=HANG_GUARD_S).succeeded is True
             windows: list[tuple[float, float]] = sorted(_intervals(first_handler) + _intervals(second_handler))
             assert first_handler.max_active["translation:google"] == 1
             assert second_handler.max_active["translation:google"] == 1
@@ -1038,15 +1040,15 @@ def test_strict_natural_background_does_not_hold_an_independent_manual_result(tm
                 lambda run_root: _FakeHandler(run_root, barriers={"background-slow": hold}),
                 origin=RequestOrigin.BACKGROUND,
             )
-            assert background_handler.wait_finished("background-fast", 5.0)
+            assert background_handler.wait_finished("background-fast")
             manual_handle, _, manual_sink = _submit(coordinator, stack, tmp_path, "run-manual", manual, _FakeHandler)
 
-            assert manual_handle.result(timeout=5.0).succeeded is True
+            assert manual_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert background_handle.done() is False
             assert any(event.kind is RunEventKind.GROUP_FINISHED for event in tuple(manual_sink.events))
             assert not any(event.kind is RunEventKind.GROUP_FINISHED for event in tuple(background_sink.events))
-            hold.wait(timeout=5)
-            assert background_handle.result(timeout=5.0).succeeded is True
+            hold.wait(timeout=HANG_GUARD_S)
+            assert background_handle.result(timeout=HANG_GUARD_S).succeeded is True
     finally:
         coordinator.close()
 
@@ -1077,11 +1079,11 @@ def test_paused_automatic_admission_finishes_started_work_and_lets_manual_run(
             )
             assert _wait_until(lambda: "background-0" in background_handler.started)
             coordinator.set_background_admission(False)
-            hold.wait(timeout=5)
-            assert background_handler.wait_finished("background-0", 5.0)
+            hold.wait(timeout=HANG_GUARD_S)
+            assert background_handler.wait_finished("background-0")
             manual_handle, _, _ = _submit(coordinator, stack, tmp_path, "run-manual", manual, _FakeHandler)
 
-            assert manual_handle.result(timeout=5.0).succeeded is True
+            assert manual_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert background_handler.calls == ["background-0"]
             assert any(
                 event.kind is RunEventKind.TASK_FINISHED
@@ -1091,7 +1093,7 @@ def test_paused_automatic_admission_finishes_started_work_and_lets_manual_run(
             )
 
             coordinator.set_background_admission(True)
-            assert background_handle.result(timeout=5.0).succeeded is True
+            assert background_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert background_handler.calls == ["background-0", "background-1"]
     finally:
         coordinator.close()
@@ -1109,14 +1111,14 @@ def test_cancelling_one_context_leaves_the_independent_context_succeeding(tmp_pa
                 tmp_path,
                 "run-cancelled",
                 cancelled_plan,
-                lambda run_root: _FakeHandler(run_root, delays={"cancelled-task": 5.0}),
+                lambda run_root: _FakeHandler(run_root, delays={"cancelled-task": 2 * HANG_GUARD_S}),
             )
             kept_handle, _, _ = _submit(coordinator, stack, tmp_path, "run-kept", kept_plan, _FakeHandler)
             assert _wait_until(lambda: "cancelled-task" in cancelled_handler.started)
             cancelled_handle.cancel()
 
-            assert cancelled_handle.result(timeout=5.0).cancelled is True
-            assert kept_handle.result(timeout=5.0).succeeded is True
+            assert cancelled_handle.result(timeout=HANG_GUARD_S).cancelled is True
+            assert kept_handle.result(timeout=HANG_GUARD_S).succeeded is True
     finally:
         coordinator.close()
 
@@ -1153,13 +1155,13 @@ def test_locked_publication_in_one_context_does_not_block_another_context(
                 locked_plan,
                 _FakeHandler,
             )
-            assert attempted.wait(timeout=5.0)
+            assert attempted.wait(timeout=HANG_GUARD_S)
             free_handle, _, _ = _submit(coordinator, stack, tmp_path, "run-free", free_plan, _FakeHandler)
 
-            assert free_handle.result(timeout=5.0).succeeded is True
+            assert free_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert locked_handle.done() is False
             released.set()
-            assert locked_handle.result(timeout=5.0).succeeded is True
+            assert locked_handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert locked_handler.calls.count("locked-task") == 1
             assert (tmp_path / "locked-task.pl.ass").is_file()
     finally:
@@ -1188,8 +1190,8 @@ def test_idle_coordinator_holds_no_thread_and_does_not_poll(tmp_path: Path) -> N
             time.sleep(0.3)
 
             assert coordinator.wakeups == baseline
-            hold.wait(timeout=5)
-            assert handle.result(timeout=5.0).succeeded is True
+            hold.wait(timeout=HANG_GUARD_S)
+            assert handle.result(timeout=HANG_GUARD_S).succeeded is True
     finally:
         coordinator.close()
 
@@ -1201,7 +1203,7 @@ def test_finished_contexts_leave_no_named_worker_threads(tmp_path: Path) -> None
         with ExitStack() as stack:
             handle, _, _ = _submit(coordinator, stack, tmp_path, "run-1", plan, _FakeHandler)
 
-            assert handle.result(timeout=5.0).succeeded is True
+            assert handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert _wait_until(lambda: _named_worker_threads() == ())
     finally:
         coordinator.close()
@@ -1229,7 +1231,7 @@ def test_a_snapshot_failure_during_admission_finishes_the_run_instead_of_sleepin
         with ExitStack() as stack:
             handle, handler, _ = _submit(coordinator, stack, tmp_path, "run-broken", plan, _FakeHandler)
 
-            result: RunResult = handle.result(timeout=5.0)
+            result: RunResult = handle.result(timeout=HANG_GUARD_S)
 
             assert result.groups[0].status is GroupStatus.FAILED
             assert handler.calls == []
@@ -1245,7 +1247,7 @@ def test_shared_limits_come_from_the_settings_read_at_admission(tmp_path: Path) 
         with ExitStack() as stack:
             handle, handler, _ = _submit(coordinator, stack, tmp_path, "run-llm", plan, _FakeHandler)
 
-            assert handle.result(timeout=5.0).succeeded is True
+            assert handle.result(timeout=HANG_GUARD_S).succeeded is True
             assert handler.max_active["llm:gemini"] == 1
     finally:
         coordinator.close()
@@ -1263,16 +1265,14 @@ def test_draining_interrupts_active_work_and_pauses_the_whole_graph(tmp_path: Pa
                 tmp_path,
                 "run-draining",
                 plan,
-                lambda run_root: _FakeHandler(run_root, delays={"active": 60.0}),
+                lambda run_root: _FakeHandler(run_root, delays={"active": math.inf}),
                 origin=origin,
             )
             assert _wait_until(lambda: "active" in handler.started)
-            drained_at: float = time.monotonic()
             coordinator.drain()
 
-            result: RunResult = handle.result(timeout=5)
+            result: RunResult = handle.result(timeout=HANG_GUARD_S)
 
-            assert time.monotonic() - drained_at < 5
             assert result.paused
             assert not result.succeeded
             assert handler.calls == ["active"]
@@ -1304,7 +1304,7 @@ def test_work_that_finishes_despite_the_drain_keeps_its_result(tmp_path: Path) -
             assert _wait_until(lambda: "active" in handler.started)
             coordinator.drain()
 
-            result: RunResult = handle.result(timeout=5)
+            result: RunResult = handle.result(timeout=HANG_GUARD_S)
 
             assert result.paused
             assert handler.calls == ["active"]
@@ -1330,7 +1330,7 @@ def test_a_user_cancel_after_the_drain_stays_a_cancellation_and_not_a_pause(tmp_
             coordinator.drain()
             handle.cancel()
 
-            result: RunResult = handle.result(timeout=5)
+            result: RunResult = handle.result(timeout=HANG_GUARD_S)
 
             assert result.cancelled
             assert not result.paused
@@ -1372,7 +1372,7 @@ def test_an_unsaved_interruption_keeps_the_remote_work_uncertain_and_blocks_the_
             assert _wait_until(lambda: "active" in handler.started)
             coordinator.drain()
 
-            result: RunResult = handle.result(timeout=5)
+            result: RunResult = handle.result(timeout=HANG_GUARD_S)
 
             assert result.paused
             assert {
@@ -1410,14 +1410,14 @@ def test_a_checkpoint_save_waits_for_a_concurrent_read_instead_of_failing(
     def held_read(path: Path) -> bytes:
         with path.open("rb"):
             reading.set()
-            assert contended.wait(5)
+            assert contended.wait(HANG_GUARD_S)
         return read_bytes(path)
 
     monkeypatch.setattr(recovery_module, "_CHECKPOINT_FILES", _ObservedLock())
     monkeypatch.setattr(Path, "read_bytes", held_read)
     with ThreadPoolExecutor(max_workers=2) as pool:
         read: Future[bytes] = pool.submit(read_checkpoint, journal_path)
-        assert reading.wait(5)
+        assert reading.wait(HANG_GUARD_S)
         save: Future[None] = pool.submit(journal.persist)
         save.add_done_callback(lambda _: contended.set())
         save.result()
@@ -1437,13 +1437,13 @@ def test_a_user_cancel_before_the_drain_stays_a_cancellation_and_not_a_pause(tmp
                 tmp_path,
                 "run-cancelled",
                 plan,
-                lambda run_root: _FakeHandler(run_root, delays={"active": 60.0}),
+                lambda run_root: _FakeHandler(run_root, delays={"active": 2 * HANG_GUARD_S}),
             )
             assert _wait_until(lambda: "active" in handler.started)
             handle.cancel()
             coordinator.drain()
 
-            result: RunResult = handle.result(timeout=5)
+            result: RunResult = handle.result(timeout=HANG_GUARD_S)
 
             assert result.cancelled
             assert not result.paused
@@ -1472,8 +1472,8 @@ def test_pausing_holds_the_remaining_graph_and_a_resume_admits_the_next_run(
             )
             assert _wait_until(lambda: "active" in handler.started)
             coordinator.pause()
-            hold.wait(timeout=5)
-            held: RunResult = handle.result(timeout=5)
+            hold.wait(timeout=HANG_GUARD_S)
+            held: RunResult = handle.result(timeout=HANG_GUARD_S)
 
             coordinator.resume()
             later, later_handler, _ = _submit(
@@ -1485,7 +1485,7 @@ def test_pausing_holds_the_remaining_graph_and_a_resume_admits_the_next_run(
                 _FakeHandler,
                 origin=origin,
             )
-            admitted: RunResult = later.result(timeout=5)
+            admitted: RunResult = later.result(timeout=HANG_GUARD_S)
 
             assert held.paused
             assert handler.calls == ["active"]
@@ -1538,9 +1538,9 @@ def test_a_task_in_flight_keeps_its_settings_while_the_next_group_starts_with_th
             assert _wait_until(lambda: "first" in handler.started)
             current[0] = replace(initial, **changes)  # type: ignore[arg-type]
             coordinator.refresh()
-            hold.wait(timeout=5)
+            hold.wait(timeout=HANG_GUARD_S)
 
-            assert handle.result(timeout=5.0).succeeded
+            assert handle.result(timeout=HANG_GUARD_S).succeeded
     finally:
         coordinator.close()
 
@@ -1577,8 +1577,8 @@ def test_a_queued_task_takes_the_pool_and_limit_of_the_engine_chosen_while_it_wa
 
             assert _wait_until(lambda: "second" in handler.started)
             assert "first" not in handler.finished
-            hold.wait(timeout=5)
-            assert handle.result(timeout=5.0).succeeded
+            hold.wait(timeout=HANG_GUARD_S)
+            assert handle.result(timeout=HANG_GUARD_S).succeeded
     finally:
         coordinator.close()
 
@@ -1616,9 +1616,9 @@ def test_the_remote_mark_follows_the_engine_a_task_was_sent_with(tmp_path: Path)
             coordinator.refresh()
             assert _wait_until(lambda: "remote" in handler.started)
             assert json.loads(read_checkpoint(journal_path))["inflight"] == ["remote"]
-            hold.wait(timeout=5)
+            hold.wait(timeout=HANG_GUARD_S)
 
-            assert handle.result(timeout=5.0).succeeded
+            assert handle.result(timeout=HANG_GUARD_S).succeeded
     finally:
         coordinator.close()
 
@@ -1643,12 +1643,12 @@ def test_pausing_one_run_lets_its_active_task_finish_and_leaves_the_other_run_ru
             assert _wait_until(lambda: "active" in paused_handler.started)
             coordinator.pause_run("run-paused")
             other, other_handler, _ = _submit(coordinator, stack, tmp_path, "run-other", other_plan, _FakeHandler)
-            hold.wait(timeout=5)
+            hold.wait(timeout=HANG_GUARD_S)
 
-            held: RunResult = paused.result(timeout=5.0)
+            held: RunResult = paused.result(timeout=HANG_GUARD_S)
             assert held.paused
             assert paused_handler.calls == ["active"]
-            assert other.result(timeout=5.0).succeeded
+            assert other.result(timeout=HANG_GUARD_S).succeeded
             assert other_handler.calls == ["other-task"]
     finally:
         coordinator.close()

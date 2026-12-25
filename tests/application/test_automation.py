@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import memory_settings_store, requires_binaries
+from conftest import HANG_GUARD_S, memory_settings_store, requires_binaries
 from fakes import (
     CollectingRunSink,
     FakeMediaProbe,
@@ -179,7 +179,7 @@ from anishift.services.torrents.nyaa import search_releases
 from anishift.services.torrents.qbittorrent import QBittorrentClient
 from anishift.services.tts import SpeechBatch, SpeechBatchResult
 
-_TIMEOUT_S: Final[float] = 30.0
+_TIMEOUT_S: Final[float] = HANG_GUARD_S
 
 _SHARING_VIOLATION: Final[int] = 32
 
@@ -684,6 +684,7 @@ def test_async_url_add_is_observed_once_through_owner_ipc_before_content_starts(
     choice: ReleaseChoice = ReleaseChoice(release, parse_release_name(release.title))
     store: WatchStateStore = WatchStateStore(tmp_path / "control" / WATCH_STATE_FILE_NAME)
     repeating: bool = scenario in {"reacquire", "reacquire_failed"}
+    continues: bool = scenario in {"appears", "pause"} or repeating
     if repeating:
         store.save(
             WatchState(
@@ -816,7 +817,7 @@ def test_async_url_add_is_observed_once_through_owner_ipc_before_content_starts(
             assert response == (
                 {"operation_id": "repeat-async-add"} if repeating else {"count": count, "directory": str(tmp_path)}
             )
-            if scenario == "appears" or repeating:
+            if continues:
                 assert started.wait(_TIMEOUT_S)
                 assert _await(lambda: owner.state.acquisitions[-1].content_started)
                 assert panel.call("set_auto", {"enabled": False})["auto_enabled"] is False
@@ -833,7 +834,7 @@ def test_async_url_add_is_observed_once_through_owner_ipc_before_content_starts(
             assert saved.acquisitions[-1].state is (
                 AcquisitionState.UNCERTAIN if scenario in {"exhausted", "partial"} else AcquisitionState.ACCEPTED
             )
-            assert saved.acquisitions[-1].content_started is (scenario == "appears" or repeating)
+            assert saved.acquisitions[-1].content_started is continues
             if repeating:
                 assert saved.acquisitions[0].operation_id == previous.operation_id
                 assert saved.acquisitions[0].release_title == previous.release_title
@@ -2356,7 +2357,7 @@ owner = _owner(service, store, recycler=crash_after_effect)
 thread = _serving(owner)
 preview = decode_view(DeletionPreview, owner.handle(_request('deletion_preview', {'set_id': 'set-01'})).result)
 assert owner.handle(_request('deletion_start', {'set_id': preview.set_id, 'preview_id': preview.preview_id})).ok
-thread.join(10)
+thread.join(HANG_GUARD_S)
 raise AssertionError('The crash boundary was not reached')
 """
     environment: dict[str, str] = {
@@ -3753,11 +3754,14 @@ def test_accepted_transfer_waits_for_file_completion_then_enters_auto_once(
         "transfer", "9", "", (), AcquisitionState.ACCEPTED, RequestOrigin.USER, None, "9", _MOMENT.isoformat()
     )
     store.save(WatchState(policy=AutomationPolicy(auto_enabled=True), acquisitions=(confirmation,)))
+    service.discover_release = threading.Event()
     owner: AutomationOwner = _owner(service, store, scan_interval_s=0.01)
     thread: threading.Thread = _serving(owner)
     try:
         owner.files_changed(DirectoryChange(reconcile=True))
         assert service.discover_entered.wait(_TIMEOUT_S)
+        assert _await(lambda: owner.state.acquisitions[0].required_files == (source.name,))
+        service.discover_release.set()
         assert not service.submitted_event.wait(0.1)
         partial: WatchState = owner.state
         assert partial.acquisitions[0].state is AcquisitionState.ACCEPTED
@@ -3772,6 +3776,7 @@ def test_accepted_transfer_waits_for_file_completion_then_enters_auto_once(
         assert network.info_calls == calls
         assert len(service.submitted) == 1
     finally:
+        service.discover_release.set()
         owner.request_shutdown()
         thread.join(_TIMEOUT_S)
     assert not thread.is_alive()
@@ -4286,11 +4291,11 @@ def _await(condition: Callable[[], bool]) -> bool:
     return condition()
 
 
-def _unlink_when_released(path: Path) -> None:
+def _unlink_when_released(path: Path, *, missing_ok: bool = False) -> None:
     deadline: float = time.monotonic() + _TIMEOUT_S
     while True:
         try:
-            path.unlink()
+            path.unlink(missing_ok=missing_ok)
         except PermissionError as problem:
             if getattr(problem, "winerror", None) != _SHARING_VIOLATION or time.monotonic() >= deadline:
                 raise

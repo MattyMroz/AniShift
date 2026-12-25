@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from rich.text import Text
 
 from anishift.application.control_views import encode_view
@@ -82,11 +83,11 @@ def panel(monkeypatch: pytest.MonkeyPatch, remote: _Remote) -> Iterator[StateCon
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _settle(controller: StateController) -> None:
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._busy and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not controller._busy

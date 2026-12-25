@@ -8,6 +8,7 @@ from contextvars import copy_context
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.services import http_requests
 from anishift.services.http_requests import BudgetExhausted, DeadlineExceeded, ProviderCooldown, RequestControl
@@ -236,7 +237,7 @@ def test_concurrent_equivalent_reads_share_only_the_active_response(monkeypatch:
     def respond(request: httpx.Request) -> httpx.Response:
         sent.append(request.url.path)
         entered.set()
-        assert release.wait(3)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200, json={"value": len(sent)})
 
     control: RequestControl = RequestControl(httpx.MockTransport(respond))
@@ -249,7 +250,7 @@ def test_concurrent_equivalent_reads_share_only_the_active_response(monkeypatch:
     monkeypatch.setattr(http_requests, "_wait_response", join)
     with httpx.Client(transport=control) as client, ThreadPoolExecutor(2) as pool:
         first: Future[httpx.Response] = pool.submit(client.get, "http://localhost/api/v2/torrents/info")
-        assert entered.wait(2)
+        assert entered.wait(HANG_GUARD_S)
         second: Future[httpx.Response] = pool.submit(client.get, "http://localhost/api/v2/torrents/info")
         assert first.result().json() == second.result().json() == {"value": 1}
         assert client.get("http://localhost/api/v2/torrents/info").json() == {"value": 2}
@@ -284,7 +285,7 @@ def test_deadline_caller_times_out_while_transport_hangs() -> None:
     def respond(_: httpx.Request) -> httpx.Response:
         entered.set()
         try:
-            assert release.wait(5)
+            assert release.wait(HANG_GUARD_S)
             return httpx.Response(200)
         finally:
             finished.set()
@@ -301,7 +302,7 @@ def test_deadline_caller_times_out_while_transport_hangs() -> None:
             assert not finished.is_set()
         finally:
             release.set()
-            assert finished.wait(5)
+            assert finished.wait(HANG_GUARD_S)
 
 
 @pytest.mark.unit
@@ -313,20 +314,20 @@ def test_deadline_follower_shorter_ends_alone() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200, text="shared")
 
     control: RequestControl = RequestControl(httpx.MockTransport(respond))
     with httpx.Client(transport=control) as client, ThreadPoolExecutor(1) as pool:
         leader: Future[httpx.Response] = pool.submit(_get_with_deadline, client, control, 2.0)
         try:
-            assert entered.wait(2)
+            assert entered.wait(HANG_GUARD_S)
             with pytest.raises(DeadlineExceeded):
                 _get_with_deadline(client, control, 0.2)
             assert not leader.done()
         finally:
             release.set()
-        assert leader.result(3).text == "shared"
+        assert leader.result(HANG_GUARD_S).text == "shared"
     assert calls == ["/shared"]
 
 
@@ -339,7 +340,7 @@ def test_follower_joins_after_leader_timeout(monkeypatch: pytest.MonkeyPatch) ->
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200, text="survived")
 
     original_wait: Callable[[Future[httpx.Response], httpx.Request], httpx.Response] = http_requests._wait_response
@@ -391,12 +392,12 @@ def test_budget_through_both_pools() -> None:
         first: Future[httpx.Response] = search_pool.submit(
             copy_context().run, client.get, "https://api.tsukihime.org/1"
         )
-        assert first.result(3).status_code == 200
+        assert first.result(HANG_GUARD_S).status_code == 200
         second: Future[httpx.Response] = search_pool.submit(
             copy_context().run, client.get, "https://api.tsukihime.org/2"
         )
         with pytest.raises(BudgetExhausted):
-            second.result(3)
+            second.result(HANG_GUARD_S)
     assert control.counts() == [
         {"provider": "tsukihime", "operation": "metadata", "reason": "subscription", "result": "200", "count": 1}
     ]
@@ -409,14 +410,14 @@ def test_follower_not_charged(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def respond(_: httpx.Request) -> httpx.Response:
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200)
 
     control: RequestControl = RequestControl(httpx.MockTransport(respond))
     with httpx.Client(transport=control) as client, ThreadPoolExecutor(1) as pool:
         leader: Future[httpx.Response] = pool.submit(_get_with_deadline, client, control, 3.0)
         try:
-            assert entered.wait(2)
+            assert entered.wait(HANG_GUARD_S)
             original_wait: Callable[[Future[httpx.Response], httpx.Request], httpx.Response] = (
                 http_requests._wait_response
             )
@@ -428,7 +429,7 @@ def test_follower_not_charged(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.setattr(http_requests, "_wait_response", join)
             with control.scope("follower", {"torrentio": 0}, deadline_s=2):
                 assert client.get("https://torrentio.strem.fun/shared").status_code == 200
-            assert leader.result(3).status_code == 200
+            assert leader.result(HANG_GUARD_S).status_code == 200
         finally:
             release.set()
     assert control.counts() == [
@@ -515,7 +516,7 @@ def test_deadline_expires_while_waiting_for_admission_without_sending() -> None:
 
     def sleep(_: float) -> None:
         waiting.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         finished.set()
 
     control: RequestControl = RequestControl(httpx.MockTransport(respond), clock=lambda: 1000.0, sleep=sleep)
@@ -527,7 +528,7 @@ def test_deadline_expires_while_waiting_for_admission_without_sending() -> None:
             assert waiting.is_set()
         finally:
             release.set()
-            assert finished.wait(5)
+            assert finished.wait(HANG_GUARD_S)
     assert paths == ["/first"]
 
 
@@ -546,7 +547,7 @@ def test_deadline_expired_in_worker_queue_is_not_sent(monkeypatch: pytest.Monkey
     def respond(request: httpx.Request) -> httpx.Response:
         paths.append(request.url.path)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200)
 
     original_wait: Callable[[Future[httpx.Response], httpx.Request], httpx.Response] = http_requests._wait_response
@@ -561,14 +562,14 @@ def test_deadline_expired_in_worker_queue_is_not_sent(monkeypatch: pytest.Monkey
     with httpx.Client(transport=control) as client, ThreadPoolExecutor(1) as pool:
         leader: Future[httpx.Response] = pool.submit(_get_with_deadline, client, control, 3.0)
         try:
-            assert entered.wait(2)
+            assert entered.wait(HANG_GUARD_S)
             with control.scope("queued", {}, deadline_s=0.2), pytest.raises(DeadlineExceeded):
                 client.get("https://torrentio.strem.fun/queued")
         finally:
             release.set()
-        assert leader.result(3).status_code == 200
+        assert leader.result(HANG_GUARD_S).status_code == 200
         with pytest.raises(DeadlineExceeded):
-            queued_futures[0].result(3)
+            queued_futures[0].result(HANG_GUARD_S)
     assert paths == ["/shared"]
 
 
@@ -583,7 +584,7 @@ def test_close_cancels_queued_requests_without_waiting_for_running_transport(mon
     def respond(request: httpx.Request) -> httpx.Response:
         paths.append(request.url.path)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200)
 
     original_wait: Callable[[Future[httpx.Response], httpx.Request], httpx.Response] = http_requests._wait_response
@@ -603,16 +604,16 @@ def test_close_cancels_queued_requests_without_waiting_for_running_transport(mon
     with httpx.Client(transport=control) as client, ThreadPoolExecutor(2) as pool:
         leader: Future[httpx.Response] = pool.submit(_get_with_deadline, client, control, 3.0)
         try:
-            assert entered.wait(2)
+            assert entered.wait(HANG_GUARD_S)
             follower: Future[httpx.Response] = pool.submit(request_queued, client)
-            assert queued.wait(2)
+            assert queued.wait(HANG_GUARD_S)
             control.close()
             assert not leader.done()
             with pytest.raises(httpx.TransportError, match="closed"):
-                follower.result(1)
+                follower.result(HANG_GUARD_S)
         finally:
             release.set()
-        assert leader.result(3).status_code == 200
+        assert leader.result(HANG_GUARD_S).status_code == 200
     assert paths == ["/shared"]
 
 
@@ -654,7 +655,7 @@ def test_follower_longer_survives_leader_admission_deadline(
 
     def sleep(_: float) -> None:
         waiting.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         now[0] = 1001.0
 
     original_wait: Callable[[Future[httpx.Response], httpx.Request], httpx.Response] = http_requests._wait_response
@@ -676,24 +677,24 @@ def test_follower_longer_survives_leader_admission_deadline(
         assert client.get("https://nyaa.si/warm").status_code == 200
         leader: Future[httpx.Response] = pool.submit(get, client, "leader", leader_limit, 0.2 if leader_limit else 3)
         try:
-            assert waiting.wait(2)
-            assert leader_waiting.wait(2)
+            assert waiting.wait(HANG_GUARD_S)
+            assert leader_waiting.wait(HANG_GUARD_S)
             follower: Future[httpx.Response] = pool.submit(get, client, "follower", follower_limit, 5)
-            assert joined.wait(2)
+            assert joined.wait(HANG_GUARD_S)
             if leader_limit:
                 with pytest.raises(DeadlineExceeded):
-                    leader.result(2)
+                    leader.result(HANG_GUARD_S)
                 while time.monotonic() < expiry["leader"]:
                     time.sleep(0.005)
             release.set()
             if not leader_limit:
                 with pytest.raises(BudgetExhausted):
-                    leader.result(2)
+                    leader.result(HANG_GUARD_S)
             if follower_limit:
-                assert follower.result(3).status_code == 200
+                assert follower.result(HANG_GUARD_S).status_code == 200
             else:
                 with pytest.raises(BudgetExhausted):
-                    follower.result(3)
+                    follower.result(HANG_GUARD_S)
         finally:
             release.set()
     assert paths == (["/warm", "/target"] if follower_limit else ["/warm"])

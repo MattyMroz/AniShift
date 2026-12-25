@@ -15,6 +15,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 from loguru import logger as loguru_logger
 from mal_support import (
     ACCESS,
@@ -46,7 +47,7 @@ from anishift.services.mal.tokens import MalToken
 pytestmark = pytest.mark.integration
 
 _CODE: Final[str] = "code-from-the-browser"
-_TIMEOUT_S: Final[float] = 10.0
+_TIMEOUT_S: Final[float] = HANG_GUARD_S
 _PORT_WAIT_S: Final[float] = 120.0
 
 
