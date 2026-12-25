@@ -828,7 +828,7 @@ def test_cleanup_requires_release_and_the_preserved_copy_even_after_ready_reloca
         item: AcquisitionConfirmation = _current(owner)
         target: Path = setup.root / _PUBLISHED[0]
         if proof == "missing":
-            target.unlink()
+            _unlink_when_released(target)
         elif proof == "changed":
             stamp: os.stat_result = target.stat()
             target.write_bytes(b"x" * len(_VIDEO))
@@ -903,7 +903,7 @@ def test_cleanup_with_a_protected_original_finishes_once_without_rehashing_on_re
     checked: list[str] = []
 
     def release(hashes: frozenset[str]) -> frozenset[str]:
-        (setup.root / _PUBLISHED[0]).unlink(missing_ok=True)
+        _unlink_when_released(setup.root / _PUBLISHED[0], missing_ok=True)
         return hashes
 
     def verify(path: Path, item: PublishedFile) -> bool:

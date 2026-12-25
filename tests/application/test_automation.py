@@ -4286,11 +4286,11 @@ def _await(condition: Callable[[], bool]) -> bool:
     return condition()
 
 
-def _unlink_when_released(path: Path) -> None:
+def _unlink_when_released(path: Path, *, missing_ok: bool = False) -> None:
     deadline: float = time.monotonic() + _TIMEOUT_S
     while True:
         try:
-            path.unlink()
+            path.unlink(missing_ok=missing_ok)
         except PermissionError as problem:
             if getattr(problem, "winerror", None) != _SHARING_VIOLATION or time.monotonic() >= deadline:
                 raise
