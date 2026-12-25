@@ -90,7 +90,7 @@ class TrackInfo:
 
 @dataclass(frozen=True, slots=True)
 class MediaInfo:
-    """Identified MKV container."""
+    """Identified MKV container; ``duration_us`` is the picture's length, because another track may run past its end."""
 
     path: Path
     tracks: tuple[TrackInfo, ...]

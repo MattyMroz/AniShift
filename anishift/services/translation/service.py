@@ -11,6 +11,7 @@ from anishift.services.translation.config import TranslationConfig
 from anishift.services.translation.constants import TARGET_LANG
 from anishift.services.translation.errors import TranslationEngineError, TranslationError
 from anishift.services.translation.types import BatchedLine, FileTranslation, TranslatedLine
+from anishift.text.ordinals import numbers_as_figures
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -286,7 +287,7 @@ def _translated_displayed(
     for source, position in zip(sources, positions, strict=True):
         translated = BatchedLine(source.text) if position < 0 else translations[position]
         failed += not translated.ok
-        lines.append(translated.text)
+        lines.append(numbers_as_figures(translated.text, source.text))
     return tuple(lines), failed
 
 
