@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from fontTools.fontBuilder import FontBuilder  # type: ignore[import-untyped]
@@ -9,8 +9,10 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen  # type: ignore[import-untyped]
 from fontTools.ttLib import TTCollection  # type: ignore[import-untyped]
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
+
+type Contour = tuple[tuple[int, int], ...]
 
 INK_BOX: tuple[int, int, int, int] = (100, 0, 500, 700)
 ADVANCE: int = 600
@@ -32,6 +34,7 @@ class FontSpec:
     win: tuple[int, int] = (800, 200)
     hhea: tuple[int, int] = (800, 200)
     typo: tuple[int, int] = (800, 200)
+    outlines: Mapping[str, Sequence[Contour]] = field(default_factory=dict)
 
 
 def build_font(family: str, **options: Any) -> Any:
@@ -47,6 +50,14 @@ def build_font(family: str, **options: Any) -> Any:
         )
     else:
         builder.setupGlyf({name: _draw(TTGlyphPen(None), blank=name == "uni0020").glyph() for name in names})
+    for char, contours in spec.outlines.items():
+        pen: Any = TTGlyphPen(None)
+        for start, *points in contours:
+            pen.moveTo(start)
+            for point in points:
+                pen.lineTo(point)
+            pen.closePath()
+        builder.font["glyf"][f"uni{ord(char):04X}"] = pen.glyph()
     builder.setupHorizontalMetrics(dict.fromkeys(names, (ADVANCE, INK_BOX[0])))
     builder.setupHorizontalHeader(ascent=spec.hhea[0], descent=-spec.hhea[1])
     builder.setupNameTable({}, mac=False)

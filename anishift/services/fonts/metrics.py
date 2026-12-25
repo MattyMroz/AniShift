@@ -101,12 +101,12 @@ def _libass_em(face: FontFace) -> float:
 
 @lru_cache(maxsize=_GLYPH_CACHE_SIZE)
 def _hinted_advance(path: Path, face_index: int, char: str, em: float) -> float:
-    return float(_sized_font(path, face_index, em).getlength(char))
+    return float(sized_font(path, face_index, em).getlength(char))
 
 
 @lru_cache(maxsize=_GLYPH_CACHE_SIZE)
 def _glyph_metrics(path: Path, face_index: int, char: str) -> GlyphMetrics:
-    font: ImageFont.FreeTypeFont = _sized_font(path, face_index, REFERENCE_SIZE)
+    font: ImageFont.FreeTypeFont = sized_font(path, face_index, REFERENCE_SIZE)
     advance: float = font.getlength(char)
     mask, (x, y) = font.getmask2(char, anchor=_BASELINE_ANCHOR)
     box: tuple[int, int, int, int] | None = mask.getbbox()
@@ -144,6 +144,6 @@ def _outlines(path: Path, face_index: int) -> _Outlines | None:
 
 
 @lru_cache(maxsize=_FONT_CACHE_SIZE)
-def _sized_font(path: Path, face_index: int, size: float) -> ImageFont.FreeTypeFont:
+def sized_font(path: Path, face_index: int, size: float) -> ImageFont.FreeTypeFont:
     data: io.BytesIO = io.BytesIO(path.read_bytes())
     return ImageFont.truetype(data, size, index=face_index, layout_engine=ImageFont.Layout.BASIC)

@@ -25,7 +25,13 @@ from anishift.services.composition.commands import (
 )
 from anishift.services.composition.config import CompositionConfig
 from anishift.services.composition.errors import CompositionConfigError, CompositionValidationError
-from anishift.services.composition.fonts import font_attachments, font_embedding_warnings, used_font_files
+from anishift.services.composition.fonts import (
+    embedded_fonts,
+    font_attachments,
+    font_embedding_warnings,
+    replace_lost_fonts,
+    used_font_files,
+)
 from anishift.services.composition.paths import filter_safe_copy, temporary_sibling
 from anishift.services.composition.probe import (
     audio_codec_name,
@@ -338,8 +344,14 @@ class CompositionService:
             if request.burn_subtitle is not None:
                 work_dir = Path(tempfile.mkdtemp(dir=request.destination.parent, prefix=_WORK_PREFIX))
                 safe_subtitle: Path = filter_safe_copy(request.burn_subtitle, work_dir)
-                fonts: tuple[Path, ...] = _gathered_fonts(request, work_dir / _FONTS_FOLDER)
+                fonts: tuple[Path, ...] = (
+                    *_gathered_fonts(request, work_dir / _FONTS_FOLDER),
+                    *embedded_fonts(safe_subtitle, work_dir / _FONTS_FOLDER),
+                )
                 warnings = _container_font_warnings(request, fonts)
+                dialogue_fonts: tuple[Path, ...] = used_font_files(request.font_files, (safe_subtitle,))
+                if warnings and dialogue_fonts:
+                    replace_lost_fonts(safe_subtitle, fonts, dialogue_fonts[0])
                 subtitle_argument = subtitle_filter_argument(
                     Path(safe_subtitle.name),
                     kind=request.burn_subtitle.suffix.removeprefix(".").casefold(),
