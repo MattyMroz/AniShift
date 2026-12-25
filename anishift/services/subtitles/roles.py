@@ -107,9 +107,7 @@ _RE_LINE_END: Final[re.Pattern[str]] = re.compile(r"[.!?…]\s*$")
 _RE_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")  # noqa: RUF001 - typographic apostrophe
 """One word of letters, joined across apostrophes and hyphens."""
 
-_RE_PLAIN_WORD: Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w'’])[^\W\d_]+(?:['’][^\W\d_]+)*"  # noqa: RUF001 - typographic apostrophe
-)
+_RE_PLAIN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<![\w'\u2019])[^\W\d_]+(?:['\u2019][^\W\d_]+)*")
 """One word of letters that a hyphen ends, so a stutter such as ``Y-Y-Y`` is no word in capitals."""
 
 _RE_SOUND_EFFECT: Final[re.Pattern[str]] = re.compile(r"\*.*\*", re.S)
