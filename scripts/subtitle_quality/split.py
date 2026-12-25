@@ -1,4 +1,4 @@
-"""Measure which subtitle lines the narrator reads, today and under the proposed rules, against labelled lines."""
+"""Measure which subtitle lines the narrator reads against labelled lines, or list the role of every line."""
 
 from __future__ import annotations
 
@@ -10,19 +10,18 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from anishift.services.subtitles.roles import Role, line_roles
 from anishift.services.subtitles.service import collapse_fbf, load_subtitles, split_subtitles
 from anishift.services.subtitles.text import visible_text
 from anishift.utils.logger import LoggerMode, setup_mode
 from anishift.utils.logger.config import FileConfig
-from scripts.subtitle_quality.split_proposal import never_read, propose
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from pysubs2 import SSAEvent
 
-    from anishift.services.subtitles.types import Decision, SubtitleSplit
-    from scripts.subtitle_quality.split_proposal import Proposal
+    from anishift.services.subtitles.types import SubtitleSplit
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -97,13 +96,13 @@ def read_line_labels(path: Path) -> dict[int, LineLabels]:
 # ── Scores ────────────────────────────────────────────────────────────────────
 
 
-def score(split: SubtitleSplit, decisions: Sequence[Decision], styles: StyleLabels, lines: LineLabels) -> Score:
+def score(split: SubtitleSplit, styles: StyleLabels, lines: LineLabels) -> Score:
     """Count the outcomes of one file: its own label decides a line, else the label of its style."""
     result: Score = Counter()
     read: Counter[str] = Counter()
     seen: Counter[str] = Counter()
     for style, position in _lines(split):
-        spoken: bool = decisions[position] == "spoken"
+        spoken: bool = split.decisions[position] == "spoken"
         read[style] += spoken
         seen[style] += 1
         label: str | None = lines.get(position, styles.get(style))
@@ -125,8 +124,7 @@ def _lines(split: SubtitleSplit) -> list[tuple[str, int]]:
 def _measure(quality: Path) -> None:
     style_labels: dict[str, StyleLabels] = read_style_labels(quality / STYLE_LABELS_NAME)
     line_labels: dict[int, LineLabels] = read_line_labels(LINE_LABELS)
-    scores: defaultdict[tuple[str, str], Score] = defaultdict(Counter)
-    offered: Counter[str] = Counter()
+    scores: defaultdict[str, Score] = defaultdict(Counter)
     for path in sorted((quality / DATASET_NAME).glob("*.ass")):
         found: re.Match[str] | None = _RE_NUMBER.prefixmatch(path.name)
         if found is None:
@@ -134,64 +132,54 @@ def _measure(quality: Path) -> None:
         number: int = int(found[0])
         part: str = "control" if any(number in numbers for numbers in CONTROL) else "work"
         split: SubtitleSplit = split_subtitles(load_subtitles(path), kind="ass")
-        for rules, decisions in (("today", split.decisions), ("proposal", propose(split).decisions)):
-            counted: Score = score(split, decisions, style_labels.get(path.name, {}), line_labels.get(number, {}))
-            scores[part, rules].update(counted)
-            scores["all", rules].update(counted)
-        groups: set[int] = {weight.group for weight in split.sign_weights if weight is not None}
-        silent: dict[int, str] = never_read(split, split.decisions)
-        offered.update(reason for position, reason in silent.items() if position in groups)
-    for (part, rules), total in scores.items():
-        print(_row(part, rules, total))
-    print("signs the narrator may read in a pause today although they are a song or a credit:", dict(offered))
+        counted: Score = score(split, style_labels.get(path.name, {}), line_labels.get(number, {}))
+        scores[part].update(counted)
+        scores["all"].update(counted)
+    for part, total in scores.items():
+        print(_row(part, total))
 
 
-def _row(part: str, rules: str, total: Score) -> str:
+def _row(part: str, total: Score) -> str:
     lines: int = total["speech"] + total["shown"] + total["song"]
     lost: int = total["speech"] - total["speech read"]
     wrong: int = lost + total["shown read"] + total["song read"]
     return (
-        f"{part:8} {rules:9} {1 - wrong / lines:.4%} of {lines:5} lines right: "
+        f"{part:8} {1 - wrong / lines:.4%} of {lines:5} lines right: "
         f"speech lost {lost} of {total['speech']}, signs read {total['shown read']} of {total['shown']}, "
         f"songs read {total['song read']} of {total['song']}; styles right {total['styles right']} of {total['styles']}"
     )
 
 
-# ── Changes ───────────────────────────────────────────────────────────────────
+# ── Roles ─────────────────────────────────────────────────────────────────────
 
 
-def _list_changes(folder: Path) -> None:
-    total: Counter[str] = Counter()
+def _list_roles(folder: Path) -> None:
     for path in sorted(folder.glob("*.ass")):
         split: SubtitleSplit = split_subtitles(load_subtitles(path), kind="ass")
-        proposal: Proposal = propose(split)
+        roles: tuple[Role, ...] = line_roles(split.subs, split.verdicts)
         dialogue: list[SSAEvent] = [event for event in split.subs.events if event.type == "Dialogue"]
-        changed: list[int] = [position for _, position in _lines(split) if proposal.reasons[position]]
-        total.update(proposal.reasons[position] for position in changed)
-        if changed:
-            print(f"\n{path.name}")
-        for position in changed:
+        print(path.name)
+        for _, position in _lines(split):
             event: SSAEvent = dialogue[position]
-            place: str = f"{event.start / 1000:7.1f}s {proposal.reasons[position]:8} {event.style} | {event.name}"
+            place: str = f"{event.start / 1000:7.1f}s {roles[position].value:6} {event.style} | {event.name}"
             print(f"  {place} | {visible_text(event.text)!r}")
-    print(f"\n{folder.name}: {total.total()} lines change", dict(total))
 
 
 # ── Command line ──────────────────────────────────────────────────────────────
 
 
 def main(argv: Sequence[str], root: Path) -> int:
-    """Print the scores of the labelled files, or the lines the proposal changes in given folders."""
+    """Print the scores of the labelled files, or the role of every line in given folders."""
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         prog="python -m scripts.subtitle_quality split",
-        description="Measure which lines the narrator reads today and under docs/work/29-spoken-sign-split.",
+        description="Measure which lines the narrator reads; the rules: docs/work/29-spoken-sign-split.",
     )
-    parser.add_argument("folders", nargs="*", type=Path, help="folders of ASS files whose changed lines are listed")
+    parser.add_argument("folders", nargs="*", type=Path, help="folders of ASS files whose line roles are listed")
     parser.add_argument("--quality", type=Path, default=root, help="folder with the labelled files")
     args: argparse.Namespace = parser.parse_args(argv)
     setup_mode(LoggerMode.SILENT, file=FileConfig(enable=False))
     for folder in args.folders:
-        _list_changes(folder)
+        _list_roles(folder)
     if args.folders:
         return 0
     if not (args.quality / DATASET_NAME).is_dir():
