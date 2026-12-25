@@ -16,7 +16,7 @@ from typing import Any, Final, cast
 
 import httpx
 import pytest
-from conftest import memory_settings_store
+from conftest import HANG_GUARD_S, memory_settings_store
 from loguru import logger as loguru_logger
 from prompt_toolkit.application import Application
 from prompt_toolkit.application.current import set_app
@@ -242,13 +242,13 @@ def _controller(catalog: _Catalog) -> AnimeController:
 
 
 def _settle(controller: AnimeController) -> None:
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while time.monotonic() < deadline:
         with controller._lock:
             worker: threading.Thread | None = controller._worker
             searching: bool = controller._offers_running and not controller._stale
         if worker is not None:
-            worker.join(10)
+            worker.join(HANG_GUARD_S)
             assert not worker.is_alive()
         if worker is None and not searching:
             return
@@ -757,7 +757,7 @@ def test_cancelled_unmapped_offer_read_does_not_start_release_search() -> None:
     class Titles(_GroupCatalog):
         def offer(self, key: EpisodeKey) -> EpisodeOffer:
             started.set()
-            assert release.wait(10)
+            assert release.wait(HANG_GUARD_S)
             return _offer(key)
 
     catalog: Titles = Titles()
@@ -769,11 +769,11 @@ def test_cancelled_unmapped_offer_read_does_not_start_release_search() -> None:
     worker: threading.Thread | None = controller._worker
     assert worker is not None
     try:
-        assert started.wait(10)
+        assert started.wait(HANG_GUARD_S)
         controller.handle_key("escape")
     finally:
         release.set()
-        worker.join(10)
+        worker.join(HANG_GUARD_S)
     assert not worker.is_alive()
     assert _at(controller) is _Screen.EPISODES
     assert not catalog.filters
@@ -903,7 +903,7 @@ def test_skipped_entry_drops_late_episode_results_after_escape() -> None:
     class SlowCatalog(_Catalog):
         def episodes(self, identifier: int) -> EpisodeListing:
             entered.set()
-            assert release.wait(5)
+            assert release.wait(HANG_GUARD_S)
             return replace(super().episodes(identifier), specials=())
 
     slow: SlowCatalog = SlowCatalog()
@@ -913,13 +913,13 @@ def test_skipped_entry_drops_late_episode_results_after_escape() -> None:
     controller.handle_key("enter")
     worker: threading.Thread | None = controller._worker
     try:
-        assert entered.wait(5)
+        assert entered.wait(HANG_GUARD_S)
         controller.handle_key("escape")
         assert _at(controller) is _Screen.QUERY
     finally:
         release.set()
         assert worker is not None
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
     assert not worker.is_alive()
     assert _at(controller) is _Screen.QUERY
     assert controller._listing is None
@@ -1008,7 +1008,7 @@ def test_escape_while_the_franchise_loads_cancels_its_expansion() -> None:
 
     def slow(identifier: int) -> Franchise:
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return catalog.view
 
     catalog.franchise_read = slow
@@ -1018,7 +1018,7 @@ def test_escape_while_the_franchise_loads_cancels_its_expansion() -> None:
     controller.handle_key("enter")
     worker: threading.Thread | None = controller._worker
     try:
-        assert entered.wait(5)
+        assert entered.wait(HANG_GUARD_S)
         assert isinstance(catalog.cancel, EventCancellationToken)
         assert not catalog.cancel.is_cancelled()
         controller.handle_key("escape")
@@ -1026,7 +1026,7 @@ def test_escape_while_the_franchise_loads_cancels_its_expansion() -> None:
     finally:
         release.set()
         assert worker is not None
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
     assert _at(controller) is _Screen.QUERY
 
 
@@ -1436,7 +1436,7 @@ def test_leaving_incremental_offer_drops_late_result_and_sends_no_remaining_requ
     def offer(key: EpisodeKey) -> EpisodeOffer:
         if key.number == 2:
             entered.set()
-            assert release.wait(5)
+            assert release.wait(HANG_GUARD_S)
         return _offer(key)
 
     catalog.offer_read = offer
@@ -1447,14 +1447,14 @@ def test_leaving_incremental_offer_drops_late_result_and_sends_no_remaining_requ
     controller.handle_key("text:i")
     worker: threading.Thread | None = controller._worker
     try:
-        assert entered.wait(5)
+        assert entered.wait(HANG_GUARD_S)
         assert "Szukam…" in _frame(controller)
         controller.cancel() if leave == "cancel" else controller.handle_key(leave)
         before: str = _frame(controller)
     finally:
         release.set()
         assert worker is not None
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
     assert _frame(controller) == before
     assert catalog.calls[-1] == ("offer", 2)
     assert controller._offer is None
@@ -1651,7 +1651,7 @@ class _Owner(_Catalog):
     def episode_download(self, keys: Sequence[EpisodeKey], *, command_id: str, bluray: bool = False) -> EpisodeBatch:
         self.batches.append((tuple(keys), command_id))
         if len(self.batches) == 1:
-            assert self.release.wait(10)
+            assert self.release.wait(HANG_GUARD_S)
             return EpisodeBatch(command_id, "fixture", tuple(keys), "accepted")
         results: tuple[EpisodeResult, ...] = (
             EpisodeResult(keys[0], "admitted", "a1", "o1"),
@@ -1725,7 +1725,7 @@ def test_download_orders_marked_episodes_through_the_owner_and_stays_on_the_list
     assert re.search(r"\[x\]\s+3\s+Episode 3", pending)
     assert controller._episode_marks == {1, 3}
     owner.release.set()
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._sending and time.monotonic() < deadline:
         time.sleep(0.01)
     frame: str = _frame(controller)
@@ -1826,7 +1826,7 @@ class _PartialOwner(_ChoiceOwner):
 
 def _refresh_partial(controller: AnimeController) -> None:
     controller.receive("episode_offer_partial", {"offer_id": "offer"})
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._offer_refreshing and time.monotonic() < deadline:
         time.sleep(0.001)
     assert not controller._offer_refreshing
@@ -1835,7 +1835,7 @@ def _refresh_partial(controller: AnimeController) -> None:
 def _open_partial(owner: _PartialOwner) -> AnimeController:
     controller: AnimeController = _owner_controller(owner)
     controller.handle_key("text:i")
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._offer_view is None and time.monotonic() < deadline:
         time.sleep(0.001)
     assert controller._offer_view is not None
@@ -1849,7 +1849,7 @@ def test_offer_failed_shows_error(after_partial: bool) -> None:
     controller: AnimeController = _owner_controller(owner)
     if after_partial:
         controller.handle_key("text:i")
-        deadline: float = time.monotonic() + 5
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while controller._offer_view is None and time.monotonic() < deadline:
             time.sleep(0.001)
         assert controller._offer_view is not None
@@ -2096,7 +2096,7 @@ def test_reopening_the_release_list_returns_the_cursor_to_the_suggestion() -> No
     controller.render(80, 24)
     for key in ("escape", "text:i"):
         controller.handle_key(key)
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._offer_view is None and time.monotonic() < deadline:
         time.sleep(0.001)
     controller.render(80, 24)
@@ -2156,7 +2156,7 @@ def test_d_orders_the_marked_episodes_with_the_bluray_preference_shown_in_the_fo
         _key(controller, key)
     for key in ("space", "down", "down", "space", "text:d"):
         _key(controller, key)
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._batch_running and time.monotonic() < deadline:
         time.sleep(0.01)
     assert sent == [bluray]
@@ -2276,7 +2276,7 @@ def test_opening_another_episode_shows_none_of_the_previous_releases_while_searc
     def offer(key: EpisodeKey) -> EpisodeOffer:
         if key.number == 2:
             entered.set()
-            assert release.wait(5)
+            assert release.wait(HANG_GUARD_S)
             return _offer(key)
         return _offer(key, (previous,))
 
@@ -2291,14 +2291,14 @@ def test_opening_another_episode_shows_none_of_the_previous_releases_while_searc
     controller.handle_key("text:i")
     worker: threading.Thread | None = controller._worker
     try:
-        assert entered.wait(5)
+        assert entered.wait(HANG_GUARD_S)
         frame: str = _frame(controller)
         assert "[Old] Previous release" not in frame
         assert "Szukam…" in frame
     finally:
         release.set()
         assert worker is not None
-        worker.join(5)
+        worker.join(HANG_GUARD_S)
 
 
 @pytest.mark.unit
@@ -2352,7 +2352,7 @@ def _searching_panel(
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.knaben.org":
             entered.set()
-            assert release.wait(15)
+            assert release.wait(HANG_GUARD_S)
             return httpx.Response(200, json={"hits": [], "total": {"value": 0}})
         if request.url.host == "torrentio.strem.fun":
             return httpx.Response(
@@ -2401,8 +2401,8 @@ def _searching_panel(
         _open(controller)
         controller.handle_key("text:i")
         try:
-            assert entered.wait(5)
-            deadline: float = time.monotonic() + 5
+            assert entered.wait(HANG_GUARD_S)
+            deadline: float = time.monotonic() + HANG_GUARD_S
             while (
                 controller._offer_view is None or not controller._offer_view.offer.candidates
             ) and time.monotonic() < deadline:
@@ -2424,7 +2424,7 @@ def test_choose_during_search_before_slow_source(tmp_path: Path) -> None:
         controller.handle_key("text:d")
         if controller._confirm_choice is not None:
             controller.handle_key("enter")
-        deadline: float = time.monotonic() + 5
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while controller._screen is not _Screen.EPISODES and time.monotonic() < deadline:
             time.sleep(0.01)
         assert controller._screen is _Screen.EPISODES
@@ -2435,7 +2435,7 @@ def test_choose_during_search_before_slow_source(tmp_path: Path) -> None:
         acquisitions: tuple[AcquisitionConfirmation, ...] = owner.state.acquisitions
         assert owner._on_owner(lambda: owner._active_io) > 0
         release.set()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + HANG_GUARD_S
         while owner._on_owner(lambda: owner._active_io) and time.monotonic() < deadline:
             time.sleep(0.01)
         assert owner._on_owner(lambda: owner._active_io) == 0
@@ -2529,7 +2529,7 @@ def test_a_lost_batch_response_keeps_its_command_for_enter_while_a_refusal_ends_
     owner: _LostBatchOwner = _LostBatchOwner(problem)
     controller: AnimeController = _owner_controller(owner)
     _key(controller, "text:d")
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._batch_running and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not controller._batch_running
@@ -2556,7 +2556,7 @@ def test_ready_episode_with_a_missing_result_reads_as_downloadable_and_keeps_its
     row: str = next(line for line in lines if "Episode 1 " in line)
     assert row[header.index("Stan") :].strip() == "Do pobrania"
     _key(controller, "text:p")
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while ("repeat", 1) not in owner.calls and time.monotonic() < deadline:
         time.sleep(0.01)
     assert ("repeat", 1) in owner.calls
@@ -2582,13 +2582,13 @@ def test_an_active_subscription_attempt_is_still_ordered_by_d(state: str) -> Non
     controller: AnimeController = _owner_controller(owner)
     _key(controller, "text:d")
     try:
-        deadline: float = time.monotonic() + 10
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not owner.batches and time.monotonic() < deadline:
             time.sleep(0.01)
         assert [keys for keys, _command in owner.batches] == [(EpisodeKey(1, 1),)]
     finally:
         owner.release.set()
-        finished: float = time.monotonic() + 10
+        finished: float = time.monotonic() + HANG_GUARD_S
         while controller._batch_running and time.monotonic() < finished:
             time.sleep(0.01)
     assert not controller._batch_running
@@ -2670,7 +2670,7 @@ def test_choosing_an_already_ordered_episode_keeps_the_releases_and_p_opens_them
     assert "AniShift w tle nie wykonał polecenia" not in frame
 
     controller.handle_key("text:p")
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while ("repeat", 1) not in owner.calls and time.monotonic() < deadline:
         time.sleep(0.01)
 
@@ -2727,23 +2727,23 @@ def test_a_release_choice_answered_after_leaving_does_not_block_d_on_episodes() 
 
     def blocked(*args: Any, **kwargs: Any) -> Mapping[str, object]:
         entered.set()
-        assert answer.wait(10)
+        assert answer.wait(HANG_GUARD_S)
         return choose(*args, **kwargs)
 
     owner.episode_choose = blocked  # type: ignore[method-assign]
     controller: AnimeController = _owner_controller(owner)
     _key(controller, "text:i")
     controller.handle_key("text:d")
-    assert entered.wait(10)
+    assert entered.wait(HANG_GUARD_S)
     worker: threading.Thread | None = controller._worker
     controller.cancel()
     answer.set()
     assert worker is not None
-    worker.join(10)
+    worker.join(HANG_GUARD_S)
 
     for key in ("down", "down", "text:d"):
         controller.handle_key(key)
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while not owner.batches and time.monotonic() < deadline:
         time.sleep(0.01)
 
@@ -2925,7 +2925,7 @@ def test_episode_batch_survives_navigation_without_late_view_change(
     screen: _Screen = controller._screen
     tab: int = panel._tab
     owner.release.set()
-    deadline: float = time.monotonic() + 10
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while controller._sending and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not controller._sending
@@ -2996,13 +2996,13 @@ def test_cursor_download_interrupted_batch_preserves_only_unaccepted_marks(monke
     monkeypatch.setattr(owner, "episode_download", download)
     for key in ("down", "down", "text:d"):
         _key(controller, key)
-    assert finished.wait(10)
+    assert finished.wait(HANG_GUARD_S)
     assert owner.batches[0][0] == (EpisodeKey(1, 3),)
     assert len(owner.batches) == 1
     finished.clear()
     for key in ("down", "space", "down", "space", "text:d"):
         _key(controller, key)
-    assert finished.wait(10)
+    assert finished.wait(HANG_GUARD_S)
     assert controller._episode_marks == {5}
     assert "Nie zlecono E5" in controller.render(50, 24).plain
     assert owner.batches[1][0] == (EpisodeKey(1, 4), EpisodeKey(1, 5))
@@ -3057,7 +3057,7 @@ def test_state_event_reads_only_one_visible_episode_page_when_active_and_changed
         assert len(reads) == int(expected)
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.unit
@@ -3288,7 +3288,7 @@ def test_provider_locks_reach_anime_at_attachment_and_later_state_changed(monkey
         assert controller._provider_locks == {"anilist": 1120}
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 class _NoSource:
@@ -3480,8 +3480,8 @@ def _running_panel(  # noqa: PLR0913
             session.close()
             server.close()
             owner.request_shutdown()
-            thread.join(10)
-            panel._thread.join(10)
+            thread.join(HANG_GUARD_S)
+            panel._thread.join(HANG_GUARD_S)
             service.close()
         assert not thread.is_alive()
 
