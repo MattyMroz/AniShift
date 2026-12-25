@@ -51,6 +51,7 @@ from anishift.services.tts import (
 )
 from anishift.services.tts.validation import is_speech_text
 from anishift.text.boundaries import ends_sentence
+from anishift.text.ordinals import numbers_as_words
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -487,7 +488,7 @@ def _sign_batch(
 ) -> tuple[tuple[SpeechRequest, ...], tuple[NarrationTiming, ...]]:
     """Pair every sign with a request ranked from *first_rank* and the window its text is on screen."""
     requests: tuple[SpeechRequest, ...] = tuple(
-        SpeechRequest(f"{group_id}-sign-{candidate.group}", candidate.text, first_rank + index)
+        SpeechRequest(f"{group_id}-sign-{candidate.group}", numbers_as_words(candidate.text), first_rank + index)
         for index, candidate in enumerate(candidates)
     )
     timings: tuple[NarrationTiming, ...] = tuple(
