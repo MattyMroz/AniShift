@@ -53,8 +53,8 @@ __all__ = [
 _CHUNK_SIZE: Final[int] = 1 << 20
 """Bytes of a file hashed at once (1 MiB)."""
 
-RETRY_WAITS_S: Final[tuple[float, ...]] = (2.0, 5.0, 15.0)
-"""Waits before the 3 repeats of a broken download; 22 s in total outlast a dropped connection or a busy server."""
+RETRY_WAITS_S: Final[tuple[float, ...]] = (2.0, 4.0, 8.0)
+"""Waits before the 3 repeats of a broken download; without a network `anishift setup` pays them 4 times in a row."""
 
 _DOWNLOAD_TIMEOUT: Final[float] = 30.0
 """Per-operation (connect/read/write) HTTP timeout in seconds, and the period :data:`_STALL_BYTES` is counted over."""
