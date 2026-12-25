@@ -56,6 +56,7 @@ from anishift.application.planning import (
 )
 from anishift.application.products import product_path
 from anishift.application.selection import (
+    audio_misses_video,
     choose_auto_sidecar,
     choose_primary_video,
     is_polish_language,
@@ -568,7 +569,7 @@ class _GroupPlanner:
         if selected.duration_us is None or video.duration_us is None:
             self._problem("audio_duration_unknown", "Selected audio and video require validated durations")
             return
-        if abs(selected.duration_us - video.duration_us) > _AUDIO_DURATION_TOLERANCE_US:
+        if audio_misses_video(selected.kind, selected.duration_us, video.duration_us, _AUDIO_DURATION_TOLERANCE_US):
             self._problem("audio_duration_mismatch", "Selected audio duration differs from the selected video")
 
     def _build_text_plan(self) -> None:

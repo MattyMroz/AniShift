@@ -173,6 +173,12 @@ def choose_primary_video(candidates: Sequence[Artifact]) -> Artifact | None:
     )
 
 
+def audio_misses_video(kind: ArtifactKind, audio_us: int, video_us: int, tolerance_us: int) -> bool:
+    """Return whether audio does not fit the picture; a narration may run on past its end, a source track may not."""
+    missing_us: int = video_us - audio_us
+    return (missing_us if kind is ArtifactKind.NARRATION_AUDIO else abs(missing_us)) > tolerance_us
+
+
 def choose_auto_sidecar(candidates: Sequence[Artifact]) -> Artifact | None:
     """Choose a usable exact-stem ASS before SRT without performing I/O."""
     sidecars: tuple[Artifact, ...] = tuple(

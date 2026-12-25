@@ -28,7 +28,7 @@ from anishift.application.cancellation import CancellationToken
 from anishift.application.control_views import encode_view
 from anishift.application.discovery import SOURCE_SUBTITLE_FORMATS, DiscoveryResult
 from anishift.application.intents import ExternalAudioRole
-from anishift.application.selection import choose_primary_video
+from anishift.application.selection import audio_misses_video, choose_primary_video
 from anishift.errors import (
     AniShiftError,
     ErrorCode,
@@ -57,7 +57,7 @@ _DEFAULT_PROBE_TIMEOUT_SECONDS: Final[float] = 120.0
 """Default upper bound for one media or audio inspection subprocess."""
 
 NARRATION_DURATION_TOLERANCE_US: Final[int] = 10_000_000
-"""Accepted gap between a narration track and its container; a truncated render is off by far more."""
+"""Accepted gap between a narration track and the picture; a truncated render is off by far more."""
 
 
 _MAX_INSPECTION_WORKERS: Final[int] = 8
@@ -341,12 +341,12 @@ class WorkspaceInspector:
         cancel.raise_if_cancelled()
         duration_us: int = self._decode_audio_duration(path, cancel=cancel)
         video_duration_us: int = _primary_video_duration(group)
-        if abs(duration_us - video_duration_us) > self._audio_tolerance_us:
-            msg = "External audio duration differs from the selected video beyond tolerance"
-            raise ExecutionError(msg)
         kind: ArtifactKind = (
             ArtifactKind.SOURCE_AUDIO if role is ExternalAudioRole.SOURCE_AUDIO else ArtifactKind.NARRATION_AUDIO
         )
+        if audio_misses_video(kind, duration_us, video_duration_us, self._audio_tolerance_us):
+            msg = "External audio duration differs from the selected video beyond tolerance"
+            raise ExecutionError(msg)
         artifact: Artifact = Artifact(
             artifact_id=_external_artifact_id(group.group_id, kind, path),
             group_id=group.group_id,
@@ -557,7 +557,9 @@ class WorkspaceInspector:
             )
             return invalid, warning
         video_duration_us: int | None = _catalog_video_duration(catalogs)
-        if video_duration_us is not None and abs(duration_us - video_duration_us) > self._audio_tolerance_us:
+        if video_duration_us is not None and audio_misses_video(
+            artifact.kind, duration_us, video_duration_us, self._audio_tolerance_us
+        ):
             invalid, _, warning = self._invalid(
                 artifact,
                 "audio_duration_mismatch",
