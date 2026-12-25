@@ -14,6 +14,7 @@ pytestmark = pytest.mark.unit
 
 _FEW_CAPTIONS: Final = ("STARY MŁYN",)
 _MANY_CAPTIONS: Final = ("STARY MŁYN", "PORA OBIADU", "ZAMKNIĘTE", "TRZY LATA TEMU", "DWORZEC", "NOWY DZIEŃ")
+_VERBS: Final = ("PUŚĆ", "ZOSTAW", "ŁAPCIE", "BIERZCIE", "WOŁAJCIE")
 
 
 def _split(*lines: SSAEvent, captions: tuple[str, ...] = ()) -> SubtitleSplit:
@@ -159,11 +160,25 @@ def test_split_credit_in_dialogue_style_is_never_read(text: str) -> None:
         ("SIGN FX", "pause"),
     ],
 )
-def test_split_actor_shared_by_every_line_marks_signs_only_when_it_says_sign(name: str, fate: str) -> None:
+def test_split_actor_shared_by_most_lines_marks_signs_only_when_it_says_sign(name: str, fate: str) -> None:
     subs: SSAFile = SSAFile()
+    subs.events.append(_line("Zaraz wracam.", name="Anna", start=200_000))
     subs.events.extend(_line(f"zwykła kwestia numer {n}", name=name, start=n * 9000) for n in range(20))
 
-    assert _fates(split_subtitles(subs, kind="ass"), 20) == [fate] * 20
+    assert _fates(split_subtitles(subs, kind="ass"), 21) == ["spoken"] + [fate] * 20
+
+
+def test_split_many_shouts_beside_a_few_captions_stay_spoken() -> None:
+    shouts: list[SSAEvent] = [_line(f"{verb} {whom}!") for verb in _VERBS for whom in ("MNIE", "ICH", "NAS", "WAS")]
+
+    assert _fates(_split(*shouts, captions=_MANY_CAPTIONS), len(shouts)) == ["spoken"] * len(shouts)
+
+
+def test_split_titles_in_capitals_in_a_sign_style_leave_shouts_spoken() -> None:
+    titles: list[SSAEvent] = [_line(text, style="Kartka", start=300_000) for text in _MANY_CAPTIONS]
+    shouts: list[SSAEvent] = [_line(f"{verb} MNIE!") for verb in _VERBS]
+
+    assert _fates(_split(*titles, *shouts), len(shouts)) == ["spoken"] * len(shouts)
 
 
 def test_split_song_in_unnamed_style_is_never_read_and_silences_its_signs() -> None:

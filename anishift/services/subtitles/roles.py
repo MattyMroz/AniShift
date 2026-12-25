@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Final
@@ -187,13 +187,13 @@ type _Block = list[tuple[int, int, int]]
 
 @dataclass(frozen=True, slots=True)
 class _File:
-    """What the whole file says about any of its lines; ``only_actor`` stands on every dialogue line, sign or not."""
+    """What the whole file says about any of its lines; ``common_actor`` stands on most dialogue lines, sign or not."""
 
     styles: Mapping[str, SSAStyle]
     categories: Mapping[str, Category]
     main_style: str | None
     speakers: frozenset[str]
-    only_actor: str | None
+    common_actor: str | None
     captions: float
     height: int
 
@@ -350,7 +350,7 @@ def _actor(event: SSAEvent) -> str:
 
 
 def _sign_actor(name: str, file: _File) -> bool:
-    if name == file.only_actor and not name.lower().startswith("sign"):
+    if name == file.common_actor and not name.lower().startswith("sign"):
         return False
     reader: re.Match[str] | None = _RE_READER.fullmatch(name)
     return bool(_RE_SIGN_ACTOR.prefixmatch(name)) and not (reader and reader[1] in file.speakers)
@@ -366,7 +366,7 @@ def _sung_by_character(name: str, file: _File) -> bool:
 
 def _read_file(subs: SSAFile, dialogue: Sequence[SSAEvent], verdicts: Sequence[StyleVerdict]) -> _File:
     categories: dict[str, Category] = {verdict.style: verdict.category for verdict in verdicts}
-    names: set[str] = {_actor(event) for event in dialogue if categories.get(event.style) is Category.DIALOG}
+    names: Counter[str] = Counter(_actor(event) for event in dialogue if categories.get(event.style) is Category.DIALOG)
     capitals: set[str] = {
         visible_text(event.text)
         for event in dialogue
@@ -377,7 +377,7 @@ def _read_file(subs: SSAFile, dialogue: Sequence[SSAEvent], verdicts: Sequence[S
         categories=categories,
         main_style=main_dialogue_style(verdicts),
         speakers=frozenset(name for name in names if name and not _RE_SIGN_ACTOR.prefixmatch(name)),
-        only_actor=min(names) if len(names) == 1 else None,
+        common_actor=next((name for name, lines in names.items() if lines > names.total() / 2), None),
         captions=_caption_habit(capitals),
         height=RenderProfile.from_subs(subs, None).play_res_y,
     )
