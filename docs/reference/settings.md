@@ -190,7 +190,8 @@ sama niczego nie usuwa obok źródła.
   pauzie; napisu przeczytanego w ciągu 10 s ani odgłosu zapisanego powtórzonym słowem, np.
   „TUP TUP”, nie czyta), `always` (czyta każdy napis, który mieści się w pauzie w czasie jego
   wyświetlania lub do 3 s po nim) · `smart`.
-- Zależność: działa tylko dla napisów ASS z czasami źródła. Syntezowane są napisy, dla których
+- Zależność: działa tylko dla napisów z czasami źródła. W pliku SRT napisem ekranowym jest tylko
+  podpis wersalikami, gdy plik tak zapisuje podpisy. Syntezowane są napisy, dla których
   jest wolna pauza, więc rośnie liczba znaków wysyłanych do silnika TTS (zwykle kilkanaście
   procent); dla płatnych silników to koszt.
 - Przykład: `off`, gdy lektor ma czytać wyłącznie dialogi.
@@ -519,7 +520,7 @@ zaznaczony; wybór zapisuje się przy każdym `Enter`/`Space`. Foldery `translat
 | MP4 | `mp4` | MP4 z dźwiękiem z `Dźwięk MP4` i ewentualnie wypalonymi napisami |
 | Napisy źródłowe | `source_subtitles` | napisy źródłowe wyodrębnione do pliku |
 | Polskie dialogi | `spoken_pl` | tylko linie czytane przez lektora |
-| Polskie napisy ekranowe | `displayed_pl` | linie zaklasyfikowane jako ekranowe, np. szyldy |
+| Polskie napisy ekranowe | `displayed_pl` | linie zaklasyfikowane jako ekranowe, np. szyldy; z obcych napisów SRT powstają tylko razem z lektorem albo pełnymi polskimi napisami |
 
 Domyślnie: `full_pl` i `narration_audio`.
 

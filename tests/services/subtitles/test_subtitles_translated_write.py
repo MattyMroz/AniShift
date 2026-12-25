@@ -395,6 +395,22 @@ def test_layout_translated_gives_a_copy_in_another_style_the_translation_of_the_
     assert [event.text for event in laid_out.subs.events] == ["Już!", "{\\an8}Już!", "JUŻ"]
 
 
+def test_layout_translated_wraps_a_long_srt_caption_like_dialogue() -> None:
+    split: SubtitleSplit = _srt_captions("SUITS ON SALE TODAY", "OLD MILL", "CLOSED", "THREE YEARS AGO")
+    translation: str = "GARNITURY NA ROZMOWĘ O PRACĘ DZIŚ O POŁOWĘ TANIEJ W KAŻDYM NASZYM SKLEPIE"
+
+    laid_out: TranslatedLayout = layout_translated(split, {0: translation}, fonts=None, dialogue_font=None)
+
+    assert visible_text(laid_out.subs.events[0].text) == translation
+    assert len(visible_verses(laid_out.subs.events[0].text)) == 2
+
+
+def test_polish_reflow_keeps_the_verses_of_an_srt_caption() -> None:
+    split: SubtitleSplit = _srt_captions("STARY MŁYN\\NOTWARTE", "PORA OBIADU", "ZAMKNIĘTE", "TRZY LATA TEMU")
+
+    assert reflow_polish_dialogue(split).subs.events[0].text == "STARY MŁYN\\NOTWARTE"
+
+
 def test_layout_translated_breaks_dialogue_and_keeps_drawings_and_events_without_translation() -> None:
     source: SSAFile = SSAFile()
     source.events.extend(
@@ -415,6 +431,15 @@ def test_layout_translated_breaks_dialogue_and_keeps_drawings_and_events_without
     assert visible_text(laid_out.subs.events[0].text) == _LONG_TRANSLATION
     assert laid_out.subs.events[1].text == source.events[1].text
     assert laid_out.subs.events[2].text == source.events[2].text
+
+
+def _srt_captions(*captions: str) -> SubtitleSplit:
+    source: SSAFile = SSAFile()
+    texts: tuple[str, ...] = (*captions, *("Hello there.",) * 20)
+    source.events = [SSAEvent(start=n * 3000, end=n * 3000 + 2000, text=text) for n, text in enumerate(texts)]
+    split: SubtitleSplit = split_subtitles(source, kind="srt")
+    assert split.decisions == (*("displayed",) * len(captions), *("spoken",) * 20)
+    return split
 
 
 def _one_line_split(source: str, style: SSAStyle, spoken_styles: set[str]) -> SubtitleSplit:

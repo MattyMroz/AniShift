@@ -394,11 +394,13 @@ def test_inherit_split_reads_the_lines_the_source_reads() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("change", ["end", "layer", "style", "count"])
+@pytest.mark.parametrize("change", ["start", "end", "layer", "style", "count"])
 def test_inherit_split_refuses_a_translation_whose_events_differ(change: str) -> None:
     source: SSAFile = _dialogue_file("Second line.")
     polish: SSAFile = _polish_copy(source, ["Cześć.", "Druga linia."])
-    if change == "end":
+    if change == "start":
+        polish.events[1].start += 10
+    elif change == "end":
         polish.events[1].end += 10
     elif change == "layer":
         polish.events[1].layer = 1

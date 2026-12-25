@@ -103,7 +103,7 @@ def test_a_plain_srt_displayed_warning_is_stated_in_polish(tmp_path: Path) -> No
 
     lines: tuple[str, ...] = controller._warning_lines(PlanPreview("preview", "instance", (), (), (problem,)))
 
-    assert lines == ("! Plan · Napisy SRT nie mają warstwy ekranowej · napisy ekranowe zostaną pominięte",)
+    assert lines == ("! Plan · Same napisy ekranowe z SRT nie powstaną · dodaj Polskie napisy albo lektora",)
 
 
 def test_manual_previews_and_starts_only_episodes_three_and_eight(tmp_path: Path) -> None:
