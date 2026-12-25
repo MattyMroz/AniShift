@@ -625,14 +625,14 @@ def _planned_timeline(task: PlanTask) -> NarrationTimeline:
 
 
 def _script_lines(kind: ArtifactKind, path: Path) -> tuple[SpokenLine, ...]:
-    """Read one script into narrator lines in file order; a spoken-only script is read whole, unclassified."""
+    """Read one script into narrator lines in file order; a spoken-only script and an SRT document are read whole."""
     if kind in _UNTIMED_SCRIPT_KINDS:
         return tuple(replace(line, order=order) for order, line in enumerate(txt_to_spoken(path)))
     subtitles: SubtitleKind | None = subtitle_kind(path)
     if subtitles is None:
         _raise_execution("TTS subtitle script must be ASS or SRT")
     document: SSAFile = load_subtitles(path)
-    if kind is not ArtifactKind.SPOKEN_PL:
+    if kind is not ArtifactKind.SPOKEN_PL and subtitles == "ass":
         return split_subtitles(document, kind=subtitles).spoken
     every_style: frozenset[str] = frozenset(event.style for event in document.events)
     return split_subtitles(document, kind=subtitles, spoken_styles=every_style, verdicts=()).spoken

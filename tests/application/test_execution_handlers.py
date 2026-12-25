@@ -67,6 +67,7 @@ from anishift.application.scheduler import GraphCoordinator, GraphScheduler, Run
 from anishift.application.scheduler_runtime import ArtifactStore
 from anishift.application.service import AppService
 from anishift.application.sessions import RunSession
+from anishift.application.sign_narration import load_sign_candidates
 from anishift.application.task_paths import task_staging_path
 from anishift.application.translation_handler import (
     displayed_lines,
@@ -816,6 +817,38 @@ def test_subtitle_handler_splits_spoken_and_displayed_outputs(tmp_path: Path) ->
 
     assert tuple(output.artifact_id for output in result.outputs) == ("spoken", "displayed")
     assert all(output.path.is_file() for output in result.outputs)
+
+
+def test_srt_split_keeps_captions_out_of_speech_even_when_translated_in_small_letters(tmp_path: Path) -> None:
+    captions: tuple[str, ...] = ("Stary młyn", "Pora obiadu", "Zamknięte", "Trzy lata temu")
+    english: tuple[str, ...] = ("Hello.", "OLD MILL", "LUNCH TIME", "CLOSED", "THREE YEARS AGO")
+    for name, texts in (("source.srt", english), ("full.srt", ("Cześć.", *captions))):
+        subs: SSAFile = SSAFile()
+        subs.events = [SSAEvent(start=n * 3000, end=n * 3000 + 2000, text=text) for n, text in enumerate(texts)]
+        subs.save(str(tmp_path / name))
+    inputs: dict[str, Artifact] = {
+        "full": _ready("full", ArtifactKind.FULL_PL, tmp_path / "full.srt"),
+        "source": _ready("source", ArtifactKind.SOURCE_SUBTITLES, tmp_path / "source.srt"),
+    }
+    outputs: dict[str, Artifact] = {
+        "spoken": _output("spoken", ArtifactKind.SPOKEN_PL, subtitle_format="srt"),
+        "displayed": _output("displayed", ArtifactKind.DISPLAYED_PL, subtitle_format="srt"),
+        "signs": _output("signs", ArtifactKind.SIGN_CANDIDATES),
+    }
+
+    written: dict[str, Path] = {}
+    for produces in (("spoken", "signs"), ("displayed",)):
+        result: TaskResult = SubtitleTaskHandler(run_root=tmp_path / "run").execute(
+            _task(TaskKind.SPLIT_SUBTITLES, ("full", "source"), produces),
+            ArtifactSnapshot(inputs, outputs),
+            NeverCancelledToken(),
+            _ProgressSink(),
+        )
+        written.update({output.artifact_id: output.path for output in result.outputs})
+
+    assert [visible_text(event.text) for event in load_subtitles(written["spoken"]).events] == ["Cześć."]
+    assert tuple(visible_text(event.text) for event in load_subtitles(written["displayed"]).events) == captions
+    assert tuple(candidate.text for candidate in load_sign_candidates(written["signs"])) == captions
 
 
 def test_saved_joint_split_executes_with_confirmed_absence_without_rewriting_before_execution(tmp_path: Path) -> None:

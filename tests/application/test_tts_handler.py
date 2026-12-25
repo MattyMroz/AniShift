@@ -1144,6 +1144,20 @@ def test_a_reading_that_keeps_the_book_times_keeps_them_exactly(tmp_path: Path) 
     ]
 
 
+def test_a_book_is_read_with_its_headings_in_capitals(tmp_path: Path) -> None:
+    path: Path = tmp_path / "book.pl.srt"
+    texts: tuple[str, ...] = ("ROZDZIAŁ PIERWSZY", "PRZEDMOWA", "STARY MŁYN", "NOWY DOM", "KONIEC", "Dobranoc.")
+    path.write_text(
+        "\n".join(f"{n}\n00:00:{n:02},000 --> 00:00:{n:02},900\n{text}\n" for n, text in enumerate(texts, start=1)),
+        encoding="utf-8",
+    )
+    service = _Tts(tmp_path)
+
+    _read_aloud(tmp_path, path, ArtifactKind.FULL_PL, "continuous", service)
+
+    assert tuple(request.text for request in service.batches[0].requests) == texts
+
+
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
 @pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf"])
 def test_reading_a_book_never_rewrites_one_byte_of_the_book(tmp_path: Path, newline: str, prefix: bytes) -> None:

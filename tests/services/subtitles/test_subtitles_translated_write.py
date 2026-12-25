@@ -395,6 +395,20 @@ def test_layout_translated_gives_a_copy_in_another_style_the_translation_of_the_
     assert [event.text for event in laid_out.subs.events] == ["Już!", "{\\an8}Już!", "JUŻ"]
 
 
+def test_layout_translated_wraps_a_long_srt_caption_like_dialogue() -> None:
+    captions: tuple[str, ...] = ("OLD MILL", "CLOSED", "THREE YEARS AGO", "SUITS ON SALE TODAY")
+    source: SSAFile = SSAFile()
+    source.events = [SSAEvent(start=n * 3000, end=n * 3000 + 2000, text=text) for n, text in enumerate(captions)]
+    split: SubtitleSplit = split_subtitles(source, kind="srt")
+    translation: str = "GARNITURY NA ROZMOWĘ O PRACĘ DZIŚ O POŁOWĘ TANIEJ W KAŻDYM NASZYM SKLEPIE"
+
+    laid_out: TranslatedLayout = layout_translated(split, {3: translation}, fonts=None, dialogue_font=None)
+
+    assert split.decisions == ("displayed",) * 4
+    assert visible_text(laid_out.subs.events[3].text) == translation
+    assert len(visible_verses(laid_out.subs.events[3].text)) == 2
+
+
 def test_layout_translated_breaks_dialogue_and_keeps_drawings_and_events_without_translation() -> None:
     source: SSAFile = SSAFile()
     source.events.extend(

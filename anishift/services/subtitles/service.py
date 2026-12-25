@@ -28,7 +28,7 @@ from anishift.services.subtitles.restyle import (
     restyle_signs,
     with_family,
 )
-from anishift.services.subtitles.roles import Role, line_roles, screen_edge, song_spans, title_like
+from anishift.services.subtitles.roles import Role, caption_roles, line_roles, screen_edge, song_spans, title_like
 from anishift.services.subtitles.signs import static_weights
 from anishift.services.subtitles.text import (
     MarkerFault,
@@ -37,6 +37,7 @@ from anishift.services.subtitles.text import (
     marker_fault,
     marks_a_break,
     visible_text,
+    visible_verses,
 )
 from anishift.services.subtitles.types import (
     Decision,
@@ -312,6 +313,8 @@ def split_subtitles(
     if kind == "ass":
         final_verdicts = tuple(verdicts) if verdicts is not None else tuple(classify_styles(subs))
         roles = line_roles(subs, final_verdicts, spoken_styles)
+    elif spoken_styles is None:
+        roles = caption_roles(subs)
     decisions: tuple[Decision, ...] = tuple("spoken" if role is Role.SPEECH else "displayed" for role in roles)
     unweighed: SubtitleSplit = _split_with(kind, subs, dialogue, decisions, final_verdicts)
     split: SubtitleSplit = replace(unweighed, sign_weights=_sign_weights(unweighed, dialogue, roles))
@@ -328,8 +331,8 @@ def split_subtitles(
     return split
 
 
-def inherit_split(source: SubtitleSplit, subs: SSAFile) -> SubtitleSplit | None:
-    """Split an ASS translation of ``source`` with its decisions; None when any event's timing or style differs."""
+def inherit_split(source: SubtitleSplit, subs: SSAFile, kind: SubtitleKind = "ass") -> SubtitleSplit | None:
+    """Split a translation of ``source`` with its decisions; None when any event's timing or style differs."""
     dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
     origin: list[SSAEvent] = [event for event in source.subs.events if event.type == "Dialogue"]
     if len(dialogue) != len(origin):
@@ -340,7 +343,7 @@ def inherit_split(source: SubtitleSplit, subs: SSAFile) -> SubtitleSplit | None:
             logger.debug("Subtitle decisions not inherited", reason="event_identity", position=position)
             return None
     split: SubtitleSplit = replace(
-        _split_with("ass", subs, dialogue, source.decisions, source.verdicts), sign_weights=source.sign_weights
+        _split_with(kind, subs, dialogue, source.decisions, source.verdicts), sign_weights=source.sign_weights
     )
     logger.info(
         "Subtitle decisions inherited",
@@ -567,7 +570,7 @@ def layout_translated(
                 parted[position] = tuple((part.text, tagged) for part, tagged in pieces)
             elif marks_a_break(laid_out.text, text, style):
                 guessed[position] = tagged_line(laid_out.text, text, style, guess_breaks=True)
-            laid_out.text = "".join(part.indent + tagged + part.closing for part, tagged in pieces)
+            laid_out.text = _sign_text(pieces, style, wrapped=split.kind == "srt")
             report.signs_restyled += laid_out.style != event.style
         if split.kind == "ass" and decision == "displayed":
             signs.append(position)
@@ -576,6 +579,13 @@ def layout_translated(
         out.events[position] = out.events[position].copy()
         out.events[position].text = fitted
     return TranslatedLayout(out, report)
+
+
+def _sign_text(pieces: list[tuple[SignPart, str]], style: SSAStyle | None, *, wrapped: bool) -> str:
+    text: str = "".join(part.indent + tagged + part.closing for part, tagged in pieces)
+    if not wrapped or len(visible_verses(text)) > 1:
+        return text
+    return layout_dialogue(SSAEvent(text=text), visible_text(text), None, style).text
 
 
 def _restyle_sign(event: SSAEvent, clone: str | None, font: DialogueFont | None) -> None:

@@ -34,6 +34,13 @@ def _split(*lines: SSAEvent, captions: tuple[str, ...] = ()) -> SubtitleSplit:
     return split_subtitles(subs, kind="ass")
 
 
+def _srt(*texts: str) -> SSAFile:
+    subs: SSAFile = SSAFile()
+    subs.events = [_line(f"Zwykłe zdanie numer {n}.", start=n * 5000) for n in range(20)]
+    subs.events.extend(_line(text, start=200_000 + n * 5000) for n, text in enumerate(texts))
+    return subs
+
+
 def _line(text: str, *, name: str = "", style: str = "Default", start: int = 0, length: int = 2000) -> SSAEvent:
     return SSAEvent(start=start, end=start + length, style=style, name=name, text=text)
 
@@ -124,6 +131,30 @@ def test_split_caption_habit_starts_at_four_captions_and_covers_sentences_at_fiv
     others: int, text: str, fate: str
 ) -> None:
     assert _fates(_split(_line(text), captions=_MANY_CAPTIONS[:others]), 1) == [fate]
+
+
+@pytest.mark.parametrize(
+    ("texts", "fates"),
+    [
+        pytest.param(_MANY_CAPTIONS, ["pause"] * 6, id="captions"),
+        pytest.param((*_MANY_CAPTIONS, "*BUM BUM*"), [*["pause"] * 6, "never"], id="sound-effect"),
+        pytest.param((*_MANY_CAPTIONS, "Puść mnie!"), [*["pause"] * 6, "spoken"], id="speech-beside-captions"),
+        pytest.param(("PUŚĆ MNIE!", "UCIEKAJ!", "NIE!!!"), ["spoken"] * 3, id="shouts-without-captions"),
+        pytest.param(("PUŚĆ MNIE STĄD NATYCHMIAST",), ["spoken"], id="long-shout-without-captions"),
+        pytest.param(("Korekta: Jan Nowak",), ["spoken"], id="credit"),
+    ],
+)
+def test_split_srt_reads_captions_in_capitals_only_in_pauses(texts: tuple[str, ...], fates: list[str]) -> None:
+    split: SubtitleSplit = split_subtitles(_srt(*texts), kind="srt")
+
+    assert _fates(split, len(texts)) == fates
+    assert len(split.spoken) == 20 + fates.count("spoken")
+
+
+def test_split_srt_with_chosen_styles_is_read_whole() -> None:
+    split: SubtitleSplit = split_subtitles(_srt(*_MANY_CAPTIONS), kind="srt", spoken_styles={"Default"}, verdicts=())
+
+    assert _fates(split, 6) == ["spoken"] * 6
 
 
 @pytest.mark.parametrize(

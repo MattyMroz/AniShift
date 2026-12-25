@@ -716,9 +716,12 @@ def test_auto_sidecar_translation_narration_and_mkv_share_only_needed_tasks() ->
 
 
 @pytest.mark.parametrize("mode", ["off", "smart", "always"])
-def test_the_spoken_ass_split_always_writes_sign_candidates_for_synthesis_whatever_the_sign_mode(mode: str) -> None:
+@pytest.mark.parametrize("subtitles", ["ass", "srt"])
+def test_the_spoken_split_always_writes_sign_candidates_for_synthesis_whatever_the_sign_mode(
+    mode: str, subtitles: str
+) -> None:
     video: Artifact = _artifact(ArtifactKind.VIDEO_MP4, "1.mp4")
-    sidecar: Artifact = _artifact(ArtifactKind.SOURCE_SUBTITLES, "1.ass", subtitle_format="ass")
+    sidecar: Artifact = _artifact(ArtifactKind.SOURCE_SUBTITLES, f"1.{subtitles}", subtitle_format=subtitles)
     products: ProductIntent = ProductIntent(frozenset({ProductKind.NARRATION_AUDIO}))
 
     plan: ExecutionPlan = plan_auto(
@@ -735,16 +738,29 @@ def test_the_spoken_ass_split_always_writes_sign_candidates_for_synthesis_whatev
     assert plan.can_execute
 
 
-def test_sign_narration_needs_ass_subtitles() -> None:
+@pytest.mark.parametrize(
+    ("source", "output_format", "keeps_decisions"),
+    [
+        ("srt", SubtitleOutputFormat.PRESERVE, True),
+        ("srt", SubtitleOutputFormat.ASS, True),
+        ("ass", SubtitleOutputFormat.SRT, False),
+    ],
+)
+def test_the_split_of_subtitles_made_from_srt_takes_the_deciding_source(
+    source: str, output_format: SubtitleOutputFormat, *, keeps_decisions: bool
+) -> None:
     video: Artifact = _artifact(ArtifactKind.VIDEO_MP4, "1.mp4")
-    sidecar: Artifact = _artifact(ArtifactKind.SOURCE_SUBTITLES, "1.srt", subtitle_format="srt")
+    sidecar: Artifact = _artifact(ArtifactKind.SOURCE_SUBTITLES, f"1.{source}", subtitle_format=source)
     products: ProductIntent = ProductIntent(frozenset({ProductKind.NARRATION_AUDIO}))
 
     plan: ExecutionPlan = plan_auto(
-        (_group(video, sidecar),), _preset(products), replace(_settings(), sign_narration="smart")
+        (_group(video, sidecar),), _preset(products, subtitle_output_format=output_format), _settings()
     )
 
-    assert ArtifactKind.SIGN_CANDIDATES not in {artifact.kind for artifact in plan.artifacts}
+    full: str = _task(plan, TaskKind.TRANSLATE_SUBTITLES).produces[0]
+    assert _task(plan, TaskKind.SPLIT_SUBTITLES).requires == (
+        (full, sidecar.artifact_id) if keeps_decisions else (full,)
+    )
 
 
 def test_subtitle_branches_share_translation_but_not_failure_dependencies() -> None:
@@ -1308,7 +1324,7 @@ def _srt_group(source: str) -> InspectedSourceGroup:
     return _group(video, extra[source], tracks=tracks) if source in extra else _group(video, tracks=tracks)
 
 
-def _absent_displayed(plan: ExecutionPlan) -> Artifact:
+def _intermediate_displayed(plan: ExecutionPlan) -> Artifact:
     return next(
         artifact
         for artifact in plan.artifacts
@@ -1322,7 +1338,6 @@ def _absent_displayed(plan: ExecutionPlan) -> Artifact:
         ("sidecar", SubtitleOutputFormat.PRESERVE),
         ("sidecar", SubtitleOutputFormat.ASS),
         ("embedded", SubtitleOutputFormat.PRESERVE),
-        ("ready_full", SubtitleOutputFormat.PRESERVE),
         ("ass_sidecar", SubtitleOutputFormat.SRT),
     ],
 )
@@ -1335,7 +1350,7 @@ def test_displayed_from_srt_subtitles_is_planned_absent_without_translation(
         (_srt_group(source),), _preset(products, subtitle_output_format=output_format), _settings()
     )
 
-    displayed: Artifact = _absent_displayed(plan)
+    displayed: Artifact = _intermediate_displayed(plan)
     assert plan.can_execute
     assert _task_kinds(plan) == (TaskKind.PUBLISH_ARTIFACT,)
     assert displayed.state is ArtifactState.ABSENT
@@ -1343,8 +1358,17 @@ def test_displayed_from_srt_subtitles_is_planned_absent_without_translation(
     assert [(problem.code, problem.is_blocking) for problem in plan.problems] == [("displayed_cues_absent", False)]
 
 
+def test_displayed_from_ready_polish_srt_is_split_without_translation() -> None:
+    products: ProductIntent = ProductIntent(frozenset({ProductKind.DISPLAYED_PL}))
+
+    plan: ExecutionPlan = plan_auto((_srt_group("ready_full"),), _preset(products), _settings())
+
+    assert plan.problems == ()
+    assert _task_kinds(plan) == (TaskKind.SPLIT_SUBTITLES, TaskKind.PUBLISH_ARTIFACT)
+
+
 @pytest.mark.parametrize("output_format", [SubtitleOutputFormat.PRESERVE, SubtitleOutputFormat.ASS])
-def test_containers_from_plain_srt_omit_the_displayed_layer_without_splitting_it(
+def test_containers_with_narration_from_srt_keep_the_split_for_runtime_classification(
     output_format: SubtitleOutputFormat,
 ) -> None:
     products: ProductIntent = ProductIntent(
@@ -1358,7 +1382,7 @@ def test_containers_from_plain_srt_omit_the_displayed_layer_without_splitting_it
         (_srt_group("sidecar"),), _preset(products, subtitle_output_format=output_format), _settings()
     )
 
-    displayed: Artifact = _absent_displayed(plan)
+    displayed: Artifact = _intermediate_displayed(plan)
     kinds: dict[str, ArtifactKind] = {artifact.artifact_id: artifact.kind for artifact in plan.artifacts}
     split_outputs: set[ArtifactKind] = {
         kinds[artifact_id]
@@ -1367,12 +1391,12 @@ def test_containers_from_plain_srt_omit_the_displayed_layer_without_splitting_it
         for artifact_id in task.produces
     }
     assert plan.can_execute
-    assert displayed.state is ArtifactState.ABSENT
-    assert split_outputs - {ArtifactKind.SIGN_CANDIDATES} == {ArtifactKind.SPOKEN_PL}
-    assert all(displayed.artifact_id not in task.produces for task in plan.tasks)
+    assert plan.problems == ()
+    assert displayed.state is ArtifactState.MISSING
+    assert split_outputs == {ArtifactKind.SPOKEN_PL, ArtifactKind.DISPLAYED_PL, ArtifactKind.SIGN_CANDIDATES}
     assert displayed.artifact_id in _task(plan, TaskKind.COMPOSE_MKV).requires
     assert displayed.artifact_id in _task(plan, TaskKind.COMPOSE_MP4).requires
-    assert TaskKind.TRANSLATE_SUBTITLES in _task_kinds(plan)
+    assert _task_kinds(plan).count(TaskKind.TRANSLATE_SUBTITLES) == 1
 
 
 def test_displayed_from_ass_keeps_the_split_for_runtime_classification() -> None:

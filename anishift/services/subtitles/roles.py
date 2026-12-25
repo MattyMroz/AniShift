@@ -1,4 +1,4 @@
-"""Decide which lines of an ASS file the narrator reads, which he may read in a pause and which he never reads."""
+"""Decide which subtitle lines the narrator reads, which he may read in a pause and which he never reads."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final
 
 from anishift.services.subtitles.classifier import (
     Category,
+    classify_styles,
     dialogue_style,
     main_dialogue_style,
     screen_style,
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 
     from anishift.services.subtitles.classifier import StyleVerdict
 
-__all__ = ["Role", "line_roles", "screen_edge", "song_spans", "title_like"]
+__all__ = ["Role", "caption_roles", "line_roles", "screen_edge", "song_spans", "title_like"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -216,6 +217,13 @@ def line_roles(
     for position in _unnamed_songs(dialogue, roles):
         roles[position] = Role.SONG
     return tuple(roles)
+
+
+def caption_roles(subs: SSAFile) -> tuple[Role, ...]:
+    """Return the role of each event of an SRT file, whose styles and actors mark no sign, only captions in capitals."""
+    dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
+    file: _File = _read_file(subs, dialogue, classify_styles(subs))
+    return tuple(_shown_role(event, file) if _caption(event, file) else Role.SPEECH for event in dialogue)
 
 
 def _role(event: SSAEvent, file: _File) -> Role:
