@@ -131,8 +131,8 @@ def test_load_rejects_non_integer_counts(key: str, fraction: float, kind: str, c
     assert loaded.primary_model_alias == "kept"
 
 
-@pytest.mark.parametrize(("stored", "loaded"), [(None, 15), (0, 0), (20, 20), (21, 15), (-1, 15)])
-def test_sign_speed_up_defaults_to_15_and_never_loads_over_20(
+@pytest.mark.parametrize(("stored", "loaded"), [(None, 20), (0, 0), (15, 15), (20, 20), (21, 20), (-1, 20)])
+def test_sign_speed_up_defaults_to_20_and_never_loads_over_20(
     stored: int | None, loaded: int, config_file: Path
 ) -> None:
     config_file.write_text(json.dumps({} if stored is None else {"sign_speed_up_percent": stored}), encoding="utf-8")
