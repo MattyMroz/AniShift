@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from math import prod
+from typing import Final
 
-__all__ = ["fall", "nor", "rise"]
+__all__ = ["SURE", "fall", "nor", "rise"]
+
+SURE: Final[float] = 0.5
+"""Degree from which a feature of a line or a file counts as present."""
 
 
 def rise(x: float, a: float, b: float) -> float:

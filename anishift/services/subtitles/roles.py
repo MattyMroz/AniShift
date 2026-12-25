@@ -16,7 +16,7 @@ from anishift.services.subtitles.classifier import (
     sung,
     written_in_capitals,
 )
-from anishift.services.subtitles.fuzzy import fall, rise
+from anishift.services.subtitles.fuzzy import SURE, fall, rise
 from anishift.services.subtitles.geometry import RenderProfile
 from anishift.services.subtitles.text import is_drawing, visible_text
 from anishift.text.boundaries import LATIN_SENTENCE_ENDINGS
@@ -32,8 +32,6 @@ __all__ = ["Role", "line_roles", "screen_edge", "song_spans", "title_like"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-_SURE: Final[float] = 0.5
-"""Fuzzy degree from which a feature of a line or a file counts as present."""
 
 _CAPTION_COUNT: Final[tuple[float, float]] = (2, 6)
 """Different capital lines without a sentence mark over which a file writes its captions in capitals."""
@@ -287,7 +285,7 @@ def _credit(event: SSAEvent, file: _File) -> bool:
 def _caption(event: SSAEvent, file: _File) -> bool:
     if not _dialogue_line(event, file) or _actor(event) in file.speakers or not _in_capitals(event):
         return False
-    return file.captions >= (_CAPTION_SENTENCE if _RE_SENTENCE.search(visible_text(event.text)) else _SURE)
+    return file.captions >= (_CAPTION_SENTENCE if _RE_SENTENCE.search(visible_text(event.text)) else SURE)
 
 
 def _in_capitals(event: SSAEvent) -> bool:
@@ -304,7 +302,7 @@ def _vetoed(event: SSAEvent, file: _File) -> bool:
     placed: bool = _placed(event, file.styles.get(event.style))
     words: list[str] = _RE_WORD.findall(plain)
     edge: float = screen_edge(event, file.styles.get(event.style), file.height)
-    if len(words) <= _PROTECTED_MAX_WORDS and not placed and edge >= _SURE:
+    if len(words) <= _PROTECTED_MAX_WORDS and not placed and edge >= SURE:
         return False
     return written_in_capitals(plain) or (placed and _title_case(words))
 
@@ -434,7 +432,7 @@ def _unnamed_songs(dialogue: Sequence[SSAEvent], roles: Sequence[Role]) -> list[
         position
         for lines in groups.values()
         for block in _blocks(lines)
-        if _song_degree(block, dialogue, speech) >= _SURE
+        if _song_degree(block, dialogue, speech) >= SURE
         for _, _, position in block
     ]
 

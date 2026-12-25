@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Final
 
-from anishift.services.subtitles.fuzzy import rise
+from anishift.services.subtitles.fuzzy import SURE, rise
 from anishift.services.subtitles.text import is_drawing
 
 if TYPE_CHECKING:
@@ -80,9 +80,6 @@ _CAPS_SHARE: Final[tuple[float, float]] = (0.6, 0.85)
 
 _CAPS_MIN_LETTERS: Final[int] = 2
 """Fewest letters a line needs before its capitals count."""
-
-_DEGREE_TRUE: Final[float] = 0.5
-"""Fuzzy degree from which a line counts as written in capitals."""
 
 
 # ── Animation deduplication thresholds ──────────────────────────────────────
@@ -263,7 +260,7 @@ def written_in_capitals(text: str) -> bool:
     letters: list[str] = [char for char in text if char.isalpha()]
     if len(letters) < _CAPS_MIN_LETTERS:
         return False
-    return rise(sum(char.isupper() for char in letters) / len(letters), *_CAPS_SHARE) >= _DEGREE_TRUE
+    return rise(sum(char.isupper() for char in letters) / len(letters), *_CAPS_SHARE) >= SURE
 
 
 def sung(event: SSAEvent) -> bool:
