@@ -45,6 +45,7 @@ from anishift.cli.interactive.actions import (
     pack_footer,
 )
 from anishift.cli.interactive.anime import AnimeController, AnimeResult
+from anishift.cli.interactive.anime_season import SeasonCovers
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import (
     MIN_COLUMNS,
@@ -312,6 +313,7 @@ class StateController:
             open_anime=self._open_from_list,
         )
         self._cover_id: int | None = None
+        self._cover_images: CoverImages | None = covers
         self._hovered: int | None = None
         self._clock: Callable[[], datetime] = clock
         self._session: ResidentSession | None = None
@@ -1034,7 +1036,7 @@ class StateController:
         anime: AnimeController | None = self._anime
         if anime is None:
             return StateResult.CONTINUE
-        if key in _TAB_KEYS and (key not in {"left", "right"} or not anime.input_focused):
+        if key in _TAB_KEYS and (key not in {"left", "right"} or not anime.takes_arrows):
             self._switch_tab(_tab_target(self._shown_tab(), key))
             self._invalidate()
             return StateResult.CONTINUE
@@ -1768,6 +1770,8 @@ class StateController:
         if event == "state_changed" and payload.get("shutting_down"):
             self._stop.set()
             self._mal.end()
+            if self._anime is not None:
+                self._anime.end()
             self._finished = True
             self._invalidate()
             return
@@ -1993,15 +1997,16 @@ class StateController:
         if self._tab == _Tab.LIST:
             return None if self._help or self._log is not None else self._mal.cover()
         anilist_id: int | None = self._cover_id
-        if self._covers is None or anilist_id is None:
+        if self._cover_images is None or anilist_id is None:
             return None
-        return self._covers.image(anilist_id)
+        return self._cover_images.image(anilist_id)
 
     def render(self, columns: int, rows: int, *, hovered: int | None = None) -> Text:
         """Pin heading and tabs to the top and the body's keys; the cover follows the hovered row, else the cursor."""
         with self._lock:
             self._row_replaced = False
             self._cover_id = None
+            self._cover_images = self._covers
             self._hovered = hovered
             budget: int = max(rows - 1, 1)
             spaced: bool = rows >= _MINIMUM_HEADER_ROWS
@@ -2038,8 +2043,11 @@ class StateController:
         return self._library_body(columns, rows) if self._tab == _Tab.FILES and self._details is None else None
 
     def _anime_body(self, anime: AnimeController, columns: int, rows: int) -> Text:
-        shown: tuple[int | None, ...] = self._cached_covers(anime.cover_ids())
-        cover: tuple[int, int] | None = self._cover_box(shown)
+        listed: tuple[int | None, ...] = anime.cover_ids()
+        season: SeasonCovers | None = anime.season_covers()
+        shown: tuple[int | None, ...] = self._cached_covers(listed) if season is None else season.stored(listed)
+        cover: tuple[int, int] | None = self._cover_box(shown) if season is None else None
+        self._cover_images = self._covers if season is None else season.images
         pinned: bool = rows > MIN_ROWS
         body: Text = anime.render(columns, rows - 1 if pinned else rows, cover=cover, hovered=self._hovered)
         self._place_cover(body, shown, anime.highlighted())

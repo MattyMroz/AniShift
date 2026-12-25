@@ -30,6 +30,7 @@ from anishift.application.events import sanitize_event_message
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE
 from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS, run_exit_code
 from anishift.cli.interactive.anime import AnimeController
+from anishift.cli.interactive.anime_season import SeasonCovers
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.home import HomeAction, brand_for_geometry, centered_block, working_directory_label
 from anishift.cli.interactive.mal_list import CoverStore
@@ -63,7 +64,7 @@ from anishift.cli.interactive.state import StateController, StateResult, refusal
 from anishift.cli.resident import ResidentSession
 from anishift.cli.run import AutoRunRefusal, PreparedAutoRun, execute_plan, prepare_auto_run
 from anishift.errors import AniShiftError
-from anishift.paths import config_dir, log_path, mal_covers_dir, mal_manga_covers_dir
+from anishift.paths import config_dir, log_path, mal_covers_dir, mal_manga_covers_dir, season_covers_dir
 from anishift.platform.local_control import ControlError, ControlErrorCode
 from anishift.utils.logger import get_logger
 
@@ -274,7 +275,10 @@ class _InteractiveApplication:
             },
             has_client_id=lambda: bool(self._service.current_settings().mal_client_id),
         )
-        state.attach_anime(AnimeController(self._service, self._renderer.invalidate, resident=resident))
+        season_covers: SeasonCovers = SeasonCovers(self._list_covers(season_covers_dir), self._renderer.invalidate)
+        state.attach_anime(
+            AnimeController(self._service, self._renderer.invalidate, resident=resident, season_covers=season_covers)
+        )
         return state
 
     def run(self) -> int:

@@ -94,6 +94,7 @@ if TYPE_CHECKING:
         TitleCatalogError,
         TitleStatus,
     )
+    from anishift.services.catalog.anilist import COVER_HOST
     from anishift.services.catalog.covers import prune_covers, store_cover, stored_covers
     from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalSeason, MalStatus, MalTitle
     from anishift.services.torrents.names import parse_release_name
@@ -228,6 +229,7 @@ from anishift.application.workflows import WorkflowTarget
 
 __all__ = [
     "AIRING_STATUSES",
+    "COVER_HOST",
     "DELETION_BATCH",
     "ELEVENREADER_VOICES",
     "PRIMARY_SOURCE_SUFFIXES",
@@ -497,6 +499,7 @@ _LAZY_EXPORTS: Final[dict[str, tuple[str, str]]] = {
     "BroadcastSeason": ("anishift.services.catalog", "BroadcastSeason"),
     "SeasonName": ("anishift.services.catalog", "SeasonName"),
     "SeasonTitle": ("anishift.services.catalog", "SeasonTitle"),
+    "COVER_HOST": ("anishift.services.catalog.anilist", "COVER_HOST"),
     "prune_covers": ("anishift.services.catalog.covers", "prune_covers"),
     "store_cover": ("anishift.services.catalog.covers", "store_cover"),
     "stored_covers": ("anishift.services.catalog.covers", "stored_covers"),

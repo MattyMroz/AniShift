@@ -182,7 +182,7 @@ def test_processing_and_library_draw_their_list_and_status_at_40_by_12(
 
 
 _ANIME_SCREENS: Final[list[tuple[str, tuple[str, ...], str]]] = [
-    ("query", (), "Enter szukaj · Esc wróć"),
+    ("query", (), "Enter szukaj · ↓ sezon · Esc wróć"),
     ("busy", (), "Wczytuję odcinki…"),
     ("episodes", ("text:?",), "C kopiuj · Esc wróć"),
     ("draft", (), "Nowa subskrypcja"),

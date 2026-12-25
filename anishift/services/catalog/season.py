@@ -28,6 +28,9 @@ SEASON_QUERY: Final[str] = (
 MAX_SEASON_PAGES: Final[int] = 10
 """Bound of one season read; 500 titles, about four times the 122 of the largest season measured."""
 
+_MONTHS: Final[int] = 12
+"""Months of a year, the bound of a start month AniList knows without the day."""
+
 _TRAILER_SITE: Final[str] = "youtube"
 """Only trailer host whose video ID is accepted."""
 
@@ -93,7 +96,13 @@ def _season_title(node: Mapping[str, Any]) -> SeasonTitle | None:
         studios=_studios(node.get("studios")),
         next_airing=_next_airing(node.get("nextAiringEpisode")),
         trailer_id=_trailer_id(node.get("trailer")),
+        start_month=_start_month(node.get("startDate")),
     )
+
+
+def _start_month(raw: object) -> int | None:
+    month: object = raw.get("month") if isinstance(raw, Mapping) else None
+    return month if type(month) is int and 1 <= month <= _MONTHS else None
 
 
 def _studios(raw: object) -> tuple[str, ...]:

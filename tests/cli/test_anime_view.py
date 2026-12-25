@@ -867,6 +867,12 @@ def test_a_notice_wrapped_at_a_separator_neither_starts_nor_ends_a_row_with_it(w
     assert notice_lines("odcinki 1/12 · gotowe 0", width) == ["odcinki 1/12", "gotowe 0"]
 
 
+def test_a_cut_notice_keeps_the_spaces_that_never_break() -> None:
+    lines: list[str] = notice_lines("alpha beta Slice\u00a0of\u00a0Life gamma delta", 14)
+
+    assert lines == ["alpha beta", "Slice of Life…"]
+
+
 def test_a_notice_longer_than_two_rows_joins_its_tail_with_single_spaces() -> None:
     lines: list[str] = notice_lines("alpha beta ee ffffffffffff ggg", 12)
 

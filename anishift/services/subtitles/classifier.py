@@ -90,6 +90,12 @@ _RE_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
 _RE_SOUND_EFFECT: Final[re.Pattern[str]] = re.compile(r"\*.*\*", re.S)
 """Visible text wholly between asterisks, a sound effect rather than a sign."""
 
+_RE_CREDIT_ROLE: Final[re.Pattern[str]] = re.compile(
+    r"\s*(?i:napisy|tłumaczenie|korekta|edycja|redakcja|(?:subtitle )?translation|timing|editing|quality control)"
+    r"(?i: by)?\s*[:-]\s*[^\W\d_a-ząćęłńóśźż]"
+)
+"""Start of a subtitle credit: a role in Polish or English, a colon or a hyphen, then a capitalized name."""
+
 _MIN_LETTERS: Final[int] = 2
 """Fewest letters an on-screen line needs before the narrator may read it."""
 
@@ -311,6 +317,11 @@ def main_dialogue_style(verdicts: Sequence[StyleVerdict]) -> str | None:
     return max(dialogue, key=lambda verdict: verdict.line_count).style if dialogue else None
 
 
+def _credit(event: SSAEvent) -> bool:
+    plain: str = visible_text(event.text)
+    return bool(_RE_CREDIT_ROLE.match(plain)) and not _RE_SENTENCE.search(plain)
+
+
 def _sign_actor(event: SSAEvent, *, in_main_style: bool) -> bool:
     if not _RE_SIGN_ACTOR.fullmatch(event.name.strip()):
         return False
@@ -321,7 +332,7 @@ def line_category(
     event: SSAEvent, style_category: Category, *, in_main_style: bool, style: SSAStyle | None, play_res_y: int
 ) -> Category:
     """Return the DIALOG or SIGN category of one event, refining its style verdict by actor, alignment and form."""
-    if _sign_actor(event, in_main_style=in_main_style):
+    if _credit(event) or _sign_actor(event, in_main_style=in_main_style):
         return Category.SIGN
     category: Category = style_category
     if category is Category.UNCERTAIN:
@@ -359,8 +370,8 @@ def _song_style(style: str) -> bool:
 
 
 def never_narrated(event: SSAEvent) -> bool:
-    """Tell whether an on-screen line is a song, drawing, effect piece, sound effect or near letterless text."""
-    if sung(event) or is_drawing(event.text) or _RE_EFFECT_GENERATED.search(event.text):
+    """Tell whether an on-screen line is a song, credit, drawing, effect piece, sound effect or near letterless text."""
+    if sung(event) or _credit(event) or is_drawing(event.text) or _RE_EFFECT_GENERATED.search(event.text):
         return True
     plain: str = visible_text(event.text)
     return sum(char.isalpha() for char in plain) < _MIN_LETTERS or bool(_RE_SOUND_EFFECT.fullmatch(plain))
