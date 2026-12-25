@@ -22,6 +22,10 @@ Pobieranie, weryfikacja SHA256 i instalacja zewnętrznych binarek z manifestu `e
 - `_live_chunks` czyta `iter_raw()` bez rozmiaru kawałka, bo z rozmiarem serwer sączący po bajcie nie oddaje sterowania i pobieranie wisi mimo limitu 30 s na odczyt. `installer.py`
 - `gh` i `git` nie dostają potoku na wyjście, tylko plik, bo ich procesy potomne trzymają potok otwarty po zabiciu głównego procesu i limit czasu nie działa. `fonts.py::_run_contained`
 - `gh` i `git` biegną pod pomocnikiem, który woła `contain_children()`, bo sam `kill()` zostawia ich procesy potomne; śmierć pomocnika kończy całe drzewo. `fonts.py`
+- Pomocnik startuje na Windowsie z `sys._base_executable`, bo `python.exe` środowiska wirtualnego, ubity limitem na starcie, zostawia wstrzymany proces potomny. `fonts.py::_run_contained`
+- `git fetch` ma `--prune`, bo bez niego gałąź usunięta na serwerze zostaje w klonie, `git merge` nie ma nic do zrobienia, a wynik mówi „gotowe” bez aktualizacji. `fonts.py::_update`
+- Folder roboczy klonu zakłada `git`, nie `TemporaryDirectory`, bo ten zawęża prawa dostępu, a gotowy klon by je zachował. `fonts.py::_clone`
+- Błędu certyfikatu szukasz w `__cause__` i w `__context__`, bo httpcore zgłasza swój błąd przez `from None`. `installer.py::_untrusted_certificate`
 
 ## Konwencje
 

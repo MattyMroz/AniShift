@@ -67,10 +67,14 @@ def _junction(link: Path, target: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
 
 
+def _git(*arguments: str) -> None:
+    subprocess.run(["git", *arguments], check=True)  # noqa: S603, S607
+
+
 def _linked_clone(tmp_path: Path, url: str) -> None:
     root: str = str(tmp_path / "fonts")
-    subprocess.run(["git", "init", "--quiet", root], check=True)  # noqa: S603, S607
-    subprocess.run(["git", "-C", root, "remote", "add", "origin", url], check=True)  # noqa: S603, S607
+    _git("init", "--quiet", root)
+    _git("-C", root, "remote", "add", "origin", url)
 
 
 @pytest.mark.unit
@@ -198,6 +202,36 @@ def test_install_fonts_names_the_code_and_a_command_when_the_reason_is_another(
     assert result.outcome == "skipped"
     assert result.detail == "git ended with code 7; run `git -C external/fonts pull --ff-only` to see why"
     assert {"tool": "git", "code": 7} in [call.kwargs for call in log.warning.call_args_list]
+
+
+@pytest.mark.unit
+def test_install_fonts_names_a_clone_command_that_keeps_the_fonts_in_their_ignored_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _prepare(monkeypatch, tmp_path, UserSettings(), "fatal: unable to write new index file")
+
+    detail: str = fonts.install_fonts().detail
+
+    assert detail == "gh ended with code 1; run `gh repo clone MattyMroz/fonts external/fonts` to see why"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("git") is None, reason="git unavailable")
+def test_install_fonts_is_not_ready_when_the_followed_branch_is_gone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source: str = str(tmp_path / "source")
+    author: tuple[str, ...] = ("-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false")
+    monkeypatch.setattr(fonts, "external_dir", lambda: tmp_path)
+    _git("init", "--quiet", "--initial-branch=old", source)
+    _git("-C", source, *author, "commit", "--quiet", "--allow-empty", "--message=a")
+    _git("clone", "--quiet", source, str(tmp_path / "fonts"))
+    _git("-C", source, "branch", "--move", "new")
+
+    result: ResourceResult = fonts.install_fonts()
+
+    assert result.outcome == "skipped"
+    assert result.detail == "git ended with code 1; run `git -C external/fonts pull --ff-only` to see why"
 
 
 @pytest.mark.unit

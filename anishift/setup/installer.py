@@ -335,7 +335,6 @@ def _is_transient(error: httpx.HTTPError) -> bool:
 def _untrusted_certificate(error: BaseException) -> ssl.SSLCertVerificationError | None:
     cause: BaseException | None = error
     while cause is not None and not isinstance(cause, ssl.SSLCertVerificationError):
-        # httpcore raises its error "from None", which leaves the ssl error only in __context__.
         cause = cause.__cause__ or cause.__context__
     return cause
 

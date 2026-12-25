@@ -70,7 +70,7 @@ _SIGN_IN_CODE: Final[int] = 4
 """Exit code of gh for a command that needs a signed-in account."""
 
 _BY_HAND: Final[dict[str, str]] = {
-    "gh": f"gh repo clone {FONTS_REPOSITORY}",
+    "gh": f"gh repo clone {FONTS_REPOSITORY} external/fonts",
     "git": "git -C external/fonts pull --ff-only",
 }
 """Command that shows the user why a tool failed."""
@@ -103,7 +103,7 @@ def install_fonts() -> ResourceResult:
 
 
 def _update(root: Path) -> str | None:
-    problem: str | None = _run_repeatedly(["git", "-C", str(root), "fetch", "--quiet"])
+    problem: str | None = _run_repeatedly(["git", "-C", str(root), "fetch", "--prune", "--quiet"])
     if problem is not None:
         return problem
     merge: list[str] = ["git", "-C", str(root), "merge", "--ff-only", "--quiet", "@{upstream}"]
@@ -114,7 +114,6 @@ def _update(root: Path) -> str | None:
 def _clone(root: Path) -> str | None:
     if not _vacate(root):
         return "external/fonts holds something else than the font repository; move it away to get the fonts"
-    # git creates this folder, so it inherits the access rights of external; TemporaryDirectory would narrow them.
     staging: Path = root.with_name(f"{root.name}-{uuid4().hex[:8]}.tmp")
     try:
         problem: str | None = _run_repeatedly(["gh", "repo", "clone", FONTS_REPOSITORY, str(staging), "--", "--quiet"])
@@ -176,9 +175,7 @@ def _failure(done: subprocess.CompletedProcess[str]) -> str:
 
 
 def _run_contained(command: list[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
-    # The launcher of a virtual environment leaves a suspended child behind when the limit ends it early.
     python: str = getattr(sys, "_base_executable", sys.executable) if is_windows() else sys.executable
-    # A file instead of a pipe: a pipe stays open, and its reader waits, as long as any child process holds it.
     with tempfile.TemporaryFile() as errors:
         done: subprocess.CompletedProcess[bytes] = subprocess.run(  # noqa: S603 - fixed command, no shell
             [python, "-c", _CONTAINED, *command],
