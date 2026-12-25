@@ -48,6 +48,7 @@ Praca do zrobienia i zgłoszone błędy są w [issue na GitHubie](https://github
 | [25-mal-anilist-lists/](work/25-mal-anilist-lists/README.md) | Lista MyAnimeList w AniShift, potem spis sezonu | niezaczęte: specyfikacja ustalona z właścicielem 2026-12-22, API sprawdzone na prawdziwym koncie, plan gotowy; zgłoszenia [#160](https://github.com/MattyMroz/AniShift/issues/160), [#161](https://github.com/MattyMroz/AniShift/issues/161) | — |
 | [26-panel-actions/](work/26-panel-actions/README.md) | Akcje panelu dla każdego stanu odcinka | propozycja czeka na właściciela; zgłoszenie [#97](https://github.com/MattyMroz/AniShift/issues/97) | — |
 | [27-automation-split/](work/27-automation-split/README.md) | Podział `automation.py` na części, które da się zmieniać osobno | niezaczęte: zebrane fakty, plan powstaje z właścicielem | — |
+| [29-spoken-sign-split/](work/29-spoken-sign-split/specification.md) | Co lektor czyta, a co jest tylko na ekranie: podpisy wersalikami, szyldy w stylu dialogu, zgubione kwestie | propozycja reguł z pomiarem czeka na właściciela, kod aplikacji bez zmian; zgłoszenie [#16](https://github.com/MattyMroz/AniShift/issues/16) | — |
 
 ## Dalsza praca i wznowienie
 
