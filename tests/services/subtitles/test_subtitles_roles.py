@@ -20,6 +20,7 @@ def _split(*lines: SSAEvent, captions: tuple[str, ...] = ()) -> SubtitleSplit:
     subs: SSAFile = SSAFile()
     subs.styles["Default"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.BOTTOM_CENTER)
     subs.styles["Top"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.TOP_CENTER)
+    subs.styles["Small"] = SSAStyle(fontname="Arial", fontsize=25, alignment=Alignment.TOP_CENTER)
     subs.styles["Sign"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.TOP_CENTER)
     subs.styles["Kartka"] = SSAStyle(fontname="Georgia", fontsize=70, alignment=Alignment.MIDDLE_CENTER)
     subs.styles["Magda"] = SSAStyle(fontname="Georgia", fontsize=30, alignment=Alignment.TOP_CENTER)
@@ -36,10 +37,10 @@ def _line(text: str, *, name: str = "", style: str = "Default", start: int = 0, 
     return SSAEvent(start=start, end=start + length, style=style, name=name, text=text)
 
 
-def _song(*, style: str = "Default", name: str = "") -> list[SSAEvent]:
+def _song(*, style: str = "Kartka", name: str = "", texts: int = 15, step: int = 4000, end: str = "") -> list[SSAEvent]:
     return [
-        _line(f"wers piosenki {number}", style=style, name=name, start=400_000 + number * 4000, length=3800)
-        for number in range(15)
+        _line(f"wers piosenki {n % texts}{end}", style=style, name=name, start=400_000 + n * step, length=3800)
+        for n in range(15)
     ]
 
 
@@ -85,6 +86,7 @@ def _fates(split: SubtitleSplit, last: int) -> list[str]:
         pytest.param(_line("no i co", style="Top", name="Anna"), (), "spoken", id="character-in-rare-dialogue-style"),
         pytest.param(_line("Rozdział szósty", style="Top"), (), "pause", id="title-in-rare-dialogue-style"),
         pytest.param(_line(r"{\fnGeorgia}Czekaj!", style="Top"), (), "pause", id="rare-dialogue-style-other-look"),
+        pytest.param(_line("Czekaj!", style="Small"), (), "pause", id="sentence-in-style-of-other-size"),
         pytest.param(_line("Wstęp wzbroniony!", style="Sign"), (), "pause", id="sentence-in-style-named-sign"),
         pytest.param(_line("Czekaj!", style="Kartka", name="Anna"), (), "pause", id="message-in-other-style"),
         pytest.param(_line("Tłumacz: co on mówi?"), (), "spoken", id="sentence-starting-like-credit"),
@@ -106,6 +108,21 @@ def _fates(split: SubtitleSplit, last: int) -> list[str]:
 )
 def test_split_edge_case_gives_specified_fate(line: SSAEvent, captions: tuple[str, ...], fate: str) -> None:
     assert _fates(_split(line, captions=captions), 1) == [fate]
+
+
+@pytest.mark.parametrize(
+    ("others", "text", "fate"),
+    [
+        pytest.param(2, "KTO TO BYŁ", "spoken", id="three-captions"),
+        pytest.param(3, "KTO TO BYŁ", "pause", id="four-captions"),
+        pytest.param(4, "KTO TO BYŁ?", "spoken", id="sentence-beside-four-captions"),
+        pytest.param(5, "KTO TO BYŁ?", "pause", id="sentence-beside-five-captions"),
+    ],
+)
+def test_split_caption_habit_starts_at_four_captions_and_covers_sentences_at_five(
+    others: int, text: str, fate: str
+) -> None:
+    assert _fates(_split(_line(text), captions=_MANY_CAPTIONS[:others]), 1) == [fate]
 
 
 @pytest.mark.parametrize(
@@ -152,19 +169,28 @@ def test_split_actor_shared_by_every_line_marks_signs_only_when_it_says_sign(nam
 def test_split_song_in_unnamed_style_is_never_read_and_silences_its_signs() -> None:
     sign: SSAEvent = _line(r"{\pos(100,100)}Kwiaciarnia", style="Kartka", start=420_000)
 
-    assert _fates(_split(*_song(style="Magda"), sign), 16) == ["never"] * 16
+    assert _fates(_split(*_song(), sign), 16) == ["never"] * 16
 
 
-def test_split_short_preview_in_unnamed_style_may_be_read_in_pauses() -> None:
-    preview: list[SSAEvent] = [
-        _line(f"zapowiedź {number}", style="Kartka", start=600_000 + number * 4000, length=3800) for number in range(5)
-    ]
-
-    assert _fates(_split(*preview), 5) == ["pause"] * 5
+@pytest.mark.parametrize(
+    ("speech", "block"),
+    [
+        pytest.param([], _song()[:5], id="preview-of-five-cards"),
+        pytest.param([], _song(texts=4), id="few-different-lines"),
+        pytest.param([], _song(step=1300), id="short-block"),
+        pytest.param([], _song(end="."), id="sentences"),
+        pytest.param([], _song(step=8000), id="long-gaps"),
+        pytest.param([_line("Mówię dalej.", start=400_000, length=30_000)], _song(), id="speech-under-block"),
+    ],
+)
+def test_split_block_without_one_feature_of_a_song_may_be_read_in_pauses(
+    speech: list[SSAEvent], block: list[SSAEvent]
+) -> None:
+    assert _fates(_split(*speech, *block), len(block)) == ["pause"] * len(block)
 
 
 def test_split_song_named_by_actor_in_dialogue_style_is_never_read() -> None:
-    assert _fates(_split(*_song(name="OP")), 15) == ["never"] * 15
+    assert _fates(_split(*_song(style="Default", name="OP")), 15) == ["never"] * 15
 
 
 def test_split_character_named_like_song_mark_stays_spoken() -> None:

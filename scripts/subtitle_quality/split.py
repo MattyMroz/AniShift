@@ -121,7 +121,8 @@ def _lines(split: SubtitleSplit) -> list[tuple[str, int]]:
     return [(line.style, line.order) for line in lines]
 
 
-def _measure(quality: Path) -> None:
+def measure(quality: Path) -> dict[str, Score]:
+    """Return the outcomes of the labelled files of ``quality``: the control part, the work part and ``all``."""
     style_labels: dict[str, StyleLabels] = read_style_labels(quality / STYLE_LABELS_NAME)
     line_labels: dict[int, LineLabels] = read_line_labels(LINE_LABELS)
     scores: defaultdict[str, Score] = defaultdict(Counter)
@@ -135,8 +136,7 @@ def _measure(quality: Path) -> None:
         counted: Score = score(split, style_labels.get(path.name, {}), line_labels.get(number, {}))
         scores[part].update(counted)
         scores["all"].update(counted)
-    for part, total in scores.items():
-        print(_row(part, total))
+    return dict(scores)
 
 
 def _row(part: str, total: Score) -> str:
@@ -185,5 +185,6 @@ def main(argv: Sequence[str], root: Path) -> int:
     if not (args.quality / DATASET_NAME).is_dir():
         print(f"no labelled files in {args.quality}", file=sys.stderr)
         return 1
-    _measure(args.quality)
+    for part, total in measure(args.quality).items():
+        print(_row(part, total))
     return 0
