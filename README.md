@@ -253,8 +253,8 @@ by hand; other signs and songs take the dialogue font.
 
 Ustawienia > Napisy > Lektor a napisy ekranowe decides whether the narrator also reads
 on-screen signs in the pauses between lines: never, when they matter and fit (default), or
-whenever they fit. Spoken lines keep their exact places either way. Songs, subtitle credits
-and comic captions of one or two words in capitals are never read.
+whenever they fit. Spoken lines keep their exact places either way. Songs and subtitle credits
+are never read.
 
 ## Requirements
 
