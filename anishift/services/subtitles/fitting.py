@@ -113,6 +113,12 @@ _RE_BLOCK_OR_RUN: Final[re.Pattern[str]] = re.compile(rf"({RE_TAG_BLOCK.pattern}
 _RE_ANIMATED: Final[re.Pattern[str]] = re.compile(r"\\(?:move|t)\s*\(")
 """Motion or animation that keeps a drawing from being a still panel."""
 
+_RE_BOUND: Final[re.Pattern[str]] = re.compile(r"\\(?:(?:move|org|i?clip|t)\s*\(|fa[xy]\s*[-+.0]*[1-9])")
+"""Motion, turning point, mask, animation or shear that a new position alone would pull apart."""
+
+_OFF_CENTER: Final[tuple[float, float]] = (0.15, 0.4)
+"""Distance from the middle of a panel, in letter sizes: unseen up to the first, plain from the last."""
+
 _RE_POINT: Final[re.Pattern[str]] = re.compile(r"-?[0-9]+(?:\.[0-9]*)?")
 """Coordinate of a drawing command."""
 
@@ -144,6 +150,9 @@ _PANEL_SHARE: Final[float] = 0.8
 
 _ROOMY_MARGIN: Final[float] = 0.6
 """Space between a text and the edge of its panel, in letter sizes, that typesetters usually leave above and below."""
+
+_SIDE_MARGIN: Final[float] = 0.42
+"""Least space, in letter sizes, on both sides of the text of a widened panel, however tight the source was."""
 
 
 type Parts = tuple[tuple[str, str], ...]
@@ -234,7 +243,13 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
             scale: Scale = Scale(min(item.layout.scale.fx, fx), min(item.layout.scale.fy, fy))
             scene.fitted.update(_texts(item.members, replace(item.layout, scale=scale), profile))
     result: dict[int, str] = {index: scene.fitted.get(index, target[index].text) for index in signs}
-    return result | _grown_panels(objects, scene, result)
+    panels: list[_Panel] = [
+        panel
+        for index, event in enumerate(target)
+        if event.type == "Dialogue" and (panel := _panel(index, event, profile)) is not None
+    ]
+    grown: dict[int, str] = _grown_panels(objects, panels, scene, result)
+    return result | grown | _centered_texts(panels, scene, result, grown)
 
 
 # ── Panels ────────────────────────────────────────────────────────────────────
@@ -249,13 +264,10 @@ class _Panel:
     alignment: int
 
 
-def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int, str]) -> dict[int, str]:
+def _grown_panels(
+    objects: Sequence[_Fitted], panels: Sequence[_Panel], scene: _Scene, texts: Mapping[int, str]
+) -> dict[int, str]:
     """Return the drawings under signs grown where the laid-out text left a margin more cramped than roomy."""
-    panels: list[_Panel] = [
-        panel
-        for index, event in enumerate(scene.target)
-        if event.type == "Dialogue" and (panel := _panel(index, event, scene.profile)) is not None
-    ]
     grown: dict[int, str] = {}
     for member in (member for item in objects for member in item.members):
         source: Rect | None = _union(member.rects)
@@ -268,14 +280,19 @@ def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int,
             drawing: SSAEvent = scene.target[panel.index]
             if panel.index in grown or not (drawing.start < member.event.end and member.event.start < drawing.end):
                 continue
-            if _area(_intersection(source, panel.rect)) < _PANEL_SHARE * _area(source):
+            if not _sits_on(source, panel):
                 continue
-            roomy: float = _ROOMY_MARGIN * font_size(scene.source[member.index], scene.profile)
-            wanted: tuple[float, ...] = tuple(min(max(0.0, room), roomy) for room in _margins(source, panel.rect))
+            letters: float = font_size(scene.source[member.index], scene.profile)
+            wanted: tuple[float, ...] = tuple(
+                min(max(0.0, room), _ROOMY_MARGIN * letters) for room in _margins(source, panel.rect)
+            )
             left: tuple[float, ...] = _margins(text, panel.rect)
             if all(fall(room, 0.0, full) <= rise(room, 0.0, full) for room, full in zip(left, wanted, strict=True)):
                 continue
             missing: list[float] = [max(0.0, full - room) for room, full in zip(left, wanted, strict=True)]
+            if missing[0] or missing[2]:
+                missing[0] = max(missing[0], _SIDE_MARGIN * letters - left[0])
+                missing[2] = max(missing[2], _SIDE_MARGIN * letters - left[2])
             box: Rect = Rect(
                 panel.rect.left - missing[0],
                 panel.rect.top - missing[1],
@@ -285,6 +302,70 @@ def _grown_panels(objects: Sequence[_Fitted], scene: _Scene, texts: Mapping[int,
             if box != panel.rect:
                 grown[panel.index] = _resized(drawing.text, panel, box)
     return grown
+
+
+def _centered_texts(
+    panels: Sequence[_Panel], scene: _Scene, texts: Mapping[int, str], grown: Mapping[int, str]
+) -> dict[int, str]:
+    """Return the texts of panels moved up or down, together, until the space above and below them is the same."""
+    standing: defaultdict[int, dict[int, Rect]] = defaultdict(dict)
+    for index, event in enumerate(scene.source):
+        shown: list[_Panel] = [panel for panel in panels if _together(event, scene.source[panel.index])]
+        if not shown or event.type != "Dialogue" or is_drawing(event.text):
+            continue
+        rect: Rect | None = _union(screen_rects(event, event.text, scene.profile))
+        under: list[_Panel] = [panel for panel in shown if rect is not None and _sits_on(rect, panel)]
+        if rect is not None and under:
+            standing[min(under, key=lambda panel: _area(panel.rect)).index][index] = rect
+    moved: dict[int, str] = {}
+    for panel in panels:
+        before: dict[int, Rect] = standing[panel.index]
+        drawing: SSAEvent = scene.target[panel.index]
+        final: _Panel | None = _panel(
+            panel.index, _with_text(drawing, grown.get(panel.index, drawing.text)), scene.profile
+        )
+        after: list[SSAEvent] = [_with_text(scene.target[index], texts[index]) for index in before if index in texts]
+        if final is None or len(after) < len(before) or not _movable([drawing, *after], after, scene.profile):
+            continue
+        source: Rect | None = _union(list(before.values()))
+        laid_out: Rect | None = _union([r for event in after for r in screen_rects(event, event.text, scene.profile)])
+        if source is None or laid_out is None:
+            continue
+        letters: float = min(font_size(scene.source[index], scene.profile) for index in before)
+        shift: float = _too_low(laid_out, final.rect)
+        if _seen_off_center(shift / letters) and not _seen_off_center(_too_low(source, panel.rect) / letters):
+            moved |= {index: _raised(texts[index], shift) for index in before}
+    return moved
+
+
+def _movable(events: Sequence[SSAEvent], captions: Sequence[SSAEvent], profile: RenderProfile) -> bool:
+    return (
+        bool(captions)
+        and max(event.start for event in captions) < min(event.end for event in captions)
+        and all(_RE_POS.search(caption.text) and not sung(caption) for caption in captions)
+        and not any(_RE_BOUND.search(event.text) or rotated(event, event.text, profile) for event in events)
+    )
+
+
+def _raised(text: str, shift: float) -> str:
+    return _RE_POS.sub(lambda found: f"\\pos({found[1]},{float(found[2]) - shift:.3f})", text)
+
+
+def _too_low(text: Rect, panel: Rect) -> float:
+    _, top, _, bottom = _margins(text, panel)
+    return (top - bottom) / 2
+
+
+def _seen_off_center(distance: float) -> bool:
+    return rise(abs(distance), *_OFF_CENTER) > fall(abs(distance), *_OFF_CENTER)
+
+
+def _together(first: SSAEvent, second: SSAEvent) -> bool:
+    return first.start < second.end and second.start < first.end
+
+
+def _sits_on(text: Rect, panel: _Panel) -> bool:
+    return _area(_intersection(text, panel.rect)) >= _PANEL_SHARE * _area(text)
 
 
 def _margins(text: Rect, panel: Rect) -> tuple[float, float, float, float]:

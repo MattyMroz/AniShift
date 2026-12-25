@@ -439,6 +439,33 @@ def test_box_with_a_wide_margin_grows_only_when_little_of_a_usual_margin_is_left
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("target", "widened"), [("Przypis: nie potrafi pływać", True), ("Hint: notes", False)])
+def test_box_tight_around_its_source_gets_a_clear_margin_on_both_sides_only_when_it_is_widened(
+    target: str, widened: bool
+) -> None:
+    size: float = 40.0
+    place: str = r"{\an5\pos(960,100)}"
+    styles: dict[str, SSAStyle] = {"Default": SSAStyle(fontsize=size)}
+    texts: list[str] = [f"{place}Hint: notes", f"{place}{target}"]
+    subs, _, profile = _files([SSAEvent(text=text) for text in texts], texts, styles, _FULL_HD)
+    source, text = (screen_rects(event, event.text, profile)[0] for event in subs)
+    left, right = source.left - 0.15 * size, source.right + 0.3 * size
+    box: str = rf"{{\an7\pos({left:.3f},0)\p1}}m 0 0 l {right - left:.3f} 0 {right - left:.3f} 200 0 200"
+    subs, translated, profile = _files(
+        [SSAEvent(text=box, end=1000), SSAEvent(text=texts[0], end=1000, layer=1)], [box, texts[1]], styles, _FULL_HD
+    )
+
+    drawn: str = fit_signs(subs, translated, [1], profile, LayoutReport()).get(0, box)
+
+    start: float = float(re.search(r"\\pos\(([0-9.]+),", drawn)[1])  # type: ignore[index]
+    end: float = start + float(re.search(r"l ([0-9.]+) 0", drawn)[1])  # type: ignore[index]
+    if widened:
+        assert (text.left - start, end - text.right) == pytest.approx((0.42 * size, 0.42 * size), abs=0.1)
+    else:
+        assert drawn == box
+
+
+@pytest.mark.unit
 def test_box_drawn_under_a_sign_keeps_its_size_when_the_translation_fits() -> None:
     box: str = r"{\an5\pos(960,100)\fscx600\fscy40\p1}m 0 0 l 150 0 150 150 0 150"
     subs, translated, profile = _files(
@@ -449,6 +476,156 @@ def test_box_drawn_under_a_sign_keeps_its_size_when_the_translation_fits() -> No
     )
 
     assert 0 not in fit_signs(subs, translated, [1], profile, LayoutReport())
+
+
+_PANEL_BOX: str = r"{\an7\pos(660,440)\p1}m 0 0 l 600 0 600 200 0 200"
+_SOURCE: str = r"Little Brother\Nof the Boss"
+
+
+def _on_panel(
+    captions: list[SSAEvent],
+    targets: list[str],
+    *,
+    box: str = _PANEL_BOX,
+    style: SSAStyle | None = None,
+    signs: int | None = None,
+) -> tuple[list[tuple[float, float]], float, float]:
+    texts: list[str] = [box, *targets]
+    base: SSAStyle = style or SSAStyle(fontsize=40.0)
+    subs, translated, profile = _files(
+        [SSAEvent(text=box, end=9000), *captions], texts, {"Default": base, "Opening Song": base}, _FULL_HD
+    )
+    moved: list[int] = list(range(1, signs or len(texts)))
+    fitted: dict[int, str] = fit_signs(subs, translated, moved, profile, LayoutReport())
+    assert fitted.get(0, box) == box
+    final: list[str] = [fitted.get(index, text) for index, text in enumerate(texts)][1:]
+    rects: list[Rect] = [
+        rect
+        for event, text in zip(translated.events[1:], final, strict=True)
+        for rect in screen_rects(event, text, profile)
+    ]
+    shifts: list[tuple[float, float]] = []
+    for before, after in zip(targets, final, strict=True):
+        old, new = (
+            [float(number) for number in re.split(",", re.findall(r"\\(?:pos|move)\(([^)]*)\)", text)[0])[:2]]
+            for text in (before, after)
+        )
+        shifts.append((new[0] - old[0], new[1] - old[1]))
+    return shifts, min(rect.top for rect in rects) - 440, 640 - max(rect.bottom for rect in rects)
+
+
+def _caption(text: str, start: int = 0, end: int = 1000, style: str = "Default") -> SSAEvent:
+    return SSAEvent(text=text, start=start, end=end, style=style, layer=1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("tags", [r"\an2\pos(960,580)", r"\an8\pos(960,500)", r"\an7\pos(680,500)"])
+def test_text_with_fewer_lines_than_its_source_stands_in_the_middle_of_its_panel(tags: str) -> None:
+    shifts, above, below = _on_panel([_caption(f"{{{tags}}}{_SOURCE}")], [f"{{{tags}}}Brat"])
+
+    assert above == pytest.approx(below, abs=0.1)
+    assert shifts[0][0] == 0
+    assert abs(shifts[0][1]) == pytest.approx(20, abs=0.1)
+
+
+@pytest.mark.unit
+def test_long_block_that_filled_its_panel_stands_in_the_middle_of_it_when_shorter() -> None:
+    place: str = r"{\an7\pos(680,445)}"
+
+    shifts, above, below = _on_panel(
+        [_caption(rf"{place}Skill\N\N{_SOURCE}\N(rare)")], [rf"{place}Umiejętność\N\NBrat"]
+    )
+
+    assert above == pytest.approx(below, abs=0.1)
+    assert shifts[0][0] == 0
+
+
+@pytest.mark.unit
+def test_texts_shown_together_move_to_the_middle_of_their_panel_by_the_same_distance() -> None:
+    first, second = r"{\an2\pos(960,560)}", r"{\an2\pos(960,602)}Kamil"
+
+    shifts, above, below = _on_panel([_caption(first + _SOURCE), _caption(second)], [f"{first}Brat", second])
+
+    assert shifts[0][1] < 0
+    assert shifts[0] == pytest.approx(shifts[1])
+    assert above == pytest.approx(below, abs=0.1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("tags", "drawing"),
+    [
+        (r"\an8\pos(960,446)", ""),
+        (r"\an2\pos(960,634)", ""),
+        (r"\an2\pos(960,580)\frz3", ""),
+        (r"\an2\pos(960,580)\frx20", ""),
+        (r"\an2\pos(960,580)\fax-0.2", ""),
+        (r"\an2\pos(960,580)\org(960,580)", ""),
+        (r"\an2\pos(960,580)\clip(0,0,1920,1080)", ""),
+        (r"\an2\pos(960,580)\t(\fscx110)", ""),
+        (r"\an2\move(960,580,960,581)", ""),
+        (r"\an2\pos(960,580)", r"\frz3"),
+        (r"\an2\pos(960,580)", r"\clip(0,0,1920,1080)"),
+    ],
+)
+def test_text_placed_on_purpose_keeps_its_place_on_the_panel(tags: str, drawing: str) -> None:
+    box: str = _PANEL_BOX.replace(r"\p1", rf"{drawing}\p1")
+
+    assert _on_panel([_caption(f"{{{tags}}}{_SOURCE}")], [f"{{{tags}}}Brat"], box=box)[0] == [(0, 0)]
+
+
+@pytest.mark.unit
+def test_text_turned_by_its_style_keeps_its_place_on_the_panel() -> None:
+    place: str = r"{\an2\pos(960,580)}"
+    style: SSAStyle = SSAStyle(fontsize=40.0, angle=3)
+    box: str = _PANEL_BOX.replace(r"\p1", r"\frz0\p1")
+
+    assert _on_panel([_caption(place + _SOURCE)], [f"{place}Brat"], box=box, style=style)[0] == [(0, 0)]
+
+
+@pytest.mark.unit
+def test_text_a_little_off_the_middle_of_its_panel_keeps_its_place() -> None:
+    place: str = r"{\an2\pos(960,584)}"
+
+    assert _on_panel([_caption(place + _SOURCE)], [rf"{place}Młodszy brat\Nszefa"])[0] == [(0, 0)]
+
+
+@pytest.mark.unit
+def test_texts_shown_one_after_another_keep_their_place_on_the_panel() -> None:
+    place: str = r"{\an2\pos(960,580)}"
+    captions: list[SSAEvent] = [_caption(place + _SOURCE), _caption(place + _SOURCE, 1000, 2000)]
+
+    assert _on_panel(captions, [f"{place}Brat", f"{place}Siostra"])[0] == [(0, 0), (0, 0)]
+
+
+@pytest.mark.unit
+def test_song_line_keeps_its_place_on_the_panel() -> None:
+    place: str = r"{\an2\pos(960,580)}"
+
+    assert _on_panel([_caption(place + _SOURCE, style="Opening Song")], [f"{place}Brat"])[0] == [(0, 0)]
+
+
+@pytest.mark.unit
+def test_text_shown_with_one_that_is_no_sign_keeps_its_place_on_the_panel() -> None:
+    first, second = r"{\an8\pos(960,480)}", r"{\an2\pos(960,602)}Kamil"
+
+    shifts = _on_panel([_caption(first + _SOURCE), _caption(second)], [f"{first}Brat", second], signs=2)[0]
+
+    assert shifts == [(0, 0), (0, 0)]
+
+
+@pytest.mark.unit
+def test_text_on_a_small_panel_over_a_large_one_stands_in_the_middle_of_the_small_one() -> None:
+    place: str = r"{\an2\pos(960,580)}"
+    large: str = r"{\an7\pos(0,0)\p1}m 0 0 l 1920 0 1920 700 0 700"
+    subs, translated, profile = _files(
+        [SSAEvent(text=text, end=1000) for text in (large, _PANEL_BOX, place + _SOURCE)],
+        [large, _PANEL_BOX, f"{place}Brat"],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    assert r"\pos(960,560.000)" in fit_signs(subs, translated, [2], profile, LayoutReport())[2]
 
 
 @pytest.mark.unit

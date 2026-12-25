@@ -85,7 +85,7 @@ Jak cechy działają razem, na przykładach z galerii:
 
 **Szyld w czcionce bez polskich liter.** Gdy ustawiona jest czcionka dialogów, cały szyld dostaje ją (reguła 2.1.4), więc słowo nie miesza krojów. Bez niej libass dorysuje brakujące litery z czcionki zastępczej.
 
-**Środki, których nie używamy:** odstępy między literami (`\fsp`; Shisha nie użyła ich w żadnym z 45 szyldów), zmiana czcionki szyldu inna niż w regule 2.1.4, przesuwanie szyldu, skracanie tekstu przez program.
+**Środki, których nie używamy:** odstępy między literami (`\fsp`; Shisha nie użyła ich w żadnym z 45 szyldów), zmiana czcionki szyldu inna niż w regule 2.1.4, przesuwanie szyldu (poza środkowaniem tekstu na ramce, [text-layout.md](text-layout.md) §3.3), skracanie tekstu przez program.
 
 ## 4. Dialog: kiedy wygląda dobrze
 
