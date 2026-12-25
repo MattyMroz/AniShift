@@ -9,7 +9,7 @@ Pobieranie, weryfikacja SHA256 i instalacja zewnętrznych binarek z manifestu `e
 - `doctor.py` — synchroniczne health-checki (lista `CheckResult`); `check_elevenreader` dostaje silnik z
   `load_user_settings()` i nie uruchamia przeglądarki: brak Chrome FAIL, brak profilu albo ostatnie „nie zalogowano”
   WARN, inny silnik SKIP; zaległe sprzątanie konta w `session.json` daje WARN przy każdym silniku
-- `fonts.py` — `install_fonts`: klon (`gh repo clone`) albo aktualizacja (`git pull --ff-only`) prywatnego repo `MattyMroz/fonts` w `external/fonts/`; pusta czcionka dialogów dostaje `video/ITC Officina Sans Std PL - Bold.ttf`; bez dostępu do repo wynik `skipped`, nigdy błąd
+- `fonts.py` — `install_fonts`: klon (`gh repo clone`) albo aktualizacja (`git fetch` pod limitem sieci, potem lokalne `git merge --ff-only`) prywatnego repo `MattyMroz/fonts` w `external/fonts/`; pusta czcionka dialogów dostaje `video/ITC Officina Sans Std PL - Bold.ttf`; bez dostępu do repo wynik `skipped`, nigdy błąd
 
 ## Pułapki
 
@@ -19,7 +19,7 @@ Pobieranie, weryfikacja SHA256 i instalacja zewnętrznych binarek z manifestu `e
 - `is_installed` uznaje plik o rozmiarze 0 bajtów za brakujący — pusty artefakt wymusza reinstalację. `installer.py`
 - Przerwany download (`cancelled`) NIE jest błędem instalacji — raportowany jako „will retry on next start" i ponawiany przy następnym starcie. `installer.py`
 - `check_api_keys` bez skonfigurowanych kluczy zwraca `WARN`, nigdy `FAIL` — brak kluczy nie oblewa doktora. `doctor.py`
-- `_live_chunks` czyta `iter_bytes()` bez rozmiaru kawałka, bo z rozmiarem serwer sączący po bajcie nie oddaje sterowania i pobieranie wisi mimo limitu 30 s na odczyt. `installer.py`
+- `_live_chunks` czyta `iter_raw()` bez rozmiaru kawałka, bo z rozmiarem serwer sączący po bajcie nie oddaje sterowania i pobieranie wisi mimo limitu 30 s na odczyt. `installer.py`
 - `gh` i `git` nie dostają potoku na wyjście, tylko plik, bo ich procesy potomne trzymają potok otwarty po zabiciu głównego procesu i limit czasu nie działa. `fonts.py::_run_contained`
 - `gh` i `git` biegną pod pomocnikiem, który woła `contain_children()`, bo sam `kill()` zostawia ich procesy potomne; śmierć pomocnika kończy całe drzewo. `fonts.py`
 
@@ -30,6 +30,7 @@ Pobieranie, weryfikacja SHA256 i instalacja zewnętrznych binarek z manifestu `e
   Dopiero po SHA256 pliki trafiają do celów przez atomowe `Path.replace`, bez
   wcześniejszego unlink sprawnej binarki. Atomowość dotyczy każdego pliku,
   nie transakcji obejmującej cały zasób. `installer.py::install_resource`
+- Ponawia tylko `run_setup` (`_download_repeatedly`), a `ensure_binary` i `ensure_resource` mają jedną próbę, bo rezydent trzyma przy nich blokadę klienta torrentów, z ponawianiem 134 s zamiast 30 s przy milczącej sieci. `installer.py`
 - Ponawiany jest tylko błąd przejściowy (`_is_transient`: zerwane połączenie, limit czasu, 408, 429 i każdy kod od 500, także 618 magazynu GitHuba po wygaśnięciu odnośnika), a każda próba zaczyna od adresu z manifestu i od zera. Zła suma daje jedno ponowne pobranie. `installer.py`
 - Nie używasz tu `NETWORK_RETRY` z `utils/_retry.py`, bo ponawia błędy dysku, nie zna zerwanej odpowiedzi (`RemoteProtocolError`) i nie słucha `cancel`; zamiast tego `RETRY_WAITS_S`, wspólne dla `installer.py` i `fonts.py`.
 - Klon czcionek powstaje w `external/fonts-*.tmp` i trafia do `external/fonts/` dopiero cały, bo katalog z `.git` uchodzi za gotowy klon. `fonts.py::_clone`

@@ -5,13 +5,15 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Final
+from uuid import uuid4
 
 from anishift.config.user_settings import UserSettings, load_user_settings, update_user_settings
 from anishift.paths import external_dir
@@ -33,7 +35,10 @@ DIALOGUE_FONT: Final[Path] = Path("video") / "ITC Officina Sans Std PL - Bold.tt
 """Dialogue font inside the font repository."""
 
 _TIMEOUT_S: Final[float] = 120.0
-"""Longest a clone or an update may take, all its attempts together."""
+"""Longest a clone or a fetch may take, all its attempts together."""
+
+_MERGE_TIMEOUT_S: Final[float] = 120.0
+"""Longest a merge of the fetched fonts may take; it uses no network, and one cut in the middle blocks later merges."""
 
 _CONTAINED: Final[str] = (
     "import subprocess, sys; "
@@ -49,6 +54,26 @@ _NETWORK_FAULT: Final[re.Pattern[str]] = re.compile(
     r"|RPC failed|early EOF|unexpected disconnect|hung up unexpectedly"
 )
 """English part of gh and git messages about the network; Windows writes the reason after it in its own language."""
+
+_UNTRUSTED_CERTIFICATE: Final[re.Pattern[str]] = re.compile(
+    r"x509:|SSL certificate|certificate verif|SEC_E_(?:UNTRUSTED_ROOT|WRONG_PRINCIPAL|CERT_EXPIRED)|CERT_TRUST"
+)
+"""Messages about a certificate; gh and git write some of them inside a message that :data:`_NETWORK_FAULT` matches."""
+
+_NO_ACCESS: Final[re.Pattern[str]] = re.compile(
+    r"HTTP 40[14]|HTTP 403(?!.*rate limit)|returned error: 40[13]|Could not resolve to a Repository"
+    r"|repository '[^']*' not found|Authentication failed|could not read Username|Permission denied \(publickey"
+)
+"""Messages of gh and git about an account that may not read the repository."""
+
+_SIGN_IN_CODE: Final[int] = 4
+"""Exit code of gh for a command that needs a signed-in account."""
+
+_BY_HAND: Final[dict[str, str]] = {
+    "gh": f"gh repo clone {FONTS_REPOSITORY}",
+    "git": "git -C external/fonts pull --ff-only",
+}
+"""Command that shows the user why a tool failed."""
 
 
 # ── Repository ────────────────────────────────────────────────────────────────
@@ -78,20 +103,51 @@ def install_fonts() -> ResourceResult:
 
 
 def _update(root: Path) -> str | None:
-    return _run_repeatedly(["git", "-C", str(root), "pull", "--ff-only", "--quiet"])
+    problem: str | None = _run_repeatedly(["git", "-C", str(root), "fetch", "--quiet"])
+    if problem is not None:
+        return problem
+    merge: list[str] = ["git", "-C", str(root), "merge", "--ff-only", "--quiet", "@{upstream}"]
+    done: subprocess.CompletedProcess[str] = _run_contained(merge, _MERGE_TIMEOUT_S)
+    return None if done.returncode == 0 else _failure(done)
 
 
 def _clone(root: Path) -> str | None:
-    with tempfile.TemporaryDirectory(
-        dir=root.parent, prefix="fonts-", suffix=".tmp", ignore_cleanup_errors=True
-    ) as staging:
-        clone: Path = Path(staging) / root.name
-        problem: str | None = _run_repeatedly(["gh", "repo", "clone", FONTS_REPOSITORY, str(clone), "--", "--quiet"])
+    if not _vacate(root):
+        return "external/fonts holds something else than the font repository; move it away to get the fonts"
+    # git creates this folder, so it inherits the access rights of external; TemporaryDirectory would narrow them.
+    staging: Path = root.with_name(f"{root.name}-{uuid4().hex[:8]}.tmp")
+    try:
+        problem: str | None = _run_repeatedly(["gh", "repo", "clone", FONTS_REPOSITORY, str(staging), "--", "--quiet"])
         if problem is None:
-            if root.is_dir():
-                root.rmdir()
-            safe_replace(clone, root)
-    return problem
+            safe_replace(staging, root)
+        return problem
+    finally:
+        _discard(staging)
+
+
+def _vacate(root: Path) -> bool:
+    if root.is_symlink() or root.is_junction():
+        return False
+    if not root.exists():
+        return True
+    if not root.is_dir() or any(root.iterdir()):
+        return False
+    root.rmdir()
+    return True
+
+
+def _discard(folder: Path) -> None:
+    if not folder.exists():
+        return
+    try:
+        shutil.rmtree(folder, onexc=_delete_read_only)
+    except OSError as error:
+        logger.warning("Font staging folder left behind", folder=folder.name, error_type=type(error).__name__)
+
+
+def _delete_read_only(delete: Callable[[str], object], path: str, _error: BaseException) -> None:
+    Path(path).chmod(stat.S_IWRITE)
+    delete(path)
 
 
 def _run_repeatedly(command: list[str]) -> str | None:
@@ -101,13 +157,22 @@ def _run_repeatedly(command: list[str]) -> str | None:
         done: subprocess.CompletedProcess[str] = _run_contained(command, end - time.monotonic())
         if done.returncode == 0:
             return None
-        if _NETWORK_FAULT.search(done.stderr) is None:
-            return "font repository not available to this account"
+        if _UNTRUSTED_CERTIFICATE.search(done.stderr) or not _NETWORK_FAULT.search(done.stderr):
+            return _failure(done)
         wait_s: float | None = next(waits, None)
         if wait_s is None or time.monotonic() + wait_s >= end:
             return "font repository not reached because of a network fault"
-        logger.warning("Font repository retry scheduled", tool=command[0], delay_s=wait_s, code=done.returncode)
+        logger.warning("Font repository retry scheduled", tool=command[0], delay_s=wait_s)
         time.sleep(wait_s)
+
+
+def _failure(done: subprocess.CompletedProcess[str]) -> str:
+    tool: str = done.args[0]
+    if _UNTRUSTED_CERTIFICATE.search(done.stderr):
+        return "the certificate of GitHub is not trusted on this computer"
+    if (tool == "gh" and done.returncode == _SIGN_IN_CODE) or _NO_ACCESS.search(done.stderr):
+        return "font repository not available to this account"
+    return f"{tool} ended with code {done.returncode}; run `{_BY_HAND[tool]}` to see why"
 
 
 def _run_contained(command: list[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
@@ -129,6 +194,8 @@ def _run_contained(command: list[str], timeout_s: float) -> subprocess.Completed
                 "LC_ALL": "C",
             },
         )
+        if done.returncode != 0:
+            logger.warning("Font repository command failed", tool=command[0], code=done.returncode)
         errors.seek(0)
         return subprocess.CompletedProcess(command, done.returncode, stderr=errors.read().decode(errors="replace"))
 
