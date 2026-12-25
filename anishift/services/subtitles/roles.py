@@ -113,8 +113,8 @@ _RE_PLAIN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<![\w'\u2019])[^\W\d_]+(
 _RE_SOUND_EFFECT: Final[re.Pattern[str]] = re.compile(r"\*.*\*", re.S)
 """Visible text wholly between asterisks, a sound effect rather than a sign."""
 
-_RE_SOUND: Final[re.Pattern[str]] = re.compile(r"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪[^♪]*♪?")
-"""Sound described in brackets, asterisks or notes, which does not show how a file writes its captions."""
+_RE_SOUND: Final[re.Pattern[str]] = re.compile(r"[\[\]()*♪♫]|#(?!\d)")
+"""Mark of a described sound or a song, whose line is no sign that a file writes its captions in capitals."""
 
 _RE_NAMED: Final[re.Pattern[str]] = re.compile(r"\W*([^\W\d_][^:]*):[\W\d_]*(?:[^\W\d_][\W\d_]+)*([^\W\d_]{2,})?")
 """Name of the speaker before the line itself, as in ``ANNA: OK``, and the first word longer than one letter."""
@@ -405,9 +405,7 @@ def _read_file(subs: SSAFile, dialogue: Sequence[SSAEvent], verdicts: Sequence[S
     named: frozenset[str] = frozenset(
         name[1] for text in texts if (name := _RE_NAMED.prefixmatch(text)) and name[2] and not name[2].isupper()
     )
-    capitals: list[str] = [
-        text for text in texts if _in_capitals(_RE_SOUND.sub(" ", text)) and _named(text) not in named
-    ]
+    capitals: list[str] = [text for text in texts if _in_capitals(text) and _named(text) not in named]
     return _File(
         styles=subs.styles,
         categories=categories,
@@ -424,7 +422,7 @@ def _caption_habit(capitals: Sequence[str], lines: int) -> float:
     if not capitals:
         return 0.0
     different: set[str] = set(capitals)
-    labels: int = sum(not _RE_SENTENCE.search(text) for text in different)
+    labels: int = sum(not _RE_SENTENCE.search(text) and not _RE_SOUND.search(text) for text in different)
     return min(
         rise(labels, *_CAPTION_COUNT),
         rise(labels / len(different), *_CAPTION_SHARE),
