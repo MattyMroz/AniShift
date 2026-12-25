@@ -29,7 +29,7 @@ def main():
     folder.mkdir(exist_ok=True)
     if not (folder / "fonts").exists():
         (folder / "fonts").mkdir()
-        for path in (ROOT / "external/fonts").rglob("*.[to]tf"):
+        for path in (ROOT / "external/fonts").rglob("*.[ot]tf"):
             shutil.copy(path, folder / "fonts" / path.name)
     shutil.copy(used_subtitles(name), folder / "today.ass")
     shutil.copy(HERE / f"{Path(video_of(name)).stem}.auto.pl.ass", folder / "after.ass")

@@ -17,7 +17,7 @@ HEAD: Final = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 21)
 """Typeface of the headers."""
 SIGN: Final = re.compile(r"\\pos|\\move|\\an[4-9]|\\a[5-9]")
 """Tags that place a line away from the bottom."""
-SIGN_STYLE: Final = re.compile(r"sign|cart|caption|title|type|label|top|placeholder|sina[l]|letreiro|plaque|schild", re.IGNORECASE)
+SIGN_STYLE: Final = re.compile(r"sign|cart|caption|title|type|label|top|placeholder|sinal|letreiro|plaque|schild", re.IGNORECASE)
 """Style names that mark a sign."""
 
 for name in sys.argv[1:]:

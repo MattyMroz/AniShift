@@ -25,7 +25,7 @@ def prepare(folder):
     fonts = out / "fonts"
     if not fonts.exists():
         fonts.mkdir()
-        for path in [*(folder / "fonts").glob("*"), *(ROOT / "external/fonts/video").glob("*.[to]tf")]:
+        for path in [*(folder / "fonts").glob("*"), *(ROOT / "external/fonts/video").glob("*.[ot]tf")]:
             shutil.copy(path, fonts / path.name)
     return out
 

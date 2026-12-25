@@ -30,7 +30,7 @@ Gałąź przechowuje skrypty z prób automatycznego typesettingu i efektów do p
 - Ułóż dawne foldery, które skrypty czytają obok siebie (np. `szyldy-ladniejsze`, `raport`).
 - Potrzebne osobno: OneOCR w repozytorium obok, FFmpeg w `external/bin`, mpv, czcionki Windows i Office, klucz Gemini.
 - Danych (`.json`, klatek, napisów, czcionek) tu nie ma. Część powstaje od nowa, a spisane ręcznie oceny i prawdy zostały tylko na komputerze właściciela.
-- `in-place/slepe.py` (pary dla ślepego sędziego) nie ma na gałęzi, bo kontrola literówek odrzuca jego nazwę.
+- `in-place/slepe.py` składa pary dla ślepego sędziego.
 
 ## Stan kodu
 

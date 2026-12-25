@@ -17,7 +17,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 FOLDER, KEY = os.environ["SHISHA_FOLDER"], os.environ["SHISHA_KEY"]
 HERE: Final = Path(__file__).parent
 """Folder of this script."""
-OUT: Final = HERE / "kfx" / "wzorce" / "shisha-seri\x65"
+OUT: Final = HERE / "kfx" / "wzorce" / "shisha-serie"
 """Folder of the downloaded files."""
 API: Final = "https://g.api.mega.co.nz/cs"
 """Endpoint of the file host."""

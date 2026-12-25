@@ -13,7 +13,7 @@ KINDS: Final = [
     ("pędzlowe", r"sosho|brush|gyosho|kaisho|cezanne|calligr|shodo|kouzan|aoyagi|reisho|mistral|ink ?wash|zapf|corsiva|chancery|kafu(?! techno)|skrypt|script|lucida hand|vivaldi|vladimir|dancing|great vibes|lobster"),
     ("odręczne", r"hand|naturalist|crayon|pencil|chalk|marker|writ|print(?!ing)|scrawl|note|diary|love me|telescope|peas|kid|child|segoe pri|journal|letter(?!gothic)|pen\b|annie|dear|gloria|indie|shadows|coming soon|patrick|painty|doodle|scribbl|sketch|young forever|ink free|teacher|kg |dk |dakota|mali|kalam|caveat|amatic|just me|reenie|architect"),
     ("komiksowe", r"comic|manga|bubble|pop\b|poptai|cartoon|anime ace|wild words|happy|skip|bokutoh|mystery|reggae|funky|bangers|badaboom|cute|candy|cookie|kawaii|balloon|digi ?strip|komika|yusei|hachi|mikachan|chalkboard|grobold|burbank|luckiest|fredoka|baloo"),
-    ("techniczne", r"digital|lcd|led\b|pixel|mono\b|conso[l]|courier|terminal|ocr|techno|cascadia|typewriter|8.?bit|code|square|eurostile|bank ?gothic|agency|orbitron|dot|matrix|computer|system"),
+    ("techniczne", r"digital|lcd|led\b|pixel|mono\b|consol|courier|terminal|ocr|techno|cascadia|typewriter|8.?bit|code|square|eurostile|bank ?gothic|agency|orbitron|dot|matrix|computer|system"),
     ("zaokrąglone", r"rounded|seurat|maru|nunito|varela|round|quicksand|comfortaa|vag|dosis|m\+ ?1c|jun\b|folk|soft|gummy|sf pro r|hiragino maru|kurokane|slump|popjoy"),
     ("wąskie", r"cond|narrow|compress|impact|haettensch|bebas|oswald|league gothic|tight|antonio|din 1451"),
     ("szeryfowe", r"mincho|matisse|minori|garamond|times|gentium|arno|high ?tower|palatino|georgia|cambria|antiqua|bookman|century(?! gothic)|basker|caslon|trajan|(?<!sans )(?<!sans-)serif|adobe (?!gothic|clean|fan)|minion|roman|didot|bodoni|constantia|sylfaen|fontin(?! sans)|goudy|perpetua|rockwell|slab|cooper|book ?old|alegreya(?! sans)|merriweather|lora|playfair|althea|felix|castellar|sanford|magendfret|ryumin|hon|song\b|ming|libre b|crimson|cardo|cormorant|cinzel|optima|albertus|tw cen(?!.*mt)|kozmin|koz min|shuei"),
@@ -35,7 +35,7 @@ def number(tag, text):
 if __name__ == "__main__":
     signs, fonts, series_kinds, unknown = [], collections.Counter(), collections.defaultdict(set), collections.Counter()
     for path in sorted(ROOT.rglob("*.ass")):
-        if path.relative_to(ROOT).parts[0] not in ("shisha", "shisha-seri\x65"):
+        if path.relative_to(ROOT).parts[0] not in ("shisha", "shisha-serie"):
             continue
         try:
             subs = baza.pysubs2.load(str(path))

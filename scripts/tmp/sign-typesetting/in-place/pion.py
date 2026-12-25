@@ -5,7 +5,7 @@ import baza
 
 ROOT, turned, stacked, all_, examples = baza.SCRATCH / "big-features/kfx/wzorce", 0, 0, 0, []
 for path in sorted(ROOT.rglob("*.ass")):
-    if path.relative_to(ROOT).parts[0] not in ("shisha", "shisha-seri\x65"):
+    if path.relative_to(ROOT).parts[0] not in ("shisha", "shisha-serie"):
         continue
     try:
         subs = baza.pysubs2.load(str(path))

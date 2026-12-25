@@ -37,7 +37,7 @@ S: Final = drabina.S
 
 HIDDEN: Final = re.compile("[\u200b-\u200f\u202a-\u202e\u2060\ufeff]")
 """Invisible characters that carry no text."""
-SHORT: Final = ("USA", "U\x45", "FX", "DVD", "TV", "PC", "VIP", "SMS", "CEO", "DJ", "USD", "JPY", "EUR", "PLN", "NASDAQ", "NBP", "GPS", "ID", "OK", "SOS", "BBQ", "PS", "VR", "AI")
+SHORT: Final = ("USA", "UE", "FX", "DVD", "TV", "PC", "VIP", "SMS", "CEO", "DJ", "USD", "JPY", "EUR", "PLN", "NASDAQ", "NBP", "GPS", "ID", "OK", "SOS", "BBQ", "PS", "VR", "AI")
 """Abbreviations that keep their capitals."""
 MONTHS: Final = ("styczni", "lut", "mar", "kwie", "maj", "czerw", "lip", "sierp", "wrze", "paźdz", "listopad", "grud")
 """Stems of the Polish month names."""
