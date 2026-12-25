@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import ssl
 import threading
 import time
 import zipfile
+from collections.abc import Iterator
 from contextlib import nullcontext
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler
+from itertools import accumulate
 from pathlib import Path
 
 import httpx
@@ -32,6 +36,7 @@ from anishift.setup.installer import (
     sha256_file,
 )
 from anishift.setup.manifest import Member, Resource, UrlSource
+from anishift.utils.rich_console import MultiProgressManager
 
 
 def _zip(tmp_path: Path, entries: dict[str, bytes], name: str = "pkg.zip") -> Path:
@@ -57,6 +62,34 @@ def _resource(archive: Path, members: list[Member], name: str = "tool") -> Resou
 def _hosted(archive: Path, url: str) -> Resource:
     resource: Resource = _resource(archive, [Member("root/tool.exe", "tool/tool.exe")])
     return replace(resource, source=UrlSource(type="url", url=f"{url}/tool.zip"))
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now: float = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _Paced(httpx.SyncByteStream):
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *pieces: tuple[float, int]) -> None:
+        self.sent: int = 0
+        self._pieces: tuple[tuple[float, int], ...] = pieces
+        self._clock: _Clock = _Clock()
+        request: httpx.Request = httpx.Request("GET", "https://example.test/tool.zip")
+        response: httpx.Response = httpx.Response(200, stream=self, request=request)
+        monkeypatch.setattr(installer, "time", self._clock)
+        monkeypatch.setattr(httpx, "stream", lambda *_, **__: nullcontext(response))
+
+    def __iter__(self) -> Iterator[bytes]:
+        for seconds, size in self._pieces:
+            self._clock.now += seconds
+            self.sent += 1
+            yield bytes(size)
 
 
 def _set_up(monkeypatch: pytest.MonkeyPatch, resource: Resource, dest_root: Path) -> ResourceResult:
@@ -308,9 +341,138 @@ def test_run_setup_swallows_network_error(tmp_path: Path, monkeypatch: pytest.Mo
         raise httpx.ConnectError("no network")
 
     monkeypatch.setattr(installer, "is_windows", lambda: True)
+    monkeypatch.setattr(installer, "RETRY_WAITS_S", ())
     monkeypatch.setattr(installer, "_download_httpx", _boom)
     results = run_setup(resources=(resource,), dest_root=tmp_path / "bin")
     assert [r.outcome for r in results] == ["failed"]
+
+
+def test_run_setup_waits_longer_before_each_of_3_repeats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"x"})
+    resource: Resource = _resource(archive, [Member("root/tool.exe", "tool/tool.exe")])
+    clock: _Clock = _Clock()
+    attempts: list[float] = []
+
+    def _boom(_resource: Resource, _target: Path, **_kwargs: object) -> None:
+        attempts.append(clock.now)
+        raise httpx.ConnectError("no network")
+
+    monkeypatch.setattr(installer, "is_windows", lambda: True)
+    monkeypatch.setattr(installer, "time", clock)
+    monkeypatch.setattr(installer, "_download_httpx", _boom)
+    run_setup(resources=(resource,), dest_root=tmp_path / "bin", show_progress=False)
+
+    waits: tuple[float, ...] = installer.RETRY_WAITS_S
+    assert len(attempts) == 4
+    assert attempts == pytest.approx([0.0, *accumulate(waits)])
+    assert list(waits) == sorted(waits)
+    assert waits[0] >= 1.0
+    assert 4 * sum(waits) <= 60.0
+
+
+def test_run_setup_shows_the_attempt_of_a_repeated_download(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    resource: Resource = _resource(archive, [Member("root/tool.exe", "tool/tool.exe")])
+    faults: list[httpx.HTTPError] = [httpx.ReadTimeout("silent"), httpx.ConnectError("refused")]
+    labels: list[str] = []
+
+    def _recover(_resource: Resource, target: Path, **_kwargs: object) -> None:
+        if faults:
+            raise faults.pop()
+        target.write_bytes(archive.read_bytes())
+
+    monkeypatch.setattr(installer, "is_windows", lambda: True)
+    monkeypatch.setattr(installer, "RETRY_WAITS_S", (0.0, 0.0, 0.0))
+    monkeypatch.setattr(installer, "_download_httpx", _recover)
+    monkeypatch.setattr(MultiProgressManager, "update_description", lambda _bar, _task, label: labels.append(label))
+    results = run_setup(resources=(resource,), dest_root=tmp_path / "bin")
+
+    assert [result.outcome for result in results] == ["installed"]
+    assert labels == ["tool: attempt 2/4", "tool: attempt 3/4", "tool"]
+
+
+def test_download_keeps_a_slow_connection_that_still_sends(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    resource: Resource = _resource(archive, [Member("root/tool.exe", "tool/tool.exe")])
+    _Paced(monkeypatch, *[(10.0, 120_000)] * 30)
+
+    installer._download_httpx(resource, tmp_path / "download")
+
+    assert (tmp_path / "download").stat().st_size == 30 * 120_000
+
+
+def test_download_ends_when_a_fast_start_turns_into_dripping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    resource: Resource = _resource(archive, [Member("root/tool.exe", "tool/tool.exe")])
+    paced: _Paced = _Paced(monkeypatch, *[(1.0, 1_000_000)] * 5, *[(10.0, 1)] * 100)
+
+    with pytest.raises(httpx.ReadTimeout):
+        installer._download_httpx(resource, tmp_path / "download")
+
+    assert paced.sent < 15
+
+
+def test_download_cancelled_between_chunks_takes_no_more(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    resource: Resource = _resource(archive, [Member("root/tool.exe", "tool/tool.exe")])
+    paced: _Paced = _Paced(monkeypatch, *[(0.1, 10)] * 100)
+
+    with pytest.raises(InstallCancelledError):
+        installer._download_httpx(resource, tmp_path / "download", cancel=lambda: paced.sent >= 3)
+
+    assert paced.sent == 3
+
+
+@pytest.mark.integration
+def test_run_setup_does_not_repeat_a_download_with_an_untrusted_certificate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    handshakes: list[str] = []
+
+    def _refuse(_context: ssl.SSLContext, *_: object, server_hostname: str, **__: object) -> None:
+        handshakes.append(server_hostname)
+        refusal: ssl.SSLCertVerificationError = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        refusal.verify_message = "self-signed certificate"
+        raise refusal
+
+    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", _refuse)
+    with serving(whole(archive.read_bytes())) as host:
+        resource: Resource = _hosted(archive, host.url.replace("http:", "https:"))
+        result: ResourceResult = _set_up(monkeypatch, resource, tmp_path / "bin")
+
+    assert result.outcome == "failed"
+    assert "the certificate of 127.0.0.1 is not trusted: self-signed certificate" in result.detail
+    assert handshakes == ["127.0.0.1"]
+
+
+@pytest.mark.integration
+def test_run_setup_repeats_a_download_after_a_refused_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+
+    with serving(whole(archive.read_bytes()), listening=False) as host:
+        monkeypatch.setattr(installer, "_pause", lambda *_: host.listen())
+        result: ResourceResult = _set_up(monkeypatch, _hosted(archive, host.url), tmp_path / "bin")
+
+    assert result.outcome == "installed", result.detail
+    assert host.requests == 1
+
+
+@pytest.mark.integration
+def test_download_asks_for_the_file_without_compression(tmp_path: Path) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    accepted: list[str | None] = []
+
+    def _note(handler: BaseHTTPRequestHandler) -> None:
+        accepted.append(handler.headers["Accept-Encoding"])
+        whole(archive.read_bytes())(handler)
+
+    with serving(_note) as host:
+        installer._download_httpx(_hosted(archive, host.url), tmp_path / "download")
+
+    assert accepted == ["identity"]
 
 
 @pytest.mark.integration
@@ -384,7 +546,11 @@ def test_run_setup_ends_when_the_server_falls_silent(
         setup.start()
         setup.join(HANG_GUARD_S)
 
-    assert [result.outcome for result in results] == ["failed"]
+        assert [result.outcome for result in results] == ["failed"]
+        assert host.asked(4)
+        assert host.everyone_left()
+
+    assert host.requests == 4
     assert list((tmp_path / "bin").iterdir()) == []
 
 
@@ -403,51 +569,34 @@ def test_run_setup_downloads_a_wrong_archive_only_once_more(
 
 
 @pytest.mark.integration
-def test_ensure_resource_counts_bytes_of_a_repeated_download_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repeated_download_counts_its_bytes_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
     payload: bytes = archive.read_bytes()
     observed: list[int] = []
-    monkeypatch.setattr(installer, "is_windows", lambda: True)
     monkeypatch.setattr(installer, "RETRY_WAITS_S", (0.0, 0.0, 0.0))
 
     with serving(broken_halfway(payload), status(503), whole(b"mirror page"), whole(payload)) as host:
-        resource: Resource = _hosted(archive, host.url)
-        ensure_resource(
-            resource.name,
-            resources=(resource,),
-            dest_root=tmp_path / "bin",
-            show_progress=False,
-            progress=observed.append,
-        )
+        installer._download_repeatedly(_hosted(archive, host.url), tmp_path / "download", progress=observed.append)
 
     assert host.requests == 4
     assert sum(observed) == len(payload)
 
 
 @pytest.mark.integration
-def test_ensure_resource_does_not_repeat_a_download_the_disk_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repeated_download_stops_when_the_disk_refuses(tmp_path: Path) -> None:
     archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
-    monkeypatch.setattr(installer, "is_windows", lambda: True)
 
     def full(_amount: int) -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
 
-    with serving(whole(archive.read_bytes())) as host:
-        resource: Resource = _hosted(archive, host.url)
-        with pytest.raises(InstallerError, match="No space left"):
-            ensure_resource(
-                resource.name, resources=(resource,), dest_root=tmp_path / "bin", show_progress=False, progress=full
-            )
+    with serving(whole(archive.read_bytes())) as host, pytest.raises(OSError, match="No space left"):
+        installer._download_repeatedly(_hosted(archive, host.url), tmp_path / "download", progress=full)
 
     assert host.requests == 1
 
 
 @pytest.mark.integration
-def test_ensure_resource_cancelled_between_attempts_stops_without_waiting(
+def test_run_setup_interrupted_between_attempts_stops_without_waiting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
@@ -456,17 +605,30 @@ def test_ensure_resource_cancelled_between_attempts_stops_without_waiting(
     started: float = time.monotonic()
 
     with serving(status(503)) as host:
-        resource: Resource = _hosted(archive, host.url)
-        with pytest.raises(InstallCancelledError):
-            ensure_resource(
-                resource.name,
-                resources=(resource,),
-                dest_root=tmp_path / "bin",
-                show_progress=False,
-                cancel=lambda: host.requests > 0,
-            )
 
+        def _interrupt(*_: object, **__: object) -> None:
+            assert host.asked(1)
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(installer, "wait", _interrupt)
+        results = run_setup(resources=(_hosted(archive, host.url),), dest_root=tmp_path / "bin")
+
+    assert [result.outcome for result in results] == ["cancelled"]
     assert time.monotonic() - started < HANG_GUARD_S
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("reply", [status(503), whole(b"mirror page")], ids=["busy", "wrong"])
+def test_ensure_resource_makes_one_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: Reply) -> None:
+    archive: Path = _zip(tmp_path, {"root/tool.exe": b"MZ"})
+    monkeypatch.setattr(installer, "is_windows", lambda: True)
+
+    with serving(reply, whole(archive.read_bytes())) as host:
+        resource: Resource = _hosted(archive, host.url)
+        with pytest.raises(InstallerError):
+            ensure_resource(resource.name, resources=(resource,), dest_root=tmp_path / "bin", show_progress=False)
+
+    assert host.requests == 1
 
 
 def test_run_setup_marks_cancelled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -617,7 +779,7 @@ def test_silent_install_reports_bytes_and_honors_cancellation(
     observed: list[int] = []
     response: httpx.Response = httpx.Response(
         200,
-        content=archive.read_bytes(),
+        stream=httpx.ByteStream(archive.read_bytes()),
         request=httpx.Request("GET", resource.source.url),
     )
 

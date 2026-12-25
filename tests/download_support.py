@@ -18,6 +18,7 @@ class DownloadHost:
     def __init__(self) -> None:
         self.url: str = ""
         self.requests: int = 0
+        self.listen: Callable[[], None]
         self._open: int = 0
         self._change: threading.Condition = threading.Condition()
 
@@ -25,6 +26,7 @@ class DownloadHost:
         with self._change:
             self.requests += 1
             self._open += 1
+            self._change.notify_all()
             reply: Reply = replies[min(self.requests, len(replies)) - 1]
         try:
             reply(handler)
@@ -39,9 +41,13 @@ class DownloadHost:
         with self._change:
             return self._change.wait_for(lambda: self._open == 0, timeout=HANG_GUARD_S)
 
+    def asked(self, requests: int) -> bool:
+        with self._change:
+            return self._change.wait_for(lambda: self.requests >= requests, timeout=HANG_GUARD_S)
+
 
 @contextmanager
-def serving(*replies: Reply) -> Iterator[DownloadHost]:
+def serving(*replies: Reply, listening: bool = True) -> Iterator[DownloadHost]:
     host: DownloadHost = DownloadHost()
 
     class Handler(BaseHTTPRequestHandler):
@@ -51,16 +57,25 @@ def serving(*replies: Reply) -> Iterator[DownloadHost]:
         def log_message(self, *_: object) -> None:
             return
 
-    server: ThreadingHTTPServer = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    host.url = f"http://127.0.0.1:{server.server_port}"
+    server: ThreadingHTTPServer = ThreadingHTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False)
     thread: threading.Thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+
+    def listen() -> None:
+        server.server_activate()
+        thread.start()
+
+    server.server_bind()
+    host.url = f"http://127.0.0.1:{server.server_port}"
+    host.listen = listen
+    if listening:
+        listen()
     try:
         yield host
     finally:
-        server.shutdown()
+        if thread.ident is not None:
+            server.shutdown()
+            thread.join(HANG_GUARD_S)
         server.server_close()
-        thread.join(HANG_GUARD_S)
 
 
 def whole(payload: bytes) -> Reply:

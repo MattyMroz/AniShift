@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -54,7 +55,7 @@ _CHUNK_SIZE: Final[int] = 1 << 20
 """Bytes of a file hashed at once (1 MiB)."""
 
 RETRY_WAITS_S: Final[tuple[float, ...]] = (2.0, 4.0, 8.0)
-"""Waits before the 3 repeats of a broken download; without a network `anishift setup` pays them 4 times in a row."""
+"""Waits before the 3 repeats of a broken download in `anishift setup`, which pays them 4 times without a network."""
 
 _DOWNLOAD_TIMEOUT: Final[float] = 30.0
 """Per-operation (connect/read/write) HTTP timeout in seconds, and the period :data:`_STALL_BYTES` is counted over."""
@@ -105,6 +106,9 @@ DownloadFn = Callable[[Resource, Path], None]
 
 ProgressFn = Callable[[int], None]
 """Advances the shared progress bar by a number of bytes."""
+
+RepeatFn = Callable[[int], None]
+"""Shows the user the number of the attempt that a broken download waits for."""
 
 
 class InstallerError(FatalError):
@@ -216,17 +220,32 @@ def extract_members(archive: Path, resource: Resource, dest_root: Path, *, extra
 # ── Downloads ─────────────────────────────────────────────────────────────────
 
 
-def _download_httpx(
+def _download_repeatedly(
     resource: Resource,
     target: Path,
     *,
     progress: ProgressFn | None = None,
     cancel: Callable[[], bool] | None = None,
+    repeat: RepeatFn | None = None,
 ) -> None:
-    """Download *resource*'s archive to *target* over HTTPS, repeating an attempt that a passing fault broke."""
+    _outlast_faults(resource, target, progress=progress, cancel=cancel, repeat=repeat)
+    if sha256_file(target) == resource.sha256:
+        return
+    logger.warning("External resource checksum differs; downloading once more", resource=resource.name)
+    _outlast_faults(resource, target, progress=progress, cancel=cancel, repeat=repeat)
+
+
+def _outlast_faults(
+    resource: Resource,
+    target: Path,
+    *,
+    progress: ProgressFn | None,
+    cancel: Callable[[], bool] | None,
+    repeat: RepeatFn | None,
+) -> None:
     for attempt, wait_s in enumerate(RETRY_WAITS_S, start=1):
         try:
-            _stream_archive(resource, target, progress=progress, cancel=cancel)
+            _download_httpx(resource, target, progress=progress, cancel=cancel)
         except httpx.HTTPError as error:
             if not _is_transient(error):
                 raise
@@ -239,35 +258,61 @@ def _download_httpx(
             )
         else:
             return
+        if repeat is not None:
+            repeat(attempt + 1)
         _pause(wait_s, cancel)
-    _stream_archive(resource, target, progress=progress, cancel=cancel)
+    _download_httpx(resource, target, progress=progress, cancel=cancel)
 
 
-def _stream_archive(
+def _download_httpx(
     resource: Resource,
+    target: Path,
+    *,
+    progress: ProgressFn | None = None,
+    cancel: Callable[[], bool] | None = None,
+) -> None:
+    """Stream *resource*'s archive to *target* over HTTPS in one attempt."""
+    _raise_if_cancelled(cancel)
+    try:
+        with httpx.stream(
+            "GET",
+            resource.source.url,
+            headers={"Accept-Encoding": "identity"},
+            follow_redirects=True,
+            timeout=_DOWNLOAD_TIMEOUT,
+        ) as response:
+            response.raise_for_status()
+            _save(response, target, progress=progress, cancel=cancel)
+    except httpx.ConnectError as error:
+        refusal: ssl.SSLCertVerificationError | None = _untrusted_certificate(error)
+        if refusal is None:
+            raise
+        message: str = f"the certificate of {error.request.url.host} is not trusted: {refusal.verify_message}"
+        raise httpx.ConnectError(message, request=error.request) from refusal
+    _raise_if_cancelled(cancel)
+
+
+def _save(
+    response: httpx.Response,
     target: Path,
     *,
     progress: ProgressFn | None,
     cancel: Callable[[], bool] | None,
 ) -> None:
-    _raise_if_cancelled(cancel)
-    with httpx.stream("GET", resource.source.url, follow_redirects=True, timeout=_DOWNLOAD_TIMEOUT) as response:
-        response.raise_for_status()
-        if progress is not None and target.exists():
-            progress(-target.stat().st_size)
-        with target.open("wb") as handle:
-            for chunk in _live_chunks(response):
-                _raise_if_cancelled(cancel)
-                handle.write(chunk)
-                if progress is not None:
-                    progress(len(chunk))
-    _raise_if_cancelled(cancel)
+    if progress is not None and target.exists():
+        progress(-target.stat().st_size)
+    with target.open("wb") as handle:
+        for chunk in _live_chunks(response):
+            _raise_if_cancelled(cancel)
+            handle.write(chunk)
+            if progress is not None:
+                progress(len(chunk))
 
 
 def _live_chunks(response: httpx.Response) -> Iterator[bytes]:
     started: float = time.monotonic()
     received: int = 0
-    for chunk in response.iter_bytes():
+    for chunk in response.iter_raw():
         yield chunk
         received += len(chunk)
         elapsed: float = time.monotonic() - started
@@ -284,7 +329,15 @@ def _is_transient(error: httpx.HTTPError) -> bool:
     if isinstance(error, httpx.HTTPStatusError):
         status: int = error.response.status_code
         return status in _TRANSIENT_REFUSALS or status >= HTTPStatus.INTERNAL_SERVER_ERROR
-    return isinstance(error, _TRANSIENT_ERRORS)
+    return isinstance(error, _TRANSIENT_ERRORS) and _untrusted_certificate(error) is None
+
+
+def _untrusted_certificate(error: BaseException) -> ssl.SSLCertVerificationError | None:
+    cause: BaseException | None = error
+    while cause is not None and not isinstance(cause, ssl.SSLCertVerificationError):
+        # httpcore raises its error "from None", which leaves the ssl error only in __context__.
+        cause = cause.__cause__ or cause.__context__
+    return cause
 
 
 def _pause(wait_s: float, cancel: Callable[[], bool] | None) -> None:
@@ -309,7 +362,7 @@ def install_resource(
     resource: Resource,
     *,
     dest_root: Path,
-    download: DownloadFn = _download_httpx,
+    download: DownloadFn = _download_repeatedly,
     force: bool = False,
 ) -> ResourceResult:
     """Install one resource, skipping when already present."""
@@ -334,7 +387,18 @@ def _install_resource(
         tmp_dir: Path = Path(tmp)
         suffix: str = Path(urlsplit(resource.source.url).path).suffix or f".{resource.archive}"
         archive: Path = tmp_dir / f"{resource.name}{suffix}"
-        _download_verified(resource, archive, download)
+        download(resource, archive)
+
+        actual: str = sha256_file(archive)
+        if actual != resource.sha256:
+            raise HashMismatchError(
+                context=ErrorContext(
+                    code=ErrorCode.BINARY_HASH_MISMATCH,
+                    message=f"{resource.name}: sha256 mismatch — corrupt download or stale manifest",
+                    suggestion="Re-run `anishift setup`; if it persists, update external/bin_hashes.json",
+                    details={"expected": resource.sha256, "actual": actual},
+                ),
+            )
 
         staged: Path = tmp_dir / "staged"
         extractor: Path | None = _prepare_extractor(resource, dest_root, download)
@@ -346,24 +410,6 @@ def _install_resource(
 
     logger.info("External resource installation completed", resource=resource.name)
     return ResourceResult(resource.name, "installed", "downloaded and verified")
-
-
-def _download_verified(resource: Resource, archive: Path, download: DownloadFn) -> None:
-    download(resource, archive)
-    actual: str = sha256_file(archive)
-    if actual != resource.sha256:
-        logger.warning("External resource checksum differs; downloading once more", resource=resource.name)
-        download(resource, archive)
-        actual = sha256_file(archive)
-    if actual != resource.sha256:
-        raise HashMismatchError(
-            context=ErrorContext(
-                code=ErrorCode.BINARY_HASH_MISMATCH,
-                message=f"{resource.name}: sha256 mismatch — corrupt download or stale manifest",
-                suggestion="Re-run `anishift setup`; if it persists, update external/bin_hashes.json",
-                details={"expected": resource.sha256, "actual": actual},
-            ),
-        )
 
 
 def _prepare_extractor(resource: Resource, dest_root: Path, download: DownloadFn) -> Path | None:
@@ -538,7 +584,14 @@ def _install_parallel(
                     def _advance(amount: int) -> None:
                         bar.advance(task, amount)
 
-                    _download_httpx(res, target, progress=_advance, cancel=cancel.is_set)
+                    def _show(attempt: int) -> None:
+                        attempts: int = len(RETRY_WAITS_S) + 1
+                        bar.update_description(task, f"{resource.name}: attempt {attempt}/{attempts}")
+
+                    try:
+                        _download_repeatedly(res, target, progress=_advance, cancel=cancel.is_set, repeat=_show)
+                    finally:
+                        bar.update_description(task, resource.name)
                     bar.update(task, res.size_bytes)
 
                 return _download
