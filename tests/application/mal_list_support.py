@@ -93,7 +93,7 @@ class MemoryTokens(MalTokenStore):
 
 class BrowserSession(MalSession):
     def __init__(self, connection: MalConnection, tokens: MemoryTokens, clock: Callable[[], float]) -> None:
-        super().__init__(connection, "client", tokens, clock=clock)
+        super().__init__(connection, lambda: "client", tokens, clock=clock)
         self._tokens: MemoryTokens = tokens
         self.browser: threading.Event = threading.Event()
         self.browser.set()

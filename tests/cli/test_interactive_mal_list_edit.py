@@ -5,12 +5,25 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final, cast
 
 import pytest
 from rich.text import Text
-from test_interactive_mal_list import _NOW, _entry, _frame, _keys, _names, _now, _Owner, _shows, _under_the_table
+from test_interactive_mal_list import (
+    _NOW,
+    _entry,
+    _frame,
+    _keys,
+    _names,
+    _now,
+    _Owner,
+    _shows,
+    _sort,
+    _under_the_table,
+    _with_covers,
+)
 
 from anishift.application import decode_view, encode_view
 from anishift.application.mal_list.rules import added, changed, edited, matches
@@ -26,9 +39,11 @@ from anishift.application.mal_list.types import (
     NoticeCode,
 )
 from anishift.cli.interactive.actions import footer_segments, pack_footer
+from anishift.cli.interactive.covers import cover_box
 from anishift.cli.interactive.mal_list import MalAccount, MalListTab
 from anishift.cli.interactive.mal_list_edit import EntryForm, Message, removal
-from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, found_actions, list_actions
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListOrder, found_actions, list_actions
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import _AUTOMATION_KEY, StateController, StateResult, tab_key
 from anishift.cli.resident import ResidentSession
@@ -352,7 +367,7 @@ def test_a_finished_entry_keeps_its_place_so_the_next_press_never_reaches_its_ne
     panel._mal.changed()
     assert _names(panel) == before
 
-    panel.handle_key("text:t")
+    _sort(panel, ListOrder.TITLE)
 
     assert "Charlie" not in _names(panel)
 
@@ -365,11 +380,10 @@ def test_changed_entries_move_to_their_new_place_with_the_next_look_at_the_list(
     panel.handle_key("text:+")
     assert _names(panel)[-1] == "Hotel"
 
-    _keys(panel, key, *(["left"] if key == "right" else []))
+    _keys(panel, key, *{"right": ["left"], "text:t": ["enter"]}.get(key, []))
     panel.handle_key("mal_filter:current")
     panel.handle_key("mal_filter:all")
-    while panel._mal._view.order.value != "updated":
-        panel.handle_key("text:t")
+    _sort(panel, ListOrder.UPDATED)
 
     assert _names(panel)[0] == "Hotel"
 
@@ -520,7 +534,7 @@ def test_another_key_withdraws_the_question_about_a_removal(
     panel: StateController, owner: _Editing, between: str
 ) -> None:
     _on(panel, "Bravo")
-    _keys(panel, "delete", between, *(["escape"] if between == "text:?" else []), "delete")
+    _keys(panel, "delete", between, *(["escape"] if between in {"text:?", "text:t"} else []), "delete")
 
     assert owner.sent() == []
     assert "jeszcze raz" in _said(panel)
@@ -763,26 +777,72 @@ def _chosen(controller: StateController) -> list[str]:
 
 def _click(controller: StateController, label: str, target: str, columns: int = 120) -> None:
     frame: Text = controller.render(columns, 32)
-    lines: list[str] = frame.plain.splitlines()
-    row: int = next(index for index, line in enumerate(lines) if f" {label} " in line)
-    click: Click = click_at(frame, TextPoint(row, lines[row].index(target)))
-    assert click.kind is ClickKind.KEY
-    controller.handle_key(click.key)
+    field: str = f"mal_form:{tuple(_form(controller)).index(label)}:"
+    keys: list[str] = [
+        click_at(frame, TextPoint(row, line.index(target))).key
+        for row, line in enumerate(frame.plain.splitlines())
+        if target in line
+    ]
+    controller.handle_key(next(key for key in keys if key.startswith(field)))
 
 
-def test_the_form_shows_every_choice_in_one_column_and_lights_the_chosen_ones(panel: StateController) -> None:
+def test_the_form_shows_every_choice_under_the_panel_title_and_lights_the_chosen_ones(panel: StateController) -> None:
     _on(panel, "Alpha")
     panel.handle_key("enter")
 
     assert _block(panel, 120) == [
-        " " * 57 + "Alpha",
-        " " * 27 + f"{POINTER} Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
-        " " * 29 + "Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
-        " " * 29 + "Odcinki   \u2212  2/13 +",
+        " " * 53 + "Lista \u203a Alpha",
+        " " * 31 + f"{POINTER} Oglądam · Obejrzane · Odłożone · Porzucone · Planowane",
+        " " * 37 + "brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10",
+        " " * 55 + "\u2212  2/13 +",
     ]
-    assert _chosen(panel) == [POINTER, "Status", "Oglądam", "8", "2/13"]
+    lines: list[str] = _frame(panel).splitlines()
+    fields: list[int] = [index for index, line in enumerate(lines) if "brak · 1" in line or "2/13" in line]
+    assert [lines[index - 1].strip() for index in fields] == ["", ""]
+    assert _chosen(panel) == [POINTER, "Oglądam", "8", "2/13"]
     assert "↑↓ wybierz · ←→ zmień · cyfry wpisz · Backspace kasuj · Esc zapisz i wróć" in _frame(panel)
     assert panel.cover() is None
+
+
+def _pictured(controller: StateController, owner: _Editing, directory: Path) -> None:
+    owner.entries = tuple(
+        replace(row, title=replace(row.title, picture_url=f"https://cdn.myanimelist.net/{row.title.mal_id}.jpg"))
+        for row in owner.entries
+    )
+    _with_covers(controller, owner, directory)
+    _frame(controller)
+
+
+@pytest.mark.parametrize(
+    ("columns", "rows", "slot"), [(120, 32, 13), (90, 24, 13), (90, 18, 9), (70, 32, 13), (52, 32, 11)]
+)
+def test_the_form_keeps_the_cover_of_its_title_beside_the_choices(  # noqa: PLR0913, PLR0917
+    panel: StateController, owner: _Editing, tmp_path: Path, columns: int, rows: int, slot: int
+) -> None:
+    _pictured(panel, owner, tmp_path)
+    _on(panel, "Bravo")
+    panel.handle_key("enter")
+    _frame(panel, columns, rows)
+    lines: list[str] = _frame(panel, columns, rows).splitlines()
+    choices: str = next(line for line in lines if "Obejrzane" in line)
+
+    assert panel._mal._cover_id == 2
+    top, margin = next(
+        (row, line.index(NATIVE_IMAGE_ANCHOR)) for row, line in enumerate(lines) if NATIVE_IMAGE_ANCHOR in line
+    )
+    assert choices.index("Oglądam") >= margin + cover_box((10, 20), slot)[0]
+    assert len(choices.rstrip()) < columns
+    assert top + slot <= next(index for index, line in enumerate(lines) if "wybierz" in line)
+
+
+def test_a_form_of_several_entries_shows_no_cover(panel: StateController, owner: _Editing, tmp_path: Path) -> None:
+    _pictured(panel, owner, tmp_path)
+    _on(panel, "Alpha")
+    _keys(panel, "space", "down", "space", "enter")
+    _frame(panel)
+
+    assert NATIVE_IMAGE_ANCHOR not in _frame(panel)
+    assert panel._mal._cover_id is None
 
 
 @pytest.mark.parametrize("columns", [120, 80, 60, 50])
@@ -807,10 +867,10 @@ def test_a_form_without_room_for_every_choice_shows_the_chosen_ones(panel: State
     _keys(panel, "enter", "right")
 
     assert [" ".join(line.split()) for line in _block(panel, 50, 13)] == [
-        "Alpha",
+        "Lista \u203a Alpha",
         f"{POINTER} Status Obejrzane",
         "Ocena 8",
-        "Odcinki \u2212 13/13 +",
+        "\u2212 13/13 +",
     ]
 
 
@@ -1155,7 +1215,7 @@ def test_an_entry_removed_by_a_key_lets_the_next_change_reach_its_neighbour(
 @pytest.mark.parametrize("key", ["text:f", "text:t", "text:r"])
 def test_marks_taken_off_by_a_key_need_no_warning(panel: StateController, owner: _Editing, key: str) -> None:
     _on(panel, "Alpha", chosen=ListFilter.CURRENT)
-    _keys(panel, "space", "text:c", key, "text:5")
+    _keys(panel, "space", "text:c", key, *(["enter"] if key == "text:t" else []), "text:5")
 
     assert "Zniknęło" not in _said(panel)
     assert len(owner.sent()) == 2
@@ -1393,6 +1453,31 @@ def test_a_found_title_added_on_the_phone_meanwhile_asks_before_it_takes_the_sco
     assert owner.listed("Kuroi Tokei") == (MalStatus.CURRENT, 8, 4)
 
 
+@pytest.mark.parametrize("columns", [69, 72, 74, 120])
+def test_the_first_change_of_a_new_entry_moves_nothing_in_its_form(
+    panel: StateController, owner: _Editing, tmp_path: Path, columns: int
+) -> None:
+    owner.outside = tuple(
+        replace(row, title=replace(row.title, picture_url=f"https://cdn.myanimelist.net/{row.title.mal_id}.jpg"))
+        for row in owner.outside
+    )
+    _with_covers(panel, owner, tmp_path)
+    _keys(panel, "text:n", "text:kuroi", "enter", "enter")
+
+    def places() -> list[tuple[int, int]]:
+        _frame(panel, columns, 20)
+        lines: list[str] = _frame(panel, columns, 20).splitlines()
+        marks: tuple[str, ...] = (NATIVE_IMAGE_ANCHOR, "Oglądam", "brak · 1")
+        return [(row, line.index(mark)) for row, line in enumerate(lines) for mark in marks if mark in line]
+
+    before: list[tuple[int, int]] = places()
+    _keys(panel, "left")
+
+    assert "Esc zapisz i wróć" in _frame(panel)
+    assert len(before) >= 2
+    assert places() == before
+
+
 def _end_resident(controller: StateController) -> None:
     session: Any = SimpleNamespace(command=lambda _kind: {"subscriptions": []}, library=lambda: (), close=lambda: None)
     controller._receive(session, {"event": "state_changed", "payload": {"shutting_down": True}})
@@ -1516,7 +1601,7 @@ def test_keys_of_the_whole_panel_work_on_the_list(
 def test_marked_entries_open_a_form_where_every_row_starts_unchanged(panel: StateController, owner: _Editing) -> None:
     _on(panel, "Alpha")
     _keys(panel, "space", "down", "down", "down", "space", "enter")
-    assert "ZAZNACZONE: 2" in _frame(panel)
+    assert "Lista \u203a Zaznaczone: 2" in _frame(panel)
     assert set(_form(panel).values()) == {"bez zmian"}
     _keys(panel, "left", "down", "left", "down", "left", "backspace")
     assert set(_form(panel).values()) == {"bez zmian"}
@@ -1626,8 +1711,7 @@ def test_a_click_chooses_in_the_form_and_never_saves(panel: StateController, own
     assert tuple(_form(panel).values()) == ("Odłożone", "4", "11/13")
     _click(panel, "Odcinki", "\u2212", columns)
     _click(panel, "Ocena", "brak", columns)
-    _click(panel, "Odcinki", "Odcinki", columns)
-    _keys(panel, "right")
+    _click(panel, "Odcinki", "+", columns)
 
     assert tuple(_form(panel).values()) == ("Odłożone", "brak", "11/13")
     assert owner.sent() == []
@@ -1916,7 +2000,7 @@ def test_the_footer_names_the_most_important_keys_and_shortens_like_the_others(p
 
     assert shown == (
         "+ \u2212 odcinek · 1\u20130 ocena · C obejrzane · Enter edytuj · Space zaznacz"
-        " · F filtr · T sortowanie · / szukaj · G mangi · ? klawisze · Esc wróć"
+        " · F filtr · T sortowanie · / szukaj · G mangi · W kolumny · ? klawisze · Esc wróć"
     )
     narrow: tuple[str, ...] = pack_footer(footer_segments(panel._actions()), 50)
     assert narrow[0].startswith("+ \u2212 odcinek · 1\u20130 ocena")
@@ -1954,7 +2038,7 @@ def test_an_empty_list_offers_only_the_keys_that_work(monkeypatch: pytest.Monkey
         panel.handle_key(key)
 
     assert owner.sent() == []
-    assert "F filtr · T sortowanie · / szukaj · G mangi · ? klawisze · Esc wróć" in _frame(panel)
+    assert "F filtr · T sortowanie · / szukaj · G mangi · W kolumny · ? klawisze · Esc wróć" in _frame(panel)
     panel.close()
 
 

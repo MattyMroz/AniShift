@@ -57,6 +57,7 @@ class MalTitle:
     volumes: int | None = None
     mean: float | None = None
     genres: tuple[str, ...] = ()
+    studios: tuple[str, ...] = ()
     season: MalSeason | None = None
     start_date: str | None = None
     end_date: str | None = None

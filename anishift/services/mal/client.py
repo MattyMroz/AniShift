@@ -66,7 +66,7 @@ class _Names:
 _NAMES: Final[Mapping[MalKind, _Names]] = MappingProxyType(
     {
         MalKind.ANIME: _Names(
-            title_fields=f"num_episodes,start_season,{_COMMON_FIELDS}",
+            title_fields=f"num_episodes,start_season,studios,{_COMMON_FIELDS}",
             list_fields="list_status{status,score,num_episodes_watched,is_rewatching,updated_at}",
             parts="num_episodes",
             airing="currently_airing",
@@ -253,7 +253,8 @@ def _entry(kind: MalKind, node: Mapping[str, object], listed: object) -> MalEntr
         parts=_number(node.get(names.parts)) or None,
         volumes=_number(node.get("num_volumes")) or None,
         mean=_mean(node.get("mean")),
-        genres=_genres(node.get("genres")),
+        genres=_item_names(node.get("genres")),
+        studios=_item_names(node.get("studios")),
         season=_season(node.get("start_season")),
         start_date=_text(node.get("start_date")),
         end_date=_text(node.get("end_date")),
@@ -310,10 +311,10 @@ def _english(value: object) -> str | None:
     return _text(value.get("en")) if isinstance(value, Mapping) else None
 
 
-def _genres(value: object) -> tuple[str, ...]:
+def _item_names(value: object) -> tuple[str, ...]:
     if not isinstance(value, list):
         return ()
-    names: list[str | None] = [_text(genre.get("name")) for genre in value if isinstance(genre, Mapping)]
+    names: list[str | None] = [_text(item.get("name")) for item in value if isinstance(item, Mapping)]
     return tuple(name for name in names if name is not None)
 
 

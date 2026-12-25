@@ -1,6 +1,7 @@
 """MyAnimeList client: sign-in, the owner's lists, changes and search."""
 
 from anishift.services.mal.auth import MalSession
+from anishift.services.mal.callback import CALLBACK_URL
 from anishift.services.mal.client import MalClient
 from anishift.services.mal.connection import MalConnection
 from anishift.services.mal.errors import (
@@ -27,6 +28,7 @@ from anishift.services.mal.types import (
 )
 
 __all__ = [
+    "CALLBACK_URL",
     "MalAnswer",
     "MalChange",
     "MalClient",

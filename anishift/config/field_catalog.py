@@ -323,6 +323,9 @@ USER_SETTING_DISPOSITIONS: Final[MappingProxyType[str, SettingDisposition]] = Ma
         "source_knaben": SettingDisposition.VISIBLE,
         "source_nekobt": SettingDisposition.VISIBLE,
         "show_covers": SettingDisposition.VISIBLE,
+        "mal_anime_columns": SettingDisposition.VISIBLE,
+        "mal_manga_columns": SettingDisposition.VISIBLE,
+        "season_columns": SettingDisposition.VISIBLE,
         "subscription_polish_wait_h": SettingDisposition.VISIBLE,
         "mode": SettingDisposition.REMOVED,
         "processing_order_policy": SettingDisposition.VISIBLE,
@@ -425,6 +428,21 @@ def _acquisition_specs(defaults: UserSettings) -> tuple[SettingSpec, ...]:
             value_type=SettingValueType.BOOLEAN,
             default=defaults.show_covers,
             scope=SettingScope.GLOBAL,
+        ),
+        *(
+            SettingSpec(
+                setting_id=setting_id,
+                label=f"{table} columns",
+                description=f"Names of the columns beside the title of the {table} table, from the left.",
+                value_type=SettingValueType.STRING_LIST,
+                default=default,
+                scope=SettingScope.GLOBAL,
+            )
+            for setting_id, table, default in (
+                ("mal_anime_columns", "MyAnimeList anime", defaults.mal_anime_columns),
+                ("mal_manga_columns", "MyAnimeList manga", defaults.mal_manga_columns),
+                ("season_columns", "season", defaults.season_columns),
+            )
         ),
         SettingSpec(
             setting_id="subscription_polish_wait_h",
@@ -1371,6 +1389,14 @@ def _environment_specs() -> tuple[SettingSpec, ...]:
             scope=SettingScope.GLOBAL,
             depends_on=(SettingCondition("llm_provider", ("openai_compatible",)),),
             invalidates=_TRANSLATION_INVALIDATES,
+        ),
+        SettingSpec(
+            setting_id="mal_client_id",
+            label="MyAnimeList client ID",
+            description="Configure the ID of the owner's own MyAnimeList application, needed to sign in.",
+            value_type=SettingValueType.STRING,
+            default="",
+            scope=SettingScope.GLOBAL,
         ),
     )
 

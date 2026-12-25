@@ -694,6 +694,45 @@ def test_global_resume_in_anime_uses_owner_without_download(monkeypatch: pytest.
         session.close()
 
 
+def _right_press(application: interactive_app._InteractiveApplication) -> None:
+    application._handle_mouse(MouseEvent(Point(3, 12), MouseEventType.MOUSE_DOWN, MouseButton.RIGHT, frozenset()))
+
+
+def test_a_right_click_pastes_the_clipboard_into_the_anime_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(interactive_app, "read_text", lambda: "Oshi no Ko\r\n")
+    application, panel, anime = _search_application(monkeypatch)
+    try:
+        monkeypatch.setattr(application, "_renderer", SimpleNamespace(invalidate=lambda: None), raising=False)
+        panel.render(120, 32)
+        _right_press(application)
+        assert anime.input_focused
+        assert anime._query == "Oshi no Ko"
+        panel.handle_key("text:!")
+        assert anime._query == "Oshi no Ko!"
+    finally:
+        panel.close()
+        panel._thread.join(5)
+
+
+def test_a_right_click_outside_a_text_field_never_reads_the_clipboard(monkeypatch: pytest.MonkeyPatch) -> None:
+    def read() -> str:
+        raise AssertionError
+
+    monkeypatch.setattr(interactive_app, "read_text", read)
+    application, panel, anime = _search_application(monkeypatch)
+    try:
+        monkeypatch.setattr(application, "_renderer", SimpleNamespace(invalidate=lambda: None), raising=False)
+        _open(anime)
+        panel.render(120, 32)
+        _right_press(application)
+        panel._switch_tab(_Tab.SUBSCRIPTIONS)
+        panel.render(120, 32)
+        _right_press(application)
+    finally:
+        panel.close()
+        panel._thread.join(5)
+
+
 def _search_application(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[interactive_app._InteractiveApplication, StateController, AnimeController]:

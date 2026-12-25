@@ -130,6 +130,20 @@ def test_sign_in_stores_the_token_of_the_agreed_sign_in() -> None:
     assert not mal.session.signed_in()
 
 
+def test_a_client_id_changed_during_a_sign_in_waits_for_the_next_one() -> None:
+    mal: FakeMal = _signed_out(httpx.Response(200, json=dict(GRANT)))
+
+    def act(query: Mapping[str, str]) -> None:
+        mal.client_id = "another"
+        _visit([], {"code": _CODE, "state": query["state"]})
+
+    browser: _Browser = _Browser(act)
+    mal.session.sign_in(threading.Event(), open_browser=browser, timeout_s=_TIMEOUT_S)
+    browser.close()
+
+    assert browser.query["client_id"] == form(mal.sent[0])["client_id"] == CLIENT_ID
+
+
 def test_two_sign_ins_in_a_row_use_new_random_values_on_the_same_port() -> None:
     seen: list[dict[str, str]] = []
     for _ in range(2):

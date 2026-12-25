@@ -57,7 +57,7 @@ _HINTS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "signed_out": "Run `anishift list login`",
         "login_required": "Run `anishift list login`; waiting changes stay saved",
-        "client_id_missing": "Set ANISHIFT_MAL_CLIENT_ID in .env and run `anishift watch stop` to restart the resident",
+        "client_id_missing": "Paste the Client ID in the panel: Ustawienia, Połączenia, MyAnimeList",
         "other_account": "`anishift list logout --yes` drops those changes; then sign in again",
         "changes_waiting": "`anishift list logout --yes` drops them",
     }

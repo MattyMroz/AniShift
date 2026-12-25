@@ -1,0 +1,158 @@
+"""Window in which the owner chooses the columns of a table, and the choices kept in the settings."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final, Protocol
+
+from rich.text import Text
+
+from anishift.cli.interactive.anime_columns import Column, ColumnChoice
+from anishift.cli.interactive.menu import paint_choices
+from anishift.cli.interactive.pointer import CRUMB_SEPARATOR
+from anishift.config.field_catalog import SettingValue
+from anishift.config.user_settings import UserSettings
+from anishift.errors import AniShiftError
+from anishift.utils.logger import get_logger
+
+__all__ = ["ChosenColumns", "ColumnForm", "render_columns"]
+
+logger = get_logger(__name__)
+
+# ── Constants ─────────────────────────────────────────────────────────────────
+
+_CLICK_KEY: Final[str] = "column:"
+"""Prefix of the key a click on a row sends, followed by the row."""
+
+_HINT: Final[str] = "↑↓ wybierz · Space pokaż lub ukryj · ←→ przesuń · R układ początkowy · Esc zapisz i wróć"
+"""Keys of the window."""
+
+_STEPS: Final[Mapping[str, int]] = MappingProxyType({"up": -1, "left": -1, "down": 1, "right": 1})
+"""Direction of every arrow: up and down move the cursor, left and right the column."""
+
+
+# ── Types ─────────────────────────────────────────────────────────────────────
+
+
+class ColumnSettings(Protocol):
+    """Panel preferences as the application facade offers them."""
+
+    def settings_snapshot(self) -> UserSettings:
+        """Return the preferences this panel runs on."""
+
+    def update_setting(self, setting_id: str, value: SettingValue) -> UserSettings:
+        """Change one preference in the stored file."""
+
+    def reload_preferences(self) -> None:
+        """Take the preferences another window has stored."""
+
+
+# ── Choices ───────────────────────────────────────────────────────────────────
+
+
+class ChosenColumns:
+    """Columns the owner chose for every table, kept in *settings*; a choice that was not saved stays here."""
+
+    def __init__(self, settings: ColumnSettings | None = None) -> None:
+        self._settings: ColumnSettings | None = settings
+        self._unsaved: dict[str, tuple[str, ...]] = {}
+
+    def names(self, choice: ColumnChoice) -> tuple[str, ...]:
+        """Return the names of the shown columns of *choice*, without the ones this version does not know."""
+        unsaved: tuple[str, ...] | None = self._unsaved.get(choice.setting)
+        if unsaved is not None:
+            return unsaved
+        if self._settings is None:
+            return choice.initial
+        return choice.known(getattr(self._settings.settings_snapshot(), choice.setting))
+
+    def reread(self) -> None:
+        """Take what another window has stored, so a change made here does not bring an older choice back."""
+        if self._settings is None:
+            return
+        try:
+            self._settings.reload_preferences()
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.warning("The stored columns were not read again", error_class=type(problem).__name__)
+
+    def keep(self, choice: ColumnChoice, names: tuple[str, ...]) -> bool:
+        """Show *names* from now on and answer whether they are stored for the next start too."""
+        self._unsaved[choice.setting] = names
+        if self._settings is None:
+            return True
+        try:
+            self._settings.update_setting(choice.setting, names)
+        except (AniShiftError, OSError, ValueError) as problem:
+            logger.warning("The columns were not saved", setting=choice.setting, error_class=type(problem).__name__)
+            return False
+        del self._unsaved[choice.setting]
+        return True
+
+
+# ── Form ──────────────────────────────────────────────────────────────────────
+
+
+class ColumnForm:
+    """Every column of one table with a mark at the shown ones, which stand first in the order of the table."""
+
+    def __init__(self, choice: ColumnChoice, names: tuple[str, ...]) -> None:
+        self.choice: ColumnChoice = choice
+        self.row: int = 0
+        self._opened: tuple[str, ...] = names
+        self._columns: list[Column] = []
+        self._shown: set[str] = set()
+        self._lay_out(names)
+
+    def _lay_out(self, names: tuple[str, ...]) -> None:
+        self._shown = set(names)
+        hidden: tuple[Column, ...] = tuple(column for column in self.choice.columns if column.name not in self._shown)
+        self._columns = [*self.choice.chosen(names), *hidden]
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Names of the shown columns from the left."""
+        return tuple(column.name for column in self._columns if column.name in self._shown)
+
+    @property
+    def changed(self) -> bool:
+        """Whether the table will look different than when the window opened."""
+        return self.names != self._opened
+
+    def lines(self) -> tuple[tuple[str, bool], ...]:
+        """Return the label of every row and whether its column is shown."""
+        return tuple((column.label, column.name in self._shown) for column in self._columns)
+
+    def handle(self, key: str) -> None:
+        """Change the window by one *key*."""
+        letter: str = key.casefold()
+        if key.startswith(_CLICK_KEY):
+            self.row = int(key.removeprefix(_CLICK_KEY))
+            self._toggle()
+        elif key in {"up", "down"}:
+            self.row = self._beside(key)
+        elif key in {"left", "right"}:
+            self._move(self._beside(key))
+        elif key == "space":
+            self._toggle()
+        elif letter == "text:r":
+            self._lay_out(self.choice.initial)
+
+    def _beside(self, key: str) -> int:
+        return min(max(self.row + _STEPS[key], 0), len(self._columns) - 1)
+
+    def _move(self, target: int) -> None:
+        self._columns.insert(target, self._columns.pop(self.row))
+        self.row = target
+
+    def _toggle(self) -> None:
+        self._shown ^= {self._columns[self.row].name}
+
+
+# ── Frame ─────────────────────────────────────────────────────────────────────
+
+
+def render_columns(form: ColumnForm, columns: int, rows: int) -> Text:
+    """Paint every column of *form* in one centered block, which no change of a mark or of the order moves."""
+    title: str = CRUMB_SEPARATOR.join((form.choice.name, "Kolumny"))
+    return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=False)

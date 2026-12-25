@@ -18,10 +18,10 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
 - `interactive/mal_list.py` — zakładka Lista (`MalListTab`) i logowanie w Ustawieniach (`MalAccount`); render w
   `mal_list_view.py`. Lista idzie poleceniami `list_*` z własnych sesji poza wątkiem interfejsu, nigdy w `status`
   ani w zdarzeniu (`list_changed` niesie tylko rewizję). Tabela dostaje tylko wiersze widocznego okna; szerokości
-  kolumn liczy się raz na filtr, a kolejność alfabetyczną (`KindView._places`) raz na zestaw nazw, więc ruch kursora nie
-  przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
+  kolumn liczy się raz na zestaw wpisów i wybór kolumn (`KindView.widths`), a kolejność alfabetyczną (`KindView._places`)
+  raz na zestaw nazw, więc ruch kursora nie przelicza listy. Tytuł nazywa `shown_name` (angielski, inaczej z MAL), także w sortowaniu i remisach. Kursor trzyma
   numer MAL (`KindView.chosen_id`, ustawia go tylko `point`) i czeka na swój tytuł, gdy lista jest chwilowo pusta. `/`
-  filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `_spec`,
+  filtruje w trakcie pisania, jak w Bibliotece. Ekran `AnimeScreen.LIST` różni się od innych tabel tylko w `table_of`,
   `_context_rows` (filtry w dwóch liniach) i `_pinned_rows`: pod tabelą stoją zawsze cztery wiersze, najpierw komunikat
   i stan połączenia (`_notice`: obok siebie albo stan pod spodem), a w pozostałych opis wpisu pod kursorem
   (`AnimeSnapshot.described`), od ukrytych kolumn (`_description`). W niskim oknie `_mal_notice_rows` oddaje wiersze
@@ -32,6 +32,16 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
     komunikat. Numery anime i mang się powtarzają, więc zmianę kierujesz według `Operation.kind`, nigdy według pokazanego
     rodzaju, a okładki mają osobny `CoverStore` na rodzaj. Testy: `test_interactive_mal_list_manga.py`.
   - Słowa różne dla anime i mang (filtry, kolejności, stopka, pomoc, odpowiedzi) stoją tylko w `mal_list_view.WORDS`.
+  - Okna wyboru (kolumny w `column_form.py`, kolejność w `order_form.py`) rysuje wspólne `menu.paint_choices`: `[x]`,
+    gdy można zaznaczyć kilka, `●`, gdy tylko jedno. Powtórzenia klawisza, który zamknął okno, nie trafiają w listę pod nim (`_orders_closed`).
+  - Każda lista ze znakami, także w Ustawieniach (`_mark_option`) i Ręcznym, działa tak samo: kliknięcie albo `Space`
+    przestawia znak i od razu działa, a lista zostaje; `Enter` zaznacza i wraca, `Esc` wraca (właściciel, 2026-12-25).
+    Kolumny zapisują się dopiero przy zamknięciu okna. W Wyniku i przy odcinkach w Ręcznym `Enter` też przestawia znak, bo
+    obok stoją wiersze z działaniem. Źródło i czytanie w Ręcznym wybiera `Enter` albo podwójne kliknięcie, bo to krok dalej.
+- Prawy przycisk myszy kopiuje zaznaczenie, a bez zaznaczenia wkleja schowek (`ClickKind.PASTE`) do otwartego pola tekstu.
+  Pole zgłasza widok przez `open_field`; bez niego schowka nie czytasz. Schowek systemu czyta tylko
+  `anime_clipboard.read_text`, a zapisuje `copy_text`; `get_app().clipboard` to pamięć samego panelu. Z pola
+  z kluczem (`TextInput.secret`) nic nie wychodzi do schowka systemu.
 - `interactive/mal_list_edit.py` — zmiany z zakładki Lista: `Operation` (jedna zmiana jednego albo wielu wpisów i jej
   cofnięcie), `Speech` (wiersz komunikatu), `EntryForm` (formularz). Testy: `test_interactive_mal_list_edit.py` i na
   prawdziwym rezydencie `tests/application/test_mal_list_panel.py`.
@@ -74,20 +84,34 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Testy przejść między zakładkami: `test_interactive_mal_list_links.py`.
   - Opisy klawiszy Listy leżą w `mal_list_view.WORDS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
     co innego w innych zakładkach.
+- `interactive/anime_columns.py` — jedyny opis kolumn wszystkich tabel panelu (`Column`, `Table`): etykieta, pole wiersza,
+  wyrównanie, limit szerokości i kolejność znikania. Z niego biorą się nagłówki, szerokości, opis ukrytych wartości i okno
+  wyboru, więc nowa kolumna Listy to wpis w `MAL_ANIME_CHOICE` i jej wartość w `mal_list_view._VALUES`.
+  - Klawisz `W` (`actions.COLUMNS`) otwiera okno `ColumnForm` z `interactive/column_form.py` nad Listą i sezonem; trzyma je
+    `StateController` (`_window`), a nie zakładka, i zapisuje przy każdym wyjściu (`_close_window`), także przez
+    kliknięcie zakładki, schowanie i zamknięcie panelu. Podpowiedź `W kolumny` stoi w stopce tylko wtedy, gdy nie dokłada
+    linii i nie wypiera innej (`pack_footer`), bo dodatkowa linia przesunęłaby tabelę. W tym samym `_window` stoi okno sortowania sezonu
+    (`G`, `OrderForm`), takie jak na Liście.
+  - Wybór leży w `settings.json` (`mal_anime_columns`, `mal_manga_columns`, `season_columns`), a układ początkowy w
+    `config/user_settings.py`. `ChosenColumns` czyta plik od nowa przy każdym otwarciu okna, żeby drugie okno panelu nie
+    cofnęło wyboru z pierwszego. Nieznaną nazwę pomija `ColumnChoice.known`.
+  - Układ początkowy znika w kolejności `ColumnChoice.leaving`, każdy inny od końca (`_leaving`). Kolumny `kept` nie
+    znikają nigdy.
+  - Testy: `test_interactive_columns.py`.
 - `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` →
   `anime_season` → `anime_season_view` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
   `AnimePanel` posiada zaznaczenie, kopiowanie i wiersze.
 - `interactive/anime_season.py` — widok sezonu w zakładce Anime (`SeasonView`: sezon, format, kolejność, kursor i odczyty;
   `SeasonCovers`: okładki), a słowa, wiersze i stopka w czystym `anime_season_view.py`. `anime.py` ma tylko przejścia
-  (`_Screen.SEASON`, `_season_key`, `_from_season`), tabela to `AnimeScreen.SEASON` w `anime_view._spec`.
+  (`_Screen.SEASON`, `_season_key`, `_from_season`), tabela to `SEASON_CHOICE` w `anime_columns.py`.
   - Odpowiedź trafia do swojego sezonu (`_Reading`), a widok pokazuje tylko wybrany, więc spóźniony odczyt niczego nie
     podmieni. Odczyt idzie własnym połączeniem, bo `cancel()` przerywa odczyty wspólnego. Panel pamięta odpowiedź godzinę,
     także nieudaną, bo rezydent trzyma tylko 4 sezony; `R` pyta zawsze. Po `←→` odczyt czeka `_SETTLE_S`, żeby
     przytrzymana strzałka nie zużyła limitu AniList na sezony, które tylko mija.
   - `←→` zmienia tu sezon, a nie zakładkę (`AnimeController.takes_arrows`); pomoc `?` zdejmuje wtedy strzałki z `Tab zakładki`.
-  - Wiersze i szerokości (`SeasonView.rows`, `widths`) buduje się raz na odpowiedź, listę MAL i subskrypcje, dla całego
-    sezonu, więc filtr nie rusza kolumn, a ruch kursora nie przelicza tytułów.
+  - Wiersze i szerokości (`SeasonView.rows`, `widths`) buduje się raz na odpowiedź, listę MAL i subskrypcje, a szerokości
+    też na wybór kolumn, dla całego sezonu, więc filtr nie rusza kolumn, a ruch kursora nie przelicza tytułów.
   - Okładki sezonu pobiera panel (`CoverFetcher` z `mal_list.py`) do `config/season-covers/`, bo z `config/covers/` rezydent
     usuwa każdą okładkę spoza swoich tytułów. Odcinki otwarte z sezonu biorą okładkę stamtąd (`season_covers`).
   - Po końcu rezydenta (`end`) widok o nic nie pyta, bo nowe połączenie uruchomiłoby następnego.
@@ -281,17 +305,23 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   zestawów. Gdy zestawy otwartego albo zaznaczonego tytułu przechodzą pod inny klucz (rozpoznanie `name:` →
   `entry:<id>`), `_follow_title` idzie za nimi i pokazuje „Przeniesiono do <tytuł>”. Tytuły i daty odcinków czyta wątek `anishift-library-episodes`
   własną sesją; wynik innego tytułu ginie. Testy: `test_library_titles.py`.
-- Okładka: slot stałego rozmiaru stoi po lewej, okładka i tabela są wyśrodkowane jako blok z odstępem
-  `_COVER_GAP`, a margines od krawędzi nie spada poniżej odstępu; przy braku miejsca najpierw skraca się tytuł,
-  potem znika okładka (`anime_view._layout`). Blok wyśrodkowuje się w pionie z wysokością slotu, a okruszki i
-  podsumowanie nad tabelą stoją na środku bloku. Pas slotu zaczyna się od nagłówka kolumn (w Przetwarzaniu od
-  pierwszego wiersza) i kończy nad stopką; slot nigdy nie wchodzi na okruszki, podsumowanie ani stopkę. Gdy
+- Okładka stoi po lewej, tabela obok niej z odstępem `_COVER_GAP`, a obie razem na środku okna, z równymi marginesami
+  (`cover_columns`). Tabela jest tak szeroka jak jej treść, ale obok okładki nie węższa niż `LEAST_CELLS`; brakujące
+  miejsce dostaje kolumna tytułu (`_layout`). Węższej tabeli nie wolno zostawić: okładka przesuwa ją o połowę swojej
+  szerokości, więc nagłówek nie stałby wtedy nad nią. Przy braku miejsca najpierw skraca się tytuł, potem znika okładka.
+  Filtry, okruszki i podsumowanie są tytułem tabeli: stoją zawsze tuż nad nią, na środku okna jak zakładki i klawisze,
+  mają wspólny środek, nie wychodzą poza tabelę ani na okładkę, a za szerokie się skracają. Nowy ekran panelu nie ma własnego stylu: nagłówek to
+  ścieżka `Zakładka › co`, także w formularzu wpisu, sortowaniu i kolumnach, a pod nią są wiersze z `❯`. Formularz wpisu
+  nie ma nazw pól, a jego wiersze stoją na osi okna, pod `PANEL` (właściciel, 2026-12-25). Okładka nie przesuwa
+  tekstu w pionie, więc `K` niczego nie podnosi ani nie opuszcza, chyba że filtry łamią się obok niej na więcej linii. Gdy
   wszystkie wiersze mają tę samą okładkę (odcinki jednego tytułu), slot stoi nieruchomo na środku wierszy listy;
   inaczej jest wyśrodkowany na podświetlonym wierszu (hover z `FrameSelection.hovered_row`, inaczej kursor;
-  `highlighted_row`). Przy krótkiej liście dokleja się do krawędzi pasa; kursor przewinięty poza widok trzyma
+  `highlighted_row`). Slot wyższy od tekstu stoi na jego środku i się nie rusza, a w niskim oknie
+  odsuwa się od środka tylko tyle, żeby nie wejść na stopkę; niższy chodzi w pasie wysokości tekstu.
+  Tak jest w każdej zakładce. Kursor przewinięty poza widok trzyma
   swoją okładkę przy krawędzi pasa od swojej strony, więc slot nie znika, a blok nie skacze. Tabele (`render_anime`) i lista
-  Przetwarzania (`_list_lines`) podają tylko wiersze nad pasem i wiersze treści: pas zaczyna się od pierwszego
-  wiersza treści (w tabeli nagłówka kolumn), a pionowe wyśrodkowanie, pas i to, czy slot się mieści, liczy jedno
+  Przetwarzania (`_list_lines`) podają tylko wysokość tekstu razem z tytułem i liczbę pustych wierszy na jego początku,
+  a pionowe wyśrodkowanie, pas i to, czy slot się mieści, liczy jedno
   `cover_block`; wiersz, krawędź i kotwicę `place_cover`, kolumny `beside_cover` i `cover_columns`, okładkę
   `_place_cover`.
   `StateController.cover()` zwraca obraz tego wiersza. Każdy snapshot ownera i każdy render wołają

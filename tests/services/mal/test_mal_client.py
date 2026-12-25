@@ -55,6 +55,7 @@ _FULL_NODE: Final[dict[str, object]] = {
     "num_episodes": 13,
     "mean": 7.41,
     "genres": [{"id": 1, "name": "Action"}, {"id": 8, "name": "Drama"}],
+    "studios": [{"id": 4, "name": "Bones"}, {"id": 569, "name": "MAPPA"}],
     "start_season": {"year": 2021, "season": "winter"},
     "start_date": "2021-01-09",
     "end_date": "2021-04",
@@ -101,6 +102,7 @@ def test_entries_full_row_keeps_every_field() -> None:
                     parts=13,
                     mean=7.41,
                     genres=("Action", "Drama"),
+                    studios=("Bones", "MAPPA"),
                     season=MalSeason(2021, "winter"),
                     start_date="2021-01-09",
                     end_date="2021-04",
@@ -118,6 +120,14 @@ def test_entries_full_row_keeps_every_field() -> None:
         ),
         datetime(2027, 1, 15, 8, tzinfo=UTC),
     )
+
+
+def test_entries_and_search_ask_for_studios_in_the_same_request() -> None:
+    mal: FakeMal = FakeMal(scripted(_page((_FULL_NODE, _LISTED)), _page((_FULL_NODE, _LISTED))))
+    mal.client.entries(MalKind.ANIME)
+    found: tuple[MalEntry, ...] = mal.client.search(MalKind.ANIME, "kuroi")
+    assert ["studios" in request.url.params["fields"].split(",") for request in mal.sent] == [True, True]
+    assert found[0].title.studios == ("Bones", "MAPPA")
 
 
 def test_entries_missing_fields_stay_empty() -> None:
@@ -148,6 +158,7 @@ def test_entries_manga_reads_chapters_and_volumes() -> None:
     assert (entry.title.english, entry.title.airing) == (None, True)
     assert entry.listed == MalListed(MalStatus.CURRENT, 9, 30, 3, repeating=True)
     assert "status" in mal.sent[0].url.params["fields"].split(",")
+    assert "studios" not in mal.sent[0].url.params["fields"]
     assert mal.sent[0].url.path == "/v2/users/@me/mangalist"
     assert mal.sent[0].url.params["sort"] == "manga_title"
 

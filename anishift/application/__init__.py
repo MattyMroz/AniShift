@@ -96,6 +96,7 @@ if TYPE_CHECKING:
     )
     from anishift.services.catalog.anilist import COVER_HOST
     from anishift.services.catalog.covers import prune_covers, store_cover, stored_covers
+    from anishift.services.mal import CALLBACK_URL as MAL_CALLBACK_URL
     from anishift.services.mal import MalChange, MalEntry, MalKind, MalListed, MalSeason, MalStatus, MalTitle
     from anishift.services.torrents.names import parse_release_name
     from anishift.services.torrents.query import EpisodeRange, SearchQuery, parse_query
@@ -232,6 +233,7 @@ __all__ = [
     "COVER_HOST",
     "DELETION_BATCH",
     "ELEVENREADER_VOICES",
+    "MAL_CALLBACK_URL",
     "PRIMARY_SOURCE_SUFFIXES",
     "SCAN_INTERVAL_S",
     "TRANSLATE_PRODUCTS",
@@ -505,6 +507,7 @@ _LAZY_EXPORTS: Final[dict[str, tuple[str, str]]] = {
     "stored_covers": ("anishift.services.catalog.covers", "stored_covers"),
     "MalChange": ("anishift.services.mal", "MalChange"),
     "MalEntry": ("anishift.services.mal", "MalEntry"),
+    "MAL_CALLBACK_URL": ("anishift.services.mal", "CALLBACK_URL"),
     "MalKind": ("anishift.services.mal", "MalKind"),
     "MalListed": ("anishift.services.mal", "MalListed"),
     "MalSeason": ("anishift.services.mal", "MalSeason"),
