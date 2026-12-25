@@ -200,10 +200,11 @@ sama niczego nie usuwa obok źródła.
   pominąć. Bierze najmniejsze przyspieszenie, które wystarcza, a napisy czytane jeden po drugim
   mają wspólne tempo. Przyspieszenie nigdy nie zabiera miejsca napisowi, który bez niego był czytany.
   Dialog zawsze zostaje w swoim tempie i miejscu, a wysokość głosu się nie zmienia.
-- Zakres · domyślnie: 0–20% · 15%; `0%` wyłącza przyspieszanie, więc taki napis wypada.
+- Zakres · domyślnie: 0–20% · 20%; `0%` wyłącza przyspieszanie, więc taki napis wypada.
 - Zależność: wiersz widać, gdy `Lektor a napisy ekranowe` nie ma wartości `Nie czyta`. Przyspieszenie
   dochodzi do `Tempo końcowe` głosu i korzysta z gotowego nagrania, więc nic nie kosztuje.
-- Przykład: ostatnia z pięciu tabliczek z imionami wypada tuż przed kwestią — `20%`.
+- Przykład: tabliczki z imionami, czytane jedna po drugiej, brzmią za szybko — `15%`; ostatnia może
+  wtedy wypaść.
 
 ## Tłumaczenie
 

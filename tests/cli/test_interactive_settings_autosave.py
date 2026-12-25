@@ -1186,6 +1186,7 @@ def test_the_sign_speed_up_row_steps_in_percent_up_to_20_and_shows_only_when_sig
     panel: SettingsController,
     service: FakeSettingsService,
 ) -> None:
+    service.settings.sign_speed_up_percent = 15
     _activate(panel, "category:subtitles")
     keys: list[str] = [item.key for item in panel._items]
     panel._selected = keys.index("setting:sign_speed_up_percent")

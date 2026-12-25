@@ -293,7 +293,7 @@ class UserSettings:
     translation_engine: str = "google"
     dialogue_font_file: str = ""
     sign_narration: str = "smart"
-    sign_speed_up_percent: int = 15
+    sign_speed_up_percent: int = 20
     translation_chunk_chars: int = DEFAULT_CHAR_LIMIT
     translation_batch_size: int = 0
     translation_concurrency: int = 1
