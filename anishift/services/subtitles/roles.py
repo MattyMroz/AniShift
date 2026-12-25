@@ -155,11 +155,11 @@ _RE_SINGER: Final[re.Pattern[str]] = re.compile(r"(?:(?P<name>.+?)\s*[-(,;:/]\s*
 
 _RE_CREDIT: Final[re.Pattern[str]] = re.compile(
     r"\s*(?:(?i:(?:subtitle )?(?:translation|timing|editing|typesetting|encoding)(?: check)?|quality (?:control|check)"
-    r"|karaoke|qc|tlc|ts|napisy|tłumaczenie|korekta|edycja|redakcja)(?i: by)?\s*[:-]\s*[^\W\d_a-ząćęłńóśźż]"
-    r"|(?P<person>(?i:translators?|timer|editor|typesetter|encoder|tłumacz(?:ka|y)?|wspierający))\s*[:-]\s*"
-    r"[^\s,;]+(?:\s*$|[,;]| z | [^\W\d_a-ząćęłńóśźż]))"
+    r"|karaoke|qc|tlc|ts|napisy|tłumaczenie|korekta|edycja|redakcja)(?i: by)?(?:\s*:\s*|\s+-\s+)[^\W\d_a-ząćęłńóśźż]"
+    r"|(?P<person>(?i:translators?|timer|editor|typesetter|encoder|tłumacz(?:ka|y)?|wspierający))(?:\s*:\s*|\s+-\s+)"
+    r"[^\s,;]+(?:[,;] [^\s,;]+)*(?:\s*$| z | [^\W\d_a-ząćęłńóśźż]))"
 )
-"""Start of a subtitle credit: a task and a capital letter, or a ``person``, who may also speak, and only a name."""
+"""Start of a subtitle credit: a task and a capital letter, or a ``person``, who may also speak, and only names."""
 
 _RE_ADVERT: Final[re.Pattern[str]] = re.compile(r"https?://|\bdiscord\.gg/|:\s*www\.|\bfree fansub\b", re.I)
 """Address or notice of a subtitle group; an address inside a sentence may be speech."""
