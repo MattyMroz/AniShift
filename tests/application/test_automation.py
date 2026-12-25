@@ -3753,11 +3753,14 @@ def test_accepted_transfer_waits_for_file_completion_then_enters_auto_once(
         "transfer", "9", "", (), AcquisitionState.ACCEPTED, RequestOrigin.USER, None, "9", _MOMENT.isoformat()
     )
     store.save(WatchState(policy=AutomationPolicy(auto_enabled=True), acquisitions=(confirmation,)))
+    service.discover_release = threading.Event()
     owner: AutomationOwner = _owner(service, store, scan_interval_s=0.01)
     thread: threading.Thread = _serving(owner)
     try:
         owner.files_changed(DirectoryChange(reconcile=True))
         assert service.discover_entered.wait(_TIMEOUT_S)
+        assert _await(lambda: owner.state.acquisitions[0].required_files == (source.name,))
+        service.discover_release.set()
         assert not service.submitted_event.wait(0.1)
         partial: WatchState = owner.state
         assert partial.acquisitions[0].state is AcquisitionState.ACCEPTED
@@ -3772,6 +3775,7 @@ def test_accepted_transfer_waits_for_file_completion_then_enters_auto_once(
         assert network.info_calls == calls
         assert len(service.submitted) == 1
     finally:
+        service.discover_release.set()
         owner.request_shutdown()
         thread.join(_TIMEOUT_S)
     assert not thread.is_alive()
