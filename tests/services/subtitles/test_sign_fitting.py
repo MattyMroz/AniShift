@@ -379,8 +379,8 @@ def test_box_drawn_under_a_sign_grows_to_hold_the_longer_translation() -> None:
 def test_a_grown_box_keeps_the_corner_its_points_start_from() -> None:
     box: str = r"{\an7\pos(800,80)\p1}m -20 30 l 80 30 80 80 -20 80{\p0}"
     subs, translated, profile = _files(
-        [SSAEvent(text=box, end=1000, layer=0), SSAEvent(text=r"{\an5\pos(850,105)}Note", end=1000, layer=1)],
-        [box, r"{\an5\pos(850,105)}Przypis: nie potrafi pływać"],
+        [SSAEvent(text=box, end=1000, layer=0), SSAEvent(text=r"{\an5\pos(830,135)}Note", end=1000, layer=1)],
+        [box, r"{\an5\pos(830,135)}Przypis: nie potrafi pływać"],
         {"Default": SSAStyle(fontsize=40.0)},
         _FULL_HD,
     )
@@ -391,6 +391,39 @@ def test_a_grown_box_keeps_the_corner_its_points_start_from() -> None:
     assert points[:2] == [-20, 30]
     assert max(points[0::2]) > 80
     assert fitted[0].endswith(r"{\p0}")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("place", "tags"),
+    [
+        (r"\an7\pos(760,340)", r"\p1"),
+        (r"\an5\pos(860,390)", r"\p1"),
+        (r"\an2\pos(860,440)", r"\p1"),
+        (r"\an5\pos(860,390)", r"\fscx50\fscy50\p1"),
+        (r"\an5\pos(860,390)", r"\p2"),
+    ],
+)
+def test_box_whose_points_start_away_from_zero_grows_around_the_text_it_is_drawn_under(place: str, tags: str) -> None:
+    unit: int = 1 if tags == r"\p1" else 2
+    points: str = " ".join(str(point * unit) for point in (100, 150, 300, 150, 300, 250, 100, 250))
+    box: str = f"{{{place}{tags}}}m {points}"
+    subs, translated, profile = _files(
+        [SSAEvent(text=box, end=1000), SSAEvent(text=r"{\an5\pos(960,540)}Note", end=1000, layer=1)],
+        [box, r"{\an5\pos(960,540)}Przypis: nie potrafi pływać"],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    drawn: str = fit_signs(subs, translated, [1], profile, LayoutReport())[0]
+
+    x, y = (float(number) for number in re.findall(r"\\pos\(([^,]+),([^)]+)\)", drawn)[0])
+    grown: list[float] = [float(number) / unit for number in re.findall(r"-?[\d.]+", drawn[drawn.index("}") :])]
+    width, height = max(grown[0::2]) - min(grown[0::2]), max(grown[1::2]) - min(grown[1::2])
+    column, row = {"7": (0, 0), "5": (0.5, 0.5), "2": (0.5, 1)}[place[3]]
+    assert width > 300
+    assert x + min(grown[0::2]) - width * column + width / 2 == pytest.approx(960, abs=0.1)
+    assert y + min(grown[1::2]) - height * row + height / 2 == pytest.approx(540, abs=0.1)
 
 
 @pytest.mark.unit

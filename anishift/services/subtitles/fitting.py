@@ -257,11 +257,12 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
 
 @dataclass(frozen=True, slots=True)
 class _Panel:
-    """A still drawing under a sign: its canvas box and alignment."""
+    """A still drawing under a sign: its canvas box, alignment and the canvas offset of its first column and row."""
 
     index: int
     rect: Rect
     alignment: int
+    offset: tuple[float, float]
 
 
 def _grown_panels(
@@ -384,17 +385,16 @@ def _panel(index: int, event: SSAEvent, profile: RenderProfile) -> _Panel | None
         return None
     scales: dict[str, float] = {"x": float(style.scalex), "y": float(style.scaley)}
     scales |= {axis: float(value) for axis, value in _RE_AXIS_SCALE.findall(tags)}
-    divisor: float = 2 ** (int(level[1]) - 1)
-    xs, ys = points[0::2], points[1::2]
-    width: float = (max(xs) - min(xs)) * scales["x"] / 100 / divisor
-    height: float = (max(ys) - min(ys)) * scales["y"] / 100 / divisor
+    unit: float = 100 * 2 ** (int(level[1]) - 1)
+    xs: list[float] = [point * scales["x"] / unit for point in points[0::2]]
+    ys: list[float] = [point * scales["y"] / unit for point in points[1::2]]
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
     if width <= 0 or height <= 0:
         return None
-    anchor: tuple[float, float] = (float(position[1]), float(position[2]))
     place: int = alignment(event, profile)
-    left: float = anchor[0] - width * ((place - 1) % 3) / 2
-    top: float = anchor[1] - height * (2 - (place - 1) // 3) / 2
-    return _Panel(index, Rect(left, top, left + width, top + height), place)
+    left: float = float(position[1]) + min(xs) - width * ((place - 1) % 3) / 2
+    top: float = float(position[2]) + min(ys) - height * (2 - (place - 1) // 3) / 2
+    return _Panel(index, Rect(left, top, left + width, top + height), place, (min(xs), min(ys)))
 
 
 def _holds_text(text: str) -> bool:
@@ -420,8 +420,8 @@ def _resized(text: str, panel: _Panel, box: Rect) -> str:
     origin: tuple[float, float] = (min(points[0::2]), min(points[1::2]))
     column: float = ((panel.alignment - 1) % 3) / 2
     row: float = (2 - (panel.alignment - 1) // 3) / 2
-    x: float = box.left + (box.right - box.left) * column
-    y: float = box.top + (box.bottom - box.top) * row
+    x: float = box.left + (box.right - box.left) * column - panel.offset[0]
+    y: float = box.top + (box.bottom - box.top) * row - panel.offset[1]
     axes: Iterator[int] = cycle((0, 1))
 
     def stretched(found: re.Match[str]) -> str:
