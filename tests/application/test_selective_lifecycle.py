@@ -981,20 +981,26 @@ def test_a_resume_of_a_transfer_stopped_before_its_metadata_is_refused_without_s
     assert setup.network.unapproved_starts == []
 
 
-def test_an_explicit_resume_gives_the_metadata_a_whole_new_attempt(
-    setup: _Setup, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(automation_module, "METADATA_TIMEOUT_S", 0.3)
+def test_an_explicit_resume_gives_the_metadata_a_whole_new_attempt(setup: _Setup) -> None:
+    now: list[float] = [0.0]
     with _running(setup) as owner:
+        assert owner._transfers is not None
+        owner._transfers._clock = lambda: now[0]
         assert owner.admit_episode("admit-1", _choice(3)).ok
+        _until(lambda: _view(owner)["state"] == AcquisitionState.ACCEPTED.value)
+        _polls(setup)
+        now[0] += automation_module.METADATA_TIMEOUT_S
         _until(lambda: _view(owner)["problem"] is not None)
         owner.handle(_request("transfer", {"info_hash": _HASH, "action": "resume"}, command_id="resume-1"))
         _until(lambda: not _view(owner)["action_pending"] and _view(owner)["problem"] is None)
-        resumed: float = time.monotonic()
+        _polls(setup)
+        now[0] += automation_module.METADATA_TIMEOUT_S - 1
+        _polls(setup)
+        almost: object = _view(owner)["problem"]
+        now[0] += 1
         _until(lambda: _view(owner)["problem"] is not None)
-        waited: float = time.monotonic() - resumed
 
-    assert waited >= 0.2
+    assert almost is None
     assert _stored(setup).problem == automation_module._NO_FILE_LIST
     assert setup.network.started == []
 
