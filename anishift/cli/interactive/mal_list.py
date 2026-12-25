@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import webbrowser
 from collections.abc import Callable, Collection, Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ import httpx
 from rich.text import Text
 
 from anishift.application import (
+    MAL_CALLBACK_URL,
     EntryEdit,
     ListChanged,
     ListConnection,
@@ -32,12 +34,16 @@ from anishift.application import (
     stored_covers,
 )
 from anishift.cli.interactive.actions import HELD_KEY_S, ScreenActions
+from anishift.cli.interactive.anime_clipboard import copy_text
+from anishift.cli.interactive.anime_columns import ColumnChoice
+from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list_edit import (
     CONFIRM_ABOVE,
     RATE_HINT,
     Action,
     EntryForm,
+    FormPainted,
     Message,
     Operation,
     Question,
@@ -56,6 +62,7 @@ from anishift.cli.interactive.mal_list_edit import (
 )
 from anishift.cli.interactive.mal_list_rows import Found, KindView
 from anishift.cli.interactive.mal_list_view import (
+    COLUMN_CHOICES,
     FILTER_KEY,
     KIND_KEY,
     LOGIN_PATH,
@@ -64,14 +71,17 @@ from anishift.cli.interactive.mal_list_view import (
     KindWords,
     ListFilter,
     ListModel,
+    ListOrder,
     ListPainted,
     found_actions,
     list_actions,
+    list_table,
     render_list,
     shown_name,
     state_parts,
 )
 from anishift.cli.interactive.native_image import NativeImage
+from anishift.cli.interactive.order_form import OrderForm, render_orders
 from anishift.cli.interactive.state_texts import TOO_MANY_WINDOWS, safe_text
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
@@ -148,6 +158,9 @@ _CHANGE_KEYS: Final[frozenset[str]] = frozenset(
     {"text:+", "text:c", "enter", "delete", *_MINUS_KEYS, *(f"text:{digit}" for digit in _DIGITS)}
 )
 """Keys that change the marked entries or the one under the cursor."""
+
+_CLIENT_PAGE: Final[str] = "https://myanimelist.net/apiconfig"
+"""Page on which the owner creates the MyAnimeList application and finds its Client ID."""
 
 _TICK_S: Final[float] = 1.0
 """Pace of the countdown and of the check for an old copy while the tab is open."""
@@ -338,11 +351,12 @@ class _Line:
 
 @dataclass(frozen=True, slots=True)
 class AccountRow:
-    """One row of the MyAnimeList sign-in screen; a row without an action only informs."""
+    """One step of the MyAnimeList sign-in screen with the *help* shown while the cursor stands on it."""
 
     key: str
     label: str
-    current: str = ""
+    current: str
+    help: str
 
 
 # ── Failures ──────────────────────────────────────────────────────────────────
@@ -547,8 +561,10 @@ class MalListTab:
         download: Callable[[str], bytes | None] = download_cover,
         run: Runner = _background,
         open_anime: Callable[[Opening], None] = lambda _: None,
+        columns: ChosenColumns | None = None,
     ) -> None:
         self._parent: ResidentSession = session
+        self._columns: ChosenColumns = columns or ChosenColumns()
         self._open_anime: Callable[[Opening], None] = open_anime
         self._opening: object = None
         self._visiting: bool = False
@@ -571,6 +587,9 @@ class MalListTab:
         self._sending: list[Operation] = []
         self._undo: list[Operation] = []
         self._form: EntryForm | None = None
+        self._orders: OrderForm[ListOrder] | None = None
+        self._orders_closed: bool = False
+
         self._asking: bool = False
         self._speech: Speech = Speech()
         self._ended: bool = False
@@ -578,6 +597,7 @@ class MalListTab:
         self._seen: int | None = None
         self._pressed: tuple[str, float] = ("", 0.0)
         self._cover_id: int | None = None
+        self._cover_kind: MalKind = MalKind.ANIME
         self._filled_filter: ListFilter | None = None
         self._filled_rows: Mapping[int, ListRow] | None = None
         self._working: bool = False
@@ -615,6 +635,7 @@ class MalListTab:
             self._visiting = False
             self.call_off()
             self.input, self._asking = None, False
+            self._orders = None
             if self._form is None:
                 self._speech.question = None
 
@@ -658,6 +679,22 @@ class MalListTab:
     def editing(self) -> bool:
         """Whether a form is open."""
         return self._form is not None
+
+    @property
+    def column_choice(self) -> ColumnChoice | None:
+        """Return the columns to choose from for the shown table, none while a field or a form takes the letters."""
+        busy: bool = self.input is not None or self._form is not None or self._orders is not None
+        return None if busy else COLUMN_CHOICES[self._view.kind]
+
+    @property
+    def choosing_order(self) -> bool:
+        """Whether the window with the orders is open."""
+        return self._orders is not None
+
+    def close_orders(self) -> None:
+        """Close the window with the orders and keep the present one."""
+        with self._lock:
+            self._orders = None
 
     def known(self) -> Mapping[int, ListRow] | None:
         """Return the anime entries by their MyAnimeList number and keep them fresh from the first call on."""
@@ -1049,6 +1086,8 @@ class MalListTab:
             if key.casefold() not in _CHANGE_KEYS:
                 self._view.forget_cursor()
             repeated: bool = self._repeats(key)
+            if self._taken_by_orders(key, repeated=repeated):
+                return True
             if self.input is None and (self._holds(key, repeated=repeated) or self._misses(key, repeated=repeated)):
                 return True
             question: Question | None = self._speech.begin()
@@ -1133,6 +1172,18 @@ class MalListTab:
         self._speech.say(replace(view.lost_marks, tail=f"{view.lost_marks.tail} · nic nie zmieniono"))
         return True
 
+    def _taken_by_orders(self, key: str, *, repeated: bool) -> bool:
+        if self._orders is None:
+            self._orders_closed = self._orders_closed and repeated
+            return self._orders_closed
+        order: ListOrder | None = self._orders.handle(key)
+        if order is not None:
+            self._view.sort(order)
+        if key == "enter" or key in _BACK_KEYS:
+            self._orders = None
+            self._orders_closed = True
+        return True
+
     def _list_key(self, key: str) -> bool:
         letter: str = key.casefold()
         view: KindView = self._view
@@ -1141,7 +1192,7 @@ class MalListTab:
         elif letter == "text:f":
             view.next_filter()
         elif letter == "text:t":
-            view.next_order()
+            self._orders = OrderForm(COLUMN_CHOICES[view.kind].name, WORDS[view.kind].orders, view.order)
         elif letter == KIND_KEY:
             self._switch_kind()
         elif letter in {"space", "text:a"}:
@@ -1588,7 +1639,8 @@ class MalListTab:
         """Put the cursor on the clicked row *index* of the shown window."""
         with self._lock:
             position: int = self._view.offset + index
-            if self._form is not None or not 0 <= position < len(self._view.shown):
+            covered: bool = self._form is not None or self._orders is not None
+            if covered or not 0 <= position < len(self._view.shown):
                 return False
             self._view.point(position)
             self._view.forget_cursor()
@@ -1598,7 +1650,7 @@ class MalListTab:
     def scroll(self, direction: int) -> None:
         """Move the window by three rows without moving the cursor."""
         with self._lock:
-            if not self._view.shown or self._form is not None:
+            if not self._view.shown or self._form is not None or self._orders is not None:
                 return
             last: int = max(len(self._view.shown) - self._view.visible, 0)
             self._view.offset = min(max(self._view.offset + direction * 3, 0), last)
@@ -1623,7 +1675,8 @@ class MalListTab:
         with self._lock:
             view: KindView = self._view
             found: str | None = None if view.found is None else view.found.text
-            return view.kind, view.filter, view.order, view.query, found, self._form is not None
+            window: tuple[bool, bool] = (self._form is not None, self._orders is not None)
+            return view.kind, view.filter, view.order, view.query, found, *window
 
     # ── Frame ─────────────────────────────────────────────────────────────────
 
@@ -1633,16 +1686,17 @@ class MalListTab:
             sentence: Message | None = self._speech.current()
             shown: str = notice if sentence is None else sentence.fitted(max(columns - 4, 1))
             if self._form is not None:
+                painted_text: Text = self._form_body(self._form, columns, rows + 1, shown)
+            elif self._orders is not None:
                 self._cover_id = None
-                asking: bool = self._speech.question is not None
-                painted_text: Text = render_form(self._form, columns, rows + 1, shown, asking=asking)
+                painted_text = render_orders(self._orders, columns, rows + 1)
             else:
                 now: datetime = self._clock()
                 model: ListModel = self._model(columns, hovered, now, shown)
                 painted: ListPainted = render_list(model, columns, rows, now.timestamp())
                 self._view.offset = painted.offset
                 self._view.visible = max(painted.visible, 1)
-                self._cover_id = painted.cover_id
+                self._cover_id, self._cover_kind = painted.cover_id, self._view.kind
                 store: CoverStore | None = self._covers.get(self._view.kind)
                 if store is not None and painted.cover_rows:
                     store.images.resize(painted.cover_rows)
@@ -1650,6 +1704,22 @@ class MalListTab:
                 painted_text = painted.text
             self._note_painted()
         return painted_text
+
+    def _form_body(self, form: EntryForm, columns: int, rows: int, message: str) -> Text:
+        title: MalTitle = form.rows[0].title
+        store: CoverStore | None = self._covers.get(title.kind) if len(form.rows) == 1 else None
+        stored: bool = store is not None and title.mal_id in self._fetchers[title.kind].stored()
+        boxes: tuple[tuple[int, int], ...] = ()
+        if store is not None and (stored or title.picture_url):
+            boxes = store.images.boxes()
+        asking: bool = self._speech.question is not None
+        painted: FormPainted = render_form(form, columns, rows, message, boxes, asking=asking)
+        self._cover_id, self._cover_kind = title.mal_id if stored and painted.cover_rows else None, title.kind
+        if store is not None and painted.cover_rows:
+            store.images.resize(painted.cover_rows)
+            self._fetchers[title.kind].want(_addresses([title]))
+            store.images.prepare([title.mal_id] if stored else [])
+        return painted.text
 
     def _note_painted(self) -> None:
         seen: int | None = self._speech.painted()
@@ -1675,13 +1745,15 @@ class MalListTab:
         view: KindView = self._view
         fetcher: CoverFetcher | None = self._fetchers.get(view.kind)
         stored: frozenset[int] = frozenset() if fetcher is None else fetcher.stored()
+        columns_shown: tuple[str, ...] = self._columns.names(COLUMN_CHOICES[view.kind])
         return ListModel(
             view.kind,
             view.filter,
             view.counts,
             view.order,
             view.shown,
-            view.widths,
+            view.widths(list_table(view.kind, columns_shown, found=view.found is not None)),
+            columns_shown,
             self.actions(),
             cursor=view.cursor,
             offset=view.offset,
@@ -1730,10 +1802,10 @@ class MalListTab:
         store.images.prepare(title.mal_id for title in titles if title.mal_id in stored)
 
     def cover(self) -> NativeImage | None:
-        """Return the cover of the followed row, or ``None`` while it is missing."""
+        """Return the cover of the followed row or of the edited title, or ``None`` while it is missing."""
         with self._lock:
             mal_id: int | None = self._cover_id
-            store: CoverStore | None = self._covers.get(self._view.kind)
+            store: CoverStore | None = self._covers.get(self._cover_kind)
         return None if store is None or mal_id is None else store.images.image(mal_id)
 
     def _empty_text(self) -> str:
@@ -1809,19 +1881,60 @@ class MalAccount:
         return "zalogowany"
 
     def rows(self) -> tuple[AccountRow, ...]:
-        """Return the rows of the sign-in screen: the state, the sign-in and the sign-out."""
+        """Return the steps from the page of MyAnimeList to a signed-in resident, then the sign-out."""
         return (
-            AccountRow("mal-state", "Stan", self.label()),
-            AccountRow("mal-login", "Zaloguj (otwórz przeglądarkę)"),
-            AccountRow("mal-logout", "Wyloguj"),
+            AccountRow(
+                "mal-page",
+                "1. Otwórz stronę MyAnimeList",
+                _CLIENT_PAGE.removeprefix("https://"),
+                "Kliknij Create ID · App Type: other · resztę pól wypełnij dowolnie",
+            ),
+            AccountRow(
+                "mal-callback",
+                "2. Skopiuj adres powrotu",
+                MAL_CALLBACK_URL,
+                "Wklej go na stronie w pole App Redirect URL i zapisz formularz",
+            ),
+            AccountRow(
+                "mal-client",
+                "3. Wklej Client ID",
+                "ustawiony" if self._has_client_id() else "brak",
+                "Skopiuj Client ID ze strony · Enter otwiera pole, prawy przycisk wkleja",
+            ),
+            AccountRow(
+                "mal-login",
+                "4. Zaloguj się",
+                self.label(),
+                "Otwiera przeglądarkę · zezwól na dostęp, a strona sama wróci do AniShift",
+            ),
+            AccountRow("mal-logout", "Wyloguj", "", "Zapomina logowanie na tym komputerze"),
         )
+
+    @property
+    def signed_in(self) -> bool:
+        """Whether the resident holds a sign-in made with the present Client ID or an older one."""
+        return self._status is not None and self._status.connection is not ListConnection.SIGNED_OUT
+
+    def open_page(self) -> None:
+        """Open the page of MyAnimeList on which the owner creates an application."""
+        try:
+            opened: bool = webbrowser.open(_CLIENT_PAGE)
+        except (webbrowser.Error, OSError) as problem:
+            logger.warning("The MyAnimeList page was not opened", error_class=type(problem).__name__)
+            opened = False
+        self._changed(*(("✓ Otwarto w przeglądarce", "success") if opened else (f"✗ Otwórz {_CLIENT_PAGE}", "error")))
+
+    def copy_callback(self) -> None:
+        """Copy the address MyAnimeList sends the owner back to."""
+        copied: bool = copy_text(MAL_CALLBACK_URL)
+        self._changed(*(("✓ Skopiowano", "success") if copied else ("✗ Nie udało się skopiować", "error")))
 
     def sign_in(self) -> None:
         """Open the MAL page in the browser and wait for the owner outside the interface thread."""
         if self.signing_in:
             return
         if not self._has_client_id():
-            self._changed("Dodaj ANISHIFT_MAL_CLIENT_ID do .env i zamknij proces w tle (anishift watch stop)", "error")
+            self._changed("✗ Najpierw wklej Client ID, krok 3", "error")
             return
         self._armed = False
         self.signing_in = True

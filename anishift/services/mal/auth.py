@@ -71,18 +71,18 @@ class _Unsaved:
 
 
 class MalSession:
-    """Sign the owner in and send requests one at a time with the stored token."""
+    """Sign the owner in and send requests one at a time with the stored token; *client_id* is asked at each sign-in."""
 
     def __init__(
         self,
         connection: MalConnection,
-        client_id: str,
+        client_id: Callable[[], str],
         store: MalTokenStore,
         *,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._connection: MalConnection = connection
-        self._client_id: str = client_id
+        self._client_id: Callable[[], str] = client_id
         self._store: MalTokenStore = store
         self._clock: Callable[[], float] = clock
         self._lock: threading.Lock = threading.Lock()
@@ -97,11 +97,12 @@ class MalSession:
         timeout_s: float = SIGN_IN_TIMEOUT_S,
     ) -> None:
         """Open the MAL page, wait for the owner's answer and store the token pair."""
-        if not self._client_id:
+        client_id: str = self._client_id()
+        if not client_id:
             raise MalSignInError(SignInFailure.CLIENT_ID_MISSING)
         verifier: str = secrets.token_urlsafe(_VERIFIER_BYTES)
         try:
-            code: str = self._browser_code(verifier, cancelled, open_browser, timeout_s)
+            code: str = self._browser_code(client_id, verifier, cancelled, open_browser, timeout_s)
         except MalSignInError as error:
             logger.warning("MAL sign-in failed", reason=error.reason)
             raise
@@ -109,6 +110,7 @@ class MalSession:
             self._store.save(
                 self._issued(
                     {
+                        "client_id": client_id,
                         "grant_type": "authorization_code",
                         "code": code,
                         "code_verifier": verifier,
@@ -162,13 +164,18 @@ class MalSession:
         return response
 
     def _browser_code(
-        self, verifier: str, cancelled: threading.Event, open_browser: Callable[[str], bool], timeout_s: float
+        self,
+        client_id: str,
+        verifier: str,
+        cancelled: threading.Event,
+        open_browser: Callable[[str], bool],
+        timeout_s: float,
     ) -> str:
         state: str = secrets.token_urlsafe(_STATE_BYTES)
         query: httpx.QueryParams = httpx.QueryParams(
             {
                 "response_type": "code",
-                "client_id": self._client_id,
+                "client_id": client_id,
                 "code_challenge": verifier,
                 "code_challenge_method": "plain",
                 "state": state,
@@ -243,7 +250,7 @@ class MalSession:
 
     def _issued(self, grant: Mapping[str, str], *, refused: MalError) -> MalToken:
         response: httpx.Response = self._connection.send(
-            "POST", _TOKEN_URL, form={"client_id": self._client_id, **grant}
+            "POST", _TOKEN_URL, form={"client_id": self._client_id(), **grant}
         )
         if response.status_code in {HTTPStatus.BAD_REQUEST, HTTPStatus.UNAUTHORIZED}:
             logger.warning("MAL refused to issue a token", status=response.status_code)

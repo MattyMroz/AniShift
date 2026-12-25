@@ -88,6 +88,18 @@ def test_update_setting_persists_one_field_and_adopts_it_in_memory(tmp_path: Pat
     assert updated is not service.settings_snapshot()
 
 
+def test_update_setting_stores_the_columns_of_a_table_in_their_order(tmp_path: Path) -> None:
+    saved: list[UserSettings] = []
+    service: AppService = _service(tmp_path, UserSettings(), saved.append)
+
+    service.update_setting("mal_anime_columns", ("studio", "progress"))
+    service.update_setting("season_columns", ())
+
+    assert service.settings_snapshot().mal_anime_columns == ("studio", "progress")
+    assert saved[-1].season_columns == ()
+    assert saved[-1].mal_manga_columns == UserSettings().mal_manga_columns
+
+
 def test_update_setting_refuses_unknown_secret_and_inactive_fields(tmp_path: Path) -> None:
     saved: list[UserSettings] = []
     service: AppService = _service(tmp_path, UserSettings(translation_engine="google"), saved.append)
@@ -393,6 +405,19 @@ def test_a_second_window_changes_only_the_setting_its_owner_changed(tmp_path: Pa
     assert (load_user_settings().translation_concurrency, load_user_settings().tts_max_retries) == (3, 7)
     assert updated.translation_concurrency == 3
     assert second.settings_snapshot().translation_concurrency == 3
+
+
+def test_reloading_an_unreadable_file_keeps_every_setting_and_the_next_change_repairs_it(
+    tmp_path: Path, stored: Path
+) -> None:
+    window: AppService = _window(tmp_path)
+    window.update_setting("translation_concurrency", 3)
+    stored.write_text('{"translation_conc', encoding="utf-8")
+
+    window.reload_preferences()
+    window.update_setting("tts_max_retries", 7)
+
+    assert (load_user_settings().translation_concurrency, load_user_settings().tts_max_retries) == (3, 7)
 
 
 def test_choosing_the_shown_model_again_replaces_the_model_another_window_saved(tmp_path: Path, stored: Path) -> None:

@@ -17,7 +17,7 @@ from anishift.cli.interactive import app as interactive_app
 from anishift.cli.interactive import covers as covers_module
 from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot, NoticeKind
-from anishift.cli.interactive.anime_view import render_anime, shown_rows
+from anishift.cli.interactive.anime_view import LEAST_CELLS, render_anime, shown_rows
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeCell, NativeImage
 from anishift.cli.interactive.prompts import TerminalRenderer
@@ -165,23 +165,19 @@ def test_slot_stands_left_of_the_table_in_blank_cells(panel: tuple[StateControll
 
 
 @pytest.mark.parametrize("columns", [100, 120, 160])
-def test_slot_and_table_are_centered_with_the_edge_margin_at_least_the_gap(
+def test_a_table_of_short_names_takes_its_fewest_cells_beside_the_cover(
     panel: tuple[StateController, _Covers], columns: int
 ) -> None:
-    controller, covers = panel
+    controller, _covers = panel
     _subscriptions(controller, 3)
 
     frame: str = controller.render(columns, 40).plain
-    covers.shown_box = None
-    plain: str = controller.render(columns, 40).plain
     anchor: tuple[int, int] | None = _anchor(frame)
     left: int = frame.splitlines()[_row_of(frame, "Tytuł")].index("Tytuł")
-    alone: int = plain.splitlines()[_row_of(plain, "Tytuł")].index("Tytuł")
 
     assert anchor is not None
     assert left - (anchor[1] + _BOX[0]) == _GAP + 2
-    assert anchor[1] >= _GAP
-    assert abs(left - (alone + (_BOX[0] + _GAP) / 2)) <= 1
+    assert anchor[1] == (columns - _BOX[0] - _GAP - LEAST_CELLS) // 2
 
 
 def test_narrow_terminal_keeps_the_margin_equal_to_the_gap(panel: tuple[StateController, _Covers]) -> None:
@@ -249,19 +245,27 @@ def test_slot_sticks_to_the_bottom_on_the_last_row(panel: tuple[StateController,
     assert anchor[0] + _BOX[1] - 1 == _row_of(frame, "Show 39")
 
 
-def test_short_list_slot_hangs_from_the_column_header_and_never_above_it(
-    panel: tuple[StateController, _Covers],
+@pytest.mark.parametrize("count", [1, 3, 7, 10])
+def test_a_table_lower_than_the_cover_stands_in_the_middle_of_it_and_no_cursor_moves_either(
+    panel: tuple[StateController, _Covers], count: int
 ) -> None:
     controller, _covers = panel
-    _subscriptions(controller, 3)
-    controller.handle_key("down")
+    _subscriptions(controller, count)
+    places: set[tuple[tuple[int, int] | None, int]] = set()
+    frame: str = ""
+    for key in ("home", "end"):
+        controller.handle_key(key)
+        frame = controller.render(120, 40).plain
+        places.add((_anchor(frame), _row_of(frame, "Tytuł")))
 
-    frame: str = controller.render(120, 30).plain
-    anchor: tuple[int, int] | None = _anchor(frame)
-
+    ((anchor, header),) = places
     assert anchor is not None
-    assert anchor[0] == _row_of(frame, "Tytuł")
+    above: int = header - anchor[0]
+    below: int = anchor[0] + _BOX[1] - _row_of(frame, f"Show {count - 1:02}") - 1
+    assert 0 <= below - above <= 1
     assert anchor[0] + _BOX[1] <= _row_of(frame, "Esc wróć")
+    controller._covers = None
+    assert abs(_row_of(controller.render(120, 40).plain, "Tytuł") - header) <= 1
 
 
 def test_hovered_row_moves_the_slot_and_the_cover(panel: tuple[StateController, _Covers]) -> None:
@@ -703,7 +707,7 @@ def test_one_title_slot_stands_still_while_the_cursor_and_hover_move(panel: tupl
 
     assert first is not None
     assert first == moved == _anchor(hovered)
-    assert abs(first[0] + (_BOX[1] - 1) / 2 - (rows[0] + rows[-1]) / 2) <= 1
+    assert abs(first[0] + (_BOX[1] - 1) / 2 - (_row_of(hovered, "Biblioteka \u203a") + rows[-1]) / 2) <= 1
     assert controller.cover() is not None
     assert covers.asked[-1] == 12
 
@@ -716,7 +720,7 @@ def test_one_title_with_one_episode_and_a_long_name_keeps_its_slot(panel: tuple[
     anchor: tuple[int, int] | None = _anchor(frame)
 
     assert anchor is not None
-    assert anchor[0] == _row_of(frame, "Tytuł")
+    assert anchor[0] + (_BOX[1] - 4) // 2 == _row_of(frame, "Biblioteka \u203a")
     assert anchor[0] + _BOX[1] <= _row_of(frame, "Esc wróć")
     assert controller.cover() is not None
 
@@ -724,9 +728,9 @@ def test_one_title_with_one_episode_and_a_long_name_keeps_its_slot(panel: tuple[
 _LONG_EPISODE: str = "A Much Longer Episode Title Than Usual"
 
 
-def _subscription_episodes(cursor: int, columns: int) -> list[str]:
+def _subscription_episodes(cursor: int, columns: int, title: str = "Show", episode: str = _LONG_EPISODE) -> list[str]:
     items: tuple[AnimeRow, ...] = tuple(
-        AnimeRow(f"e{index}", f"{_LONG_EPISODE} {index}", number=str(index), date="29.11.2026", status="Gotowe")
+        AnimeRow(f"e{index}", f"{episode} {index}", number=str(index), date="29.11.2026", status="Gotowe")
         for index in (1, 2, 3)
     )
     snapshot: AnimeSnapshot = AnimeSnapshot(
@@ -734,7 +738,7 @@ def _subscription_episodes(cursor: int, columns: int) -> list[str]:
         "",
         items,
         cursor=cursor,
-        crumbs=("Subskrypcje", "Show"),
+        crumbs=("Subskrypcje", title),
         global_status="E9 · 29.11 13:30 · odcinki 8/13 · gotowe 0",
         status_kind=NoticeKind.INFO,
         cover=_BOX,
@@ -743,7 +747,7 @@ def _subscription_episodes(cursor: int, columns: int) -> list[str]:
 
 
 @pytest.mark.parametrize("columns", [140, 200])
-def test_subscription_episodes_keep_crumbs_and_summary_out_of_the_slot_and_centered_on_the_block(
+def test_subscription_episodes_keep_crumbs_and_summary_over_the_table_beside_the_slot(
     columns: int,
 ) -> None:
     lines: list[str] = _subscription_episodes(0, columns)
@@ -754,14 +758,64 @@ def test_subscription_episodes_keep_crumbs_and_summary_out_of_the_slot_and_cente
     header: int = _row_of(frame, "Tytuł")
 
     assert anchor is not None
-    assert anchor[0] == header
-    assert crumbs < summary < anchor[0]
+    assert anchor[0] + (_BOX[1] - 6) // 2 == crumbs
+    assert (crumbs + 1, crumbs + 2) == (summary, header)
     assert _anchor("\n".join(_subscription_episodes(2, columns))) == anchor
-    right: int = max(len(line.rstrip()) for line in lines[header : header + 4])
     for row in (crumbs, summary):
         text: str = lines[row].strip()
-        middle: float = lines[row].index(text) + len(text) / 2
-        assert abs(middle - (anchor[1] + right) / 2) <= 1
+        assert abs(lines[row].index(text) + len(text) / 2 - columns / 2) <= 1
+
+
+@pytest.mark.parametrize("columns", [90, 100, 120, 140])
+def test_a_summary_stands_under_the_middle_of_its_crumbs_when_the_cover_pushes_them(columns: int) -> None:
+    lines: list[str] = _subscription_episodes(
+        0, columns, title="A Show with a Name Much Longer than Its Whole Table Is"
+    )
+    middles: list[float] = [
+        line.index(line.replace(NATIVE_IMAGE_ANCHOR, " ").strip())
+        + len(line.replace(NATIVE_IMAGE_ANCHOR, " ").strip()) / 2
+        for line in lines
+        if "Subskrypcje" in line or "gotowe 0" in line
+    ]
+
+    assert len(middles) == 2
+    assert abs(middles[0] - middles[1]) <= 1
+
+
+@pytest.mark.parametrize("columns", [90, 120, 160])
+@pytest.mark.parametrize("title", ["Alpha", "The Exiled Heavy Knight Knows How to Game the System of Every Guild"])
+def test_the_heading_stands_in_the_middle_of_the_window_and_stays_off_the_cover(
+    panel: tuple[StateController, _Covers], columns: int, title: str
+) -> None:
+    controller, _covers = panel
+    _one_title(controller, 2, title)
+    lines: list[str] = controller.render(columns, 40).plain.splitlines()
+    anchor: tuple[int, int] | None = _anchor("\n".join(lines))
+    heading: str = next(line for line in lines if "Biblioteka \u203a" in line)
+    text: str = heading.replace(NATIVE_IMAGE_ANCHOR, " ").strip()
+    start: int = heading.index("Biblioteka \u203a")
+
+    assert anchor is not None
+    assert start >= anchor[1] + _BOX[0] + _GAP
+    assert start + len(text) <= columns
+    if title == "Alpha":
+        assert abs(start + len(text) / 2 - columns / 2) <= 1
+
+
+@pytest.mark.parametrize("columns", [100, 117, 144, 180, 220])
+@pytest.mark.parametrize("words", [0, 1, 2, 4, 8])
+def test_the_cover_and_the_table_leave_even_margins_for_names_of_any_length(columns: int, words: int) -> None:
+    lines: list[str] = _subscription_episodes(0, columns, episode="Name " + "A Longer Title " * words)
+    rows: list[str] = [line.replace(NATIVE_IMAGE_ANCHOR, " ").rstrip() for line in lines if "29.11.2026" in line]
+    anchor: tuple[int, int] | None = _anchor("\n".join(lines))
+    crumbs: str = next(line for line in lines if "Subskrypcje" in line).replace(NATIVE_IMAGE_ANCHOR, " ")
+    start: int = crumbs.index("Subskrypcje")
+
+    assert anchor is not None
+    assert abs(anchor[1] - (columns - max(map(len, rows)))) <= 1
+    assert abs(start + len(crumbs.strip()) / 2 - columns / 2) <= 1
+    assert start >= anchor[1] + _BOX[0] + _GAP
+    assert len(crumbs.rstrip()) <= max(map(len, rows))
 
 
 def _cover_file(directory: Path, anilist_id: int) -> None:

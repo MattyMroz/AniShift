@@ -3746,7 +3746,7 @@ def test_search_results_name_their_own_covers_and_follow_the_hover() -> None:
     assert controller.cover_ids() == (1, 9)
     assert controller.highlighted() == 1
     assert anchor is not None
-    assert anchor[0] == header
+    assert anchor[0] + (13 - 3) // 2 == header
     assert controller._highlighted == 0
 
 

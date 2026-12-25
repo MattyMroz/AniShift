@@ -342,6 +342,30 @@ def test_choosing_in_a_choice_editor_saves_once(panel: SettingsController, servi
     assert panel._feedback is None
 
 
+@pytest.mark.parametrize("clicked", [True, False])
+def test_a_marked_option_is_stored_at_once_and_its_list_stays_until_esc(
+    panel: SettingsController, service: FakeSettingsService, *, clicked: bool
+) -> None:
+    _open_field(panel, "general", "processing_order_policy")
+    editor = panel._editor
+    assert editor is not None
+    target: int = (editor.selected + 1) % len(editor.options)
+    if clicked:
+        assert panel.select(target)
+        assert panel.select(target)
+    else:
+        for key in ("down", "space", "space"):
+            panel.handle_key(key)
+
+    assert panel._editor is editor
+    assert editor.current_value == editor.options[target].value
+    assert len(service.saves) == 1
+    assert _stored(service, "processing_order_policy") == editor.options[target].value
+    panel.handle_key("escape")
+    assert panel._editor is None
+    assert len(service.saves) == 1
+
+
 def test_walking_a_menu_changes_nothing(panel: SettingsController, service: FakeSettingsService) -> None:
     _activate(panel, "category:subtitles")
     for _ in range(6):

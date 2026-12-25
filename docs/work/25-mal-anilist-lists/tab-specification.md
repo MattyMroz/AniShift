@@ -65,9 +65,12 @@ Najważniejsze: właściciel ogląda zakładkę dopiero wtedy, gdy działa w ca�
   przycięcie, bez pasków po bokach. Ma 13 wierszy, a w niskim albo bardzo wąskim oknie 11 albo 9; w jeszcze mniejszym jej nie
   ma. Kursor nigdy nie zmienia jej rozmiaru ani miejsca. Brak okładki tytułu nie przesuwa tabeli. Okładki całej listy pobierają się w tle z góry:
   najpierw te przy kursorze, potem reszta pokazanego filtra, na końcu cała lista.
-- **W7. Kolejność.** `T` przełącza: domyślna, tytuł, ocena, średnia MAL, data emisji, sezon, ile odcinków zostało,
-  ostatnio zmienione. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy odcinek, niż właściciel obejrzał, także
-  po usunięciu pliku, potem wpisy z subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po
+- **W7. Kolejność.** `T` albo kliknięcie „Sortowanie” otwiera okno wyboru jak przy kolumnach: domyślna, tytuł, ocena,
+  średnia MAL, data emisji, sezon, ile odcinków zostało, ostatnio zmienione. Bieżąca ma `●`, reszta `○`, bo wybiera się
+  jedną; `↑↓` wybiera, kliknięcie albo `Space` zaznacza i sortuje od razu, a okno zostaje, `Enter` zaznacza i wraca, `Esc`
+  wraca, tak samo jak w kolumnach i Ustawieniach. Nowa kolejność pokazuje listę od góry, a ta sama zostawia miejsce na
+  liście. Domyślna to: najpierw wpisy, w których AniShift pobrał dalszy
+  odcinek, niż właściciel obejrzał, także po usunięciu pliku, potem wpisy z subskrypcją i te, które właśnie wychodzą, potem ostatnio zmienione. Sortowanie po
   tytule i remisy używają nazwy, którą widać w tabeli. Nieznane wartości stoją na końcu.
 - **W8. Szukanie.** `/` jak w Bibliotece, po każdej nazwie tytułu.
 - **W9. Stany.** Brak identyfikatora, niezalogowany, pierwsze czytanie, bez sieci, przerwa z odliczaniem, czekające
@@ -84,21 +87,31 @@ wierszu pod kursorem.
 - **W11. Cyfry `1`–`9`, `0` jako 10** ustawiają ocenę. Komunikat i formularz podają samą liczbę, bez opisu, bo ocena jest
   właściciela.
 - **W12. `C`** ustawia Obejrzane z pełną liczbą odcinków i podpowiada ocenę cyfrą, gdy oceny nie ma.
-- **W13. `Enter`** otwiera formularz wpisu pod kursorem: Status, Ocena, Odcinki. Każdy wiersz pokazuje naraz wszystkie
-  możliwości, a wybrana jest niebieska:
+- **W13. `Enter`** otwiera formularz wpisu pod kursorem: status, ocena, odcinki. Pod ścieżką stoją naraz wszystkie
+  możliwości, wybrana jest niebieska, a z boku stoi okładka tytułu, żeby było widać, co się ocenia:
 
   ```text
-                   The Apothecary Diaries Season 3
-
-  ❯ Status    Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
-    Ocena     brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
-    Odcinki   −  0/12 +
+                                  PANEL
+           Anime · Lista · Subskrypcje · Przetwarzanie · Biblioteka
+  ┌─────────┐
+  │         │        Lista › The Apothecary Diaries Season 3
+  │         │
+  │ okładka │ ❯ Oglądam · Obejrzane · Odłożone · Porzucone · Planowane
+  │         │
+  │         │       brak · 1 · 2 · 3 · 4 · 5 · 6 · 7 · 8 · 9 · 10
+  └─────────┘
+                                −  0/12 +
   ```
 
-  `↑↓` wybiera wiersz, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Tytuł i blok stoją na środku i
-  żadna zmiana wartości go nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. W wąskim oknie możliwości
-  łamią się pod swoją kolumną, a gdy brakuje wierszy, widać samą wybraną; w najniższym oknie tylko tyle wierszy, ile się
-  mieści, zawsze z wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
+  Nazw pól nie ma, bo możliwości mówią same za siebie; podpis mają tylko dwie liczby mangi, rozdziały i tomy. Wszystkie
+  wiersze stoją na osi okna, pod `PANEL` i zakładkami, a okładka odsuwa je dopiero w wąskim oknie.
+
+  `↑↓` wybiera pole, `←→` zmienia wartość, a kliknięcie wybiera możliwość albo naciska `−` i `+`. Żadna zmiana wartości
+  niczego nie przesuwa, dlatego liczba ma stałe miejsce na wszystkie cyfry. Okładka bierze największy rozmiar z Listy,
+  który się mieści, a możliwości łamią się obok niej; znika dopiero, gdy zostaje na nie mniej niż 30 znaków, oraz przy
+  kilku zaznaczonych wpisach. Tak samo wygląda formularz otwarty w zakładce Anime (W29). W niskim oknie
+  znikają odstępy, potem widać samą wybraną wartość z nazwą pola, a w najniższym tylko tyle pól, ile się mieści, zawsze z
+  wybranym. Klawisze całego panelu (`Tab`, `O`, `K`, `L`,
   `M`, `U`) w formularzu nie działają; kliknięcie w zakładkę działa.
   - Zapis jest automatyczny: wyjście z formularza zapisuje to, co widać. Tak działa `Esc` i `Enter`, zmiana zakładki,
     wyjście z panelu i zamknięcie okna przez program. Jeden formularz to jedna zmiana na MAL i jedno `Ctrl+Z`; wartości

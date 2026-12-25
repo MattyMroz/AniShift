@@ -38,6 +38,7 @@ from anishift.application import (
 from anishift.application.events import RunEvent
 from anishift.cli.interactive.actions import (
     ACTION_NOTICES,
+    COLUMNS,
     HELD_KEY_S,
     ScreenActions,
     footer_segments,
@@ -45,7 +46,9 @@ from anishift.cli.interactive.actions import (
     pack_footer,
 )
 from anishift.cli.interactive.anime import AnimeController, AnimeResult
+from anishift.cli.interactive.anime_columns import ColumnChoice
 from anishift.cli.interactive.anime_season import SeasonCovers
+from anishift.cli.interactive.anime_season_view import ORDER_KEY, SeasonOrder
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import (
     MIN_COLUMNS,
@@ -61,6 +64,7 @@ from anishift.cli.interactive.anime_view import (
     render_anime,
     shown_rows,
 )
+from anishift.cli.interactive.column_form import ChosenColumns, ColumnForm, render_columns
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.mal_list import CoverStore, MalListTab, Opening, WatchedAnswer
 from anishift.cli.interactive.menu import (
@@ -70,11 +74,12 @@ from anishift.cli.interactive.menu import (
     wrap_entries,
 )
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
+from anishift.cli.interactive.order_form import OrderForm, render_orders
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
     Click,
     ClickKind,
-    is_copy_press,
+    is_right_press,
     mark_crumbs,
     mark_inert,
     mark_keys,
@@ -228,6 +233,15 @@ _TOP: Final[Click] = Click(ClickKind.CRUMB, 0)
 _CLOSE_LOG: Final[Click] = Click(ClickKind.KEY, key="escape")
 """Click target of the shown tab under the log view, which closes the log like Esc."""
 
+_COLUMNS_KEY: Final[str] = f"text:{COLUMNS[0].lower()}"
+"""Key opening the choice of columns on a table that has one."""
+
+_CLOSING_KEYS: Final[frozenset[str]] = frozenset({"enter", "escape", "backspace", "interrupt"})
+"""Keys closing the choice of columns, whose repeats must not reach the table under it."""
+
+_COLUMNS_UNSAVED: Final[str] = "Kolumny zostaną tylko do zamknięcia panelu · nie udało się ich zapisać"
+"""Sentence about a choice of columns that the settings file did not take."""
+
 _CLICKED_TAB: Final[str] = "tab:"
 """Prefix of the key a click on a tab name sends, followed by the tab index."""
 
@@ -301,8 +315,13 @@ class StateController:
         covers: CoverImages | None = None,
         list_covers: Mapping[MalKind, CoverStore] = MappingProxyType({}),
         has_client_id: Callable[[], bool] = lambda: True,
+        columns: ChosenColumns | None = None,
     ) -> None:
         self._parent: ResidentSession = session
+        self._columns: ChosenColumns = columns or ChosenColumns()
+        self._window: ColumnForm | OrderForm[SeasonOrder] | None = None
+        self._window_closed: tuple[str, float] = ("", 0.0)
+
         self._covers: CoverImages | None = covers
         self._mal: MalListTab = MalListTab(
             session,
@@ -311,6 +330,7 @@ class StateController:
             covers=list_covers,
             has_client_id=has_client_id,
             open_anime=self._open_from_list,
+            columns=self._columns,
         )
         self._cover_id: int | None = None
         self._cover_images: CoverImages | None = covers
@@ -391,6 +411,8 @@ class StateController:
     def close(self) -> None:
         """Detach this panel without stopping resident work."""
         self._stop.set()
+        with self._lock:
+            self._close_window()
         self._mal.close()
         if self._anime is not None:
             self._anime.cancel()
@@ -529,9 +551,11 @@ class StateController:
         listed: list[str] = self._library_ids()
         return self._library_title or "", listed[self._selected] if self._selected < len(listed) else ""
 
-    def handle_key(self, key: str) -> StateResult:  # noqa: PLR0911
+    def handle_key(self, key: str) -> StateResult:  # noqa: PLR0911, PLR0912
         """Navigate the shared list or submit one explicit action."""
         with self._lock:
+            if self._taken_by_window(key):
+                return StateResult.CONTINUE
             if self._finished or key == _AUTOMATION_KEY:
                 return self._key_after_end(key) if self._finished else self._action_key("o")
             logged: StateResult | None = None if self._log is None else self._log_key(key)
@@ -571,6 +595,71 @@ class StateController:
             if self._history_navigation(key):
                 return StateResult.CONTINUE
             return self._list_key(key)
+
+    def _taken_by_window(self, key: str) -> bool:
+        form: ColumnForm | OrderForm[SeasonOrder] | None = self._window
+        if key == _AUTOMATION_KEY:
+            return False
+        if form is None:
+            return self._still_closes_window(key) or self._opens_window(key.casefold())
+        if key.startswith(_CLICKED_TAB):
+            self._close_window()
+            return False
+        order: SeasonOrder | None = form.handle(key) if isinstance(form, OrderForm) else None
+        if order is not None and self._anime is not None:
+            self._anime.sort_season(order)
+        if key in _CLOSING_KEYS:
+            self._close_window()
+            self._window_closed = (key, time.monotonic())
+        elif isinstance(form, ColumnForm):
+            form.handle(key)
+        self._invalidate()
+        return True
+
+    def _opens_window(self, key: str) -> bool:
+        if key == _COLUMNS_KEY:
+            return self._open_columns()
+        choice: ColumnChoice | None = self._column_choice() if key == ORDER_KEY and self._tab == _Tab.ANIME else None
+        if choice is None or self._anime is None:
+            return False
+        self._window = self._anime.season_orders()
+        self._invalidate()
+        return self._window is not None
+
+    def _column_choice(self) -> ColumnChoice | None:
+        if self._finished or self._log is not None or self._help or self._mal.editing:
+            return None
+        if self._tab == _Tab.LIST:
+            return self._mal.column_choice
+        return self._anime.column_choice if self._tab == _Tab.ANIME and self._anime is not None else None
+
+    def _open_columns(self) -> bool:
+        choice: ColumnChoice | None = self._column_choice()
+        if choice is None:
+            return False
+        self._mal.hush()
+        if self._tab == _Tab.ANIME and self._anime is not None:
+            self._anime.tell_season("")
+        self._columns.reread()
+        self._window = ColumnForm(choice, self._columns.names(choice))
+        self._invalidate()
+        return True
+
+    def _still_closes_window(self, key: str) -> bool:
+        closing, at = self._window_closed
+        now: float = time.monotonic()
+        held: bool = key == closing and now - at < HELD_KEY_S
+        self._window_closed = (key, now) if held else ("", 0.0)
+        return held
+
+    def _close_window(self) -> None:
+        form, self._window = self._window, None
+        if not isinstance(form, ColumnForm) or not form.changed or self._columns.keep(form.choice, form.names):
+            return
+        if self._tab == _Tab.ANIME and self._anime is not None:
+            self._anime.tell_season(_COLUMNS_UNSAVED)
+        else:
+            self._mal.tell(_COLUMNS_UNSAVED)
 
     def _forget_deletes(self, key: str) -> None:
         """End the run of Del presses at any other key, which also reads the notice of what stayed."""
@@ -885,6 +974,9 @@ class StateController:
     def _taken_by_list(self, key: str) -> bool:
         if self._mal.editing and key.startswith(_CLICKED_TAB):
             return self._kept_by_form()
+        if self._mal.choosing_order and key.startswith(_CLICKED_TAB):
+            self._mal.close_orders()
+            return False
         return self._mal.handle(key)
 
     def _kept_by_form(self) -> bool:
@@ -898,6 +990,7 @@ class StateController:
         with self._lock:
             if self._kept_by_form():
                 return False
+            self._close_window()
             self._library_target = None
             self._close_log()
             self._mal.leave()
@@ -906,6 +999,7 @@ class StateController:
             return True
 
     def _switch_tab(self, tab: int) -> None:
+        self._close_window()
         self._library_target = None
         self._library_title = None
         self._library_input = None
@@ -939,9 +1033,9 @@ class StateController:
     def mouse(self, event: MouseEvent) -> Click | None:
         """Forward Anime body cells and a right press after an Anime press; ``None`` leaves the event to the frame."""
         with self._lock:
-            if event.event_type is MouseEventType.MOUSE_DOWN and not is_copy_press(event):
+            if event.event_type is MouseEventType.MOUSE_DOWN and not is_right_press(event):
                 self._frame_press = self._anime is None or not self._anime.covers(event.position.y - self._anime_top)
-            over: bool = self._frame_press or self._log is not None or self._mal.editing
+            over: bool = self._frame_press or self._log is not None or self._mal.editing or self._window is not None
             if self._tab != _Tab.ANIME or self._anime is None or over:
                 return None
             click: Click = self._anime.mouse(
@@ -966,9 +1060,23 @@ class StateController:
                 self._history_open,
                 self._retry is not None,
                 self._log is not None,
+                self._window is not None,
                 self._help,
                 *(self._mal.view_key() if self._shows_list else ()),
             )
+
+    @property
+    def open_field(self) -> TextInput | None:
+        """Return the field the owner types into in the shown view."""
+        with self._lock:
+            if self._finished or self._log is not None or self._help or self._window is not None:
+                return None
+            searched: TextInput | None = self._history_input or self._library_input
+            if searched is not None:
+                return searched
+            if self._shows_list:
+                return self._mal.input
+            return self._anime.open_field if self._tab == _Tab.ANIME and self._anime is not None else None
 
     def place(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting from ``anchor``."""
@@ -986,7 +1094,7 @@ class StateController:
     def select(self, index: int) -> bool:
         """Move the cursor to a clicked row without running its action and report whether it stands there."""
         with self._lock:
-            if self._log is not None:
+            if self._log is not None or self._window is not None:
                 return False
             if self._shows_list:
                 if self._help or not self._mal.select(index):
@@ -1010,6 +1118,8 @@ class StateController:
     def scroll(self, direction: int) -> None:
         """Move the visible list without changing its selected identity."""
         with self._lock:
+            if self._window is not None:
+                return
             viewport: int = self._viewport()
             if self._log is not None:
                 self._scroll_log(self._log_position() + direction * 3)
@@ -1040,7 +1150,7 @@ class StateController:
             self._switch_tab(_tab_target(self._shown_tab(), key))
             self._invalidate()
             return StateResult.CONTINUE
-        if key.casefold() in {"text:o", "text:k", "text:l"} and not anime.accepts_text:
+        if key.casefold() in {"text:o", "text:k", "text:l"} and anime.open_field is None:
             self._mal.call_off()
             return self._action_key(key.casefold().removeprefix("text:"))
         found: tuple[int | None, str] | None = anime.chosen_title()
@@ -1994,8 +2104,9 @@ class StateController:
 
     def cover(self) -> NativeImage | None:
         """Return the cover of the row the last frame placed beside its table, or None without a slot."""
-        if self._tab == _Tab.LIST:
-            return None if self._help or self._log is not None else self._mal.cover()
+        if self._shows_list:
+            covered: bool = self._help or self._log is not None or self._window is not None
+            return None if covered else self._mal.cover()
         anilist_id: int | None = self._cover_id
         if self._cover_images is None or anilist_id is None:
             return None
@@ -2020,9 +2131,11 @@ class StateController:
             area: int = max(budget - len(heading), 1)
             log: LogTail | None = self._log
             overlay: bool = self._help or self._retry is not None or log is not None
-            table: Text | None = None if overlay else self._table(columns, area)
-            if table is not None:
-                body: Text = table
+            table: Text | None = None if overlay or self._window is not None else self._table(columns, area)
+            if self._window is not None:
+                body: Text = self._pin_status(_paint_window(self._window, columns, area), columns, area)
+            elif table is not None:
+                body = table
             elif log is not None:
                 body = self._log_body(log, columns, area)
             elif self._tab == _Tab.ANIME and self._anime is not None:
@@ -2148,7 +2261,7 @@ class StateController:
             content.append_text(self._empty_line(columns))
         body: list[Text] = [self._breadcrumb(columns), *content.split("\n")]
         area: int = rows - len(footer)
-        top, band = cover_block(area, 1, len(body) - 1, cover, bottom=area)
+        top, band = cover_block(area, len(body), cover, bottom=area, empty=1)
         padding: list[Text] = [Text() for _ in range(max(area - top - len(body), 0))]
         lines_shown: list[Text] = [
             *(Text() for _ in range(top)),
@@ -2436,7 +2549,7 @@ class StateController:
         with self._lock:
             if self._log is not None:
                 return (_LOG_CRUMB,)
-            return () if self._mal.editing else self._view_crumbs()
+            return () if self._mal.editing or self._window is not None else self._view_crumbs()
 
     def _view_crumbs(self) -> tuple[str, ...]:
         if self._tab == _Tab.ANIME and self._anime is not None:
@@ -2611,6 +2724,12 @@ def _status_keys(status: Text) -> Text:
 
 def _keys(lines: Iterable[str]) -> list[Text]:
     return [mark_keys(mark_inert(Text(line, style="gray"))) for line in lines]
+
+
+def _paint_window(window: ColumnForm | OrderForm[SeasonOrder], columns: int, rows: int) -> Text:
+    if isinstance(window, OrderForm):
+        return render_orders(window, columns, rows)
+    return render_columns(window, columns, rows)
 
 
 def _centered(line: Text, columns: int) -> Text:

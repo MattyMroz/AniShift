@@ -265,7 +265,7 @@ def test_the_footer_names_the_keys_in_two_lines_at_80_columns(panel: StateContro
 
     assert lines[-3:-1] == [
         "Enter odcinki · T zwiastun · S subskrybuj · N na listę · ←→ sezon",
-        "F formaty · G sortowanie · ? klawisze · Esc wróć",
+        "F formaty · G sortowanie · W kolumny · ? klawisze · Esc wróć",
     ]
 
 
@@ -274,9 +274,18 @@ def test_a_click_on_the_footer_opens_the_season(panel: StateController) -> None:
     assert _anime(panel)._screen is _Screen.SEASON
 
 
+def test_the_empty_field_names_the_season_a_click_opens_and_later_the_one_seen_last(panel: StateController) -> None:
+    assert _click(panel, "↓ Sezony: Jesień 2026").key == "down"
+    assert _anime(panel)._screen is _Screen.SEASON
+    _press(panel, "right", "escape")
+
+    assert "↓ Sezony: Zima 2027" in _frame(panel)
+
+
 def test_down_over_a_typed_text_does_what_it_did(panel: StateController, owner: _Owner) -> None:
     _press(panel, "text:kuroi", "down")
 
+    assert "↓ Sezony" not in _frame(panel)
     assert _anime(panel)._screen is _Screen.QUERY
     assert _anime(panel)._query == "kuroi"
     assert "↓ sezon" not in _frame(panel)
@@ -405,8 +414,8 @@ def test_every_format_keeps_the_columns_of_the_whole_season(panel: StateControll
     owner.seasons[_FALL] = _many(120)
     _press(panel, "down")
     places: set[str] = set()
-    for key in ("down", "end", "text:f", "pagedown", "text:f", "text:g"):
-        _press(panel, key)
+    for keys in (("down",), ("end",), ("text:f",), ("pagedown",), ("text:f",), ("text:g", "down", "enter")):
+        _press(panel, *keys)
         places.add(_header(_frame(panel)))
 
     assert len(places) == 1
@@ -512,7 +521,7 @@ def test_n_on_a_title_without_a_mal_number_says_so(panel: StateController) -> No
 
 def test_enter_opens_the_episodes_and_esc_returns_to_the_same_title(panel: StateController, owner: _Owner) -> None:
     owner.extras = (replace(drafts._entry(50), relation="PREQUEL"),)
-    _press(panel, "down", "text:f", "text:g", "text:g")
+    _press(panel, "down", "text:f", "text:g", "up", "enter")
     _press(panel, "home")
     assert _chosen(panel) == "Alpha"
     _press(panel, "enter")
@@ -569,17 +578,41 @@ def test_a_season_without_films_says_so(panel: StateController) -> None:
     assert "Brak tytułów w tym formacie · F następny" in _frame(panel)
 
 
-def test_g_orders_by_popularity_the_start_and_the_title_and_keeps_the_cursor(panel: StateController) -> None:
+def test_g_and_a_click_open_every_order_of_the_season_and_the_cursor_keeps_its_title(panel: StateController) -> None:
     _press(panel, "down", "text:f", "down", "down")
     assert _click(panel, "Sortowanie: popularność").key == "text:g"
+    window: str = _frame(panel)
+    assert "Sezon \u203a Sortowanie" in window
+    assert [line.strip() for line in window.splitlines() if "●" in line] == [f"{POINTER} ● popularność"]
+    _press(panel, "down", "enter")
     assert "Sortowanie: data startu" in _frame(panel)
     assert _names(panel) == ["Kuroi Tokei", "Alpha", "Bravo Shorts", "Shiroi Film", "Lost Umi"]
     assert _chosen(panel) == "Bravo Shorts"
-    _press(panel, "text:g")
+    _press(panel, "text:g", "down", "enter")
     assert _names(panel) == ["Alpha", "Bravo Shorts", "Kuroi Tokei", "Lost Umi", "Shiroi Film"]
-    _press(panel, "text:g")
-    assert _names(panel)[0] == "Alpha"
-    assert _chosen(panel) == "Bravo Shorts"
+
+
+@pytest.mark.parametrize("key", ["escape", "backspace"])
+def test_leaving_the_orders_of_the_season_changes_nothing(panel: StateController, key: str) -> None:
+    _press(panel, "down")
+    before: list[str] = _names(panel)
+    _press(panel, "text:g", "down", key)
+
+    assert "Sortowanie: popularność" in _frame(panel)
+    assert _names(panel) == before
+    assert _anime(panel)._screen is _Screen.SEASON
+
+
+@pytest.mark.parametrize("choice", [("order:2",), ("order:2", "order:2"), ("up", "space")])
+def test_a_marked_order_of_the_season_sorts_at_once_and_its_window_stays_until_esc(
+    panel: StateController, choice: tuple[str, ...]
+) -> None:
+    _press(panel, "down", "text:g", *choice)
+    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● tytuł"]
+    assert not panel.select(1)
+    _press(panel, "escape")
+
+    assert "Sortowanie: tytuł" in _frame(panel)
 
 
 def test_an_anilist_outage_is_told_and_r_reads_again(panel: StateController, owner: _Owner) -> None:
@@ -744,7 +777,7 @@ def test_the_cursor_its_title_and_the_footer_stay_in_every_window(
 ) -> None:
     owner.seasons[_FALL] = _many(130)
     _press(panel, "down")
-    for key in ["down"] * 25 + ["pagedown", "end", "home", "up", "text:t", "text:f", "text:g"]:
+    for key in ["down"] * 25 + ["pagedown", "end", "home", "up", "text:t", "text:f"]:
         _press(panel, key)
         frame: str = _frame(panel, columns, rows)
         lines: list[str] = frame.splitlines()

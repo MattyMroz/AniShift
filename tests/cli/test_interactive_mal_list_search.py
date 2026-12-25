@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Final, cast
 
 import pytest
@@ -9,7 +10,8 @@ import test_subscription_draft as drafts
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
-from test_interactive_mal_list import _NOW, _entry, _frame, _names
+from test_interactive_mal_list import _NOW, _Covers, _entry, _frame, _names, _with_covers
+from test_interactive_mal_list import _Owner as _ListOwner
 from test_interactive_mal_list_edit import _click, _edits, _end_resident, _form, _hold, _Jobs, _refusal
 from test_interactive_mal_list_links import _LISTED, _OUTSIDE, _on, _Owner, _said, _season
 from test_interactive_mal_list_links import _build as _built
@@ -26,6 +28,7 @@ from anishift.application import (
 )
 from anishift.application.mal_list.types import ListConnection
 from anishift.cli.interactive.anime import AnimeController, _Screen
+from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.state import StateController, StateResult, _Tab, tab_key
 from anishift.platform.local_control import ControlError, ControlErrorCode
@@ -140,6 +143,31 @@ def test_n_on_a_title_outside_the_list_adds_it_only_after_the_form_is_saved(
     assert _place(panel) == (_Tab.ANIME, _Screen.TITLES, "Kuroi Tokei", "kuroi")
     _press(panel, "up")
     assert "Ctrl+Z cofnij" not in _frame(panel)
+
+
+def test_the_form_over_the_results_shows_the_cover_of_an_anime_while_the_list_shows_manga(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner, tmp_path: Path
+) -> None:
+    picture: NativeImage = NativeImage(("",), (1.0,), 1.0, 19, 13, 13)
+    monkeypatch.setattr(_Covers, "image", lambda self, mal_id: picture if mal_id == 11 else None)
+    owner.mal.entries = tuple(
+        replace(row, title=replace(row.title, picture_url="https://cdn.myanimelist.net/a.jpg"))
+        for row in owner.mal.entries
+    )
+    controller: StateController = _built(monkeypatch, owner)
+    _with_covers(controller, cast("_ListOwner", owner), tmp_path)
+    controller._mal._switch_kind()
+    _search(controller)
+    _at(controller, "Alpha")
+    _press(controller, "text:n")
+    _frame(controller)
+
+    assert NATIVE_IMAGE_ANCHOR in _frame(controller)
+    assert controller.cover() is picture
+    _press(controller, "escape")
+    _frame(controller)
+    assert controller.cover() is None
+    controller.close()
 
 
 def test_enter_adds_the_untouched_title_as_planned(panel: StateController, owner: _Owner) -> None:
@@ -652,7 +680,7 @@ def test_clicks_open_change_and_leave_the_form_and_take_the_change_back(
     assert click is not None
     assert (click.kind, click.key) == (ClickKind.KEY, "text:n")
     _press(panel, click.key)
-    assert _mouse(panel, "Status", columns, rows) is None
+    assert _mouse(panel, "Alpha", columns, rows) is None
     _click(panel, "Ocena", "7")
     assert _form(panel)["Ocena"] == "7"
     frame: Text = panel.render(columns, rows)

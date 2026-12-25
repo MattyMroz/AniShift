@@ -83,6 +83,7 @@ starts with the running season, or with the next one in the three weeks before i
   same title;
 - **F** switches between TV, every format and films, **G** the order: popularity, start date or title;
 - **R** asks AniList again; otherwise the panel asks for one season at most once an hour;
+- **W** chooses the columns of the season, as on the Lista tab;
 - **Esc** returns to the search field, and **/** lets you type there at once.
 
 Downloads go through AniShift's own verified qBittorrent in `external/bin/qbittorrent/`.
@@ -143,6 +144,10 @@ panel.
 - **D** opens the episodes of the title in the Anime tab with the next three you do not have yet marked; **D** there
   downloads them. **S** opens the choice that adds a subscription. **Esc** comes back to the same title.
 - **F** switches the status, **T** the order, **/** searches your list and **R** reads it from MyAnimeList again.
+- **W** chooses the columns: **Space** or a click shows or hides one, **←→** moves it, **R** brings the initial ones back
+  and **Esc** saves. Anime, manga and the season view each keep their own choice. Studio, genres, dates of airing and the
+  day of the last change wait there switched off. In a narrow window columns go from the end, and their values stand
+  under the table.
 
 Titles with a later episode downloaded than watched stand on top, also after its file is deleted. A downloaded title that
 is not on your list stands above them with dashes:

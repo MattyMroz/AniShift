@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from functools import partial
@@ -276,6 +277,10 @@ def test_the_manga_form_has_chapters_and_volumes_and_saves_only_what_changed(  #
     assert panel._mal._form is None
 
 
+def _pointed(frame: str) -> str:
+    return next(line for line in frame.splitlines() if POINTER in line)
+
+
 @pytest.mark.parametrize("columns", [80, 60, 50])
 @pytest.mark.parametrize("rows", [8, 9, 10, 11, 12, 13, 14, 16, 18])
 def test_the_chosen_row_of_the_form_stays_in_sight_in_a_low_window(
@@ -283,11 +288,11 @@ def test_the_chosen_row_of_the_form_stays_in_sight_in_a_low_window(
 ) -> None:
     owner.books.entries = tuple(_book(number, f"Kage {number:02}", updated=number) for number in range(1, 26))
     _keys(panel, "text:g", "text:a", "enter", "right", "right", "right")
-    for label in ("Status", "Ocena", "Rozdziały", "Tomy"):
-        assert f"{POINTER} {label} " in _frame(panel, columns, rows)
+    for names in (("Czytam", "Status "), ("brak", "Ocena "), ("rozdziały",), ("tomy",)):
+        assert any(name in _pointed(_frame(panel, columns, rows)) for name in names)
         _keys(panel, "enter")
         frame: str = _frame(panel, columns, rows)
-        assert f"{POINTER} {label} " in frame
+        assert any(name in _pointed(frame) for name in names)
         assert "Zmienić 25 wpisów?" in frame
         assert len(frame.splitlines()) <= rows
         _keys(panel, "down")
@@ -336,14 +341,14 @@ def test_d_s_and_e_do_nothing_on_a_manga_and_stand_in_no_hint(
     assert actions >= WORDS[MalKind.MANGA].descriptions.keys()
     assert " · ".join(footer_segments(panel._actions())) == (
         "+ \u2212 rozdział · 1\u20130 ocena · C przeczytane · Enter edytuj · Space zaznacz"
-        " · F filtr · T sortowanie · / szukaj · G anime · ? klawisze · Esc wróć"
+        " · F filtr · T sortowanie · / szukaj · G anime · W kolumny · ? klawisze · Esc wróć"
     )
 
 
 def test_each_kind_keeps_its_cursor_filter_order_and_search(
     monkeypatch: pytest.MonkeyPatch, panel: StateController, owner: _Both
 ) -> None:
-    _keys(panel, "down", "text:g", "mal_filter:all", "text:t", "down", "down", "text:g")
+    _keys(panel, "down", "text:g", "mal_filter:all", "text:t", "down", "enter", "down", "down", "text:g")
     assert (_names(panel)[panel._mal._view.cursor], panel._mal._view.order.value) == ("Bravo", "default")
     assert "Oglądam 2" in _frame(panel)
     _keys(panel, "text:g")
@@ -359,12 +364,19 @@ def test_each_kind_keeps_its_cursor_filter_order_and_search(
 
 def test_the_orders_of_manga_leave_the_season_out(panel: StateController) -> None:
     _keys(panel, "text:g")
-    seen: list[str] = []
-    while "ostatnio zmienione" not in seen:
-        _keys(panel, "text:t")
-        seen.append(_frame(panel).split("Sortowanie: ")[1].splitlines()[0].strip())
+    _keys(panel, "text:t")
+    frame: str = _frame(panel)
 
-    assert seen == ["tytuł", "ocena", "średnia MAL", "data startu", "ile rozdziałów zostało", "ostatnio zmienione"]
+    assert "Mangi \u203a Sortowanie" in frame
+    assert [re.split("[●○] ", line)[1].strip() for line in frame.splitlines() if re.search("[●○] ", line)] == [
+        "domyślne",
+        "tytuł",
+        "ocena",
+        "średnia MAL",
+        "data startu",
+        "ile rozdziałów zostało",
+        "ostatnio zmienione",
+    ]
 
 
 def test_ctrl_z_takes_back_a_change_of_the_other_kind_without_touching_its_number_here(

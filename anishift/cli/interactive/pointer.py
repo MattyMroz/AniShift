@@ -129,6 +129,7 @@ class ClickKind(StrEnum):
     FIELD = "field"
     TOGGLE = "toggle"
     KEY = "key"
+    PASTE = "paste"
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +163,7 @@ class PointerGesture:
         self._anchor: TextPoint | None = None
         self._dragged: bool = False
         self._last: tuple[int, float] | None = None
+        self._opened: tuple[int, float] | None = None
         self._field: tuple[int, int] | None = None
 
     def reset(self) -> None:
@@ -199,7 +201,7 @@ class PointerGesture:
         return Click(ClickKind.FIELD, end.value, anchor=field[1]) if end.kind is ClickKind.FIELD else Click()
 
     def resolve(self, frame: Text, gesture: Gesture) -> Click:
-        """Name what ``gesture`` asks of the view painted as ``frame``; a quick second click on one screen row opens."""
+        """Name what ``gesture`` asks of ``frame``; a quick second click on one row opens, a third does nothing."""
         if gesture.pressed:
             pressed: Click = Click() if self._anchor is None else click_at(frame, self._anchor)
             self._field = (
@@ -212,6 +214,10 @@ class PointerGesture:
             return self._field_drag(frame, gesture.selection)
         target: Click = click_at(frame, gesture.click)
         now: float = self._clock()
+        opened: tuple[int, float] | None = self._opened
+        if opened is not None and opened[0] == gesture.click.row and now - opened[1] <= DOUBLE_CLICK_SECONDS:
+            self._last = None
+            return Click()
         previous: tuple[int, float] | None = self._last
         self._last = (gesture.click.row, now) if target.kind is ClickKind.ROW else None
         if previous is None or previous[0] != gesture.click.row or now - previous[1] > DOUBLE_CLICK_SECONDS:
@@ -219,6 +225,7 @@ class PointerGesture:
         if target.kind is not ClickKind.ROW:
             return target
         self._last = None
+        self._opened = (gesture.click.row, now)
         return Click(ClickKind.OPEN)
 
 
@@ -260,9 +267,11 @@ class FrameSelection:
         return hovered(self._frame, point) != before
 
     def mouse(self, event: MouseEvent) -> Click:
-        """Follow a button event, hiding the hover while dragging; a right press copies and drops the selection."""
-        if is_copy_press(event):
-            if self._selection is not None and self.copy("copy"):
+        """Follow a button event, hiding the hover while dragging; a right press copies the selection, else pastes."""
+        if is_right_press(event):
+            if self._selection is None:
+                return Click(ClickKind.PASTE)
+            if self.copy("copy"):
                 self._selection = None
             return Click()
         if event.event_type is MouseEventType.MOUSE_MOVE:
@@ -290,8 +299,12 @@ class FrameSelection:
         value: str = selected_text(painted_cells(self._frame), self._selection)
         if not value:
             return False
-        self.notice = "Skopiowano zaznaczenie" if self._clipboard(value) else "Nie udało się skopiować"
+        self.copy_value(value)
         return True
+
+    def copy_value(self, value: str) -> None:
+        """Copy *value* to the system clipboard and tell in the footer whether it got there."""
+        self.notice = "Skopiowano zaznaczenie" if self._clipboard(value) else "Nie udało się skopiować"
 
     def clear(self) -> None:
         """Drop the selection, the hover and any unfinished press."""
@@ -300,8 +313,8 @@ class FrameSelection:
         self._gesture.reset()
 
 
-def is_copy_press(event: MouseEvent) -> bool:
-    """Report whether ``event`` is a right-button press, which copies the selection as a terminal does."""
+def is_right_press(event: MouseEvent) -> bool:
+    """Report whether ``event`` is a right-button press, which copies the selection or pastes as a terminal does."""
     return event.event_type is MouseEventType.MOUSE_DOWN and event.button is MouseButton.RIGHT
 
 

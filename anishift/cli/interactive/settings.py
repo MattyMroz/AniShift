@@ -64,6 +64,9 @@ _MULTI_HINT: Final[str] = "Enter zmień · Esc wróć"
 _MULTI_SELECT_HINT: Final[str] = "Space zmień · Esc wróć"
 """Keyboard hint used by multi-choice setting editors."""
 
+_MARK_HINT: Final[str] = "Space zaznacz · Enter zaznacz i wróć · Esc wróć"
+"""Keys of a list whose choice is stored as soon as it is marked."""
+
 _SELECT_HINT: Final[str] = "Enter wybierz · Esc wróć"
 """Keyboard hint used by single-choice editors, where moving is not choosing."""
 
@@ -321,10 +324,14 @@ _RECIPE_DESCRIPTIONS: Final[dict[str, str]] = {
 _FIELDS_COVERED_ELSEWHERE: Final[dict[str, str]] = {
     "llm_provider": "chosen atomically together with the model",
     "llm_provider_model_id": "chosen atomically together with the provider",
+    "mal_client_id": "edited on the MyAnimeList screen of the connections category",
     "openai_compatible_base_url": "edited inside the connections category",
     "palantir_enrollment_base_url": "edited inside the connections category",
     "palantir_fallback_enrollment_base_url": "edited inside the connections category",
     "primary_model_alias": "deliberately hidden from the product surface",
+    "mal_anime_columns": "chosen with W on the table itself",
+    "mal_manga_columns": "chosen with W on the table itself",
+    "season_columns": "chosen with W on the table itself",
 }
 """Editable fields intentionally absent from the section layout, with the reason."""
 
@@ -457,6 +464,7 @@ class _EditorAction(StrEnum):
     SELECT_CUSTOM_MODEL = "select_custom_model"
     UPDATE_SECRET = "update_secret"  # noqa: S105 - operation name, never a credential
     UPDATE_ENVIRONMENT = "update_environment"
+    UPDATE_CLIENT_ID = "update_client_id"
     REMOVE_SECRET = "remove_secret"  # noqa: S105 - operation name, never a credential
     ADD_KEY = "add_key"
     REMOVE_KEY = "remove_key"
@@ -566,6 +574,12 @@ _CONNECTIONS: Final[tuple[_Connection, ...]] = (
 
 _MAL_KEY: Final[str] = "mal-account"
 """Menu key of the MyAnimeList sign-in."""
+
+_CLIENT_ID_SETTING: Final[str] = "mal_client_id"
+"""Setting with the owner's MyAnimeList application."""
+
+_CLIENT_ID_HINT: Final[str] = "Prawy przycisk wkleja · Enter zapisz · Esc anuluj"
+"""Keys of the Client ID field, which stores nothing before Enter."""
 
 _PROFILE_BUSY: Final[_Feedback] = _Feedback(
     "✗ Profil przeglądarki jest w użyciu — zamknij okno ElevenReadera albo poczekaj na koniec nagrywania", "error"
@@ -682,6 +696,14 @@ class SettingsController:
         self._follow_cursor = False
         self._offset = min(max(self._offset + direction * _WHEEL_ROWS, 0), max(length - 1, 0))
 
+    @property
+    def open_field(self) -> TextInput | None:
+        """Return the field of the open editor, or None while it offers choices or works."""
+        choices: set[_EditorKind] = {_EditorKind.SELECT, _EditorKind.MULTI_SELECT, _EditorKind.CONFIRM}
+        if self._editor is None or self._busy or self._editor.kind in choices:
+            return None
+        return self._editor.input
+
     def place(self, index: int, anchor: int | None = None) -> None:
         """Put the text cursor of the open editor before a clicked character, selecting from ``anchor``."""
         self._discard_armed = False
@@ -689,7 +711,7 @@ class SettingsController:
             self._editor.input.place(index, anchor)
 
     def select(self, index: int) -> bool:
-        """Point at a clicked row without choosing it, saving a pending edit, and report whether it stands there."""
+        """Point at a clicked row, marking a clicked option or product, and report whether the cursor stands there."""
         self._discard_armed = False
         if self._busy:
             return False
@@ -697,8 +719,15 @@ class SettingsController:
         if editor is not None:
             if 0 <= index < len(editor.options):
                 editor.selected = index
+                self._mark_option(editor)
             return editor.selected == index
         output: bool = self._category is _Category.OUTPUT
+        if output and 0 <= index < len(_PRODUCTS):
+            stored: bool = self._commit_pending()
+            if stored:
+                self._selected = index
+                self._toggle_output_product(index)
+            return stored
         if not 0 <= index < (len(_PRODUCTS) + 2 if output else len(self._items)) or index == self._selected:
             return index == self._selected
         key: str = "" if output else self._items[index].key
@@ -821,10 +850,11 @@ class SettingsController:
         self._feedback = None
         if editor.kind is _EditorKind.PASSWORD or editor.action in {
             _EditorAction.UPDATE_VOICE,
+            _EditorAction.UPDATE_CLIENT_ID,
             _EditorAction.SELECT_CUSTOM_MODEL,
         }:
-            # A half-typed secret must never reach .env, and half a voice line is not
-            # a voice, so both stay explicit while every other value saves itself.
+            # A half-typed secret or Client ID must never reach .env, and half a voice line is not
+            # a voice, so they stay explicit while every other value saves itself.
             return
         self._schedule_editor_save(editor)
 
@@ -988,6 +1018,8 @@ class SettingsController:
         self._handle_text_key(editor, key)
 
     def _handle_text_key(self, editor: _Editor, key: str) -> None:
+        if key.startswith("paste:"):
+            key = key.rstrip("\r\n")
         if key.startswith(("text:", "paste:")):
             text: str = key.partition(":")[2]
             if text and not text.isprintable():
@@ -1011,20 +1043,28 @@ class SettingsController:
             # Moving the cursor is not choosing: the bullet marks the stored value, so
             # walking the list must leave both the value and the file untouched.
             return
-        if key == "space" and editor.kind is _EditorKind.MULTI_SELECT:
-            value: str = editor.options[editor.selected].value
-            if editor.setting_id == "requested_products" and editor.selected_values == {value}:
-                return
-            if value in editor.selected_values:
-                editor.selected_values.remove(value)
-            else:
-                editor.selected_values.add(value)
-            self._schedule_editor_save(editor)
-            return
-        if key in {"enter", "right"} and editor.action is _EditorAction.SIGN_OUT:
+        if key == "space":
+            self._mark_option(editor)
+        elif key in {"enter", "right"} and editor.action is _EditorAction.SIGN_OUT:
             self._answer_sign_out(editor)
         elif key in {"enter", "right"}:
             self._submit_editor(editor)
+
+    def _mark_option(self, editor: _Editor) -> None:
+        option: _Option = editor.options[editor.selected]
+        if editor.kind is _EditorKind.MULTI_SELECT:
+            if editor.setting_id == "requested_products" and editor.selected_values == {option.value}:
+                return
+            editor.selected_values ^= {option.value}
+            self._schedule_editor_save(editor)
+        elif (
+            _stores_marked(editor)
+            and _option_mark(editor, option) != editor.current_value
+            and self._stores(editor, option.value)
+        ):
+            editor.current_value = _option_mark(editor, option)
+            self._refresh_menu()
+            self._reload_owner_settings()
 
     def _answer_sign_out(self, editor: _Editor) -> None:
         self._editor = None
@@ -1075,6 +1115,9 @@ class SettingsController:
             _SIGN_IN_KEY: self._start_sign_in,
             _SIGN_OUT_KEY: self._open_sign_out_confirmation,
             _MAL_KEY: self._enter_mal,
+            "mal-page": self._mal_open_page,
+            "mal-callback": self._mal_copy_callback,
+            "mal-client": self._open_mal_client_editor,
             "mal-login": self._mal_sign_in,
             "mal-logout": self._mal_sign_out,
         }
@@ -1127,6 +1170,23 @@ class SettingsController:
         self._refresh_menu()
         if self._mal is not None:
             self._mal.load()
+
+    def _mal_open_page(self) -> None:
+        if self._mal is not None:
+            self._mal.open_page()
+
+    def _mal_copy_callback(self) -> None:
+        if self._mal is not None:
+            self._mal.copy_callback()
+
+    def _open_mal_client_editor(self) -> None:
+        self._editor = _Editor(
+            title="MYANIMELIST · CLIENT ID",
+            kind=_EditorKind.TEXT,
+            action=_EditorAction.UPDATE_CLIENT_ID,
+            setting_id=_CLIENT_ID_SETTING,
+            input=TextInput(self._service.current_settings().mal_client_id, pristine=True),
+        )
 
     def _mal_sign_in(self) -> None:
         if self._mal is not None:
@@ -1636,6 +1696,7 @@ class SettingsController:
             kind=_EditorKind.PASSWORD,
             action=_EditorAction.ADD_KEY if connection.key_list else _EditorAction.UPDATE_SECRET,
             setting_id=connection.secret_id,
+            input=TextInput(pristine=True, secret=True),
         )
 
     def _open_key_remove_confirmation(self, number: str) -> None:
@@ -1701,21 +1762,31 @@ class SettingsController:
             self._editor = None
             self._feedback = None
             return
+        replaced: str = self._service.current_settings().mal_client_id if self._mal_open else ""
+        if not self._stores(editor, raw_value):
+            return
+        self._editor = None
+        self._refresh_menu()
+        if self._reload_owner_settings() and editor.action is _EditorAction.UPDATE_CLIENT_ID:
+            self._tell_client_id(raw_value.strip(), replaced)
+
+    def _tell_client_id(self, stored: str, replaced: str) -> None:
+        if self._service.current_settings().mal_client_id != stored:
+            self._feedback = _Feedback("Zapisano, ale wygrywa zmienna systemowa ANISHIFT_MAL_CLIENT_ID", "warning")
+        elif stored != replaced and self._mal is not None and self._mal.signed_in:
+            self._feedback = _Feedback("Zapisano nowy Client ID · zaloguj się ponownie, krok 4", "warning")
+
+    def _stores(self, editor: _Editor, raw_value: str) -> bool:
+        self._feedback = None
         try:
             self._apply_editor(editor, raw_value)
         except _PartialResetError as error:
             self._feedback = _Feedback(str(error), "error")
-            return
         except AniShiftError, OSError:
             self._feedback = _Feedback("✗ Nie udało się zapisać ustawienia", "error")
-            return
         except TypeError, ValueError:
             self._feedback = _Feedback(self._validation_message(editor.setting_id), "error")
-            return
-        self._editor = None
-        self._feedback = None
-        self._refresh_menu()
-        self._reload_owner_settings()
+        return self._feedback is None
 
     def _editor_raw_value(self, editor: _Editor) -> str:
         if editor.kind is _EditorKind.MULTI_SELECT:
@@ -1730,6 +1801,14 @@ class SettingsController:
             _EditorAction.UPDATE_ENVIRONMENT,
         }:
             self._save_setting_editor(editor, raw_value)
+            return
+        if editor.action is _EditorAction.UPDATE_CLIENT_ID:
+            client_id: str = raw_value.strip()
+            if client_id and not (client_id.isascii() and client_id.isalnum()):
+                msg = "The Client ID holds a character MyAnimeList never uses"
+                raise ValueError(msg)
+            if client_id != self._service.current_settings().mal_client_id:
+                self._service.update_environment_setting(_CLIENT_ID_SETTING, client_id)
             return
         if editor.action is _EditorAction.UPDATE_VOICE:
             voices: tuple[CustomVoiceSetting, ...] = self._voices_after_edit(editor, raw_value)
@@ -1776,6 +1855,8 @@ class SettingsController:
             spec: SettingSpec = _required_spec(self._catalog_snapshot().specs, setting_id)
         except AniShiftError, OSError, ValueError:
             return "✗ Nieprawidłowa wartość"
+        if setting_id == _CLIENT_ID_SETTING:
+            return "✗ Client ID to same litery i cyfry"
         if setting_id == _FONT_FILE_SETTING:
             return "✗ Nie można użyć tej czcionki · potrzebny istniejący plik z polskimi literami"
         if spec.minimum is not None and spec.maximum is not None:
@@ -1957,8 +2038,7 @@ class SettingsController:
         body_rows: int = option_rows + int(has_above) + int(has_below) + int(back is not None) + 4 + _STATUS_ROWS
         left: int = _menu_left_padding(columns, visible if back is None else (*visible, back))
         content: Text = Text("\n" * max((max(rows - 1, 1) - body_rows) // 2, 0))
-        content.append(" " * left)
-        content.append_text(mark_inert(Text(_truncate_right(title, max(columns - left, 1)), style="white_bold")))
+        content.append_text(mark_inert(_centered_title(title, columns)))
         content.append("\n\n")
         if has_above:
             content.append(" " * left)
@@ -2003,8 +2083,12 @@ class SettingsController:
         hint: str = _MENU_HINT
         if self._items and self._items[self._selected].key.startswith("setting:"):
             hint = _SETTING_HINT
-        if self._recipe is not None and rows >= _RECIPE_DESCRIPTION_MIN_ROWS:
-            hint = _RECIPE_DESCRIPTIONS[self._recipe] + "\n" + hint
+        described: str = "" if self._recipe is None else _RECIPE_DESCRIPTIONS[self._recipe]
+        if self._mal_open and self._mal is not None:
+            steps: dict[str, str] = {row.key: row.help for row in self._mal.rows()}
+            described = steps.get(self._items[self._selected].key, "") if self._items else ""
+        if described and rows >= _RECIPE_DESCRIPTION_MIN_ROWS:
+            hint = described + "\n" + hint
         return self._finish(content, hint, columns, rows)
 
     def _render_output(self, columns: int, rows: int) -> Text:
@@ -2029,8 +2113,7 @@ class SettingsController:
         )
         left: int = _menu_left_padding(columns, (*labels, *actions))
         content: Text = Text("\n" * max((max(rows - 1, 1) - body_rows) // 2, 0))
-        content.append(" " * left)
-        content.append("WYNIK", style="white_bold")
+        content.append_text(_centered_title("WYNIK", columns))
         content.append("\n\n")
         if has_above:
             content.append(" " * left + "↑ więcej\n", style="gray")
@@ -2042,7 +2125,7 @@ class SettingsController:
                 _truncate_right(label, max(columns - left - 4, 1)),
                 style="brand_accent" if index == self._selected else "white_bold",
             )
-            mark_row(content, index)
+            mark_row(content, index, opens=False)
             content.append("\n")
         if has_below:
             content.append(" " * left + "↓ więcej\n", style="gray")
@@ -2079,8 +2162,7 @@ class SettingsController:
         width: int = max([len(editor.title), *(len(option.label) + 4 for option in visible)], default=20)
         left: int = max((columns - min(width, columns)) // 2, 0)
         content: Text = Text("\n" * max((max(rows - 1, 1) - body_rows) // 2, 0))
-        content.append(" " * left)
-        content.append(_truncate_right(editor.title, max(columns - left, 1)), style="white_bold")
+        content.append_text(_centered_title(editor.title, columns))
         content.append("\n\n")
         if editor.options:
             if has_above:
@@ -2109,9 +2191,11 @@ class SettingsController:
         else:
             _append_editor_buffer(mark_inert(content), editor, columns, left)
         self._append_feedback(content, left, columns)
-        hint: str = _INPUT_HINT if not editor.options else _SELECT_HINT
+        hint: str = _INPUT_HINT if not editor.options else _MARK_HINT if _stores_marked(editor) else _SELECT_HINT
         if editor.kind is _EditorKind.MULTI_SELECT:
             hint = _MULTI_SELECT_HINT
+        elif editor.action is _EditorAction.UPDATE_CLIENT_ID:
+            hint = _CLIENT_ID_HINT
         elif editor.kind is _EditorKind.VOICE:
             hint = _VOICE_EDIT_HINT if editor.current_value else _VOICE_HINT
         elif editor.kind is _EditorKind.PASSWORD:
@@ -2360,6 +2444,12 @@ def _scope_title(scope: str) -> str:
     return _menu_title(_Category(scope), None)
 
 
+def _centered_title(title: str, columns: int) -> Text:
+    shown: Text = Text(_truncate_right(title, max(columns, 1)), style="white_bold")
+    shown.pad_left((columns - shown.cell_len) // 2)
+    return shown
+
+
 def _menu_left_padding(columns: int, items: tuple[_MenuItem, ...]) -> int:
     width: int = max(
         (len(item.label) + len(item.current) + (3 if item.current else 0) + 2 for item in items), default=1
@@ -2462,7 +2552,7 @@ def _stepped_value(spec: SettingSpec, current: SettingValue, direction: int) -> 
 def _append_editor_buffer(content: Text, editor: _Editor, columns: int, left: int) -> None:
     content.append(" " * left)
     content.append_text(mark_inert(Text(f"{POINTER} ", style="brand_accent")))
-    content.append_text(editor.input.render(max(columns - left - 4, 1), masked=editor.kind is _EditorKind.PASSWORD))
+    content.append_text(editor.input.render(max(columns - left - 4, 1), masked=editor.input.secret))
     content.append("\n")
 
 
@@ -2495,9 +2585,24 @@ def _option_marker(editor: _Editor, option: _Option, index: int) -> str:
         return "●" if index == editor.selected else "○"
     if editor.kind is _EditorKind.MULTI_SELECT:
         return "●" if option.value in editor.selected_values else "○"
+    return "●" if _option_mark(editor, option) == editor.current_value else "○"
+
+
+def _option_mark(editor: _Editor, option: _Option) -> str:
+    return f"{option.provider_id}\x1f{option.value}" if editor.action is _EditorAction.SELECT_MODEL else option.value
+
+
+def _stores_marked(editor: _Editor) -> bool:
+    if editor.kind is not _EditorKind.SELECT:
+        return False
     if editor.action is _EditorAction.SELECT_MODEL:
-        return "●" if f"{option.provider_id}\x1f{option.value}" == editor.current_value else "○"
-    return "●" if option.value == editor.current_value else "○"
+        return bool(editor.options[editor.selected].provider_id)
+    return editor.action in {
+        _EditorAction.UPDATE_SETTING,
+        _EditorAction.UPDATE_PRESET,
+        _EditorAction.UPDATE_RECIPE,
+        _EditorAction.UPDATE_ENVIRONMENT,
+    }
 
 
 def _window_end(sections: tuple[str, ...], start: int, row_budget: int) -> int:

@@ -54,6 +54,7 @@ from anishift.application import (
 from anishift.application.cancellation import EventCancellationToken
 from anishift.application.episode_commands import MAX_EPISODE_KEYS
 from anishift.cli.interactive.actions import BLURAY, Action, ScreenActions, footer_segments, help_lines
+from anishift.cli.interactive.anime_columns import SEASON_CHOICE, ColumnChoice, table_of
 from anishift.cli.interactive.anime_panel import AnimePanel
 from anishift.cli.interactive.anime_releases import (
     UNKNOWN_PREVIOUS_WARNING,
@@ -72,7 +73,14 @@ from anishift.cli.interactive.anime_rows import (
     title_rows,
 )
 from anishift.cli.interactive.anime_season import SeasonCovers, SeasonView
-from anishift.cli.interactive.anime_season_view import FORMAT_KEY, SeasonFormat, longest_actions, season_actions
+from anishift.cli.interactive.anime_season_view import (
+    FORMAT_KEY,
+    ORDERS,
+    SeasonFormat,
+    SeasonOrder,
+    longest_actions,
+    season_actions,
+)
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeViewState, NoticeKind
 from anishift.cli.interactive.anime_texts import (
     COMMAND_FAILED,
@@ -89,12 +97,15 @@ from anishift.cli.interactive.anime_texts import (
 from anishift.cli.interactive.anime_view import (
     EMPTY_KEY,
     WIDE_COLUMNS,
+    beside_cover,
     cover_room,
     highlighted_row,
     overflows,
     shown_rows,
 )
+from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import COVER_ROWS
+from anishift.cli.interactive.order_form import OrderForm
 from anishift.cli.interactive.pointer import Click, ClickKind
 from anishift.cli.interactive.state_texts import MARKING_WATCHED, state_word
 from anishift.cli.interactive.subscription_texts import (
@@ -227,7 +238,7 @@ _NO_HELP: Final[frozenset[_Screen]] = frozenset({_Screen.QUERY, _Screen.BUSY, _S
 class AnimeController:
     """Own one ephemeral release search while AppService owns the network boundary."""
 
-    def __init__(  # noqa: PLR0915 - one line for each piece of the shown state
+    def __init__(  # noqa: PLR0913, PLR0915 - one line for each piece of the shown state
         self,
         service: AppService,
         invalidate: Callable[[], None],
@@ -235,8 +246,10 @@ class AnimeController:
         resident: ResidentSession | None = None,
         season_covers: SeasonCovers | None = None,
         open_browser: Callable[[str], bool] = webbrowser.open,
+        columns: ChosenColumns | None = None,
     ) -> None:
         self._service: AppService = service
+        self._columns_chosen: ChosenColumns = columns or ChosenColumns()
         self._resident: ResidentSession | None = resident
         self._acquisition: AcquisitionService | ResidentSession | None = resident or service.acquisition
         self._invalidate: Callable[[], None] = invalidate
@@ -300,7 +313,7 @@ class AnimeController:
             clock=self._now,
             run=self._run_aside,
             changed=self._season_changed,
-            tell=self._tell_season,
+            tell=self.tell_season,
             covers=season_covers,
             open_browser=open_browser,
         )
@@ -424,8 +437,6 @@ class AnimeController:
             self._season.next_format()
         elif key.startswith(FORMAT_KEY):
             self._season.choose_format(SeasonFormat(key.removeprefix(FORMAT_KEY)))
-        elif folded == "text:g":
-            self._season.next_order()
         elif folded == "text:r":
             self._season.refresh()
         elif folded == "text:t":
@@ -436,6 +447,21 @@ class AnimeController:
         self._view.selection = None
         self._follow_cursor = True
         return AnimeResult.CONTINUE
+
+    def season_orders(self) -> OrderForm[SeasonOrder] | None:
+        """Return the window with every order of the season, or None on another screen."""
+        with self._lock:
+            if self._screen is not _Screen.SEASON:
+                return None
+            return OrderForm(SEASON_CHOICE.name, ORDERS, self._season.order)
+
+    def sort_season(self, order: SeasonOrder) -> None:
+        """Order the season by *order*."""
+        with self._lock:
+            self._season.choose_order(order)
+            self._notice = ""
+            self._view.selection = None
+            self._follow_cursor = True
 
     def _read_season(self, season: BroadcastSeason, /, *, refresh: bool) -> tuple[SeasonTitle, ...]:
         if self._resident is None:
@@ -452,7 +478,8 @@ class AnimeController:
                 self._view.selection = None
         self._invalidate()
 
-    def _tell_season(self, notice: str) -> None:
+    def tell_season(self, notice: str) -> None:
+        """Say *notice* under the season, unless another screen is shown by now."""
         with self._lock:
             if self._screen is not _Screen.SEASON:
                 return
@@ -1163,6 +1190,9 @@ class AnimeController:
                 table: bool = self._view.screen is AnimeScreen.SEASON
                 room: int = cover_room(self._view.snapshot(columns), columns, rows) if table else COVER_ROWS
                 self._view.cover = season.slot(covers, room)
+                beside: int | None = None if self._view.cover is None else beside_cover(columns, self._view.cover)
+                if table and beside is not None:
+                    self._view.subheading = self._season.subheading(beside)
             if self._view.screen is AnimeScreen.SEASON:
                 self._season.fetch_covers(shown, self._view.highlight or 0)
             return self._panel.frame(columns, rows)
@@ -1368,8 +1398,11 @@ class AnimeController:
     def _sync_season(self) -> None:
         shown: bool = self._screen is _Screen.SEASON and not self._details_open
         self._view.heading = self._season.heading() if shown else None
-        self._view.subheading = self._season.subheading(self._columns) if shown else None
-        self._view.widths = self._season.widths() if shown else ()
+        entry: Text | None = self._season.entry() if self._offers_season() else None
+        self._view.subheading = self._season.subheading(self._columns) if shown else entry
+        names: tuple[str, ...] = self._columns_chosen.names(SEASON_CHOICE)
+        self._view.columns = names if shown else None
+        self._view.widths = self._season.widths(table_of(AnimeScreen.SEASON, names)) if shown else ()
         if self._screen is not _Screen.SEASON:
             return
         self._view.cursor = self._season.cursor
@@ -1628,6 +1661,12 @@ class AnimeController:
                 self._worker = None
 
     @property
+    def column_choice(self) -> ColumnChoice | None:
+        """Return the columns to choose from while a season is shown."""
+        with self._lock:
+            return SEASON_CHOICE if self._screen is _Screen.SEASON and not self._details_open else None
+
+    @property
     def input_focused(self) -> bool:
         """Whether Anime currently owns cursor and selection navigation."""
         with self._lock:
@@ -1640,10 +1679,12 @@ class AnimeController:
             return self._input_focused or self._screen is _Screen.SEASON
 
     @property
-    def accepts_text(self) -> bool:
-        """Whether a printable key is typed into a field instead of acting."""
+    def open_field(self) -> TextInput | None:
+        """Return the field a printable key is typed into, or None when such a key acts."""
         with self._lock:
-            return self._input_focused or self._screen is _Screen.QUERY
+            if self._screen is _Screen.QUERY:
+                return self._query_input
+            return self._range_input if self._input_focused else None
 
     def _handle_input(self, key: str) -> bool:  # noqa: PLR0911
         if key == "down" and self._offers_season():

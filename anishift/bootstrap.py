@@ -13,7 +13,7 @@ from anishift.config.workspace import WorkspaceConflict, ensure_workspace_dir, r
 from anishift.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     import httpx
 
@@ -95,12 +95,12 @@ def create_app_service(context: AppContext, *, managed_torrents: bool = False) -
             lambda: service.current_settings(),  # noqa: PLW0108 - defers the lookup until the service exists
         ),
         acquisition=acquisition,
-        mal_list=_mal_list(context, http, request_control),
+        mal_list=_mal_list(http, request_control, lambda: service.current_settings().mal_client_id),
     )
     return service
 
 
-def _mal_list(context: AppContext, http: httpx.Client, request_control: RequestControl) -> MalList:
+def _mal_list(http: httpx.Client, request_control: RequestControl, client_id: Callable[[], str]) -> MalList:
     """Wire the MyAnimeList list, which reads no file and sends nothing until the resident starts it."""
     from anishift.application.mal_list import MalList, MalListStore  # noqa: PLC0415
     from anishift.paths import mal_dir  # noqa: PLC0415
@@ -108,7 +108,7 @@ def _mal_list(context: AppContext, http: httpx.Client, request_control: RequestC
     from anishift.services.mal import MalClient, MalConnection, MalSession, MalTokenStore  # noqa: PLC0415
 
     session: MalSession = MalSession(
-        MalConnection(http, request_control), context.settings.mal_client_id, MalTokenStore(mal_dir() / "token.bin")
+        MalConnection(http, request_control), client_id, MalTokenStore(mal_dir() / "token.bin")
     )
     return MalList(MalClient(session), session, MalListStore(mal_dir()), ArmCatalog(http))
 

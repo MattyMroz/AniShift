@@ -28,10 +28,10 @@ from anishift.cli.interactive import state as state_module
 from anishift.cli.interactive.anime_rows import entry_rows
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import render_anime
-from anishift.cli.interactive.covers import CoverImages
+from anishift.cli.interactive.covers import CoverImages, cover_box
 from anishift.cli.interactive.mal_list import CoverStore, MalAccount, MalListTab, download_cover
 from anishift.cli.interactive.mal_list_rows import KindView
-from anishift.cli.interactive.mal_list_view import ListFilter, ListModel, ListOrder, ListPainted, render_list
+from anishift.cli.interactive.mal_list_view import WORDS, ListFilter, ListModel, ListOrder, ListPainted, render_list
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
 from anishift.cli.interactive.pointer import POINTER, Click, ClickKind, TextPoint, click_at
 from anishift.cli.interactive.settings import SettingsController
@@ -278,6 +278,11 @@ def _keys(controller: StateController, *keys: str) -> None:
         controller.handle_key(key)
 
 
+def _sort(controller: StateController, order: ListOrder) -> None:
+    orders: list[ListOrder] = list(WORDS[controller._mal._view.kind].orders)
+    _keys(controller, "text:t", f"order:{orders.index(order)}", "enter")
+
+
 def test_the_tab_stands_between_anime_and_subscriptions_and_opens_on_watching(panel: StateController) -> None:
     frame: str = _frame(panel)
 
@@ -333,14 +338,69 @@ def test_f_steps_through_all_filters_and_returns(panel: StateController) -> None
         (ListOrder.UPDATED, "ostatnio zmienione", ["Alpha", "Charlie", "Delta"]),
     ],
 )
-def test_t_orders_the_entries_and_names_the_order(
+def test_the_chosen_order_sorts_the_entries_and_is_named_above_them(
     panel: StateController, order: ListOrder, label: str, names: list[str]
 ) -> None:
-    for _ in range(list(ListOrder).index(order)):
-        panel.handle_key("text:t")
+    _keys(panel, "text:t", *["down"] * list(ListOrder).index(order), "enter")
 
     assert _names(panel) == names
     assert f"Sortowanie: {label}" in _frame(panel)
+
+
+def test_another_order_shows_its_top_and_the_same_one_keeps_the_place(panel: StateController) -> None:
+    _keys(panel, "down", "down", "text:t", "enter")
+    assert panel._mal._view.cursor == 2
+
+    _sort(panel, ListOrder.SCORE)
+    assert panel._mal._view.cursor == 0
+
+
+def test_t_opens_every_order_with_the_current_one_marked_under_the_cursor(panel: StateController) -> None:
+    _sort(panel, ListOrder.SCORE)
+    _keys(panel, "text:t")
+    frame: str = _frame(panel)
+
+    assert "Lista \u203a Sortowanie" in frame
+    assert [line.strip() for line in frame.splitlines() if "●" in line] == [f"{POINTER} ● ocena"]
+    assert frame.count("○") == len(ListOrder) - 1
+    assert "[x]" not in frame
+    assert panel.cover() is None
+
+
+@pytest.mark.parametrize("key", ["escape", "backspace", "interrupt"])
+def test_leaving_the_orders_changes_nothing_and_stays_on_the_list(panel: StateController, key: str) -> None:
+    before: list[str] = _names(panel)
+    _keys(panel, "text:t", "down", "down")
+
+    assert panel.handle_key(key) is StateResult.CONTINUE
+    assert _names(panel) == before
+    assert panel._mal._view.order is ListOrder.DEFAULT
+
+
+@pytest.mark.parametrize("key", ["enter", "escape"])
+def test_a_key_held_past_the_orders_does_not_reach_the_list(panel: StateController, key: str) -> None:
+    _keys(panel, "text:t")
+    for _ in range(4):
+        assert panel.handle_key(key) is StateResult.CONTINUE
+
+    assert not panel._mal.editing
+    assert "Sortowanie: domyślne" in _frame(panel)
+
+
+def test_letters_and_clicked_rows_do_not_reach_the_list_under_the_orders(panel: StateController, owner: _Owner) -> None:
+    _keys(panel, "text:t", "text:c", "text:9", "delete", "space")
+
+    assert not {"list_change", "list_remove_many"} & set(owner.kinds())
+    _keys(panel, "text:t")
+    assert not panel.select(1)
+
+
+def test_a_clicked_tab_closes_the_orders(panel: StateController) -> None:
+    _keys(panel, "text:t")
+    panel.handle_key(state_module.tab_key(state_module._Tab.FILES))
+
+    assert panel._tab == state_module._Tab.FILES
+    assert not panel._mal.choosing_order
 
 
 def test_the_default_order_puts_unwatched_downloads_first_then_what_comes_out_then_the_last_changes(
@@ -381,7 +441,7 @@ def test_titles_are_named_and_ordered_in_english_and_ties_follow_that_name(
     panel._mal.changed()
 
     for order in (ListOrder.TITLE, ListOrder.SCORE):
-        panel.handle_key("text:t")
+        _sort(panel, order)
         assert panel._mal._view.order is order
         assert _names(panel) == ["Zenbu no Kage", "Kuroi Tokei", "Aoi Umi"]
     frame: str = _frame(panel)
@@ -549,7 +609,7 @@ def test_columns_leave_in_order_then_the_cover_and_their_values_stand_whole_in_t
     assert {label for label, fact in facts.items() if fact in described} == set(hidden)
 
 
-@pytest.mark.parametrize(("rows", "high"), [(40, 13), (26, 13), (25, 11), (24, 11), (23, 9), (22, 9), (21, None)])
+@pytest.mark.parametrize(("rows", "high"), [(40, 13), (24, 13), (23, 11), (22, 11), (21, 9), (20, 9), (19, None)])
 def test_a_short_window_takes_a_smaller_cover_before_it_takes_none(
     panel: StateController, owner: _Owner, tmp_path: Path, rows: int, high: int | None
 ) -> None:
@@ -560,6 +620,75 @@ def test_a_short_window_takes_a_smaller_cover_before_it_takes_none(
 
     assert (NATIVE_IMAGE_ANCHOR in frame) is (high is not None)
     assert images.rows == high
+
+
+@pytest.mark.parametrize("columns", [80, 120, 143])
+@pytest.mark.parametrize("count", [1, 14, 60])
+def test_the_filters_stand_right_over_the_table_beside_the_cover_and_the_cover_never_lifts_them(  # noqa: PLR0913, PLR0917
+    monkeypatch: pytest.MonkeyPatch, panel: StateController, owner: _Owner, tmp_path: Path, columns: int, count: int
+) -> None:
+    owner.entries = _shows(count)
+    _with_covers(panel, owner, tmp_path)
+    _frame(panel, columns, 40)
+    lines: list[str] = _frame(panel, columns, 40).splitlines()
+    margin: int = next(line.index(NATIVE_IMAGE_ANCHOR) for line in lines if NATIVE_IMAGE_ANCHOR in line)
+    header: int = next(index for index, line in enumerate(lines) if "Tytuł" in line)
+    filters: int = next(index for index, line in enumerate(lines) if "Wszystko" in line)
+
+    assert "Sortowanie" in lines[header - 1]
+    for line in lines[filters:header]:
+        assert len(line) - len(line.replace(NATIVE_IMAGE_ANCHOR, " ").lstrip()) >= margin + cover_box((10, 20))[0]
+        assert len(line.rstrip()) <= columns
+    monkeypatch.setattr(_Covers, "boxes", lambda self: ())
+    bare: list[str] = _frame(panel, columns, 40).splitlines()
+    assert all(NATIVE_IMAGE_ANCHOR not in line for line in bare)
+    if columns > 100:
+        assert header == next(index for index, line in enumerate(bare) if "Tytuł" in line)
+
+
+@pytest.mark.parametrize("columns", [50, 56, 60, 65, 70, 80, 120])
+def test_every_filter_stays_whole_and_clickable_beside_the_cover(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int
+) -> None:
+    owner.entries = _shows(300)
+    _with_covers(panel, owner, tmp_path)
+    _frame(panel, columns, 40)
+    frame: Text = panel.render(columns, 40)
+    lines: list[str] = frame.plain.splitlines()
+    assert any(NATIVE_IMAGE_ANCHOR in line for line in lines) is (columns > 50)
+    for name in ("Wszystko", "Oglądam", "Obejrzane", "Odłożone", "Porzucone", "Planowane"):
+        row: int = next(index for index, line in enumerate(lines) if f"{name} " in line)
+        click: Click = click_at(frame, TextPoint(row, lines[row].index(name)))
+        assert click.key.startswith("mal_filter:")
+    sorting: int = next(index for index, line in enumerate(lines) if "Sortowanie" in line)
+    assert click_at(frame, TextPoint(sorting, lines[sorting].index("Sortowanie"))).kind is ClickKind.KEY
+
+
+@pytest.mark.parametrize("choice", [("order:1",), ("order:1", "order:1"), ("down", "space")])
+def test_a_marked_order_sorts_at_once_and_its_window_stays_until_esc(
+    panel: StateController, choice: tuple[str, ...]
+) -> None:
+    _keys(panel, "text:t", *choice)
+
+    assert panel._mal.choosing_order
+    assert panel._mal._view.order is ListOrder.TITLE
+    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● tytuł"]
+    assert not panel._mal.select(1)
+    _keys(panel, "escape")
+    assert "Sortowanie: tytuł" in _frame(panel)
+
+
+@pytest.mark.parametrize(("columns", "shown"), [(50, False), (80, True)])
+def test_filters_on_a_line_each_give_up_the_cover_instead_of_the_rows(
+    panel: StateController, owner: _Owner, tmp_path: Path, columns: int, *, shown: bool
+) -> None:
+    owner.entries = _shows(300)
+    _with_covers(panel, owner, tmp_path)
+    _frame(panel, columns, 24)
+    lines: list[str] = _frame(panel, columns, 24).splitlines()
+
+    assert any(NATIVE_IMAGE_ANCHOR in line for line in lines) is shown
+    assert sum("Wszystko" in line or "Planowane" in line for line in lines) <= 2
 
 
 @pytest.mark.parametrize("found", [False, True])
@@ -1014,7 +1143,7 @@ def test_80_columns_name_a_missing_client_id_whole(owner: _Owner) -> None:
     tab: MalListTab = _tab(owner, client_id=False)
     tab.enter()
 
-    assert "Brak identyfikatora MyAnimeList · dodaj ANISHIFT_MAL_CLIENT_ID do .env" in tab.body(80, 24, None).plain
+    assert "Brak identyfikatora MyAnimeList · wklej: U → Połączenia → MyAnimeList" in tab.body(80, 24, None).plain
 
 
 @pytest.mark.parametrize("columns", [80, 200])
@@ -1077,7 +1206,7 @@ def test_a_missing_client_id_is_named_instead_of_the_sign_in_hint() -> None:
     tab: MalListTab = _tab(owner, client_id=False)
     tab.enter()
 
-    assert "ANISHIFT_MAL_CLIENT_ID" in tab.body(120, 30, None).plain
+    assert "Brak identyfikatora" in tab.body(120, 30, None).plain
     assert "list_refresh" not in owner.kinds()
 
 
@@ -1326,7 +1455,8 @@ def test_no_filter_order_or_search_moves_a_column(panel: StateController, owner:
     for chosen in (ListFilter.COMPLETED, ListFilter.PLANNED):
         _keys(panel, f"mal_filter:{chosen.value}")
         headers.add(_header(_frame(panel, 160)))
-    _keys(panel, "mal_filter:all", "text:t")
+    _keys(panel, "mal_filter:all")
+    _sort(panel, ListOrder.TITLE)
     headers.add(_header(_frame(panel, 160)))
     _keys(panel, "text:/", "text:S", "text:h", "text:o", "enter")
     headers.add(_header(_frame(panel, 160)))
@@ -1587,7 +1717,33 @@ def test_signing_in_without_a_client_id_only_explains(owner: _Owner) -> None:
     account.sign_in()
 
     assert "list_login" not in owner.kinds()
-    assert "ANISHIFT_MAL_CLIENT_ID" in said[-1][0]
+    assert said[-1] == ("✗ Najpierw wklej Client ID, krok 3", "error")
+
+
+def test_the_account_opens_the_page_and_copies_the_address_it_asks_for(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner
+) -> None:
+    opened: list[str] = []
+    copied: list[str] = []
+
+    def opens(address: str) -> bool:
+        opened.append(address)
+        return True
+
+    def copies(value: str) -> bool:
+        copied.append(value)
+        return True
+
+    monkeypatch.setattr("anishift.cli.interactive.mal_list.webbrowser.open", opens)
+    monkeypatch.setattr("anishift.cli.interactive.mal_list.copy_text", copies)
+    account, said = _account(owner, client_id=False)
+
+    account.open_page()
+    account.copy_callback()
+
+    assert opened == ["https://myanimelist.net/apiconfig"]
+    assert copied == ["http://127.0.0.1:47821/callback"]
+    assert [style for _text, style in said[-2:]] == ["success", "success"]
 
 
 def test_signing_out_with_waiting_changes_names_them_and_needs_a_second_press(owner: _Owner) -> None:
@@ -1614,6 +1770,7 @@ def test_signing_out_with_nothing_waiting_needs_one_press(owner: _Owner) -> None
 class _Settings:
     def __init__(self) -> None:
         self.settings: UserSettings = UserSettings()
+        self.client_id: str = "id"
 
     def elevenreader_session(self) -> None:
         return None
@@ -1634,7 +1791,11 @@ class _Settings:
         return ()
 
     def current_settings(self) -> object:
-        return SimpleNamespace(mal_client_id="id", openai_compatible_base_url="")
+        return SimpleNamespace(mal_client_id=self.client_id, openai_compatible_base_url="")
+
+    def update_environment_setting(self, setting_id: str, value: str | None) -> None:
+        assert setting_id == "mal_client_id"
+        self.client_id = value or ""
 
 
 def test_the_connections_menu_leads_to_the_mal_sign_in_and_back(owner: _Owner) -> None:
@@ -1651,16 +1812,87 @@ def test_the_connections_menu_leads_to_the_mal_sign_in_and_back(owner: _Owner) -
     panel._selected = row
     panel.handle_key("enter")
     assert "MYANIMELIST" in panel.render(120, 30).plain
-    assert [item.label for item in panel._items][:3] == ["Stan", "Zaloguj (otwórz przeglądarkę)", "Wyloguj"]
+    assert [item.label for item in panel._items][3:5] == ["4. Zaloguj się", "Wyloguj"]
 
-    panel.handle_key("down")
-    panel.handle_key("enter")
+    for key in ("down", "down", "down", "enter"):
+        panel.handle_key(key)
     assert "list_login" in owner.kinds()
-    assert panel._items[0].current == "zalogowany"
+    assert panel._items[3].current == "zalogowany"
 
     panel.handle_key("escape")
 
     assert panel._items[panel._selected].label == "MyAnimeList"
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 30)])
+def test_a_pasted_client_id_is_stored_and_reaches_the_resident(owner: _Owner, size: tuple[int, int]) -> None:
+    owner.connection = ListConnection.SIGNED_OUT
+    settings: _Settings = _Settings()
+    settings.client_id = ""
+    panel: SettingsController = SettingsController(
+        cast("AppService", settings), lambda: None, resident=cast("ResidentSession", owner)
+    )
+    panel._mal = MalAccount(
+        cast("ResidentSession", owner), panel._mal_changed, has_client_id=lambda: bool(settings.client_id), run=_now
+    )
+    for entry in ("category:connections", "mal-account"):
+        panel._activate(entry)
+    first: str = panel.render(*size).plain
+    assert "1. Otwórz stronę MyAnimeList · myanimelist.net/apiconfig" in first
+    assert "2. Skopiuj adres powrotu · http://127.0.0.1:47821/callback" in first
+    assert "3. Wklej Client ID · brak" in first
+    assert "Create ID" in first
+
+    for key in ("down", "down", "enter", "paste:abc123\r\n", "enter"):
+        panel.handle_key(key)
+
+    assert settings.client_id == "abc123"
+    assert "reload_settings" in owner.kinds()
+    assert "3. Wklej Client ID · ustawiony" in panel.render(*size).plain
+
+
+def _client_id_field(owner: _Owner, settings: _Settings) -> SettingsController:
+    panel: SettingsController = SettingsController(
+        cast("AppService", settings), lambda: None, resident=cast("ResidentSession", owner)
+    )
+    panel._mal = MalAccount(cast("ResidentSession", owner), panel._mal_changed, has_client_id=lambda: True, run=_now)
+    for entry in ("category:connections", "mal-account", "mal-client"):
+        panel._activate(entry)
+    return panel
+
+
+def test_a_typed_client_id_is_stored_by_enter_only(monkeypatch: pytest.MonkeyPatch, owner: _Owner) -> None:
+    settings: _Settings = _Settings()
+    clock: list[float] = [100.0]
+    monkeypatch.setattr("anishift.cli.interactive.settings.time.monotonic", lambda: clock[0])
+    panel: SettingsController = _client_id_field(owner, settings)
+    panel.handle_key("text:x")
+    clock[0] += 60.0
+    panel.flush_pending()
+    panel.handle_key("escape")
+    panel.close()
+
+    assert settings.client_id == "id"
+    assert "reload_settings" not in owner.kinds()
+
+
+@pytest.mark.parametrize("pasted", ['"abc123"', "abc 123", "Client ID: abc123"])
+def test_a_client_id_with_other_characters_is_refused(owner: _Owner, pasted: str) -> None:
+    settings: _Settings = _Settings()
+    panel: SettingsController = _client_id_field(owner, settings)
+    for key in (f"paste:{pasted}", "enter"):
+        panel.handle_key(key)
+
+    assert settings.client_id == "id"
+    assert "Client ID to same litery i cyfry" in panel.render(120, 30).plain
+
+
+def test_another_client_id_asks_a_signed_in_owner_to_sign_in_again(owner: _Owner) -> None:
+    panel: SettingsController = _client_id_field(owner, _Settings())
+    for key in ("paste:other1", "enter"):
+        panel.handle_key(key)
+
+    assert "zaloguj się ponownie, krok 4" in panel.render(120, 30).plain
 
 
 def test_leaving_the_tab_stops_reading_changes(panel: StateController, owner: _Owner) -> None:

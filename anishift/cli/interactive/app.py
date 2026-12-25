@@ -30,7 +30,9 @@ from anishift.application.events import sanitize_event_message
 from anishift.application.results import DISPLAYED_ABSENCE_NOTE
 from anishift.cli.exit_codes import EXIT_CANCELLED, EXIT_INCOMPLETE, EXIT_REFUSED, EXIT_SUCCESS, run_exit_code
 from anishift.cli.interactive.anime import AnimeController
+from anishift.cli.interactive.anime_clipboard import read_text
 from anishift.cli.interactive.anime_season import SeasonCovers
+from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
 from anishift.cli.interactive.home import HomeAction, brand_for_geometry, centered_block, working_directory_label
 from anishift.cli.interactive.mal_list import CoverStore
@@ -61,6 +63,7 @@ from anishift.cli.interactive.prompts import (
 )
 from anishift.cli.interactive.settings import SettingsController, SettingsResult
 from anishift.cli.interactive.state import StateController, StateResult, refusal_text, tab_key
+from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
 from anishift.cli.run import AutoRunRefusal, PreparedAutoRun, execute_plan, prepare_auto_run
 from anishift.errors import AniShiftError
@@ -265,10 +268,12 @@ class _InteractiveApplication:
         return CoverStore(images, directory)
 
     def _new_state(self, resident: ResidentSession) -> StateController:
+        columns: ChosenColumns = ChosenColumns(self._service)
         state: StateController = StateController(
             resident,
             self._renderer.invalidate,
             covers=self._covers,
+            columns=columns,
             list_covers={
                 MalKind.ANIME: self._list_covers(mal_covers_dir),
                 MalKind.MANGA: self._list_covers(mal_manga_covers_dir),
@@ -277,7 +282,13 @@ class _InteractiveApplication:
         )
         season_covers: SeasonCovers = SeasonCovers(self._list_covers(season_covers_dir), self._renderer.invalidate)
         state.attach_anime(
-            AnimeController(self._service, self._renderer.invalidate, resident=resident, season_covers=season_covers)
+            AnimeController(
+                self._service,
+                self._renderer.invalidate,
+                resident=resident,
+                season_covers=season_covers,
+                columns=columns,
+            )
         )
         return state
 
@@ -480,6 +491,22 @@ class _InteractiveApplication:
             self._handle_key("space")
         elif click.kind is ClickKind.KEY:
             self._handle_key(click.key)
+        elif click.kind is ClickKind.PASTE:
+            field: TextInput | None = self._open_field()
+            if field is not None and field.selected:
+                if not field.secret:
+                    self._frame_selection.copy_value(field.selected_text)
+            elif field is not None:
+                self._handle_key(f"paste:{read_text().strip()}")
+
+    def _open_field(self) -> TextInput | None:
+        with self._lock:
+            view: StateController | SettingsController | ManualController | None = {
+                _ViewMode.STATE: self._state,
+                _ViewMode.SETTINGS: self._settings,
+                _ViewMode.MANUAL: self._manual,
+            }.get(self._mode)
+        return None if view is None else view.open_field
 
     def _place_cursor(self, index: int, anchor: int | None = None) -> None:
         """Focus the clicked text field and put its cursor before a clicked character, selecting a dragged span."""

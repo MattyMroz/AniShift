@@ -7,27 +7,30 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from rich.cells import cell_len
 from rich.text import Text
 
 from anishift.application import BroadcastSeason, ListRow, SeasonTitle, TitleStatus, entry_title
-from anishift.cli.interactive.actions import ARROWS, Action, ScreenActions
+from anishift.cli.interactive.actions import ARROWS, COLUMNS, Action, ScreenActions
+from anishift.cli.interactive.anime_columns import Table
 from anishift.cli.interactive.anime_rows import listed_cells
 from anishift.cli.interactive.anime_state import AnimeRow
-from anishift.cli.interactive.anime_view import fit, spaced_symbols
-from anishift.cli.interactive.mal_list_view import NO_VALUE, SEASONS, TITLE_CAP, genres_text
+from anishift.cli.interactive.anime_view import column_width, spaced_symbols
+from anishift.cli.interactive.mal_list_view import NO_VALUE, SEASONS, genres_text
 from anishift.cli.interactive.pointer import Click, ClickKind, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
 
 __all__ = [
     "FORMAT_KEY",
     "FORMAT_KINDS",
+    "ORDERS",
+    "ORDER_KEY",
     "SeasonFormat",
     "SeasonOrder",
     "column_widths",
     "longest_actions",
     "order_line",
     "season_actions",
+    "season_entry",
     "season_heading",
     "season_rows",
 ]
@@ -37,11 +40,9 @@ __all__ = [
 FORMAT_KEY: Final[str] = "season_format:"
 """Prefix of the key a click on a format sends, followed by the format value."""
 
-_ORDER_KEY: Final[str] = "text:g"
+ORDER_KEY: Final[str] = "text:g"
 """Key a click on the sort name sends."""
 
-_STUDIO_CAP: Final[int] = 18
-"""Widest studio cell of the table, so a title of many studios does not hide the column of the whole season."""
 
 _MONTHS: Final[tuple[str, ...]] = (
     "sty",
@@ -103,7 +104,7 @@ class SeasonFormat(StrEnum):
 
 
 class SeasonOrder(StrEnum):
-    """Order of the season, in the order G steps through."""
+    """Order of the season, in the order its window lists them."""
 
     POPULARITY = "popularity"
     START = "start"
@@ -120,7 +121,7 @@ _FORMATS: Final[Mapping[SeasonFormat, str]] = MappingProxyType(
 )
 """Shown names of the formats."""
 
-_ORDERS: Final[Mapping[SeasonOrder, str]] = MappingProxyType(
+ORDERS: Final[Mapping[SeasonOrder, str]] = MappingProxyType(
     {SeasonOrder.POPULARITY: "popularność", SeasonOrder.START: "data startu", SeasonOrder.TITLE: "tytuł"}
 )
 """Shown names of the orders."""
@@ -139,6 +140,13 @@ def _append_part(line: Text, label: str, key: str, *, chosen: bool) -> None:
     line.append(label, style="brand_accent" if chosen else "gray")
     if key:
         mark_target(line, len(line) - len(label), len(line), Click(ClickKind.KEY, key=key))
+
+
+def season_entry(season: BroadcastSeason) -> Text:
+    """Return the line under the empty search field that opens *season*."""
+    line: Text = Text(f"↓ Sezony: {_season_name(season)}", style="white_bold")
+    mark_target(line, 0, len(line), Click(ClickKind.KEY, key="down"))
+    return line
 
 
 def season_heading(season: BroadcastSeason, *, last: bool) -> Text:
@@ -163,7 +171,7 @@ def _order_parts(
     for value in shown:
         count: str = f" {counts[value]}" if value in counts else ""
         _append_part(line, f"{_FORMATS[value]}{count}", f"{FORMAT_KEY}{value}", chosen=value is chosen)
-    _append_part(line, f"Sortowanie: {_ORDERS[order]}", _ORDER_KEY, chosen=False)
+    _append_part(line, f"Sortowanie: {ORDERS[order]}", ORDER_KEY, chosen=False)
     return line
 
 
@@ -204,6 +212,7 @@ def _season_row(
         progress=progress,
         studio=safe_text(", ".join(title.studios)) or NO_VALUE,
         kind=_KINDS.get(kind, kind),
+        genres=safe_text(", ".join(title.genres)) or NO_VALUE,
         detail=name,
         original="" if romaji == name else romaji,
         note=" · ".join(note for note in notes if note),
@@ -222,13 +231,9 @@ def season_rows(
     )
 
 
-def column_widths(rows: Sequence[AnimeRow]) -> tuple[int, ...]:
-    """Return the cells each column needs over all *rows*, with the longest titles and studios cut."""
-    cells: tuple[tuple[str, ...], ...] = tuple(
-        (row.date, fit(row.title, TITLE_CAP), row.score, row.progress, fit(row.studio, _STUDIO_CAP), row.kind)
-        for row in rows
-    )
-    return tuple(max(map(cell_len, column)) for column in zip(*cells, strict=True))
+def column_widths(rows: Collection[AnimeRow], table: Table) -> tuple[int, ...]:
+    """Return the cells each column of *table* needs over all *rows*."""
+    return tuple(column_width(column, map(column.value, rows)) for column in table.columns)
 
 
 # ── Actions ───────────────────────────────────────────────────────────────────
@@ -243,7 +248,7 @@ def season_actions(title: SeasonTitle | None, *, listed: bool, subscribed: bool,
     """Return the actions with the cursor on *title*, with N while the MyAnimeList list is *listed*."""
     again: tuple[Action, ...] = (("R", "odśwież"),)
     if title is None:
-        footer: tuple[Action, ...] = (*again, *_VIEW) if failed else _VIEW
+        footer: tuple[Action, ...] = (*(again if failed else ()), *_VIEW, COLUMNS)
         return ScreenActions(footer, (*(() if failed else again), ("/", "szukaj")), _DESCRIPTIONS)
     status: TitleStatus = title.candidate.status
     on_title: tuple[Action, ...] = (
@@ -253,4 +258,5 @@ def season_actions(title: SeasonTitle | None, *, listed: bool, subscribed: bool,
         *(_ADD if listed else ()),
     )
     undo: tuple[Action, ...] = (("Ctrl+Z", "cofnij"),) if listed else ()
-    return ScreenActions((*on_title, *_VIEW), (*again, *undo, ("/", "szukaj"), ("C", "kopiuj")), _DESCRIPTIONS)
+    more: tuple[Action, ...] = (*again, *undo, ("/", "szukaj"), ("C", "kopiuj"))
+    return ScreenActions((*on_title, *_VIEW, COLUMNS), more, _DESCRIPTIONS)

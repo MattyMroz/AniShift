@@ -46,6 +46,9 @@ ACTION_NOTICES: Final[frozenset[str]] = frozenset({"Ctrl+Z cofnij", "P pobierz p
 BLURAY: Final[Action] = ("B", "Blu-ray")
 """Anime action switching the Blu-ray preference of the release list and of D; its hint is highlighted while on."""
 
+COLUMNS: Final[Action] = ("W", "kolumny")
+"""Action choosing the columns of a table; its footer hint stands only where it needs no further line."""
+
 PANEL_ACTIONS: Final[tuple[Action, ...]] = (("M", "ręczny"), ("U", "ustawienia"))
 """Mode switches listed under ? on every list outside Anime."""
 
@@ -83,8 +86,8 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("F", "folder"): "Pokazuje plik w Eksploratorze",
     ("F", "filtr"): "Pokazuje następny status listy z liczbą wpisów",
     ("F", "formaty"): "Przełącza TV i krótkie TV, wszystkie formaty i same filmy",
-    ("T", "sortowanie"): "Zmienia kolejność listy",
-    ("G", "sortowanie"): "Zmienia kolejność: popularność, data startu, tytuł",
+    ("T", "sortowanie"): "Otwiera wybór kolejności listy",
+    ("G", "sortowanie"): "Otwiera listę kolejności: popularność, data startu, tytuł",
     ("T", "zwiastun"): "Otwiera zwiastun z YouTube w przeglądarce",
     (ARROWS, "sezon"): "Pokazuje poprzedni albo następny sezon",
     ("R", "odśwież"): "Czyta listę z MyAnimeList od nowa",
@@ -95,6 +98,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("S", "subskrybuj"): "Dodaje subskrypcję tego sezonu",
     ("T", "pobierz teraz"): "Pobiera od razu, bez czekania na polskie napisy",
     ("C", "kopiuj"): "Kopiuje tekst wybranego wiersza",
+    COLUMNS: "Wybiera kolumny tabeli i ich kolejność; R w tym oknie przywraca układ początkowy",
     ("↑↓", "wybierz"): "Przesuwa kursor po liście",
     ("←→ Tab", "zakładki"): "Przełącza zakładki panelu",
     ("Tab", "zakładki"): "Przełącza zakładki panelu",
@@ -134,10 +138,16 @@ def footer_segments(actions: ScreenActions, *, more: bool = True) -> tuple[str, 
 
 def pack_footer(segments: Sequence[str], width: int) -> tuple[str, ...]:
     """Pack footer hints into two lines, dropping actions from the end but never ? or Esc."""
+    spare: str = " ".join(COLUMNS)
+    kept: tuple[str, ...] = tuple(segment for segment in segments if segment != spare)
     optional: tuple[str, ...] = tuple(
-        segment for segment in reversed(segments) if not segment.startswith(("?", "Esc", "Enter/Esc"))
+        segment for segment in reversed(kept) if not segment.startswith(("?", "Esc", "Enter/Esc"))
     )
-    return pack_keys(segments, width, optional=optional)
+    lines: tuple[str, ...] = pack_keys(kept, width, optional=optional)
+    if spare not in segments:
+        return lines
+    whole: tuple[str, ...] = pack_keys(segments, width, optional=(spare, *optional))
+    return whole if len(whole) == len(lines) else lines
 
 
 def help_lines(

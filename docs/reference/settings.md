@@ -131,6 +131,17 @@ sama niczego nie usuwa obok źródła.
 - Wartości · domyślnie: włączone, wyłączone · włączone.
 - Przykład: okładka zabiera miejsce w wąskim oknie — wyłącz ją klawiszem `K`.
 
+### Kolumny Listy i sezonu (`mal_anime_columns`, `mal_manga_columns`, `season_columns`)
+
+- Co robi: nazwy kolumn obok tytułu, od lewej, osobno dla anime, mang i widoku sezonu. Ustawiasz je
+  klawiszem `W` na samej tabeli, więc w Ustawieniach nie mają wiersza. Nieznana nazwa jest pomijana,
+  a pusta lista zostawia sam tytuł.
+- Wartości: `mean`, `score`, `progress`, `season`, `type`, `studio`, `genres`, `aired`, `updated`; mangi mają
+  `volumes` i `start`, a nie mają `season` ani `studio`; sezon ma `start`, `score`, `progress`, `studio`, `type`
+  i `genres`.
+- Domyślnie: `mean, score, progress, season, type` · `mean, score, progress, volumes, start, type` ·
+  `start, score, progress, studio, type`.
+
 ## Pobieranie
 
 ### Źródła wydań (`source_tsukihime`, `source_torrentio`, `source_nyaa`, `source_knaben`, `source_nekobt`)
@@ -661,6 +672,7 @@ błąd z nazwą dostawcy i liczbą kluczy, które zawiodły.
 | OpenAI-compatible · Adres | `openai_compatible_base_url` | `ANISHIFT_OPENAI_COMPATIBLE_BASE_URL` | bazowy URL tego serwera |
 | DeepL | `deepl_api_key` | `ANISHIFT_DEEPL_API_KEY` | silnik tłumaczenia `deepl` |
 | ElevenLabs | `elevenlabs_api_key` | `ANISHIFT_ELEVENLABS_API_KEY` | silnik lektora `elevenlabs`; ElevenBytes go nie używa |
+| MyAnimeList · Client ID | `mal_client_id` | `ANISHIFT_MAL_CLIENT_ID` | logowanie do MyAnimeList; ekran prowadzi krok po kroku od strony MAL do zalogowania |
 
 ## Pola poza panelem
 

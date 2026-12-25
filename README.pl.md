@@ -83,6 +83,7 @@ jest to sezon trwający, a w ostatnich trzech tygodniach przed następnym ten na
   samego tytułu;
 - **F** przełącza TV, wszystkie formaty i filmy, a **G** kolejność: popularność, data startu, tytuł;
 - **R** pyta AniList od nowa; bez niego panel pyta o jeden sezon najwyżej raz na godzinę;
+- **W** wybiera kolumny sezonu, tak jak na Liście;
 - **Esc** wraca do pola szukania, a **/** pozwala od razu w nim pisać.
 
 Pobieraniem zajmuje się własny, zweryfikowany qBittorrent AniShift w `external/bin/qbittorrent/`.
@@ -142,6 +143,9 @@ klawisze liczą rozdziały, a formularz ma też tomy; następny panel znów otwi
   pobiera.
   **S** otwiera wybór, który dodaje subskrypcję. **Esc** wraca do tego samego tytułu.
 - **F** przełącza status, **T** kolejność, **/** szuka na twojej liście, a **R** czyta ją z MyAnimeList od nowa.
+- **W** wybiera kolumny: **Spacja** albo kliknięcie pokazuje i ukrywa kolumnę, **←→** ją przesuwa, **R** przywraca układ
+  początkowy, a **Esc** zapisuje. Anime, mangi i widok sezonu mają osobny wybór. Studio, gatunki, daty emisji i dzień
+  ostatniej zmiany czekają tam wyłączone. W wąskim oknie kolumny znikają od końca, a ich wartości stoją pod tabelą.
 
 Tytuły, w których pobrano dalszy odcinek, niż obejrzano, stoją na górze, także po usunięciu pliku. Nad nimi stoi z
 kreskami pobrany tytuł, którego nie ma na liście: **+** albo **Enter** go dodaje, a **Del** ukrywa. **E** na odcinku w

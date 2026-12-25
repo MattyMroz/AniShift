@@ -92,6 +92,9 @@ class AnimeRow:
     score: str = ""
     original: str = ""
     studio: str = ""
+    genres: str = ""
+    aired: str = ""
+    updated: str = ""
 
     @property
     def copy_text(self) -> str:
@@ -164,6 +167,7 @@ class AnimeSnapshot:
     heading: Text | None = None
     subheading: Text | None = None
     widths: tuple[int, ...] = ()
+    columns: tuple[str, ...] | None = None
     described: AnimeRow | None = None
 
 
@@ -199,6 +203,7 @@ class AnimeViewState:
     heading: Text | None = None
     subheading: Text | None = None
     widths: tuple[int, ...] = ()
+    columns: tuple[str, ...] | None = None
 
     def snapshot(self, width: int = 80) -> AnimeSnapshot:
         """Freeze local values without changing state or reading a clock."""
@@ -239,6 +244,7 @@ class AnimeViewState:
             heading=self.heading,
             subheading=self.subheading,
             widths=self.widths,
+            columns=self.columns,
             described=self.items[self.cursor] if self.screen is AnimeScreen.SEASON else None,
         )
 
