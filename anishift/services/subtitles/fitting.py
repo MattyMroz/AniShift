@@ -19,6 +19,7 @@ from anishift.services.subtitles.geometry import (
     alignment,
     anchor_reach,
     font_size,
+    letter_size,
     measure_text,
     rotated,
     screen_rects,
@@ -116,7 +117,7 @@ _RE_ANIMATED: Final[re.Pattern[str]] = re.compile(r"\\(?:move|t)\s*\(")
 _RE_BOUND: Final[re.Pattern[str]] = re.compile(r"\\(?:(?:move|org|i?clip|t)\s*\(|fa[xy]\s*[-+.0]*[1-9])")
 """Motion, turning point, mask, animation or shear that a new position alone would pull apart."""
 
-_OFF_CENTER: Final[tuple[float, float]] = (0.15, 0.4)
+_OFF_CENTER: Final[tuple[float, float]] = (0.1, 0.3)
 """Distance from the middle of a panel, in letter sizes: unseen up to the first, plain from the last."""
 
 _RE_POINT: Final[re.Pattern[str]] = re.compile(r"-?[0-9]+(?:\.[0-9]*)?")
@@ -229,7 +230,8 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
     """Return new texts of ``signs``: ``guessed`` as they are without break markers, ``parted`` with their parts."""
     scene: _Scene = _Scene(source, target, frozenset(signs), profile, _buckets(target), {}, {}, guessed, parted)
     objects: list[_Fitted] = []
-    for group in _objects(source, target, signs):
+    groups: list[tuple[int, ...]] = _objects(source, target, signs)
+    for group in groups:
         fitted: _Fitted | None = _fit_uncrowded(group, scene, report)
         if fitted is not None:
             objects.append(fitted)
@@ -249,7 +251,7 @@ def fit_signs(  # noqa: PLR0913 - both files, the events to fit, how to measure 
         if event.type == "Dialogue" and (panel := _panel(index, event, profile)) is not None
     ]
     grown: dict[int, str] = _grown_panels(objects, panels, scene, result)
-    return result | grown | _centered_texts(panels, scene, result, grown)
+    return result | grown | _centered_texts(groups, panels, scene, result | grown)
 
 
 # ── Panels ────────────────────────────────────────────────────────────────────
@@ -283,17 +285,18 @@ def _grown_panels(
                 continue
             if not _sits_on(source, panel):
                 continue
-            letters: float = font_size(scene.source[member.index], scene.profile)
+            letters: tuple[float, float] = letter_size(scene.source[member.index], scene.profile)
             wanted: tuple[float, ...] = tuple(
-                min(max(0.0, room), _ROOMY_MARGIN * letters) for room in _margins(source, panel.rect)
+                min(max(0.0, room), _ROOMY_MARGIN * size)
+                for room, size in zip(_margins(source, panel.rect), letters * 2, strict=True)
             )
             left: tuple[float, ...] = _margins(text, panel.rect)
             if all(fall(room, 0.0, full) <= rise(room, 0.0, full) for room, full in zip(left, wanted, strict=True)):
                 continue
             missing: list[float] = [max(0.0, full - room) for room, full in zip(left, wanted, strict=True)]
             if missing[0] or missing[2]:
-                missing[0] = max(missing[0], _SIDE_MARGIN * letters - left[0])
-                missing[2] = max(missing[2], _SIDE_MARGIN * letters - left[2])
+                missing[0] = max(missing[0], _SIDE_MARGIN * letters[0] - left[0])
+                missing[2] = max(missing[2], _SIDE_MARGIN * letters[0] - left[2])
             box: Rect = Rect(
                 panel.rect.left - missing[0],
                 panel.rect.top - missing[1],
@@ -306,37 +309,75 @@ def _grown_panels(
 
 
 def _centered_texts(
-    panels: Sequence[_Panel], scene: _Scene, texts: Mapping[int, str], grown: Mapping[int, str]
+    objects: Sequence[tuple[int, ...]], panels: Sequence[_Panel], scene: _Scene, texts: Mapping[int, str]
 ) -> dict[int, str]:
     """Return the texts of panels moved up or down, together, until the space above and below them is the same."""
-    standing: defaultdict[int, dict[int, Rect]] = defaultdict(dict)
-    for index, event in enumerate(scene.source):
-        shown: list[_Panel] = [panel for panel in panels if _together(event, scene.source[panel.index])]
-        if not shown or event.type != "Dialogue" or is_drawing(event.text):
-            continue
-        rect: Rect | None = _union(screen_rects(event, event.text, scene.profile))
-        under: list[_Panel] = [panel for panel in shown if rect is not None and _sits_on(rect, panel)]
-        if rect is not None and under:
-            standing[min(under, key=lambda panel: _area(panel.rect)).index][index] = rect
-    moved: dict[int, str] = {}
+    groups: list[dict[int, float]] = [
+        dict.fromkeys(before, shift)
+        for panel, before in _standing(panels, scene)
+        if (shift := _shift_to_center(panel, before, scene, texts))
+    ]
+    shifts: dict[int, float] = _whole_objects(groups, objects)
+    return {index: _raised(texts[index], shift) for index, shift in shifts.items()}
+
+
+def _whole_objects(groups: Sequence[Mapping[int, float]], objects: Sequence[tuple[int, ...]]) -> dict[int, float]:
+    """Return the shifts of the groups left after dropping any that would move only some events of one sign."""
+    while True:
+        shifts: dict[int, float] = {index: shift for group in groups for index, shift in group.items()}
+        uneven: list[tuple[int, ...]] = [item for item in objects if len({shifts.get(one, 0.0) for one in item}) > 1]
+        torn: set[int] = {index for item in uneven for index in item}
+        whole: list[Mapping[int, float]] = [group for group in groups if not torn & group.keys()]
+        if len(whole) == len(groups):
+            return shifts
+        groups = whole
+
+
+def _standing(panels: Sequence[_Panel], scene: _Scene) -> list[tuple[_Panel, dict[int, Rect]]]:
+    """Return each panel with the source texts whose smallest panel it is, unless another text reaches onto it."""
+    by_time: defaultdict[int, list[_Panel]] = defaultdict(list)
     for panel in panels:
-        before: dict[int, Rect] = standing[panel.index]
-        drawing: SSAEvent = scene.target[panel.index]
-        final: _Panel | None = _panel(
-            panel.index, _with_text(drawing, grown.get(panel.index, drawing.text)), scene.profile
+        for bucket in _time_buckets(scene.source[panel.index]):
+            by_time[bucket].append(panel)
+    homes: defaultdict[int, dict[int, Rect]] = defaultdict(dict)
+    shared: set[int] = set()
+    for index in sorted({index for bucket in by_time for index in scene.buckets.get(bucket, ())}):
+        event: SSAEvent = scene.source[index]
+        near: dict[int, _Panel] = {
+            panel.index: panel
+            for bucket in _time_buckets(event)
+            for panel in by_time.get(bucket, ())
+            if _together(event, scene.source[panel.index])
+        }
+        rect: Rect | None = _union(screen_rects(event, event.text, scene.profile)) if near else None
+        if rect is None:
+            continue
+        reached: list[_Panel] = [panel for panel in near.values() if _area(_intersection(rect, panel.rect)) > 0]
+        home: _Panel | None = min(
+            (panel for panel in reached if _sits_on(rect, panel)),
+            key=lambda panel: (_area(panel.rect), -panel.index),
+            default=None,
         )
-        after: list[SSAEvent] = [_with_text(scene.target[index], texts[index]) for index in before if index in texts]
-        if final is None or len(after) < len(before) or not _movable([drawing, *after], after, scene.profile):
-            continue
-        source: Rect | None = _union(list(before.values()))
-        laid_out: Rect | None = _union([r for event in after for r in screen_rects(event, event.text, scene.profile)])
-        if source is None or laid_out is None:
-            continue
-        letters: float = min(font_size(scene.source[index], scene.profile) for index in before)
-        shift: float = _too_low(laid_out, final.rect)
-        if _seen_off_center(shift / letters) and not _seen_off_center(_too_low(source, panel.rect) / letters):
-            moved |= {index: _raised(texts[index], shift) for index in before}
-    return moved
+        shared.update(panel.index for panel in reached if panel is not home)
+        if home is not None:
+            homes[home.index][index] = rect
+    return [(panel, homes[panel.index]) for panel in panels if panel.index in homes and panel.index not in shared]
+
+
+def _shift_to_center(panel: _Panel, before: Mapping[int, Rect], scene: _Scene, texts: Mapping[int, str]) -> float:
+    drawing: SSAEvent = scene.target[panel.index]
+    final: _Panel | None = _panel(panel.index, _with_text(drawing, texts.get(panel.index, drawing.text)), scene.profile)
+    after: list[SSAEvent] = [_with_text(scene.target[index], texts[index]) for index in before if index in texts]
+    if final is None or len(after) < len(before) or not _movable([drawing, *after], after, scene.profile):
+        return 0.0
+    source: Rect | None = _union(list(before.values()))
+    laid_out: Rect | None = _union([rect for event in after for rect in screen_rects(event, event.text, scene.profile)])
+    if source is None or laid_out is None:
+        return 0.0
+    letters: float = min(letter_size(scene.source[index], scene.profile)[1] for index in before)
+    shift: float = _too_low(laid_out, final.rect)
+    placed: bool = _seen_off_center(_too_low(source, panel.rect) / letters)
+    return shift if _seen_off_center(shift / letters) and not placed else 0.0
 
 
 def _movable(events: Sequence[SSAEvent], captions: Sequence[SSAEvent], profile: RenderProfile) -> bool:
@@ -524,9 +565,13 @@ def _buckets(target: SSAFile) -> dict[int, list[int]]:
     for index, event in enumerate(target):
         if event.type != "Dialogue" or is_drawing(event.text):
             continue
-        for bucket in range(event.start // _BUCKET_MS, max(event.start, event.end - 1) // _BUCKET_MS + 1):
+        for bucket in _time_buckets(event):
             buckets[bucket].append(index)
     return buckets
+
+
+def _time_buckets(event: SSAEvent) -> range:
+    return range(event.start // _BUCKET_MS, max(event.start, event.end - 1) // _BUCKET_MS + 1)
 
 
 def _objects(source: SSAFile, target: SSAFile, signs: Sequence[int]) -> list[tuple[int, ...]]:
@@ -878,11 +923,7 @@ def _member(index: int, text: str, spacing: tuple[int, ...], scene: _Scene) -> _
 def _neighbours(index: int, scene: _Scene) -> list[int]:
     event: SSAEvent = scene.source[index]
     text: str = visible_text(event.text)
-    found: set[int] = {
-        other
-        for bucket in range(event.start // _BUCKET_MS, max(event.start, event.end - 1) // _BUCKET_MS + 1)
-        for other in scene.buckets.get(bucket, ())
-    }
+    found: set[int] = {other for bucket in _time_buckets(event) for other in scene.buckets.get(bucket, ())}
     return sorted(
         other
         for other in found

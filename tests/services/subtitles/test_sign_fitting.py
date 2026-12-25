@@ -6,7 +6,15 @@ from pathlib import Path
 import pytest
 from pysubs2 import Color, SSAEvent, SSAFile, SSAStyle
 
-from anishift.services.fonts import FontIndex, system_font_paths
+from anishift.services.fonts import (
+    FontFace,
+    FontIndex,
+    FontMatch,
+    GlyphMetrics,
+    font_scale,
+    glyph_metrics,
+    system_font_paths,
+)
 from anishift.services.subtitles import fitting
 from anishift.services.subtitles.fitting import fit_signs
 from anishift.services.subtitles.geometry import Rect, RenderProfile, screen_rects
@@ -645,6 +653,172 @@ def test_text_shown_with_one_that_is_no_sign_keeps_its_place_on_the_panel() -> N
     shifts = _on_panel([_caption(first + _SOURCE), _caption(second)], [f"{first}Brat", second], signs=2)[0]
 
     assert shifts == [(0, 0), (0, 0)]
+
+
+@pytest.mark.integration
+def test_text_whose_glow_reaches_past_a_tight_panel_keeps_its_place_with_the_glow() -> None:
+    box: str = r"{\an7\pos(800,495)\p1}m 0 0 l 320 0 320 90 0 90"
+    glow, plain = r"{\an2\pos(960,588)\bord14\blur12}", r"{\an2\pos(960,588)}"
+    events: list[SSAEvent] = [SSAEvent(text=text, end=1000) for text in (box, glow + _SOURCE, plain + _SOURCE)]
+
+    fitted, _, _ = _in_arial(events, [box, f"{glow}Brat", f"{plain}Brat"])
+
+    assert [_position(fitted[index]) for index in (1, 2)] == [r"\pos(960,588)"] * 2
+
+
+@pytest.mark.unit
+def test_rows_around_a_row_on_its_own_strip_keep_their_places_on_the_panel() -> None:
+    strip: str = r"{\an7\pos(670,498)\p1}m 0 0 l 580 0 580 42 0 42"
+    places: list[str] = [r"{\an8\pos(960,455)}", r"{\an8\pos(960,498)}", r"{\an8\pos(960,541)}"]
+    rows: list[tuple[str, str]] = [
+        ("New game", "Nowa gra"),
+        ("Continue", "Wczytaj"),
+        (r"Exit the game\Nto the menu", "Wyjście"),
+    ]
+    subs, translated, profile = _files(
+        [
+            SSAEvent(text=text, end=1000)
+            for text in (
+                _PANEL_BOX,
+                strip,
+                *(place + source for place, (source, _) in zip(places, rows, strict=True)),
+            )
+        ],
+        [_PANEL_BOX, strip, *(place + target for place, (_, target) in zip(places, rows, strict=True))],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    fitted: dict[int, str] = fit_signs(subs, translated, [2, 3, 4], profile, LayoutReport())
+
+    assert [_position(fitted[index]) for index in (2, 3, 4)] == [_position(place) for place in places]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("scales", "moves"), [((100, 100, 100), True), ((100, 110, 120), False)])
+def test_text_drawn_frame_by_frame_moves_only_when_every_frame_moves_alike(
+    scales: tuple[int, ...], moves: bool
+) -> None:
+    texts: list[str] = [rf"{{\an2\pos(960,588)\fscx{scale}\fscy{scale}}}" for scale in scales]
+    captions: list[SSAEvent] = [_caption(text + _SOURCE, 40 * n, 40 * n + 40) for n, text in enumerate(texts)]
+    boxes: list[SSAEvent] = [SSAEvent(text=_PANEL_BOX, start=event.start, end=event.end) for event in captions]
+
+    fitted, _, _ = _in_arial([*boxes, *captions], [_PANEL_BOX] * 3 + [f"{text}Brat" for text in texts])
+
+    places: set[str] = {_position(fitted[index]) for index in (3, 4, 5)}
+    assert len(places) == 1
+    assert (places != {r"\pos(960,588)"}) is moves
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("tags", [r"\fs30", r"\fs100\fscx30\fscy30"])
+def test_margins_are_measured_in_letters_as_large_as_they_are_drawn(tags: str) -> None:
+    source: str = rf"{{{tags}\an5\pos(960,540)}}Hint: notes, ab"
+    place: str = rf"{{{tags}\an5\pos(960,548)}}"
+    box: str = r"{\an7\pos(865,500)\p1}m 0 0 l 190 0 190 80 0 80"
+    events: list[SSAEvent] = [SSAEvent(text=box, end=1000), _caption(source)]
+
+    short, _, _ = _in_arial(events, [box, f"{place}Hint: notes"])
+    long, translated, profile = _in_arial(events, [box, f"{place}Przypis: nie potrafi pływać"])
+
+    assert float(re.split(r"[,)]", _position(short[1]))[1]) < 545
+    text: Rect = screen_rects(translated[1], long[1], profile)[0]
+    width: float = float(re.findall(r"l ([\d.]+) 0", long[0])[0])
+    assert width - (text.right - text.left) == pytest.approx(2 * 0.42 * 30, abs=0.1)
+
+
+@pytest.mark.unit
+def test_smallest_letters_on_a_panel_decide_whether_its_texts_stand_off_the_middle() -> None:
+    large, small = r"{\an8\pos(960,490)\fs60}Kamil", r"{\an8\pos(960,550)\fs20}"
+
+    shifts, above, below = _on_panel([_caption(large), _caption(rf"{small}Little\NBrother")], [large, f"{small}Brat"])
+
+    assert shifts == [pytest.approx((0, 10), abs=0.1)] * 2
+    assert above == pytest.approx(below, abs=0.1)
+
+
+@pytest.mark.integration
+def test_text_that_grew_its_panel_stands_in_the_middle_of_the_grown_one() -> None:
+    box: str = r"{\an7\pos(800,495)\p1}m 0 0 l 320 0 320 90 0 90"
+    place: str = r"{\an2\pos(960,588)\bord6\blur8}"
+
+    fitted, translated, profile = _in_arial(
+        [SSAEvent(text=box, end=1000), _caption(place + _SOURCE)], [box, f"{place}Brat"]
+    )
+
+    text: Rect = screen_rects(translated[1], fitted[1], profile)[0]
+    bottom: float = 495 + max(float(point) for point in re.findall(r"[\d.]+", fitted[0].partition("}")[2])[1::2])
+    assert bottom > 590
+    assert text.top - 495 == pytest.approx(bottom - text.bottom, abs=0.1)
+
+
+@pytest.mark.unit
+def test_text_beside_one_without_a_position_of_its_own_keeps_its_place_on_the_panel() -> None:
+    first: str = r"{\an8\pos(960,520)}"
+    loose: SSAEvent = SSAEvent(text=r"{\an2}Kamil", end=1000, layer=1, marginv=560)
+    subs, translated, profile = _files(
+        [SSAEvent(text=_PANEL_BOX, end=1000), _caption(first + _SOURCE), loose],
+        [_PANEL_BOX, f"{first}Brat", loose.text],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    fitted: dict[int, str] = fit_signs(subs, translated, [1, 2], profile, LayoutReport())
+
+    assert _position(fitted[1]) == r"\pos(960,520)"
+
+
+@pytest.mark.unit
+def test_text_shown_there_at_another_time_does_not_hold_a_text_on_its_panel() -> None:
+    place: str = r"{\an2\pos(960,580)}"
+    subs, translated, profile = _files(
+        [
+            SSAEvent(text=_PANEL_BOX, end=1000),
+            _caption(place + _SOURCE),
+            _caption("{\\an5\\pos(960,540)}Later", 1000, 2000),
+        ],
+        [_PANEL_BOX, f"{place}Brat", "{\\an5\\pos(960,540)}Później"],
+        {"Default": SSAStyle(fontsize=40.0)},
+        _FULL_HD,
+    )
+
+    assert r"\pos(960,560.000)" in fit_signs(subs, translated, [1], profile, LayoutReport())[1]
+
+
+@pytest.mark.integration
+def test_middle_of_a_panel_is_measured_to_the_ink_of_the_letters_not_to_their_lines() -> None:
+    place: str = r"{\an8\pos(960,500)}"
+
+    fitted, _, profile = _in_arial(
+        [SSAEvent(text=_PANEL_BOX, end=1000), _caption(place + _SOURCE)], [_PANEL_BOX, f"{place}nora"]
+    )
+
+    top: float = float(re.split(r"[,)]", _position(fitted[1]))[1])
+    assert profile.fonts is not None
+    match: FontMatch | None = profile.fonts.match("Arial", weight=400, italic=False)
+    assert match is not None
+    face: FontFace = match.face
+    baseline: float = top + 40 * face.ascent / (face.ascent + face.descent)
+    ink: list[GlyphMetrics] = [glyph_metrics(face, letter) for letter in "nora"]
+    above: float = baseline - max(glyph.ink_ascent for glyph in ink) * font_scale(face, 40) - 440
+    below: float = 640 - baseline - max(glyph.ink_descent for glyph in ink) * font_scale(face, 40)
+    assert above == pytest.approx(below, abs=0.2)
+    assert abs((top - 440) - (640 - top - 40)) > 5
+
+
+def _in_arial(events: list[SSAEvent], targets: list[str]) -> tuple[dict[int, str], SSAFile, RenderProfile]:
+    index: FontIndex = FontIndex.build((), system_font_paths())
+    if index.match("Arial", weight=400, italic=False) is None:
+        pytest.skip("system Arial is not available")
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=40.0, outline=0, shadow=0)
+    subs, translated, _ = _files(events, targets, {"Default": style}, _FULL_HD)
+    signs: list[int] = [number for number, event in enumerate(events) if r"\p1" not in event.text]
+    profile: RenderProfile = RenderProfile.from_subs(subs, index)
+    return dict(enumerate(targets)) | fit_signs(subs, translated, signs, profile, LayoutReport()), translated, profile
+
+
+def _position(text: str) -> str:
+    return str(re.findall(r"\\(?:pos|move)\([^)]*\)", text)[0])
 
 
 @pytest.mark.unit

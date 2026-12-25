@@ -32,6 +32,7 @@ __all__ = [
     "available_width",
     "drawn_faces",
     "font_size",
+    "letter_size",
     "measure_text",
     "rotated",
     "safe_width",
@@ -312,6 +313,13 @@ def rotated(event: SSAEvent, text: str, profile: RenderProfile) -> bool:
 def font_size(event: SSAEvent, profile: RenderProfile) -> float:
     """Return the font size the event text starts with, in script pixels."""
     return _starting_size(event.text, _style(event, profile))[0]
+
+
+def letter_size(event: SSAEvent, profile: RenderProfile) -> tuple[float, float]:
+    """Return the font size the event text starts with, stretched to the width and to the height it is drawn at."""
+    parse: _Parse = _parse(event, event.text, profile, final=False)
+    state: _State = next((char.state for line in parse.lines for char in line), _style_state(_style(event, profile)))
+    return state.size * state.scale_x / _PERCENT, state.size * state.scale_y / _PERCENT
 
 
 def drawn_faces(event: SSAEvent, profile: RenderProfile) -> tuple[FontMatch | None, ...]:
