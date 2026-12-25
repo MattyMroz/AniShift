@@ -81,4 +81,6 @@ Najważniejsze: linie są zgodne ze śpiewem i nigdy nie trafiają do lektora.
 
 ## Otwarte
 
-- Efekt z nagrań: właściciel.
+- Efekt z nagrań: właściciel. Piosenki odłożone 2026-12-25. Jego ocena: opening ma na dole własne, statyczne napisy po
+  japońsku, a nasze u góry strzelały fajerwerkami, więc obie warstwy się gryzły. Do sprawdzenia przy powrocie: czy polski
+  tekst może przejąć kolor, krój i spokój napisów samego openingu, a efekty dostać tylko tam, gdzie opening też je ma.
