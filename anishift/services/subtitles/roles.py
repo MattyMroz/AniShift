@@ -1,4 +1,4 @@
-"""Decide which lines of an ASS file the narrator reads, which he may read in a pause and which he never reads."""
+"""Decide which subtitle lines the narrator reads, which he may read in a pause and which he never reads."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Final
 
 from anishift.services.subtitles.classifier import (
     Category,
+    classify_styles,
     dialogue_style,
     main_dialogue_style,
     screen_style,
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 
     from anishift.services.subtitles.classifier import StyleVerdict
 
-__all__ = ["Role", "line_roles", "screen_edge", "song_spans", "title_like"]
+__all__ = ["Role", "caption_roles", "line_roles", "screen_edge", "song_spans", "title_like"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -38,6 +39,9 @@ _CAPTION_COUNT: Final[tuple[float, float]] = (2, 6)
 
 _CAPTION_SHARE: Final[tuple[float, float]] = (0.3, 0.6)
 """Share of those lines among all capital lines over which a file writes its captions in capitals."""
+
+_CAPTION_MINORITY: Final[tuple[float, float]] = (0.2, 0.5)
+"""Share of capital lines among all lines under which capitals mark captions and are not the letters of the file."""
 
 _CAPTION_SENTENCE: Final[float] = 0.75
 """Degree of the caption habit from which even a capital line with a sentence mark is a caption."""
@@ -108,6 +112,12 @@ _RE_PLAIN_WORD: Final[re.Pattern[str]] = re.compile(r"(?<![\w'\u2019])[^\W\d_]+(
 
 _RE_SOUND_EFFECT: Final[re.Pattern[str]] = re.compile(r"\*.*\*", re.S)
 """Visible text wholly between asterisks, a sound effect rather than a sign."""
+
+_RE_SOUND: Final[re.Pattern[str]] = re.compile(r"[\[\]()*♪♫]|#(?!\d)")
+"""Mark of a described sound or a song, whose line is no sign that a file writes its captions in capitals."""
+
+_RE_NAMED: Final[re.Pattern[str]] = re.compile(r"\W*([^\W\d_][^:]*):[\W\d_]*(?:[^\W\d_][\W\d_]+)*([^\W\d_]{2,})?")
+"""Name of the speaker before the line itself, as in ``ANNA: OK``, and the first word longer than one letter."""
 
 _RE_EFFECT_GENERATED: Final[re.Pattern[str]] = re.compile(r"\{[^}]*Kara Effector", re.I)
 """Signature an effects template leaves in each generated piece, such as the letters of a ``Clip Paint`` caption."""
@@ -187,12 +197,17 @@ type _Block = list[tuple[int, int, int]]
 
 @dataclass(frozen=True, slots=True)
 class _File:
-    """What the whole file says about any of its lines; ``common_actor`` stands on most dialogue lines, sign or not."""
+    """What the whole file says about any of its lines.
+
+    ``speakers`` come from the actor field and ``named`` from the text of lines such as ``ANNA: Come here``, which
+    a caption such as ``DAY 2: ARRIVAL`` is not; ``common_actor`` stands on most dialogue lines, sign or not.
+    """
 
     styles: Mapping[str, SSAStyle]
     categories: Mapping[str, Category]
     main_style: str | None
     speakers: frozenset[str]
+    named: frozenset[str]
     common_actor: str | None
     captions: float
     height: int
@@ -216,6 +231,13 @@ def line_roles(
     for position in _unnamed_songs(dialogue, roles):
         roles[position] = Role.SONG
     return tuple(roles)
+
+
+def caption_roles(subs: SSAFile) -> tuple[Role, ...]:
+    """Return the role of each event of an SRT file, whose styles and actors mark no sign, only captions in capitals."""
+    dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
+    file: _File = _read_file(subs, dialogue, classify_styles(subs))
+    return tuple(_shown_role(event, file) if _caption(event, file) else Role.SPEECH for event in dialogue)
 
 
 def _role(event: SSAEvent, file: _File) -> Role:
@@ -249,7 +271,7 @@ def _speech(event: SSAEvent, file: _File) -> bool:
 def _speech_in_rare_style(event: SSAEvent, file: _File) -> bool:
     if screen_style(event.style) or not _looks_like_main(event.style, file) or _dressed(event, file):
         return False
-    if _shown_role(event, file) is not Role.SIGN or _in_capitals(event):
+    if _shown_role(event, file) is not Role.SIGN or _in_capitals(visible_text(event.text)):
         return False
     return bool(_RE_SENTENCE.search(visible_text(event.text))) or _actor(event) in file.speakers
 
@@ -279,13 +301,21 @@ def _credit(event: SSAEvent, file: _File) -> bool:
 
 
 def _caption(event: SSAEvent, file: _File) -> bool:
-    if not _dialogue_line(event, file) or _actor(event) in file.speakers or not _in_capitals(event):
+    text: str = visible_text(event.text)
+    if not _dialogue_line(event, file) or not _in_capitals(text):
         return False
-    return file.captions >= (_CAPTION_SENTENCE if _RE_SENTENCE.search(visible_text(event.text)) else SURE)
+    if _actor(event) in file.speakers or _named(text) in file.named:
+        return False
+    return file.captions >= (_CAPTION_SENTENCE if _RE_SENTENCE.search(text) else SURE)
 
 
-def _in_capitals(event: SSAEvent) -> bool:
-    words: list[str] = [word for word in _RE_PLAIN_WORD.findall(visible_text(event.text)) if len(word) > 1]
+def _named(text: str) -> str | None:
+    name: re.Match[str] | None = _RE_NAMED.prefixmatch(text)
+    return name[1] if name else None
+
+
+def _in_capitals(text: str) -> bool:
+    words: list[str] = [word for word in _RE_PLAIN_WORD.findall(text) if len(word) > 1]
     if not words or not all(char.isupper() for word in words for char in word if char.isalpha()):
         return False
     return max(map(len, words)) >= _LONG_WORD or (len(words) > 1 and set(words) != {"OK"})
@@ -367,27 +397,37 @@ def _sung_by_character(name: str, file: _File) -> bool:
 def _read_file(subs: SSAFile, dialogue: Sequence[SSAEvent], verdicts: Sequence[StyleVerdict]) -> _File:
     categories: dict[str, Category] = {verdict.style: verdict.category for verdict in verdicts}
     names: Counter[str] = Counter(_actor(event) for event in dialogue if categories.get(event.style) is Category.DIALOG)
-    capitals: set[str] = {
+    texts: list[str] = [
         visible_text(event.text)
         for event in dialogue
-        if categories.get(event.style) is not Category.SIGN and not is_drawing(event.text) and _in_capitals(event)
-    }
+        if categories.get(event.style) is not Category.SIGN and not is_drawing(event.text)
+    ]
+    named: frozenset[str] = frozenset(
+        name[1] for text in texts if (name := _RE_NAMED.prefixmatch(text)) and name[2] and not name[2].isupper()
+    )
+    capitals: list[str] = [text for text in texts if _in_capitals(text) and _named(text) not in named]
     return _File(
         styles=subs.styles,
         categories=categories,
         main_style=main_dialogue_style(verdicts),
         speakers=frozenset(name for name in names if name and not _RE_SIGN_ACTOR.prefixmatch(name)),
+        named=named,
         common_actor=next((name for name, lines in names.items() if lines > names.total() / 2), None),
-        captions=_caption_habit(capitals),
+        captions=_caption_habit(capitals, len(texts)),
         height=RenderProfile.from_subs(subs, None).play_res_y,
     )
 
 
-def _caption_habit(capitals: set[str]) -> float:
+def _caption_habit(capitals: Sequence[str], lines: int) -> float:
     if not capitals:
         return 0.0
-    labels: int = sum(not _RE_SENTENCE.search(text) for text in capitals)
-    return min(rise(labels, *_CAPTION_COUNT), rise(labels / len(capitals), *_CAPTION_SHARE))
+    different: set[str] = set(capitals)
+    labels: int = sum(not _RE_SENTENCE.search(text) and not _RE_SOUND.search(text) for text in different)
+    return min(
+        rise(labels, *_CAPTION_COUNT),
+        rise(labels / len(different), *_CAPTION_SHARE),
+        fall(len(capitals) / lines, *_CAPTION_MINORITY),
+    )
 
 
 def _looks_like_main(name: str, file: _File) -> bool:

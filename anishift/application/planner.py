@@ -887,9 +887,9 @@ class _GroupPlanner:
         return manifest
 
     def _sign_candidates(self, spoken: Artifact) -> Artifact | None:
-        """Make the split of the spoken ASS also write the on-screen signs, which synthesis reads by its own mode."""
+        """Make the split of the spoken lines also write the on-screen signs, which synthesis reads by its own mode."""
         task_id: str | None = self.producer_by_artifact.get(spoken.artifact_id)
-        if task_id is None or self._subtitle_format(spoken) != "ass":
+        if task_id is None:
             return None
         index: int = next(index for index, task in enumerate(self.tasks) if task.task_id == task_id)
         split: PlanTask = self.tasks[index]
@@ -1390,12 +1390,8 @@ class _GroupPlanner:
         source: Artifact | None = self._ensure_source_subtitles()
         if source is None:
             return None
-        language: str | None = self._source_language(source.language)
-        action: TranslationAction = self.intent.translation_action
-        should_translate: bool = action is TranslationAction.TRANSLATE or (
-            action is TranslationAction.AUTO and language != "pol"
-        )
-        if action is TranslationAction.DO_NOT_TRANSLATE and language != "pol":
+        needs_translation: bool = self._needs_translation(source)
+        if self.intent.translation_action is TranslationAction.DO_NOT_TRANSLATE and needs_translation:
             self._problem(
                 "false_polish_product",
                 "A non-Polish or unknown subtitle source cannot be published as .pl without translation",
@@ -1409,7 +1405,7 @@ class _GroupPlanner:
             subtitle_format=output_format,
             language="pol",
         )
-        if should_translate:
+        if needs_translation:
             self._add_task(
                 TaskKind.TRANSLATE_SUBTITLES,
                 requires=self._with_font_container(source),
@@ -1455,11 +1451,15 @@ class _GroupPlanner:
                     artifacts=(selected,),
                 )
             return
-        if needs_displayed and selected is not None and self._lacks_displayed_layer(selected):
+        translated_anyway: bool = needs_spoken or self._full_pl is not None
+        if (
+            selected is not None
+            and not translated_anyway
+            and self._needs_translation(selected)
+            and self._starts_or_ends_as_srt(selected)
+        ):
             self._displayed_pl = self._absent_displayed(selected)
-            needs_displayed = False
-            if not needs_spoken:
-                return
+            return
         full: Artifact | None = self._ensure_full_pl()
         if full is None:
             return
@@ -1489,12 +1489,17 @@ class _GroupPlanner:
             )
 
     def _split_inputs(self, full: Artifact) -> tuple[Artifact, ...]:
-        """Return the Polish subtitles and, for ASS made from source subtitles in this plan, that deciding source."""
-        if self._full_pl_source is None or self._subtitle_format(full) != "ass":
+        """Return the Polish subtitles and the source they were made from in this plan, unless SRT lost its styles."""
+        source: Artifact | None = self._full_pl_source
+        if source is None or (self._subtitle_format(full) == "srt" and self._subtitle_format(source) != "srt"):
             return (full,)
-        return full, self._full_pl_source
+        return full, source
 
-    def _lacks_displayed_layer(self, selected: Artifact | _EmbeddedTrack) -> bool:
+    def _needs_translation(self, source: Artifact | _EmbeddedTrack) -> bool:
+        polish: bool = self._source_language(source.language) == "pol"
+        return self.intent.translation_action is TranslationAction.TRANSLATE or not polish
+
+    def _starts_or_ends_as_srt(self, selected: Artifact | _EmbeddedTrack) -> bool:
         planned: bool = isinstance(selected, Artifact) and selected.state is ArtifactState.MISSING
         origin: Artifact | _EmbeddedTrack | None = self._subtitle_input if planned else selected
         if origin is None or origin.subtitle_format not in {"ass", "srt"}:
@@ -1512,7 +1517,7 @@ class _GroupPlanner:
         self.artifacts[absent.artifact_id] = absent
         self._problem(
             "displayed_cues_absent",
-            "SRT subtitles have no on-screen layer, so no displayed subtitle file will be created",
+            "On-screen subtitles alone are not made from SRT, because they cost a translation of the whole file",
             is_blocking=False,
         )
         return absent

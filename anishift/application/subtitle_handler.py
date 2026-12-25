@@ -166,8 +166,6 @@ def _signs(task: PlanTask, output: Artifact, split: SubtitleSplit, destination: 
 
 def _polish_split(task: PlanTask, artifacts: ArtifactSnapshot, subs: SSAFile, kind: SubtitleKind) -> SubtitleSplit:
     """Split the Polish subtitles with the decisions of their source, classifying them only when that fails."""
-    if kind == "srt":
-        return split_subtitles(subs, kind=kind)
     if len(task.requires) < _MAX_SPLIT_INPUTS:
         logger.warning("Spoken lines classified on the Polish subtitles", task_id=task.task_id, reason="no_source")
         return split_subtitles(subs, kind=kind)
@@ -181,7 +179,7 @@ def _polish_split(task: PlanTask, artifacts: ArtifactSnapshot, subs: SSAFile, ki
         msg = "Subtitle split source format is unsupported"
         raise ExecutionError(msg)
     decided: SubtitleSplit = split_subtitles(load_subtitles(source_path), kind=source_kind)
-    inherited: SubtitleSplit | None = inherit_split(decided, subs)
+    inherited: SubtitleSplit | None = inherit_split(decided, subs, kind)
     if inherited is not None:
         return inherited
     logger.warning("Spoken lines classified on the Polish subtitles", task_id=task.task_id, reason="source_mismatch")

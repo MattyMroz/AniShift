@@ -22,7 +22,7 @@ Odłożone 2026-10-17: glosariusz postaci (wymaga nowej struktury; jeśli wróci
 
 ### 1.2 Heurystyki napisów
 
-- **Dokładność podziału dialog / szyld** — `zrobione`. Reguły, liczby i to, co świadomie zostaje błędne: [29-spoken-sign-split](work/29-spoken-sign-split/specification.md), issue [#16](https://github.com/MattyMroz/AniShift/issues/16). `Potem`: podpisy wersalikami w SRT i piosenka w stylu dialogu bez oznaczenia.
+- **Dokładność podziału dialog / szyld** — `zrobione`. Reguły, liczby i to, co świadomie zostaje błędne: [29-spoken-sign-split](work/29-spoken-sign-split/specification.md), issue [#16](https://github.com/MattyMroz/AniShift/issues/16). `Potem`: piosenka w stylu dialogu bez oznaczenia.
 - **Granice stylów po tłumaczeniu** — `teraz`. Issue [#34](https://github.com/MattyMroz/AniShift/issues/34).
 - **Polski podział wierszy i layout ASS** — `teraz`. Issue [#22](https://github.com/MattyMroz/AniShift/issues/22).
 - **Pusty `displayed` wykryty przed kosztowną pracą** — `zrobione`. Issue [#47](https://github.com/MattyMroz/AniShift/issues/47) zamknięte; zmiana weszła w [PR #61](https://github.com/MattyMroz/AniShift/pull/61).
