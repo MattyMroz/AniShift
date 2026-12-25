@@ -245,7 +245,9 @@ wyświetlane; diagnostyka mówi tylko, czy są ustawione.
 
 Ustawienia › Napisy › Plik czcionki dialogów wybiera czcionkę kwestii czytanych przez lektora.
 AniShift rysuje nimi te kwestie, dołącza ten plik i jego warianty z tego samego katalogu do MKV
-i wypala nimi napisy w MP4; szyldy zostają w czcionkach wydania.
+i wypala nimi napisy w MP4. Szyld zachowuje czcionkę wydania, gdy MKV ma ją z kompletem polskich
+liter i jest ona innego rodzaju: szeryfowa albo odręczna; pozostałe szyldy i piosenki dostają
+czcionkę dialogów.
 
 ## Wymagania
 

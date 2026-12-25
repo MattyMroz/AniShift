@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING, Final
 from pysubs2 import Color
 
 from anishift.errors import ErrorCode, ErrorContext
-from anishift.services.fonts import FontFace, polish_missing, read_faces
+from anishift.services.fonts import FontFace, letter_shape, polish_missing, read_faces
 from anishift.services.fonts.index import family_name
+from anishift.services.subtitles.classifier import sung
 from anishift.services.subtitles.errors import SubtitleError
-from anishift.services.subtitles.geometry import RenderProfile
+from anishift.services.subtitles.fuzzy import nor, rise
+from anishift.services.subtitles.geometry import RenderProfile, drawn_faces
 from anishift.services.subtitles.text import RE_TAG_BLOCK, is_drawing, is_karaoke
 
 if TYPE_CHECKING:
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
 
     from pysubs2 import SSAEvent, SSAFile, SSAStyle
 
+    from anishift.services.fonts import FontIndex, FontMatch, LetterShape
     from anishift.services.subtitles.types import Decision, LayoutReport
 
 __all__ = [
@@ -77,6 +80,18 @@ _RE_NAMED_RESET: Final[re.Pattern[str]] = re.compile(r"\\r([^\\}]+)")
 _RE_FONT_NAME: Final[re.Pattern[str]] = re.compile(r"\\fn([^\\}]*)")
 """ASS ``\\fn<name>`` font override; an empty name restores the style font."""
 
+_SERIFS: Final[tuple[float, float]] = (0.25, 0.9)
+"""Difference in serif width, in stems, over which two faces turn from alike to another kind."""
+
+_CONTRASTS: Final[tuple[float, float]] = (0.5, 1.8)
+"""Difference in thick to thin stroke ratio over which two faces turn from alike to another kind."""
+
+_BENDS: Final[tuple[float, float]] = (0.005, 0.02)
+"""Difference in stem bend, in stems, over which two faces turn from alike to one drawn by hand."""
+
+_LIKELY: Final[float] = 0.5
+"""Degree from which a statement is more true than false."""
+
 
 @dataclass(frozen=True, slots=True)
 class DialogueFont:
@@ -119,17 +134,31 @@ def restyle_dialogue(subs: SSAFile, decisions: Sequence[Decision], font: Dialogu
     return out
 
 
-def restyle_signs(subs: SSAFile, decisions: Sequence[Decision], font: DialogueFont) -> tuple[SSAFile, dict[int, str]]:
-    """Return a copy with a font clone of each sign style and the clone of each displayed text by Dialogue index."""
+def restyle_signs(
+    subs: SSAFile,
+    decisions: Sequence[Decision],
+    font: DialogueFont,
+    *,
+    index: FontIndex | None = None,
+    attached: frozenset[Path] = frozenset(),
+) -> tuple[SSAFile, dict[int, str]]:
+    """Return a copy with a font clone of each sign style and the clone of each displayed text by Dialogue index.
+
+    A sign outside songs keeps its own style when every face drawing it is attached to the episode, has all Polish
+    letters and draws letters of another kind than the dialogue font: with serifs, of thin and thick strokes or by hand.
+    """
+    own: LetterShape | None = _dialogue_shape(font, index) if attached else None
+    profile: RenderProfile = RenderProfile.from_subs(subs, index)
     dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
     minority: set[str] = _minority_spoken(dialogue, decisions)
     plain: list[int] = [
-        index
-        for index, (event, decision) in enumerate(zip(dialogue, decisions, strict=True))
+        position
+        for position, (event, decision) in enumerate(zip(dialogue, decisions, strict=True))
         if decision != "spoken"
         and event.style in subs.styles
         and not is_drawing(event.text)
         and not is_karaoke(event.text)
+        and (own is None or sung(event) or not _keeps_font(drawn_faces(event, profile), attached, own))
     ]
     if not plain:
         return subs, {}
@@ -140,14 +169,14 @@ def restyle_signs(subs: SSAFile, decisions: Sequence[Decision], font: DialogueFo
     }
     taken: set[str] = set(subs.styles)
     styles: dict[str, SSAStyle] = dict(subs.styles)
-    for name in dict.fromkeys(dialogue[index].style for index in plain):
+    for name in dict.fromkeys(dialogue[position].style for position in plain):
         if name not in clones:
             clones[name] = _clone_name(name, taken)
             taken.add(clones[name])
             styles[clones[name]] = _family_copy(subs.styles[name], font)
     out: SSAFile = copy(subs)
     out.styles = styles
-    return out, {index: clones[dialogue[index].style] for index in plain}
+    return out, {position: clones[dialogue[position].style] for position in plain}
 
 
 def with_family(text: str, family: str) -> str:
@@ -161,6 +190,33 @@ def clone_source(name: str) -> str:
     """Return the style a dialogue clone name was made from, or the name itself when it names no clone."""
     match: re.Match[str] | None = _RE_CLONE.fullmatch(name)
     return name if match is None else match.group("source")
+
+
+def _dialogue_shape(font: DialogueFont, index: FontIndex | None) -> LetterShape | None:
+    match: FontMatch | None = None if index is None else index.match(font.family, weight=400, italic=False)
+    return None if match is None else letter_shape(match.face)
+
+
+def _keeps_font(matches: Sequence[FontMatch | None], attached: frozenset[Path], own: LetterShape) -> bool:
+    return bool(matches) and all(
+        match is not None
+        and match.exact
+        and match.face.path in attached
+        and not polish_missing(match.face)
+        and _another_kind(letter_shape(match.face), own)
+        for match in matches
+    )
+
+
+def _another_kind(shape: LetterShape | None, own: LetterShape) -> bool:
+    if shape is None:
+        return False
+    unlike: float = nor(
+        rise(abs(shape.serif - own.serif), *_SERIFS),
+        rise(abs(shape.contrast - own.contrast), *_CONTRASTS),
+        rise(abs(shape.bend - own.bend), *_BENDS),
+    )
+    return unlike >= _LIKELY
 
 
 def _spoken_counts(subs: SSAFile, decisions: Sequence[Decision]) -> Counter[str]:
