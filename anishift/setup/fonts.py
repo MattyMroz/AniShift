@@ -51,6 +51,9 @@ _NETWORK_FAULT: Final[re.Pattern[str]] = re.compile(
 """English part of gh and git messages about the network; Windows writes the reason after it in its own language."""
 
 
+# ── Repository ────────────────────────────────────────────────────────────────
+
+
 def install_fonts() -> ResourceResult:
     """Clone or update the font repository and choose its dialogue font when none is set; never raise."""
     root: Path = external_dir() / "fonts"

@@ -48,16 +48,7 @@ __all__ = [
     "sha256_file",
 ]
 
-ResourceOutcome = Literal["installed", "skipped", "failed", "unavailable", "cancelled"]
-"""What happened to one resource during a setup run."""
-
-DownloadFn = Callable[[Resource, Path], None]
-"""Downloads a resource's archive to the given target path."""
-
-ProgressFn = Callable[[int], None]
-"""Advances the shared progress bar by a number of bytes."""
-
-# ── Constants ────────────────────────────────────────────────────────────────
+# ── Constants ─────────────────────────────────────────────────────────────────
 
 _CHUNK_SIZE: Final[int] = 1 << 20
 """Bytes of a file hashed at once (1 MiB)."""
@@ -104,6 +95,17 @@ _EXTRACTORS: Final[dict[str, tuple[str, Binary]]] = {
 
 logger = get_logger(__name__)
 
+# ── Types ─────────────────────────────────────────────────────────────────────
+
+ResourceOutcome = Literal["installed", "skipped", "failed", "unavailable", "cancelled"]
+"""What happened to one resource during a setup run."""
+
+DownloadFn = Callable[[Resource, Path], None]
+"""Downloads a resource's archive to the given target path."""
+
+ProgressFn = Callable[[int], None]
+"""Advances the shared progress bar by a number of bytes."""
+
 
 class InstallerError(FatalError):
     """Raised when installing a resource fails."""
@@ -126,7 +128,7 @@ class ResourceResult:
     detail: str
 
 
-# ── Verification ─────────────────────────────────────────────────────────────
+# ── Checks ────────────────────────────────────────────────────────────────────
 
 
 def sha256_file(path: Path) -> str:
@@ -147,7 +149,7 @@ def is_installed(resource: Resource, dest_root: Path) -> bool:
     return True
 
 
-# ── Extraction ───────────────────────────────────────────────────────────────
+# ── Archives ──────────────────────────────────────────────────────────────────
 
 
 def _fail(message: str) -> InstallerError:
@@ -211,7 +213,7 @@ def extract_members(archive: Path, resource: Resource, dest_root: Path, *, extra
         target.write_bytes(data)
 
 
-# ── Download & install ───────────────────────────────────────────────────────
+# ── Downloads ─────────────────────────────────────────────────────────────────
 
 
 def _download_httpx(
@@ -300,6 +302,9 @@ def _raise_if_cancelled(cancel: Callable[[], bool] | None) -> None:
         )
 
 
+# ── Resources ─────────────────────────────────────────────────────────────────
+
+
 def install_resource(
     resource: Resource,
     *,
@@ -369,9 +374,6 @@ def _prepare_extractor(resource: Resource, dest_root: Path, download: DownloadFn
     helper: Resource = next(entry for entry in load_manifest() if entry.name == name)
     install_resource(helper, dest_root=dest_root, download=download)
     return bundled_binary_path(binary, root=dest_root).resolve()
-
-
-# ── Lazy ensure (domain entry point) ─────────────────────────────────────────
 
 
 def _install_single(
@@ -487,7 +489,7 @@ def ensure_binary(
     return require_binary(binary)
 
 
-# ── Setup runner ─────────────────────────────────────────────────────────────
+# ── Setup runs ────────────────────────────────────────────────────────────────
 
 
 def _result_of(name: str, future: Future[ResourceResult]) -> ResourceResult:
