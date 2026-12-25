@@ -8,6 +8,7 @@ from typing import Final, cast
 import pytest
 import test_anime_episodes as episodes
 import test_subscription_draft as drafts
+from conftest import HANG_GUARD_S
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
@@ -89,7 +90,7 @@ def build(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], _Probe]]:
     yield make
     for panel in built:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def _lines(probe: _Probe, columns: int, rows: int) -> list[str]:
@@ -360,7 +361,7 @@ def test_a_fresh_panel_names_the_missing_connection_only_in_the_status(
         lines: list[str] = panel.render(80, 24).plain.splitlines()
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
     assert not any(text in "\n".join(lines) for text in ("Brak połączenia", "Łączenie z procesem"))
     assert lines[-1].strip() == "Automat: brak połączenia"
@@ -471,7 +472,7 @@ def listed(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str, int], _Pr
     yield make
     for panel in built:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def _index(lines: list[str], text: str) -> int:

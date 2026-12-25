@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from fakes import CollectingRunSink, FakeTranslationService, write_text_source
 from pydantic import TypeAdapter
 from test_automation import (
@@ -80,7 +81,7 @@ def test_startup_save_failure_does_not_keep_reservations_from_a_dead_session(
         assert [item.client_id for item in store.load().reservations] == ["new-client"]
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
     assert not thread.is_alive()
 
@@ -221,7 +222,7 @@ def test_recovered_terminal_time_is_admission_time_with_stable_identity_and_rete
             assert admitted.isoformat()[:19].replace("T", " ") in frame
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
     assert HistoryJournal(store.history_path()).materials(admitted + timedelta(days=31)) == ()
 
 
@@ -271,7 +272,7 @@ def test_download_without_processing_is_searchable_but_never_opens_its_source(
             assert owner.state.requests == ()
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("broken", [None, 0, -1, True, "12"])
@@ -350,7 +351,7 @@ def test_admission_only_retains_source_qualified_public_references(tmp_path: Pat
         assert url not in store.history_path().read_text(encoding="utf-8")
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
     assert not thread.is_alive()
 
@@ -422,7 +423,7 @@ def test_explicit_reacquire_retains_deleted_subscription_provenance_and_never_re
                 assert _await(content_started)
         finally:
             owner.request_shutdown()
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
         assert not thread.is_alive()
     service.close()
     repeated: AcquisitionConfirmation = store.load().acquisitions[1]
@@ -523,7 +524,7 @@ def test_owner_startup_rotates_history_without_losing_problem_ready_or_download_
         assert owner.state.acquisitions == (acquisition,)
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -572,7 +573,7 @@ def test_legacy_acquisition_cannot_be_retried_remotely(
         assert network.added == []
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -606,7 +607,7 @@ def test_failed_history_append_does_not_fail_execution_or_repeat_confirmed_work(
                 assert "Brak zadań" not in frame
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
         groups: tuple[str, ...] = tuple(group.group_id for group in session.discover().groups)
         session.reserve(groups)
         result = session.execute(
@@ -677,7 +678,7 @@ def test_history_retry_render_and_back_preserve_selected_material_and_tab_contex
             assert owner.state.requests == ()
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("ready", [False, True])
@@ -746,7 +747,7 @@ def test_single_highlight_retry_of_an_old_subscription_material_opens_actual_sel
             session.release()
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
         assert len(translation.calls) == 1
         assert network.added == []
 
@@ -812,7 +813,7 @@ def test_history_view_search_hotkeys_and_validated_open_remain_read_only_under_p
             assert controller._tab == state_module._Tab.PROGRESS
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
         assert owner.state.requests == ()
         assert owner.state.policy == state.policy
         assert fixture_store.load() == state
@@ -911,5 +912,5 @@ def test_history_opens_ready_product_while_held_source_keeps_local_retry_scope_l
             assert session.command("status")["requests"] == []
         finally:
             controller.close()
-            controller._thread.join(5)
+            controller._thread.join(HANG_GUARD_S)
     assert owner.state.requests == ()

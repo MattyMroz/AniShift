@@ -5,6 +5,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application.cancellation import EventCancellationToken
 from anishift.application.sessions import RunSession
@@ -140,19 +141,19 @@ def test_generation_commit_is_serialized_with_session_close(tmp_path: Path) -> N
 
     def publish() -> None:
         entered.set()
-        assert release.wait(timeout=1.0)
+        assert release.wait(timeout=HANG_GUARD_S)
         destination.write_bytes(b"published")
 
     commit_thread = threading.Thread(target=lambda: committed.append(session.commit_if_generation(generation, publish)))
     commit_thread.start()
-    assert entered.wait(timeout=1.0)
+    assert entered.wait(timeout=HANG_GUARD_S)
     close_thread = threading.Thread(target=lambda: session.__exit__(None, None, None))
     close_thread.start()
     close_thread.join(timeout=0.01)
     assert close_thread.is_alive() is True
     release.set()
-    commit_thread.join(timeout=1.0)
-    close_thread.join(timeout=1.0)
+    commit_thread.join(timeout=HANG_GUARD_S)
+    close_thread.join(timeout=HANG_GUARD_S)
 
     assert committed == [True]
     assert destination.read_bytes() == b"published"

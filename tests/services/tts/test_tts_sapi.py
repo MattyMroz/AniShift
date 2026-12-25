@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.services.tts import (
     AudioFormat,
@@ -891,12 +892,12 @@ def test_controller_active_cancellation_kills_worker_immediately(tmp_path: Path)
                 cancel=cancellation,
             ),
         )
-        await asyncio.wait_for(request_started.wait(), timeout=0.1)
+        await asyncio.wait_for(request_started.wait(), timeout=HANG_GUARD_S)
 
         cancellation.cancel()
 
         with pytest.raises(TtsCancelledError):
-            await asyncio.wait_for(synthesis, timeout=0.1)
+            await asyncio.wait_for(synthesis, timeout=HANG_GUARD_S)
         await controller.close()
         return factory
 

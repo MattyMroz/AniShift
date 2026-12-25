@@ -5,6 +5,7 @@ import time
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.errors import ErrorCode
 from anishift.services.catalog.arm import ArmCatalog, ArmIds
@@ -65,7 +66,7 @@ def test_pair_asked_by_a_key_ends_within_its_deadline() -> None:
 
     def respond(request: httpx.Request) -> httpx.Response:
         del request
-        assert release.wait(10)
+        assert release.wait(HANG_GUARD_S)
         return httpx.Response(200, text="null")
 
     control: RequestControl = RequestControl(httpx.MockTransport(respond))

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 from mal_support import ACCESS, NOW, REFRESH
 
 from anishift.platform.private_dir import PrivateDirectoryError
@@ -72,7 +73,7 @@ def test_token_file_save_failure_keeps_the_previous_token(tmp_path: Path, monkey
 def test_two_stores_saving_at_once_leave_one_whole_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path: Path = tmp_path / "token.bin"
     staged: list[Path] = []
-    both_written: threading.Barrier = threading.Barrier(2, timeout=10)
+    both_written: threading.Barrier = threading.Barrier(2, timeout=HANG_GUARD_S)
     turn: threading.Lock = threading.Lock()
 
     def replace(source: Path, target: Path) -> Path:

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.platform import tray as tray_module
 from anishift.platform.tray import TrayIcon
@@ -44,7 +45,7 @@ def test_tray_recreates_its_icon_without_starting_work_and_removes_its_window() 
             user.SendMessageW(tray._window, message, 0, 0)
             assert calls == []
             user.SendMessageW(tray._window, 0x8001, 0, 0x0202)
-        assert opened.wait(5)
+        assert opened.wait(HANG_GUARD_S)
         assert calls == ["open"]
         if sys.platform == "win32":
             user.SendMessageW(tray._window, 0x8001, 0, (1 << 16) | 0x0400)
@@ -105,7 +106,7 @@ def test_an_exit_notification_reaches_the_shell_before_its_icon_is_kept_for_read
     def hold(seconds: float) -> None:
         waits.append(seconds)
         shown.set()
-        assert release.wait(5.0)
+        assert release.wait(HANG_GUARD_S)
 
     monkeypatch.setattr(tray_module, "sleep", hold)
     tray: TrayIcon = TrayIcon(lambda _action: None)
@@ -115,13 +116,13 @@ def test_an_exit_notification_reaches_the_shell_before_its_icon_is_kept_for_read
     try:
         assert tray.available
         closing.start()
-        assert shown.wait(5.0)
+        assert shown.wait(HANG_GUARD_S)
         assert tray.available
         assert closing.is_alive()
         assert waits == [5.0]
     finally:
         release.set()
-        closing.join(5.0)
+        closing.join(HANG_GUARD_S)
         tray.close()
     assert not closing.is_alive()
     assert not tray.available

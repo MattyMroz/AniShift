@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 from fakes import write_image_source
 
 from anishift.application import inspection as inspection_module
@@ -457,7 +458,7 @@ def test_a_failed_probe_is_never_reused_as_the_result_of_an_unchanged_file(tmp_p
 class _BarrierProbe:
     def __init__(self, catalogs: dict[Path, MediaCatalog], parties: int) -> None:
         self.catalogs: dict[Path, MediaCatalog] = catalogs
-        self.barrier: threading.Barrier = threading.Barrier(parties, timeout=10)
+        self.barrier: threading.Barrier = threading.Barrier(parties, timeout=HANG_GUARD_S)
 
     def identify(self, path: Path, *, cancel: CancellationToken, timeout_s: float) -> MediaCatalog:
         del cancel, timeout_s

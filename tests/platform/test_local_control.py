@@ -13,6 +13,7 @@ from typing import Final
 from unittest.mock import Mock
 
 import pytest
+from conftest import HANG_GUARD_S
 from loguru import logger as loguru_logger
 
 from anishift.cli.interactive.state_texts import refusal_text
@@ -41,7 +42,7 @@ from anishift.platform.local_control import (
     write_instance,
 )
 
-_TIMEOUT_S: Final[float] = 5.0
+_TIMEOUT_S: Final[float] = HANG_GUARD_S
 
 _FLOOD_EVENTS: Final[int] = 2000
 

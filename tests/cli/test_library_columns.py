@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application import LibrarySet
 from anishift.cli.interactive import state as state_module
@@ -38,7 +39,7 @@ def library(monkeypatch: pytest.MonkeyPatch) -> Iterator[StateController]:
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _rows(*names: str) -> list[dict[str, object]]:

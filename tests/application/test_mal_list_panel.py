@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from conftest import HANG_GUARD_S
 from mal_list_support import BOOK, NEW, OTHER, SHOW, World
 from test_library_series import _downloaded, _ready
 from test_mal_list_resident import _Resident
@@ -65,7 +66,7 @@ class _Panel:
 
     def close(self) -> None:
         self.state.close()
-        self.state._thread.join(5)
+        self.state._thread.join(HANG_GUARD_S)
 
 
 @pytest.fixture

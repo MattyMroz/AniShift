@@ -7,6 +7,7 @@ from typing import Any, Final, cast
 
 import pytest
 import test_subscription_draft as drafts
+from conftest import HANG_GUARD_S
 from test_interactive_mal_list import _NOW, _entry, _frame, _names, _now, _sort, _under_the_table
 from test_interactive_mal_list_edit import _Editing, _edits, _Jobs, _line, _refusal
 
@@ -143,7 +144,7 @@ def panel(monkeypatch: pytest.MonkeyPatch, owner: _Owner) -> Iterator[StateContr
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _on(panel: StateController, name: str) -> None:

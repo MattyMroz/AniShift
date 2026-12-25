@@ -10,6 +10,7 @@ from typing import Final, cast
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 from PIL import Image
 from rich.text import Text
 
@@ -207,7 +208,7 @@ def panel(monkeypatch: pytest.MonkeyPatch, owner: _Owner) -> Iterator[StateContr
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _frame(controller: StateController, columns: int = 120, rows: int = 32) -> str:

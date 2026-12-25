@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.input import DummyInput, create_pipe_input
 from prompt_toolkit.keys import Keys
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
 
 _DEFAULT_KEY_PREFIX_S: Final[float] = 1.0
 
-_HANG_GUARD_S: Final[float] = 30.0
 
 _EXPECTED_KEYS = [
     (Keys.Up, "up"),
@@ -174,7 +174,7 @@ def test_vt_parser_delivers_backspace_and_ctrl_backspace_separately() -> None:
 
             vt_renderer: TerminalRenderer = TerminalRenderer(lambda _columns, _rows: Text(), key_received)
             await asyncio.wait_for(
-                vt_renderer._application.run_async(pre_run=lambda: pipe.send_text("\x7f\x08")), _HANG_GUARD_S
+                vt_renderer._application.run_async(pre_run=lambda: pipe.send_text("\x7f\x08")), HANG_GUARD_S
             )
 
     asyncio.run(run())
@@ -207,7 +207,7 @@ def test_escape_is_delivered_without_waiting_for_a_one_second_key_prefix() -> No
                 escape_renderer.exit()
 
             escape_renderer: TerminalRenderer = TerminalRenderer(lambda _columns, _rows: Text(), key_received)
-            await asyncio.wait_for(escape_renderer._application.run_async(pre_run=send), _HANG_GUARD_S)
+            await asyncio.wait_for(escape_renderer._application.run_async(pre_run=send), HANG_GUARD_S)
 
     asyncio.run(run())
     assert seen == ["escape"]

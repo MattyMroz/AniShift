@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
-from conftest import memory_settings_store, requires_binaries
+from conftest import HANG_GUARD_S, memory_settings_store, requires_binaries
 from fakes import (
     CollectingRunSink,
     FakeMediaProbe,
@@ -179,7 +179,7 @@ from anishift.services.torrents.nyaa import search_releases
 from anishift.services.torrents.qbittorrent import QBittorrentClient
 from anishift.services.tts import SpeechBatch, SpeechBatchResult
 
-_TIMEOUT_S: Final[float] = 30.0
+_TIMEOUT_S: Final[float] = HANG_GUARD_S
 
 _SHARING_VIOLATION: Final[int] = 32
 
@@ -2357,7 +2357,7 @@ owner = _owner(service, store, recycler=crash_after_effect)
 thread = _serving(owner)
 preview = decode_view(DeletionPreview, owner.handle(_request('deletion_preview', {'set_id': 'set-01'})).result)
 assert owner.handle(_request('deletion_start', {'set_id': preview.set_id, 'preview_id': preview.preview_id})).ok
-thread.join(10)
+thread.join(HANG_GUARD_S)
 raise AssertionError('The crash boundary was not reached')
 """
     environment: dict[str, str] = {

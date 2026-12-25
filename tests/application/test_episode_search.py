@@ -10,6 +10,7 @@ from typing import Final
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 from test_episode_selection import _target
 
 from anishift.application.acquisition import SeasonContext, graph_candidate, graph_season_context
@@ -305,17 +306,17 @@ def test_manual_offer_snapshot_at_3s_without_results() -> None:
             first: bool = request.url.host not in seen
             seen.add(request.url.host)
         if first:
-            entered.wait(10)
-        assert release.wait(10)
+            entered.wait(HANG_GUARD_S)
+        assert release.wait(HANG_GUARD_S)
         return empty_response(request)
 
     def waiting(futures: Sequence[Future[SourceResult]], timeout: float | None) -> set[Future[SourceResult]]:
         if not snapshots:
-            entered.wait(10)
+            entered.wait(HANG_GUARD_S)
             assert timeout == FIRST_SNAPSHOT_S
             now[0] = FIRST_SNAPSHOT_S
             return set()
-        return wait(futures, timeout=10, return_when=FIRST_COMPLETED)[0]
+        return wait(futures, timeout=HANG_GUARD_S, return_when=FIRST_COMPLETED)[0]
 
     def partial(snapshot: SearchSnapshot) -> None:
         snapshots.append(snapshot)
@@ -431,7 +432,7 @@ def test_manual_offer_partial_after_first_source() -> None:
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.knaben.org":
-            assert release.wait(10)
+            assert release.wait(HANG_GUARD_S)
         return empty_response(request)
 
     def partial(snapshot: SearchSnapshot) -> None:

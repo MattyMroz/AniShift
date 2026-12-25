@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import part_timings
+from conftest import HANG_GUARD_S, part_timings
 from elevenreader_fakes import (
     ADAM_ID,
     BREAK,
@@ -183,7 +183,7 @@ def _in_thread(
 
 
 def _wait_until(condition: Callable[[], bool]) -> None:
-    deadline: float = time.monotonic() + 5.0
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.005)
@@ -582,7 +582,7 @@ def test_synthesize_document_cancel_while_page_hangs_stops_quickly_and_cleans(
     cancel = TtsCancellation()
 
     async def scenario() -> None:
-        async with asyncio.timeout(5.0):
+        async with asyncio.timeout(HANG_GUARD_S):
             task = asyncio.create_task(engine.synthesize_document(_request(tmp_path), cancel=cancel))
             await asyncio.to_thread(site.hung.wait)
             cancel.cancel()
@@ -894,7 +894,7 @@ def test_synthesize_document_tab_close_breaking_still_frees_the_recording_slot(
     site.listening_speed = 1.0
 
     async def other_voice() -> EngineDocumentResult:
-        async with asyncio.timeout(5.0):
+        async with asyncio.timeout(HANG_GUARD_S):
             return await _record(engine_for(site, voice_id="adam"), _request(tmp_path, voice_id="adam"))
 
     assert _run(other_voice()).voice_id == ADAM_ID
@@ -959,7 +959,7 @@ def test_two_engines_on_two_threads_record_together_in_browsers_of_the_profile_a
         ]
         _wait_until(lambda: site.streams == 2)
         site.held.clear()
-        results = [recording.result(timeout=5.0) for recording in recordings]
+        results = [recording.result(timeout=HANG_GUARD_S) for recording in recordings]
 
     assert [session.root for session in site.sessions] == [tmp_path, copy_root(tmp_path, 1)]
     assert len(site.pages) == 2
@@ -1104,9 +1104,9 @@ def test_signed_out_profile_copy_fails_transiently_and_keeps_the_session_signed_
         _wait_until(lambda: site.streams == 1)
         refused = _in_thread(pool, second, _request(tmp_path, name="second"))
         with pytest.raises(TtsProviderUnavailableError, match="copy is not signed in"):
-            refused.result(timeout=5.0)
+            refused.result(timeout=HANG_GUARD_S)
         site.held.clear()
-        kept.result(timeout=5.0)
+        kept.result(timeout=HANG_GUARD_S)
 
     record = read_session(tmp_path)
     assert record is not None
@@ -1147,7 +1147,7 @@ def test_recording_beyond_the_document_limit_waits_for_a_free_browser(tmp_path: 
         assert site.streams == MAX_PARALLEL_DOCUMENTS
         site.held.clear()
         for recording in recordings:
-            recording.result(timeout=5.0)
+            recording.result(timeout=HANG_GUARD_S)
 
     assert site.streams == MAX_PARALLEL_DOCUMENTS + 1
     assert len({session.root for session in site.sessions}) == MAX_PARALLEL_DOCUMENTS
@@ -1168,7 +1168,7 @@ def test_first_recording_ending_deletes_only_its_document_and_last_one_restores_
         _wait_until(lambda: site.streams == 2)
         assert site.deleted == [f"{READS_URL}/{stale}"]
         site.held.discard(0)
-        earlier.result(timeout=5.0)
+        earlier.result(timeout=HANG_GUARD_S)
         assert site.deleted == [f"{READS_URL}/{stale}", read_url(0)]
         assert site.account["default_voice_id"] == FRONCZEWSKI_ID
         midway = read_session(tmp_path)
@@ -1176,7 +1176,7 @@ def test_first_recording_ending_deletes_only_its_document_and_last_one_restores_
         assert midway.restore == AccountSettings(voice_id="previous-voice", speed=1.5)
         assert [trace.read_id for trace in midway.documents] == [read_id_of(1)]
         site.held.clear()
-        later.result(timeout=5.0)
+        later.result(timeout=HANG_GUARD_S)
 
     assert site.deleted == [f"{READS_URL}/{stale}", read_url(0), read_url(1)]
     assert site.account["default_voice_id"] == "previous-voice"
@@ -1218,7 +1218,7 @@ def test_recordings_ending_together_restore_account_once_both_left(
         _wait_until(lambda: site.streams == 2)
         _end_together(site, tokens, ending)
         for recording in recordings:
-            recording.exception(timeout=5.0)
+            recording.exception(timeout=HANG_GUARD_S)
 
     assert site.account["default_voice_id"] == "previous-voice"
     assert site.account["playback_speed_rate"] == 1.5
@@ -1244,10 +1244,10 @@ def test_recording_starting_while_last_one_restores_account_waits_for_the_restor
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         earlier = _in_thread(pool, first, _request(tmp_path, name="first"))
-        assert site.hung.wait(timeout=5.0)
+        assert site.hung.wait(timeout=HANG_GUARD_S)
         later = _in_thread(pool, second, _request(tmp_path, name="second"))
-        earlier.result(timeout=5.0)
-        later.result(timeout=5.0)
+        earlier.result(timeout=HANG_GUARD_S)
+        later.result(timeout=HANG_GUARD_S)
 
     restored: int = site.events.index("restore_account")
     uploads: list[int] = [index for index, event in enumerate(site.events) if event == "upload"]
@@ -1267,7 +1267,7 @@ def test_recording_in_another_voice_waits_until_active_recordings_finish(tmp_pat
         time.sleep(0.2)
         assert len(site.uploaded) == 1
         site.held.clear()
-        results = [earlier.result(timeout=5.0), later.result(timeout=5.0)]
+        results = [earlier.result(timeout=HANG_GUARD_S), later.result(timeout=HANG_GUARD_S)]
 
     assert [result.voice_id for result in results] == [FRONCZEWSKI_ID, ADAM_ID]
     sets: list[int] = [index for index, event in enumerate(site.events) if event == "set_account"]
@@ -1289,13 +1289,13 @@ def test_cancelling_one_recording_stops_only_its_browser_and_keeps_the_other(
         _wait_until(lambda: site.streams == 2)
         cancel.cancel()
         with pytest.raises(TtsCancelledError):
-            cancelled.result(timeout=5.0)
+            cancelled.result(timeout=HANG_GUARD_S)
         assert site.deleted == [read_url(0)]
         assert [page.closed for page in site.pages] == [True, False]
         assert [session.alive for session in site.sessions] == [False, True]
         assert site.account["default_voice_id"] == FRONCZEWSKI_ID
         site.held.clear()
-        kept.result(timeout=5.0)
+        kept.result(timeout=HANG_GUARD_S)
 
     _run(_record(first, _request(tmp_path, name="third")))
 
@@ -1330,10 +1330,10 @@ def test_recording_timed_out_before_speech_stops_only_its_browser(tmp_path: Path
         _wait_until(lambda: site.streams == 1)
         expiring = _in_thread(pool, first, _request(tmp_path, name="first"))
         with pytest.raises(TtsTimeoutError, match="no audio"):
-            expiring.result(timeout=5.0)
+            expiring.result(timeout=HANG_GUARD_S)
         assert [session.alive for session in site.sessions] == [True, False]
         site.held.clear()
-        kept.result(timeout=5.0)
+        kept.result(timeout=HANG_GUARD_S)
 
     _run(_record(first, _request(tmp_path, name="third")))
 
