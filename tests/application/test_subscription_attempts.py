@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
@@ -122,6 +122,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Setup:
     monkeypatch.setattr(automation_module, "TRANSFER_CHECK_INTERVAL_S", 0.01)
     monkeypatch.setattr(automation_module, "PANEL_TRANSFER_CHECK_INTERVAL_S", 0.01)
     monkeypatch.setattr(automation_module, "_CHECK_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(_SelectiveNetwork, "release_completed", lambda self, hashes: frozenset())
     return _Setup(_SelectiveNetwork(), WatchStateStore(tmp_path / WATCH_STATE_FILE_NAME), tmp_path)
 
 
@@ -222,15 +223,24 @@ def test_an_attempt_is_checked_on_its_staged_video_before_naming_and_satisfies_i
 
 @pytest.mark.parametrize(("attempts", "state"), [(0, TargetState.DUE), (MAX_ATTEMPTS - 1, TargetState.EXHAUSTED)])
 def test_a_rejected_attempt_is_never_named_and_cancels_its_own_transfer_before_the_next_try(
-    setup: _Setup, attempts: int, state: TargetState
+    setup: _Setup, monkeypatch: pytest.MonkeyPatch, attempts: int, state: TargetState
 ) -> None:
     probe: _Probe = _Probe(video=False)
+    act: Callable[[str, str], None] = setup.network.transfer_action
+    seen: threading.Event = threading.Event()
+
+    def held(info_hash: str, action: str) -> None:
+        assert action != "cancel" or seen.wait(_TIMEOUT_S)
+        act(info_hash, action)
+
+    monkeypatch.setattr(setup.network, "transfer_action", held)
     with _attempting(setup, probe, _record(attempts)) as owner:
         _deliver(setup, owner)
         _until(lambda: _target(owner).state is state)
         pending: tuple[bool, str | None] = owner._on_owner(lambda: owner._attempt_previous("a", EpisodeKey(_ENTRY, 3)))
         rejected: EpisodeAssignment = _assignment(owner)
         cancelled: AcquisitionConfirmation = owner.state.acquisitions[0]
+        seen.set()
         _until(lambda: owner.state.acquisitions[0].state is AcquisitionState.FAILED)
         released: tuple[bool, str | None] = owner._on_owner(lambda: owner._attempt_previous("a", EpisodeKey(_ENTRY, 3)))
         status: str | None = _reason(owner)
