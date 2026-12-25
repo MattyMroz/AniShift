@@ -49,6 +49,7 @@ Praca do zrobienia i zgłoszone błędy są w [issue na GitHubie](https://github
 | [26-panel-actions/](work/26-panel-actions/README.md) | Akcje panelu dla każdego stanu odcinka | propozycja czeka na właściciela; zgłoszenie [#97](https://github.com/MattyMroz/AniShift/issues/97) | — |
 | [27-automation-split/](work/27-automation-split/README.md) | Podział `automation.py` na części, które da się zmieniać osobno | niezaczęte: zebrane fakty, plan powstaje z właścicielem | — |
 | [29-spoken-sign-split/](work/29-spoken-sign-split/specification.md) | Co lektor czyta, a co jest tylko na ekranie: podpisy wersalikami, szyldy w stylu dialogu, stopki, piosenki, zgubione kwestie | zrobione: reguły w aplikacji; podpisy w SRT i piosenka bez oznaczenia odłożone; zgłoszenie [#16](https://github.com/MattyMroz/AniShift/issues/16) | — |
+| [30-sign-typesetting/](work/30-sign-typesetting/README.md) | Automatyczny typesetting szyldów, plansz i piosenek: zapis dziesięciu prób z wynikami | odłożone przez właściciela 2026-12-25; czcionka typesettera i środkowanie na ramkach są w programie | — |
 
 ## Dalsza praca i wznowienie
 
