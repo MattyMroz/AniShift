@@ -64,6 +64,7 @@ def _fates(split: SubtitleSplit, last: int) -> list[str]:
         pytest.param(_line("Nie słyszę cię.", name="Sign Overlap"), (), "spoken", id="speech-moved-by-sign"),
         pytest.param(_line("Zaraz wracam.", name="SIGN"), (), "spoken", id="sign-actor-by-mistake"),
         pytest.param(_line("Rozkaz króla!", name="messenger"), (), "spoken", id="character-messenger"),
+        pytest.param(_line("Zaraz wracam", name="Subtitle"), (), "spoken", id="subtitle-actor"),
         pytest.param(_line(r"{\shad0\c&H00FFFF&}Gratulacje!", name="SIGN"), (), "pause", id="sign-actor-other-look"),
         pytest.param(_line(r"{\fnCourier New\fs30}Halo, to ja?", name="Anna"), (), "spoken", id="voice-from-phone"),
         pytest.param(_line(r"{\fs30\pos(400,60)\c&H00FFFF&}Zaraz wracam."), (), "spoken", id="second-speaker"),
@@ -128,6 +129,24 @@ def test_split_edge_case_gives_specified_fate(line: SSAEvent, captions: tuple[st
 )
 def test_split_credit_in_dialogue_style_is_never_read(text: str) -> None:
     assert _fates(_split(_line(text)), 1) == ["never"]
+
+
+@pytest.mark.parametrize(
+    ("name", "fate"),
+    [
+        ("Caption", "spoken"),
+        ("Title", "spoken"),
+        ("Message", "spoken"),
+        ("SFX", "spoken"),
+        ("text", "spoken"),
+        ("SIGN FX", "pause"),
+    ],
+)
+def test_split_actor_shared_by_every_line_marks_signs_only_when_it_says_sign(name: str, fate: str) -> None:
+    subs: SSAFile = SSAFile()
+    subs.events.extend(_line(f"zwykła kwestia numer {n}", name=name, start=n * 9000) for n in range(20))
+
+    assert _fates(split_subtitles(subs, kind="ass"), 20) == [fate] * 20
 
 
 def test_split_song_in_unnamed_style_is_never_read_and_silences_its_signs() -> None:

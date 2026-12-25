@@ -137,7 +137,7 @@ _RE_DRESSED: Final[re.Pattern[str]] = re.compile(
 
 _RE_SIGN_ACTOR: Final[re.Pattern[str]] = re.compile(
     r"(?i:signs?|text|captions?|credits?|sfx|messages?)\b(?!\s*/|\s+[A-Z][a-z]|(?i:.*\boverlap))"
-    r"|(?i:.*\bsigns?|.*title(?:card)?|signtext|signsrtol|signl)$"
+    r"|(?i:.*\bsigns?|.*(?<!sub)title(?:card)?|signtext|signsrtol|signl)$"
 )
 """Actor of a sign and its place or colour; ``text/Name``, ``Sign Holder`` and ``sign overlap`` mark speech."""
 
@@ -189,12 +189,13 @@ type _Block = list[tuple[int, int, int]]
 
 @dataclass(frozen=True, slots=True)
 class _File:
-    """What the whole file says about any of its lines: its styles, known characters and habit of capital captions."""
+    """What the whole file says about any of its lines; ``only_actor`` stands on every dialogue line, sign or not."""
 
     styles: Mapping[str, SSAStyle]
     categories: Mapping[str, Category]
     main_style: str | None
     speakers: frozenset[str]
+    only_actor: str | None
     captions: float
     height: int
 
@@ -353,6 +354,8 @@ def _actor(event: SSAEvent) -> str:
 
 
 def _sign_actor(name: str, file: _File) -> bool:
+    if name == file.only_actor and not name.lower().startswith("sign"):
+        return False
     reader: re.Match[str] | None = _RE_READER.fullmatch(name)
     return bool(_RE_SIGN_ACTOR.prefixmatch(name)) and not (reader and reader[1] in file.speakers)
 
@@ -378,6 +381,7 @@ def _read_file(subs: SSAFile, dialogue: Sequence[SSAEvent], verdicts: Sequence[S
         categories=categories,
         main_style=main_dialogue_style(verdicts),
         speakers=frozenset(name for name in names if name and not _RE_SIGN_ACTOR.prefixmatch(name)),
+        only_actor=min(names) if len(names) == 1 else None,
         captions=_caption_habit(capitals),
         height=RenderProfile.from_subs(subs, None).play_res_y,
     )
