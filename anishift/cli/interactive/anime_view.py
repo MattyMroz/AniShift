@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
@@ -82,6 +83,9 @@ _COVER_GAP: Final[int] = 2
 _TITLE_FLOOR: Final[int] = 12
 """Fewest title cells kept before optional table columns are dropped."""
 
+_TIGHT_SYMBOL: Final[re.Pattern[str]] = re.compile(r"([\u25a0-\u27bf])(?=[^\s\ufe0e\ufe0f\u200d])")
+"""Symbol, like a star, that terminals count as one cell and draw wider, with a character right after it."""
+
 _RELEASE_TITLE_FLOOR: Final[int] = 40
 """Fewest release name cells kept before optional release columns are dropped."""
 
@@ -110,15 +114,18 @@ _RELEASE_NOTICE_ROWS: Final[int] = _NOTICE_ROWS + 1
 """Lines a release notice may take, so a truncated release name shows in full."""
 
 _DESCRIPTION_ROWS: Final[int] = 3
-"""Rows describing the chosen MyAnimeList entry, all kept when it needs fewer, so the cursor never moves the table."""
+"""Rows describing the chosen title, all kept when it needs fewer, so the cursor never moves the table."""
 
 _LIST_NOTICE_ROWS: Final[int] = 1 + _DESCRIPTION_ROWS
-"""Rows under the MyAnimeList table: the notice in the first, or in more of them, then the description."""
+"""Rows under a table with a description: the notice in the first, or in more of them, then the description."""
 
-_MAL_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
-    {AnimeScreen.LIST, AnimeScreen.FOUND, AnimeScreen.MANGA_LIST, AnimeScreen.MANGA_FOUND}
+EMPTY_KEY: Final[str] = "empty"
+"""Key of the only row of a table without titles, which says why in gray."""
+
+_DESCRIBED_SCREENS: Final[frozenset[AnimeScreen]] = frozenset(
+    {AnimeScreen.LIST, AnimeScreen.FOUND, AnimeScreen.MANGA_LIST, AnimeScreen.MANGA_FOUND, AnimeScreen.SEASON}
 )
-"""Tables of MyAnimeList entries: the owner's list and the titles found in a search."""
+"""Tables with the chosen title described under them: the MyAnimeList list, the titles found there and a season."""
 
 NO_BREAK: Final[str] = "\u00a0"
 """Space that keeps the words beside it on one line of a notice or description."""
@@ -243,6 +250,11 @@ def fit(value: str, width: int) -> str:
     return "".join(result) + ("…" if width else "")
 
 
+def spaced_symbols(value: str) -> str:
+    """Return *value* with a space after each symbol drawn over the character that follows it."""
+    return _TIGHT_SYMBOL.sub(lambda found: found[1] + " " * (Text(found[1]).cell_len == 1), value)
+
+
 def highlighted_row(hovered: int | None, cursor: int, shown: range, covers: Sequence[object]) -> int | None:
     """Return the row the cover follows: none when every row has one cover, else the shown hovered row or the cursor."""
     if len(set(covers)) <= 1:
@@ -271,23 +283,30 @@ def shown_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
     return max(_filled(snapshot, columns, rows)[1], 0)
 
 
+def cover_room(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
+    """Return the most rows a cover beside the table of *snapshot* may take in ``columns`` x ``rows``."""
+    top: int = _filled(snapshot, columns, rows)[0] if snapshot.fill else 0
+    below: int = len(_key_lines(snapshot, columns - _MARGIN)) + _footer_rows(snapshot, columns, rows)
+    return rows - below - top - _context_rows(snapshot)
+
+
 def _context_rows(snapshot: AnimeSnapshot) -> int:
     return _CONTEXT_ROWS + (0 if snapshot.heading is None else snapshot.heading.plain.count("\n"))
 
 
 def _pinned_rows(snapshot: AnimeSnapshot) -> int:
-    return FOOTER_ROWS + (_LIST_NOTICE_ROWS - _NOTICE_ROWS if snapshot.screen in _MAL_SCREENS else 0)
+    return FOOTER_ROWS + (_LIST_NOTICE_ROWS - _NOTICE_ROWS if snapshot.screen in _DESCRIBED_SCREENS else 0)
 
 
 def _notice_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
     if snapshot.screen is AnimeScreen.RELEASES:
         return _RELEASE_NOTICE_ROWS
-    if snapshot.screen in _MAL_SCREENS:
-        return _mal_notice_rows(snapshot, columns, rows)
+    if snapshot.screen in _DESCRIBED_SCREENS:
+        return _described_rows(snapshot, columns, rows)
     return _FILL_NOTICE_ROWS if snapshot.fill else _NOTICE_ROWS
 
 
-def _mal_notice_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
+def _described_rows(snapshot: AnimeSnapshot, columns: int, rows: int) -> int:
     if not snapshot.fill:
         return _LIST_NOTICE_ROWS
     above: int = _context_rows(snapshot) + 2
@@ -323,6 +342,9 @@ def render_anime(snapshot: AnimeSnapshot, columns: int, rows: int, now: float) -
         small: _Canvas = _Canvas(width, 1)
         small.center(0, Text("Powiększ terminal do 50 x 12", "warning"))
         return small.finish(0, None)
+    if snapshot.screen is not AnimeScreen.RELEASES and snapshot.screen not in _LIST_SCREENS:
+        items: tuple[AnimeRow, ...] = tuple(replace(item, title=spaced_symbols(item.title)) for item in snapshot.items)
+        snapshot = replace(snapshot, items=items)
     keys: tuple[str, ...] = _key_lines(snapshot, width - _MARGIN)
     shown: int = len(snapshot.items[snapshot.offset : snapshot.offset + visible])
     query: bool = snapshot.screen is AnimeScreen.QUERY
@@ -418,6 +440,8 @@ def _list(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int) -> int:
             canvas.tag(row, index + snapshot.offset)
         active: bool = index + snapshot.offset == snapshot.cursor and item.navigable
         style: str = "brand_accent" if snapshot.screen is AnimeScreen.BUSY else "white_bold"
+        if item.key == EMPTY_KEY:
+            style = "gray"
         if draft:
             style = "brand_accent" if active else "white_bold" if item.navigable else "gray"
         if draft and item.key.startswith("line"):
@@ -433,7 +457,9 @@ def _list(canvas: _Canvas, snapshot: AnimeSnapshot, visible: int) -> int:
             prefix + box if item.navigable or not draft else 0,
             item.title,
             style,
-            selectable=snapshot.screen is not AnimeScreen.BUSY and (not draft or bool(item.number)),
+            selectable=(
+                snapshot.screen is not AnimeScreen.BUSY and item.key != EMPTY_KEY and (not draft or bool(item.number))
+            ),
         )
     return canvas.columns - prefix
 
@@ -448,6 +474,19 @@ def _spec(screen: AnimeScreen) -> _Table:  # noqa: PLR0911 - one table for each 
             (0,) * 6,
             optional=(3, 2),
             right=(2,),
+            drops_empty=True,
+            progress=3,
+        )
+    if screen is AnimeScreen.SEASON:
+        return _Table(
+            ("Start", "Tytuł", "Ocena", "Odcinki", "Studio", "Typ"),
+            lambda item: (item.date, item.title, item.score, item.progress, item.studio, item.kind),
+            2,
+            1,
+            (0,) * 6,
+            optional=(4, 3, 2, 5),
+            right=(2,),
+            floor=_LIST_TITLE_FLOOR,
             drops_empty=True,
             progress=3,
         )
@@ -559,14 +598,14 @@ def _widths(  # noqa: PLR0913
     measured: tuple[AnimeRow, ...] = (
         snapshot.items if releases or whole else snapshot.items[snapshot.offset : snapshot.offset + visible]
     )
-    for item in measured:
+    for item in () if snapshot.widths else measured:
         for position, value in enumerate(_values(snapshot, item, now)):
             widths[position] = max(widths[position], Text(value).cell_len)
     if spec.whole_status:
         widths[-1] = max([widths[-1], *(Text(_values(snapshot, item, now)[-1]).cell_len for item in snapshot.items)])
     if releases:
         widths[-1] = min(widths[-1], limit - spec.prefix - len("Wydanie") - len("Jakość") - 4)
-    empty: set[int] = _empty_columns(snapshot, spec, now)
+    empty: set[int] = _empty_columns(snapshot, spec)
     shown: list[int] = [position for position in range(len(widths)) if position not in empty]
     floor: list[int] = list(widths)
     floor[spec.title] = min(widths[spec.title], spec.floor)
@@ -581,10 +620,10 @@ def _widths(  # noqa: PLR0913
     return widths, shown
 
 
-def _empty_columns(snapshot: AnimeSnapshot, spec: _Table, now: float) -> set[int]:
+def _empty_columns(snapshot: AnimeSnapshot, spec: _Table) -> set[int]:
     if not spec.drops_empty:
         return set()
-    rows: list[list[str]] = [_values(snapshot, item, now) for item in snapshot.items]
+    rows: list[tuple[str, ...]] = [spec.values(item) for item in snapshot.items]
     return {position for position in spec.optional if not any(row[position] for row in rows)}
 
 
@@ -621,12 +660,13 @@ def _layout(
     """Return column widths, shown columns and cover columns: the title shortens first, then the cover goes."""
     limit, cover = _table_room(canvas, snapshot)
     widths, shown = _widths(snapshot, spec, limit, now, visible, whole=cover > 0)
-    longest: int = max(
-        snapshot.widths[spec.title] if snapshot.widths else 0,
-        *(Text(_values(snapshot, item, now)[spec.title]).cell_len for item in snapshot.items),
-        0,
+    longest: int = (
+        snapshot.widths[spec.title]
+        if snapshot.widths
+        else max((Text(_values(snapshot, item, now)[spec.title]).cell_len for item in snapshot.items), default=0)
     )
-    if not cover or (_table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(spec.floor, longest)):
+    floor: int = _TITLE_FLOOR if snapshot.screen in _DESCRIBED_SCREENS else spec.floor
+    if not cover or (_table_width(spec, widths, shown) <= limit and widths[spec.title] >= min(floor, longest)):
         return widths, shown, cover
     widths, shown = _widths(snapshot, spec, canvas.width - _MARGIN, now, visible)
     return widths, shown, 0
@@ -787,7 +827,7 @@ def _footer(  # noqa: PLR0913, PLR0917
         summary.append_text(snapshot.rendered_field or Text(snapshot.field))
     summary.truncate(canvas.width - _MARGIN, overflow="ellipsis")
     notice: str = snapshot.notice
-    listed: bool = snapshot.screen in _MAL_SCREENS
+    listed: bool = snapshot.screen in _DESCRIBED_SCREENS
     if not notice and not listed and snapshot.items and snapshot.screen is not AnimeScreen.QUERY:
         item: AnimeRow = snapshot.items[snapshot.cursor]
         full_name: bool = Text(item.title).cell_len > title_width and (
@@ -869,13 +909,18 @@ def notice_lines(notice: str, width: int, *, maximum: int = _NOTICE_ROWS) -> lis
     glued: Text = Text(notice.replace(NO_BREAK, _GLUE))
     lines: list[str] = [line.plain for line in glued.wrap(Console(width=width), width)]
     if len(lines) > maximum:
-        lines = [*lines[: maximum - 1], fit(" ".join(line.strip() for line in lines[maximum - 1 :]), width)]
+        rest: str = " ".join(line.strip() for line in lines[maximum - 1 :]).replace(_GLUE, " ")
+        lines = [*lines[: maximum - 1], fit(rest, width)]
     return [line.strip().removeprefix("· ").removesuffix(" ·").replace(_GLUE, " ") for line in lines]
 
 
 def _key_lines(snapshot: AnimeSnapshot, width: int) -> tuple[str, ...]:
-    keys: tuple[str, ...] = ("Enter zastosuj", "Esc anuluj") if snapshot.editing_range else snapshot.controls
-    return pack_footer(keys or ("Esc wróć",), width)
+    """Return the key lines, as many as the controls of any other row need, so the cursor never moves the table."""
+    if snapshot.editing_range:
+        return pack_footer(("Enter zastosuj", "Esc anuluj"), width)
+    keys: tuple[str, ...] = pack_footer(snapshot.controls or ("Esc wróć",), width)
+    needed: int = max((len(pack_footer(other, width)) for other in snapshot.other_controls), default=0)
+    return (*keys, *("",) * (needed - len(keys)))
 
 
 def spinner_frame(now: float) -> str:

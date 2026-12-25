@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import webbrowser
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ from anishift.application import (
     AcquisitionService,
     AdmissionConflict,
     AppService,
+    BroadcastSeason,
     EpisodeBatch,
     EpisodeFile,
     EpisodeFiles,
@@ -39,6 +41,7 @@ from anishift.application import (
     ListRow,
     RankedCandidate,
     SearchQuery,
+    SeasonTitle,
     TitleCandidate,
     TitleStatus,
     decode_view,
@@ -68,6 +71,8 @@ from anishift.cli.interactive.anime_rows import (
     text_rows,
     title_rows,
 )
+from anishift.cli.interactive.anime_season import SeasonCovers, SeasonView
+from anishift.cli.interactive.anime_season_view import FORMAT_KEY, SeasonFormat, longest_actions, season_actions
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeViewState, NoticeKind
 from anishift.cli.interactive.anime_texts import (
     COMMAND_FAILED,
@@ -81,7 +86,15 @@ from anishift.cli.interactive.anime_texts import (
     saved_data,
     stated,
 )
-from anishift.cli.interactive.anime_view import WIDE_COLUMNS, highlighted_row, overflows, shown_rows
+from anishift.cli.interactive.anime_view import (
+    EMPTY_KEY,
+    WIDE_COLUMNS,
+    cover_room,
+    highlighted_row,
+    overflows,
+    shown_rows,
+)
+from anishift.cli.interactive.covers import COVER_ROWS
 from anishift.cli.interactive.pointer import Click, ClickKind
 from anishift.cli.interactive.state_texts import MARKING_WATCHED, state_word
 from anishift.cli.interactive.subscription_texts import (
@@ -197,6 +210,7 @@ class AnimeResult(StrEnum):
 class _Screen(StrEnum):
     QUERY = "query"
     TITLES = "titles"
+    SEASON = "season"
     BUSY = "busy"
     PROBLEM = "problem"
     ENTRIES = "entries"
@@ -219,6 +233,8 @@ class AnimeController:
         invalidate: Callable[[], None],
         *,
         resident: ResidentSession | None = None,
+        season_covers: SeasonCovers | None = None,
+        open_browser: Callable[[str], bool] = webbrowser.open,
     ) -> None:
         self._service: AppService = service
         self._resident: ResidentSession | None = resident
@@ -277,6 +293,17 @@ class AnimeController:
         self._view: AnimeViewState = AnimeViewState(query=self._query_input, query_focused=False)
         self._panel: AnimePanel = AnimePanel(self._view, self._panel_action, self._now)
         self._notice_kind: NoticeKind = NoticeKind.INFO
+        self._from_season: bool = False
+        self._season: SeasonView = SeasonView(
+            self._read_season,
+            self._lock,
+            clock=self._now,
+            run=self._run_aside,
+            changed=self._season_changed,
+            tell=self._tell_season,
+            covers=season_covers,
+            open_browser=open_browser,
+        )
         if self._acquisition is None:
             self._screen = _Screen.PROBLEM
             self._problem = UNAVAILABLE
@@ -326,8 +353,9 @@ class AnimeController:
     @_screen.setter
     def _screen(self, screen: _Screen) -> None:
         self._current_screen = screen
-        if screen in {_Screen.QUERY, _Screen.TITLES, _Screen.ENTRIES}:
+        if screen in {_Screen.QUERY, _Screen.TITLES, _Screen.SEASON, _Screen.ENTRIES}:
             self._shown_entry = None
+            self._from_season = False
 
     def handle_key(self, key: str) -> AnimeResult:
         """Apply one normalized terminal key without render-time I/O."""
@@ -351,14 +379,15 @@ class AnimeController:
             if self._pending_batch is not None and key == "enter" and not self._batch_running:
                 self._resume_batch()
                 return AnimeResult.CONTINUE
-            if self._stale and key.casefold() in {"text:d", "text:p", "enter"}:
+            stale: bool = self._stale and self._screen is not _Screen.SEASON
+            if stale and key.casefold() in {"text:d", "text:p", "enter"}:
                 self._notice = "Widok nieaktualny · otwórz odcinki ponownie"
                 self._notice_kind = NoticeKind.WARNING
                 return AnimeResult.CONTINUE
             if self._screen is _Screen.QUERY:
                 result: AnimeResult = self._handle_query(key)
-            elif self._screen is _Screen.TITLES:
-                result = self._panel_key(key)
+            elif self._screen in {_Screen.TITLES, _Screen.SEASON}:
+                result = self._season_key(key) or self._panel_key(key)
             elif self._screen is _Screen.BUSY:
                 result = self._handle_busy(key)
             elif self._screen in {_Screen.ENTRIES, _Screen.EPISODES, _Screen.FILES, _Screen.CANDIDATES, _Screen.DRAFT}:
@@ -373,6 +402,73 @@ class AnimeController:
             else:
                 result = self._handle_problem(key)
         return result
+
+    def _offers_season(self) -> bool:
+        return self._screen is _Screen.QUERY and self._acquisition is not None and not self._query.strip()
+
+    def _open_season(self) -> None:
+        self._leave_subscriptions()
+        self._read_list()
+        self._season.open()
+        self._screen = _Screen.SEASON
+        self._follow_cursor = True
+
+    def _season_key(self, key: str) -> AnimeResult | None:
+        if self._screen is not _Screen.SEASON:
+            return None
+        folded: str = key.casefold()
+        notice: str = ""
+        if folded in {"left", "right"}:
+            self._season.step(-1 if folded == "left" else 1)
+        elif folded == "text:f":
+            self._season.next_format()
+        elif key.startswith(FORMAT_KEY):
+            self._season.choose_format(SeasonFormat(key.removeprefix(FORMAT_KEY)))
+        elif folded == "text:g":
+            self._season.next_order()
+        elif folded == "text:r":
+            self._season.refresh()
+        elif folded == "text:t":
+            notice = self._season.watch_trailer()
+        else:
+            return None
+        self._notice = notice
+        self._view.selection = None
+        self._follow_cursor = True
+        return AnimeResult.CONTINUE
+
+    def _read_season(self, season: BroadcastSeason, /, *, refresh: bool) -> tuple[SeasonTitle, ...]:
+        if self._resident is None:
+            return () if self._acquisition is None else self._acquisition.season_titles(season, refresh=refresh)
+        session: ResidentSession = self._resident.new_session()
+        try:
+            return session.season_titles(season, refresh=refresh)
+        finally:
+            session.close()
+
+    def _season_changed(self) -> None:
+        with self._lock:
+            if self._screen is _Screen.SEASON:
+                self._view.selection = None
+        self._invalidate()
+
+    def _tell_season(self, notice: str) -> None:
+        with self._lock:
+            if self._screen is not _Screen.SEASON:
+                return
+            self._notice = notice
+            self._notice_kind = NoticeKind.WARNING
+        self._invalidate()
+
+    def end(self) -> None:
+        """Take note that the resident ended, so a season still being asked for does not start it again."""
+        self._season.end()
+
+    def season_covers(self) -> SeasonCovers | None:
+        """Return the covers of the shown season or of the title opened from it, None on every other screen."""
+        with self._lock:
+            opened: bool = self._screen is _Screen.EPISODES and self._from_season
+            return self._season.covers if opened or self._screen is _Screen.SEASON else None
 
     def _panel_key(self, key: str) -> AnimeResult:
         self._panel.handle(key)
@@ -437,6 +533,9 @@ class AnimeController:
     def _chosen(self) -> TitleCandidate | FranchiseEntry | None:
         if self._screen is _Screen.TITLES and self._candidates:
             return self._candidates[self._highlighted]
+        if self._screen is _Screen.SEASON:
+            title: SeasonTitle | None = self._season.chosen()
+            return None if title is None else title.candidate
         if self._screen is _Screen.ENTRIES and self._franchise is not None and self._franchise.entries:
             return self._franchise.entries[self._positions.get(_Screen.ENTRIES, 0)]
         return None
@@ -546,6 +645,7 @@ class AnimeController:
         self._subscription = row
         self._subscription_details = {}
         self._from_subscriptions = True
+        self._from_season = False
         self._from_list = None
         self._details_open = False
         self._episode_marks.clear()
@@ -647,25 +747,27 @@ class AnimeController:
             return
         self._load_entry(anilist_id, details, generation, cancel)
 
-    def _load_entry(
+    def _load_entry(  # noqa: PLR0913 - one parameter for each fact of the opened entry
         self,
         anilist_id: int,
         details: Mapping[str, object],
         generation: int,
         cancel: EventCancellationToken,
         first: int | None = None,
+        *,
+        back: _Screen = _Screen.QUERY,
     ) -> None:
         if self._acquisition is None:
-            self._fail(generation, UNAVAILABLE, "", _Screen.QUERY)
+            self._fail(generation, UNAVAILABLE, "", back)
             return
         try:
             franchise: Franchise = self._acquisition.franchise(anilist_id, cancel=cancel)
         except Exception as problem:  # noqa: BLE001 - the UI worker reports a failed command without a partial view
-            self._catalog_failure(generation, problem, _Screen.QUERY, "anilist")
+            self._catalog_failure(generation, problem, back, "anilist")
             return
         entry: FranchiseEntry | None = next((item for item in franchise.entries if item.anilist_id == anilist_id), None)
         if entry is None:
-            self._fail(generation, "Katalog nie zawiera już tego wpisu", "", _Screen.QUERY)
+            self._fail(generation, "Katalog nie zawiera już tego wpisu", "", back)
             return
         with self._lock:
             if generation != self._generation:
@@ -1039,7 +1141,10 @@ class AnimeController:
             self._columns = min(columns - 4, WIDE_COLUMNS)
             self._sync_view()
             self._view.cover = cover
-            self._view.fill = overflows(self._view.screen, len(self._view.items), rows)
+            told: str = self._found_notice(max(columns - 4, 1), on_title=self.chosen_title() is not None)
+            if told:
+                self._view.notice, self._view.notice_kind = told, NoticeKind.INFO
+            self._view.fill = self._fills(columns, rows)
             self._visible_count = max(shown_rows(self._view.snapshot(columns), columns, rows), 1)
             offset: int = min(
                 self._view.offset if self._details_open else self._offsets.get(self._screen, 0),
@@ -1051,27 +1156,40 @@ class AnimeController:
             if not self._details_open:
                 self._offsets[self._screen] = offset
             shown: range = range(offset, min(offset + self._visible_count, len(self._view.items)))
-            self._view.highlight = highlighted_row(hovered, self._view.cursor, shown, self.cover_ids())
-            told: str = self._found_notice(max(columns - 4, 1), on_title=self.chosen_title() is not None)
-            if told:
-                self._view.notice, self._view.notice_kind = told, NoticeKind.INFO
+            covers: tuple[int | None, ...] = () if self._details_open else self._cover_ids()
+            self._view.highlight = highlighted_row(hovered, self._view.cursor, shown, covers)
+            season: SeasonCovers | None = self.season_covers()
+            if season is not None:
+                table: bool = self._view.screen is AnimeScreen.SEASON
+                room: int = cover_room(self._view.snapshot(columns), columns, rows) if table else COVER_ROWS
+                self._view.cover = season.slot(covers, room)
+            if self._view.screen is AnimeScreen.SEASON:
+                self._season.fetch_covers(shown, self._view.highlight or 0)
             return self._panel.frame(columns, rows)
+
+    def _fills(self, columns: int, rows: int) -> bool:
+        if self._screen is not _Screen.SEASON or self._details_open:
+            return overflows(self._view.screen, len(self._view.items), rows)
+        self._view.fill = False
+        loaded: bool = self._view.screen is AnimeScreen.SEASON
+        return not loaded or len(self._view.items) > shown_rows(self._view.snapshot(columns), columns, rows)
 
     def cover_ids(self) -> tuple[int | None, ...]:
         """Return the AniList entry of each shown row: its own on the title lists, the opened title on episodes."""
         with self._lock:
             self._sync_view()
-            items: tuple[AnimeRow, ...] = self._view.items
-            if self._details_open:
-                return ()
-            if self._screen in {_Screen.TITLES, _Screen.ENTRIES}:
-                return tuple(int(item.key) if item.key.isdecimal() else None for item in items)
-            if self._screen is not _Screen.EPISODES:
-                return ()
-            opened: object = (
-                self._entry.anilist_id if self._entry is not None else (self._subscription or {}).get("anilist_id")
-            )
-            return (opened if isinstance(opened, int) else None,) * len(items)
+            return () if self._details_open else self._cover_ids()
+
+    def _cover_ids(self) -> tuple[int | None, ...]:
+        items: tuple[AnimeRow, ...] = self._view.items
+        if self._screen in {_Screen.TITLES, _Screen.SEASON, _Screen.ENTRIES}:
+            return tuple(int(item.key) if item.key.isdecimal() else None for item in items)
+        if self._screen is not _Screen.EPISODES:
+            return ()
+        opened: object = (
+            self._entry.anilist_id if self._entry is not None else (self._subscription or {}).get("anilist_id")
+        )
+        return (opened if isinstance(opened, int) else None,) * len(items)
 
     def highlighted(self) -> int | None:
         """Return the row the last frame centered the cover slot on, None when it centered on the whole list."""
@@ -1082,9 +1200,10 @@ class AnimeController:
         """Delegate text selection and row clicks to the shared Anime panel and name what the click asks for."""
         with self._lock:
             self._sync_view()
+            painted: str = self._view.notice
             click: Click = self._panel.mouse(event)
-            self._notice = self._view.notice
-            self._notice_kind = self._view.notice_kind
+            if self._view.notice != painted:
+                self._notice, self._notice_kind = self._view.notice, self._view.notice_kind
             if self._details_open:
                 return click
             if click.kind is ClickKind.TOGGLE and self._range_input is not None:
@@ -1124,6 +1243,9 @@ class AnimeController:
         if self._screen is _Screen.TITLES:
             self._highlighted = self._view.cursor
             return
+        if self._screen is _Screen.SEASON:
+            self._season.point(self._view.cursor)
+            return
         if self._screen is _Screen.CANDIDATES and self._view.cursor != self._positions.get(self._screen, 0):
             self._release_moved = True
         if self._screen is _Screen.DRAFT and self._view.items:
@@ -1147,14 +1269,17 @@ class AnimeController:
             self._start_draft()
         elif self._screen is _Screen.TITLES:
             self._handle_titles(key)
+        elif self._screen is _Screen.SEASON:
+            self._handle_season(key)
         else:
             self._handle_episode_screen(key)
         self._sync_view()
 
-    def _sync_view(self) -> None:
+    def _sync_view(self) -> None:  # noqa: PLR0915 - one line for each piece of the shown state
         screens: dict[_Screen, AnimeScreen] = {
             _Screen.QUERY: AnimeScreen.QUERY,
             _Screen.TITLES: AnimeScreen.TITLES,
+            _Screen.SEASON: AnimeScreen.SEASON if self._season.shown else AnimeScreen.DETAILS,
             _Screen.ENTRIES: AnimeScreen.ENTRIES,
             _Screen.EPISODES: AnimeScreen.EPISODES,
             _Screen.FILES: AnimeScreen.FILES,
@@ -1182,6 +1307,7 @@ class AnimeController:
         self._view.status_kind = NoticeKind.WARNING
         self._view.busy = self._busy if self._screen is _Screen.BUSY else ""
         self._view.items = self._display_rows()
+        self._sync_season()
         self._view.cursor = min(self._view.cursor, max(len(self._view.items) - 1, 0))
         if screen is AnimeScreen.EPISODES:
             self._view.selected = {str(number) for number in self._episode_marks}
@@ -1201,6 +1327,7 @@ class AnimeController:
         ):
             self._view.searching.add("pending")
         self._view.controls = footer_segments(self._screen_actions(), more=self._screen not in _NO_HELP)
+        self._view.other_controls = self._longest_controls()
         self._view.bluray = self._bluray
         if self._screen is _Screen.PROBLEM:
             self._view.notice_kind = NoticeKind.WARNING
@@ -1225,13 +1352,31 @@ class AnimeController:
                 (
                     *self._subscription_facts(),
                     item.copy_text if item else "Anime",
-                    item.detail if item else "",
+                    item.detail if item and item.detail != item.title else "",
                     *help_lines(actions.listed, self._columns - 4, descriptions=actions.descriptions),
                 ),
                 self._columns - 4,
             )
             self._view.cursor = min(previous_cursor, max(len(self._view.items) - 1, 0))
-            self._view.controls = footer_segments(ScreenActions(_COPY), more=False)
+            self._view.controls, self._view.other_controls = footer_segments(ScreenActions(_COPY), more=False), ()
+
+    def _longest_controls(self) -> tuple[tuple[str, ...], ...]:
+        if self._view.screen is not AnimeScreen.SEASON:
+            return ()
+        return (footer_segments(longest_actions(listed=self._known_list() is not None)),)
+
+    def _sync_season(self) -> None:
+        shown: bool = self._screen is _Screen.SEASON and not self._details_open
+        self._view.heading = self._season.heading() if shown else None
+        self._view.subheading = self._season.subheading(self._columns) if shown else None
+        self._view.widths = self._season.widths() if shown else ()
+        if self._screen is not _Screen.SEASON:
+            return
+        self._view.cursor = self._season.cursor
+        if shown:
+            self._view.offset = self._offsets.get(_Screen.SEASON, 0)
+        if self._season.shown:
+            self._view.notice = self._notice or self._season.status()
 
     def _saved_note(self) -> str:
         if self._screen is _Screen.TITLES:
@@ -1252,7 +1397,15 @@ class AnimeController:
     def _base_actions(self) -> ScreenActions:  # noqa: PLR0911
         screen: _Screen = self._screen
         if screen is _Screen.QUERY:
-            return ScreenActions((("Enter", "szukaj"),))
+            return ScreenActions((("Enter", "szukaj"), *((("↓", "sezon"),) if self._offers_season() else ())))
+        if screen is _Screen.SEASON:
+            title: SeasonTitle | None = self._season.chosen()
+            return season_actions(
+                title,
+                listed=self._known_list() is not None,
+                subscribed=title is not None and title.candidate.anilist_id in self._subscribed,
+                failed=self._season.failed,
+            )
         if screen is _Screen.BUSY:
             return ScreenActions(more=() if self._busy_return is _Screen.QUERY else _COPY)
         if screen is _Screen.PROBLEM:
@@ -1362,6 +1515,9 @@ class AnimeController:
     def _display_rows(self) -> tuple[AnimeRow, ...]:  # noqa: PLR0911
         if self._screen is _Screen.TITLES:
             return title_rows(self._candidates, self._known_list())
+        if self._screen is _Screen.SEASON:
+            season: tuple[AnimeRow, ...] = self._season.rows(self._known_list(), frozenset(self._subscribed))
+            return season or (AnimeRow(EMPTY_KEY, self._season.empty(), navigable=False),)
         if self._screen is _Screen.ENTRIES:
             return entry_rows(self._franchise.entries, self._known_list()) if self._franchise else ()
         if self._screen is _Screen.EPISODES:
@@ -1478,12 +1634,21 @@ class AnimeController:
             return self._input_focused
 
     @property
+    def takes_arrows(self) -> bool:
+        """Whether the side arrows move a text cursor or the season instead of switching the panel tab."""
+        with self._lock:
+            return self._input_focused or self._screen is _Screen.SEASON
+
+    @property
     def accepts_text(self) -> bool:
         """Whether a printable key is typed into a field instead of acting."""
         with self._lock:
             return self._input_focused or self._screen is _Screen.QUERY
 
-    def _handle_input(self, key: str) -> bool:
+    def _handle_input(self, key: str) -> bool:  # noqa: PLR0911
+        if key == "down" and self._offers_season():
+            self._open_season()
+            return True
         editor: TextInput | None = None
         if self._screen is _Screen.QUERY:
             editor = self._query_input
@@ -1549,6 +1714,29 @@ class AnimeController:
             self._screen = _Screen.QUERY
             self._input_focused = True
 
+    def _handle_season(self, key: str) -> None:
+        if key in {"escape", "interrupt"}:
+            self._screen = _Screen.QUERY
+        elif key == "enter":
+            self._open_season_title()
+
+    def _open_season_title(self) -> None:
+        title: SeasonTitle | None = self._season.chosen()
+        if title is None:
+            return
+        if title.candidate.status is TitleStatus.NOT_YET_RELEASED:
+            self._notice = _ANNOUNCED
+            return
+        self._episode_marks.clear()
+        self._positions[_Screen.EPISODES] = 0
+        self._offsets[_Screen.EPISODES] = 0
+        self._from_season = True
+        generation: int = self._start_work("Wczytuję odcinki…", _Screen.SEASON)
+        self._spawn(
+            partial(self._load_entry, back=_Screen.SEASON),
+            (title.candidate.anilist_id, {}, generation, self._work_cancel),
+        )
+
     def _handle_busy(self, key: str) -> AnimeResult:
         if key not in {"escape", "interrupt"}:
             return AnimeResult.CONTINUE
@@ -1580,6 +1768,7 @@ class AnimeController:
         if key in {"escape", "interrupt"}:
             if self._problem_return in {
                 _Screen.TITLES,
+                _Screen.SEASON,
                 _Screen.ENTRIES,
                 _Screen.EPISODES,
                 _Screen.FILES,
@@ -1658,7 +1847,9 @@ class AnimeController:
             self._screen = _Screen.EPISODES
         elif self._screen is _Screen.EPISODES:
             self._generation += 1
-            if not self._entries_skipped:
+            if self._from_season:
+                self._screen = _Screen.SEASON
+            elif not self._entries_skipped:
                 self._screen = _Screen.ENTRIES
             else:
                 self._screen = _Screen.TITLES if self._titles_shown else _Screen.QUERY
@@ -1994,6 +2185,7 @@ class AnimeController:
                     return
                 self._entries_skipped = False
                 back: _Screen = _Screen.QUERY if self._from_list == entry.anilist_id else _Screen.ENTRIES
+                back = _Screen.SEASON if self._from_season else back
             self._catalog_failure(generation, problem, back, "anizip")
             return
         states: dict[EpisodeKey, EpisodeStatus] = self._read_episode_states(listing)
@@ -2413,6 +2605,10 @@ class AnimeController:
         self._work_sending = sending
         self._work_cancel = EventCancellationToken()
         return self._generation
+
+    @staticmethod
+    def _run_aside(job: Callable[[], None]) -> None:
+        threading.Thread(target=job, name=_WORKER_NAME, daemon=True).start()
 
     def _spawn(self, target: Callable[..., None], arguments: tuple[object, ...]) -> None:
         worker = threading.Thread(target=target, args=arguments, name=_WORKER_NAME, daemon=True)

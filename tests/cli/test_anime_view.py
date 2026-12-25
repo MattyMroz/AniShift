@@ -78,6 +78,14 @@ def test_selection_and_results_preserve_row_positions_and_footer(width: int) -> 
     assert len(selected) == len(before) == 24
 
 
+@pytest.mark.parametrize("screen", [AnimeScreen.ENTRIES, AnimeScreen.SUBSCRIPTIONS, AnimeScreen.LIBRARY])
+def test_a_title_cut_by_the_blank_after_its_star_stands_whole_under_the_table(screen: AnimeScreen) -> None:
+    for length in range(20, 60):
+        title: str = "Magical★" + "x" * length + "END"
+        frame: AnimeFrame = render_anime(AnimeSnapshot(screen, "", items=(AnimeRow("1", title),)), 80, 24, 0)
+        assert "END" in frame.text.plain, length
+
+
 def test_space_all_range_and_batch_download_use_exact_keys() -> None:
     view: AnimePanel
     action: Mock
@@ -857,6 +865,12 @@ def test_selection_summary_joins_consecutive_numbers_into_ranges() -> None:
 @pytest.mark.parametrize("width", [13, 14])
 def test_a_notice_wrapped_at_a_separator_neither_starts_nor_ends_a_row_with_it(width: int) -> None:
     assert notice_lines("odcinki 1/12 · gotowe 0", width) == ["odcinki 1/12", "gotowe 0"]
+
+
+def test_a_cut_notice_keeps_the_spaces_that_never_break() -> None:
+    lines: list[str] = notice_lines("alpha beta Slice\u00a0of\u00a0Life gamma delta", 14)
+
+    assert lines == ["alpha beta", "Slice of Life…"]
 
 
 def test_a_notice_longer_than_two_rows_joins_its_tail_with_single_spaces() -> None:

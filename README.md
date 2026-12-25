@@ -74,6 +74,17 @@ wait for Polish subtitles (2 hours by default, configurable in Ustawienia › Po
 before taking the best other release; a manual **D** downloads at once. Each source can be
 switched off in the same place.
 
+**↓** in the empty search field opens the season view: every anime of one season from AniList, with its cover. It
+starts with the running season, or with the next one in the three weeks before it begins. There:
+
+- **←→**, or a click on a season name, moves to the previous or the next season;
+- **T** opens the trailer from YouTube in your browser;
+- **S** subscribes to the title, **N** opens its MyAnimeList form and **Enter** its episodes; **Esc** comes back to the
+  same title;
+- **F** switches between TV, every format and films, **G** the order: popularity, start date or title;
+- **R** asks AniList again; otherwise the panel asks for one season at most once an hour;
+- **Esc** returns to the search field, and **/** lets you type there at once.
+
 Downloads go through AniShift's own verified qBittorrent in `external/bin/qbittorrent/`.
 Its profile, credentials and history live in `config/qbittorrent/`, separate from your
 personal installation, and it picks its own free Web UI port. Downloads run concurrently;

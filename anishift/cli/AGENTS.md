@@ -74,9 +74,25 @@ Jedyna granica procesu: Typer entry point `anishift`. Bez subkomendy uruchamia I
   - Testy przejść między zakładkami: `test_interactive_mal_list_links.py`.
   - Opisy klawiszy Listy leżą w `mal_list_view.WORDS` (`ScreenActions.descriptions`), bo te same klawisze znaczą
     co innego w innych zakładkach.
-- `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` → `anime_rows`/`anime_releases`
+- `interactive/anime.py` — `AnimeController` (stan, klawisze, mysz, workery); importy `anime` →
+  `anime_season` → `anime_season_view` → `anime_rows`/`anime_releases`
   → `anime_texts`, który importuje tylko liść `state_texts` (słownik stanów, `refusal_text`). Render w `interactive/anime_view.py`;
   `AnimePanel` posiada zaznaczenie, kopiowanie i wiersze.
+- `interactive/anime_season.py` — widok sezonu w zakładce Anime (`SeasonView`: sezon, format, kolejność, kursor i odczyty;
+  `SeasonCovers`: okładki), a słowa, wiersze i stopka w czystym `anime_season_view.py`. `anime.py` ma tylko przejścia
+  (`_Screen.SEASON`, `_season_key`, `_from_season`), tabela to `AnimeScreen.SEASON` w `anime_view._spec`.
+  - Odpowiedź trafia do swojego sezonu (`_Reading`), a widok pokazuje tylko wybrany, więc spóźniony odczyt niczego nie
+    podmieni. Odczyt idzie własnym połączeniem, bo `cancel()` przerywa odczyty wspólnego. Panel pamięta odpowiedź godzinę,
+    także nieudaną, bo rezydent trzyma tylko 4 sezony; `R` pyta zawsze. Po `←→` odczyt czeka `_SETTLE_S`, żeby
+    przytrzymana strzałka nie zużyła limitu AniList na sezony, które tylko mija.
+  - `←→` zmienia tu sezon, a nie zakładkę (`AnimeController.takes_arrows`); pomoc `?` zdejmuje wtedy strzałki z `Tab zakładki`.
+  - Wiersze i szerokości (`SeasonView.rows`, `widths`) buduje się raz na odpowiedź, listę MAL i subskrypcje, dla całego
+    sezonu, więc filtr nie rusza kolumn, a ruch kursora nie przelicza tytułów.
+  - Okładki sezonu pobiera panel (`CoverFetcher` z `mal_list.py`) do `config/season-covers/`, bo z `config/covers/` rezydent
+    usuwa każdą okładkę spoza swoich tytułów. Odcinki otwarte z sezonu biorą okładkę stamtąd (`season_covers`).
+  - Po końcu rezydenta (`end`) widok o nic nie pyta, bo nowe połączenie uruchomiłoby następnego.
+  - Przeglądarkę otwiera tylko `watch_trailer` (klawisz `T`), wymienialnym `open_browser`; test podstawia własne.
+  - Testy: `test_interactive_anime_season.py`.
 - Słowo i styl każdego stanu (odcinek, pobranie, wiersz Przetwarzania, automat) daje jeden słownik
   `state_texts.STATES` przez `state_word`/`state_style`; nie wpisuj słowa stanu literałem. Stan odcinka z owner
   (`state`, `reason`) tłumaczy jedno `anime_texts.episode_state`, wspólne dla widoku odcinków i listy Subskrypcji.

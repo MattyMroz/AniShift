@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -26,17 +26,20 @@ from anishift.application import (
 from anishift.cli.interactive.actions import PANEL_ACTIONS, Action, ScreenActions, footer_segments
 from anishift.cli.interactive.anime_state import AnimeRow, AnimeScreen, AnimeSnapshot
 from anishift.cli.interactive.anime_view import (
+    EMPTY_KEY,
     NO_BREAK,
     AnimeFrame,
+    cover_room,
     fit,
     highlighted_row,
     notice_lines,
     render_anime,
     shown_rows,
+    spaced_symbols,
 )
 from anishift.cli.interactive.menu import pack_keys
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR
-from anishift.cli.interactive.pointer import Click, ClickKind, mark_inert, mark_target
+from anishift.cli.interactive.pointer import Click, ClickKind, mark_target
 from anishift.cli.interactive.state_texts import date_time, safe_text
 from anishift.text.plural import plural
 
@@ -46,6 +49,8 @@ __all__ = [
     "LOGIN_PATH",
     "MINUS",
     "NO_VALUE",
+    "SEASONS",
+    "TITLE_CAP",
     "WORDS",
     "KindWords",
     "ListFilter",
@@ -54,6 +59,7 @@ __all__ = [
     "ListPainted",
     "column_widths",
     "found_actions",
+    "genres_text",
     "list_actions",
     "progress_text",
     "render_list",
@@ -75,7 +81,7 @@ _SORT_KEY: Final[str] = "text:t"
 KIND_KEY: Final[str] = "text:g"
 """Key that switches between anime and manga, sent too by a click on the kind that is not shown."""
 
-_TITLE_CAP: Final[int] = 48
+TITLE_CAP: Final[int] = 48
 """Widest title cell of the table, so one very long title does not stretch every row."""
 
 _NAMES_KEPT: Final[int] = 8192
@@ -87,7 +93,7 @@ _STATE_KEPT: Final[int] = 2
 NO_VALUE: Final[str] = "–"
 """Shown for a value MyAnimeList does not have."""
 
-_SEASONS: Final[Mapping[str, str]] = MappingProxyType(
+SEASONS: Final[Mapping[str, str]] = MappingProxyType(
     {"winter": "Zima", "spring": "Wiosna", "summer": "Lato", "fall": "Jesień"}
 )
 """Polish names of the MAL seasons."""
@@ -132,6 +138,7 @@ _GENRE_ICONS: Final[Mapping[str, str]] = MappingProxyType(
         "Sports": "🏀",
         "Supernatural": "👻",
         "Suspense": "⏳",
+        "Thriller": "⏳",
         "Adult Cast": "🍷",
         "Anthropomorphic": "🦊",
         "CGDCT": "👧",
@@ -192,7 +199,7 @@ _GENRE_ICONS: Final[Mapping[str, str]] = MappingProxyType(
         "Shounen": "👊",
     }
 )
-"""Icon of every MAL genre as in the owner's MyAnimeList skin, then of every theme and demographic."""
+"""Icon of every MAL genre as in the owner's MyAnimeList skin, with its AniList name, then of the other tags."""
 
 _OTHER_GENRE_ICON: Final[str] = "🏷️"
 """Icon of a genre that MAL adds later, the tag which the skin gives to one without its own icon."""
@@ -304,7 +311,7 @@ class ListModel:
     empty: str = ""
     message: str = ""
     state: tuple[str, ...] = ()
-    cover: tuple[int, int] | None = None
+    covers: tuple[tuple[int, int], ...] = ()
     stored: frozenset[int] = frozenset()
     marked: frozenset[int] = frozenset()
     found: str | None = None
@@ -319,6 +326,7 @@ class ListPainted:
     offset: int
     visible: int
     cover_id: int | None
+    cover_rows: int = 0
 
 
 # ── Words ─────────────────────────────────────────────────────────────────────
@@ -430,7 +438,7 @@ def shown_name(title: MalTitle) -> str:
 
 @lru_cache(maxsize=_NAMES_KEPT)
 def _name_cell(name: str) -> str:
-    return fit(safe_text(name), _TITLE_CAP)
+    return fit(spaced_symbols(safe_text(name)), TITLE_CAP)
 
 
 def _mean(title: MalTitle) -> str:
@@ -461,7 +469,7 @@ def score_text(listed: MalListed | None) -> str:
 def _season(title: MalTitle) -> str:
     if title.season is None:
         return NO_VALUE
-    return f"{_SEASONS.get(title.season.name, title.season.name.title())} {title.season.year}"
+    return f"{SEASONS.get(title.season.name, title.season.name.title())} {title.season.year}"
 
 
 def _start(title: MalTitle) -> str:
@@ -474,8 +482,9 @@ def _type(title: MalTitle) -> str:
     return _TYPES.get(title.media_type, title.media_type.replace("_", " ").title())
 
 
-def _genres(title: MalTitle) -> str:
-    labels: list[str] = [f"{_GENRE_ICONS.get(genre, _OTHER_GENRE_ICON)} {safe_text(genre)}" for genre in title.genres]
+def genres_text(genres: Iterable[str]) -> str:
+    """Return every genre with its icon, each label kept on one line."""
+    labels: list[str] = [f"{_GENRE_ICONS.get(genre, _OTHER_GENRE_ICON)} {safe_text(genre)}" for genre in genres]
     return " · ".join(label.replace(" ", NO_BREAK) for label in labels)
 
 
@@ -530,9 +539,9 @@ def _anime_row(row: ListRow) -> AnimeRow:
         kind=kind,
         status=_status(row),
         eligible=row.listed is not None,
-        detail=safe_text(shown_name(title)),
-        original="" if shown_name(title) == title.name else safe_text(title.name),
-        note=" · ".join(part for part in (_released(title), _genres(title)) if part),
+        detail=spaced_symbols(safe_text(shown_name(title))),
+        original="" if shown_name(title) == title.name else spaced_symbols(safe_text(title.name)),
+        note=" · ".join(part for part in (_released(title), genres_text(title.genres)) if part),
     )
 
 
@@ -694,11 +703,13 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     total: int = len(model.entries)
     table: AnimeScreen = _TABLES[model.kind, model.found is not None]
     heading, subheading = _headings(model, width)
+    kinds: dict[bool, ListRow] = {} if model.found is None else {row.listed is None: row for row in model.entries}
     probe: AnimeSnapshot = AnimeSnapshot(
         table if total else AnimeScreen.DETAILS,
         "",
         selected=frozenset(map(str, model.marked)),
         controls=footer_segments(model.actions),
+        other_controls=tuple(footer_segments(found_actions(model.kind, row)) for row in kinds.values()),
         heading=heading,
         subheading=subheading,
         notice=_notice(model.message, model.state, width),
@@ -709,37 +720,37 @@ def render_list(model: ListModel, columns: int, rows: int, now: float) -> ListPa
     )
     fill: bool = max(total, 1) > shown_rows(probe, columns, rows)
     if not total:
-        empty: AnimeRow = AnimeRow("empty", model.empty, navigable=False)
+        empty: AnimeRow = AnimeRow(EMPTY_KEY, model.empty, navigable=False)
         blank: AnimeFrame = render_anime(replace(probe, items=(empty,), fill=fill), columns, rows, now)
-        lines: list[Text] = list(blank.text.split("\n"))
-        if blank.visible:
-            lines[blank.first_row] = mark_inert(Text(lines[blank.first_row].plain, style="gray"))
-        return ListPainted(Text("\n").join(lines), model.offset, 0, None)
+        return ListPainted(blank.text, model.offset, 0, None)
     visible: int = max(shown_rows(replace(probe, fill=fill), columns, rows), 1)
     offset: int = min(model.offset, max(total - visible, 0))
     cursor: int = min(model.cursor, total - 1)
     if model.follow:
         offset = max(min(offset, cursor), cursor - visible + 1)
     window: Sequence[ListRow] = model.entries[offset : offset + visible]
-    covers: tuple[int | None, ...] = tuple(
+    pictures: tuple[int | None, ...] = tuple(
         row.title.mal_id if row.title.mal_id in model.stored else None for row in window
     )
-    highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), covers)
-    frame: AnimeFrame = render_anime(
-        replace(
-            probe,
-            items=tuple(map(_anime_row, window)),
-            cursor=cursor - offset,
-            described=_anime_row(model.entries[cursor]),
-            fill=fill,
-            cover=model.cover,
-            highlight=highlight,
-        ),
-        columns,
-        rows,
-        now,
+    highlight: int | None = highlighted_row(model.hovered, cursor - offset, range(len(window)), pictures)
+    room: int = cover_room(replace(probe, fill=fill), columns, rows)
+    snapshot: AnimeSnapshot = replace(
+        probe,
+        items=tuple(map(_anime_row, window)),
+        cursor=cursor - offset,
+        described=_anime_row(model.entries[cursor]),
+        fill=fill,
+        highlight=highlight,
     )
+    boxes: list[tuple[int, int]] = [box for box in model.covers if box[1] <= room]
+    frame: AnimeFrame = render_anime(replace(snapshot, cover=next(iter(boxes), None)), columns, rows, now)
+    for box in boxes[1:]:
+        if NATIVE_IMAGE_ANCHOR in frame.text.plain:
+            break
+        frame = render_anime(replace(snapshot, cover=box), columns, rows, now)
+        boxes[0] = box
+    cover_rows: int = boxes[0][1] if boxes and NATIVE_IMAGE_ANCHOR in frame.text.plain else 0
     followed: int = offset if highlight is None else min(max(offset + highlight, 0), total - 1)
     mal_id: int = model.entries[followed].title.mal_id
-    shown: bool = NATIVE_IMAGE_ANCHOR in frame.text.plain and mal_id in model.stored
-    return ListPainted(frame.text, offset, visible, mal_id if shown else None)
+    shown: bool = cover_rows > 0 and mal_id in model.stored
+    return ListPainted(frame.text, offset, visible, mal_id if shown else None, cover_rows)

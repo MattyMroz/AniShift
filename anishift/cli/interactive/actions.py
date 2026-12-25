@@ -28,6 +28,9 @@ EVERYWHERE: Final[tuple[Action, ...]] = (
 )
 """Keys working on every panel screen, listed at the end of each help."""
 
+ARROWS: Final[str] = "←→"
+"""Label of the side arrows, which a screen with its own use for them takes from the panel tabs."""
+
 MORE: Final[str] = "? klawisze"
 """Footer hint opening the help of the current screen."""
 
@@ -79,7 +82,11 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("/", "szukaj"): "Otwiera wyszukiwarkę",
     ("F", "folder"): "Pokazuje plik w Eksploratorze",
     ("F", "filtr"): "Pokazuje następny status listy z liczbą wpisów",
+    ("F", "formaty"): "Przełącza TV i krótkie TV, wszystkie formaty i same filmy",
     ("T", "sortowanie"): "Zmienia kolejność listy",
+    ("G", "sortowanie"): "Zmienia kolejność: popularność, data startu, tytuł",
+    ("T", "zwiastun"): "Otwiera zwiastun z YouTube w przeglądarce",
+    (ARROWS, "sezon"): "Pokazuje poprzedni albo następny sezon",
     ("R", "odśwież"): "Czyta listę z MyAnimeList od nowa",
     ("I", "wydania"): "Pokazuje wydania wybranego odcinka",
     ("N", "na listę"): "Otwiera status, ocenę i odcinki tytułu na liście MyAnimeList; tytuł spoza niej dodaje",
@@ -90,6 +97,7 @@ _DESCRIPTIONS: Final[dict[Action, str]] = {
     ("C", "kopiuj"): "Kopiuje tekst wybranego wiersza",
     ("↑↓", "wybierz"): "Przesuwa kursor po liście",
     ("←→ Tab", "zakładki"): "Przełącza zakładki panelu",
+    ("Tab", "zakładki"): "Przełącza zakładki panelu",
     ("O", "automat"): "Włącza albo wyłącza cały automat",
     ("K", "okładki"): "Pokazuje albo chowa okładki we wszystkich widokach",
     ("L", "log"): "Pokazuje na żywo ostatnie wpisy logu AniShift",
@@ -141,7 +149,11 @@ def help_lines(
 ) -> tuple[str, ...]:
     """List the actions of this screen and of every screen as a table of key, action and what it does."""
     described: dict[Action, str] = {**_DESCRIPTIONS, **descriptions}
-    sections: tuple[tuple[str, Sequence[Action]], ...] = (("Ten ekran", actions), ("Wszędzie", EVERYWHERE))
+    taken: bool = any(key == ARROWS for key, _label in actions)
+    everywhere: tuple[Action, ...] = tuple(
+        (key.removeprefix(f"{ARROWS} ") if taken else key, label) for key, label in EVERYWHERE
+    )
+    sections: tuple[tuple[str, Sequence[Action]], ...] = (("Ten ekran", actions), ("Wszędzie", everywhere))
     keys: int = max(cell_len(key) for _title, rows in sections for key, _label in rows)
     labels: int = max(cell_len(label) for _title, rows in sections for _key, label in rows)
     lines: list[str] = list(intro)

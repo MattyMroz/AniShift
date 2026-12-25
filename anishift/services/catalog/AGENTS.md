@@ -13,7 +13,8 @@ statusu na polski; te decyzje należą do warstwy aplikacyjnej.
   (only `https://s4.anilist.co`, no redirects, at most `MAX_COVER_BYTES`)
 - `season.py` — `read_season` behind `AniListCatalog.season_titles`: every non-adult anime of one `BroadcastSeason` as
   `SeasonTitle`, fifty per page, at most `MAX_SEASON_PAGES`. A failed or malformed page fails the whole season, so a
-  part never passes for all of it; `AcquisitionService.season_titles` keeps seasons in memory only, never on disk
+  part never passes for all of it; `AcquisitionService.season_titles` keeps seasons in memory only, never on disk.
+  `start_month` keeps the month of a start whose day AniList does not know yet, because `candidate.start` is then `None`
 - `saved.py` trzyma ostatnie surowe odpowiedzi AniList, a `outage.py` (`SavedAniListCatalog`) używa ich tylko po nieudanym
   żądaniu i przez `OUTAGE_PAUSE_S` po nim; kopię czyta ten sam parser co odpowiedź na żywo, a wynik z kopii ma `as_of`
 - `covers.py` — `store_cover` (Pillow verify, RGB JPEG, temporary file and replace), `stored_covers` and `prune_covers`;

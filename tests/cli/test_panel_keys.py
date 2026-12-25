@@ -28,6 +28,7 @@ from anishift.application import (
     HistoryEvent,
     HistoryKind,
     ListedEpisode,
+    SeasonTitle,
     TitleCandidate,
     TitleStatus,
 )
@@ -264,6 +265,32 @@ def _titles(monkeypatch: pytest.MonkeyPatch) -> _Probe:
     owner.titles = (episodes._title(), other)
     probe: _Probe = _anime_probe(monkeypatch, owner, "text:/", "text:slime", "enter")
     assert probe.anime._screen is _Screen.TITLES
+    return probe
+
+
+def _season(monkeypatch: pytest.MonkeyPatch) -> _Probe:
+    owner: episodes._ChoiceOwner = episodes._ChoiceOwner()
+    title: SeasonTitle = SeasonTitle(
+        replace(episodes._title(), status=TitleStatus.RELEASING), (), (), None, "dQw4w9WgXcQ"
+    )
+
+    def season_titles(*_: object, refresh: bool) -> tuple[SeasonTitle, ...]:
+        owner.calls.append(("season", int(refresh)))
+        return (title,)
+
+    monkeypatch.setattr(owner, "season_titles", season_titles, raising=False)
+    monkeypatch.setattr(owner, "new_session", lambda: owner, raising=False)
+    monkeypatch.setattr(owner, "close", lambda: None, raising=False)
+    probe: _Probe = _listed_results(monkeypatch, _anime_probe(monkeypatch, owner))
+    probe.anime._season._run = lambda job: job()
+
+    def open_browser(address: str) -> bool:
+        probe.work.append(address)
+        return True
+
+    probe.anime._season._open_browser = open_browser
+    probe.panel.handle_key("down")
+    assert probe.anime._screen is _Screen.SEASON
     return probe
 
 
@@ -567,6 +594,7 @@ def _library_empty(monkeypatch: pytest.MonkeyPatch) -> _Probe:
 _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
     "query": _query,
     "titles": _titles,
+    "season": _season,
     "entries": _entries,
     "titles_listed": _titles_listed,
     "entries_listed": _entries_listed,
@@ -604,6 +632,18 @@ _FIXTURES: Final[dict[str, Callable[[pytest.MonkeyPatch], _Probe]]] = {
 
 _ACTIONS: Final[dict[str, tuple[Action, ...]]] = {
     "titles": (("Enter", "wybierz"), *_LISTED),
+    "season": (
+        ("Enter", "odcinki"),
+        ("T", "zwiastun"),
+        ("S", "subskrybuj"),
+        ("N", "na listę"),
+        ("←→", "sezon"),
+        ("F", "formaty"),
+        ("G", "sortowanie"),
+        ("R", "odśwież"),
+        ("Ctrl+Z", "cofnij"),
+        *_LISTED,
+    ),
     "entries": (("Enter", "odcinki"), *_LISTED),
     "titles_listed": (("Enter", "wybierz"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
     "entries_listed": (("Enter", "odcinki"), ("N", "na listę"), ("Ctrl+Z", "cofnij"), *_LISTED),
@@ -732,7 +772,7 @@ _APPLIES: Final[dict[tuple[str, str], str]] = {
 }
 
 _FOOTERS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
-    "query": ("Enter szukaj · Esc wróć", ()),
+    "query": ("Enter szukaj · ↓ sezon · Esc wróć", ()),
     "titles": ("Enter wybierz · ? klawisze · Esc wróć", ()),
     "entries": ("Enter odcinki · ? klawisze · Esc wróć", ()),
     "titles_listed": ("Enter wybierz · N na listę · ? klawisze · Esc wróć", ()),
@@ -778,6 +818,7 @@ _HELP_SCREENS: Final[tuple[str, ...]] = (
 
 _DETAIL_SCREENS: Final[tuple[str, ...]] = (
     "titles",
+    "season",
     "entries",
     "episodes",
     "candidates",
@@ -845,6 +886,9 @@ def _state(probe: _Probe) -> tuple[object, ...]:
             anime._pending_batch is not None,
             frozenset(anime._sending),
             anime._bluray,
+            anime._season.season,
+            anime._season.format,
+            anime._season.order,
         )
     )
     return (
