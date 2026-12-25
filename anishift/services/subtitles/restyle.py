@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DialogueFont",
     "clone_source",
+    "drop_dialogue_colors",
     "restyle_dialogue",
     "restyle_signs",
     "with_family",
@@ -76,6 +77,9 @@ _RE_CLONE: Final[re.Pattern[str]] = re.compile(rf"(?P<source>.+) \({_CLONE_LABEL
 
 _RE_NAMED_RESET: Final[re.Pattern[str]] = re.compile(r"\\r([^\\}]+)")
 """ASS ``\\r<style>`` reset naming the style it restores, inside one override block."""
+
+_RE_COLOR: Final[re.Pattern[str]] = re.compile(r"\\(?:[1-4]c|c(?!lip))[^\\})]*")
+"""ASS color override of a text, its border or its shadow, inside one override block."""
 
 _RE_FONT_NAME: Final[re.Pattern[str]] = re.compile(r"\\fn([^\\}]*)")
 """ASS ``\\fn<name>`` font override; an empty name restores the style font."""
@@ -126,12 +130,19 @@ def restyle_dialogue(subs: SSAFile, decisions: Sequence[Decision], font: Dialogu
     clones: dict[str, str] = _clone_names(subs, spoken)
     if not clones:
         return subs
-    main: SSAStyle = subs.styles[spoken.most_common(1)[0][0]]
     out: SSAFile = copy(subs)
-    out.styles = _with_clones(subs.styles, clones, font, main, RenderProfile.from_subs(subs, None))
+    out.styles = _with_clones(subs.styles, clones, font, RenderProfile.from_subs(subs, None))
     out.events = _restyled_events(subs.events, decisions, clones)
     report.restyled_styles += len(clones)
     return out
+
+
+def drop_dialogue_colors(events: Sequence[SSAEvent], decisions: Sequence[Decision]) -> list[SSAEvent]:
+    """Return the events without color tags in the spoken lines, so all dialogue has the color of its style."""
+    remaining: Iterator[Decision] = iter(decisions)
+    return [
+        _uncolored(event) if event.type == "Dialogue" and next(remaining) == "spoken" else event for event in events
+    ]
 
 
 def restyle_signs(
@@ -261,24 +272,23 @@ def _with_clones(
     styles: Mapping[str, SSAStyle],
     clones: Mapping[str, str],
     font: DialogueFont,
-    main: SSAStyle,
     profile: RenderProfile,
 ) -> dict[str, SSAStyle]:
     result: dict[str, SSAStyle] = {}
     for name, style in styles.items():
         result[name] = style
         if name in clones:
-            result[clones[name]] = _mpv_look(_family_copy(style, font), main, profile)
+            result[clones[name]] = _mpv_look(_family_copy(style, font), profile)
     return result
 
 
-def _mpv_look(style: SSAStyle, main: SSAStyle, profile: RenderProfile) -> SSAStyle:
+def _mpv_look(style: SSAStyle, profile: RenderProfile) -> SSAStyle:
     script: float = profile.play_res_y / _MPV_HEIGHT
     edge: float = script if profile.scaled_border else _VIDEO_HEIGHT / _MPV_HEIGHT
     style.fontsize = round(_MPV_SIZE * script, 2)
-    style.primarycolor = _MPV_TEXT if style.primarycolor == main.primarycolor else style.primarycolor
-    style.outlinecolor = _MPV_EDGE if style.outlinecolor == main.outlinecolor else style.outlinecolor
-    style.backcolor = _MPV_SHADOW_COLOR if style.backcolor == main.backcolor else style.backcolor
+    style.primarycolor = _MPV_TEXT
+    style.outlinecolor = _MPV_EDGE
+    style.backcolor = _MPV_SHADOW_COLOR
     style.outline = round(_MPV_BORDER * edge, 2)
     style.shadow = round(_MPV_SHADOW * edge, 2)
     style.borderstyle = 1
@@ -317,6 +327,20 @@ def _moved(event: SSAEvent, clones: Mapping[str, str]) -> SSAEvent:
         lambda block: _RE_NAMED_RESET.sub(lambda reset: _reset_to(reset, clones), block.group()), event.text
     )
     return moved
+
+
+def _uncolored(event: SSAEvent) -> SSAEvent:
+    text: str = RE_TAG_BLOCK.sub(_without_colors, event.text)
+    if text == event.text:
+        return event
+    plain: SSAEvent = event.copy()
+    plain.text = text
+    return plain
+
+
+def _without_colors(block: re.Match[str]) -> str:
+    tags, colors = _RE_COLOR.subn("", block.group())
+    return "" if colors and tags == "{}" else tags
 
 
 def _reset_to(reset: re.Match[str], clones: Mapping[str, str]) -> str:

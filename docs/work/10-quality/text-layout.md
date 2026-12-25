@@ -285,7 +285,7 @@ Każdy przypadek ma **zbiór dopuszczalnych układów** i **zakazy**. Wynik rdze
 
 **Rozstrzygnięcia [A] po ankiecie** (zasada „jeden wiersz, dopóki nie dochodzi do krawędzi”; szerokość jednego wiersza w nawiasie): jeden wiersz — d01 (0,63), d02 (0,66), d03 (0,65), d04 (0,69), d05 (0,68), d07 (0,70), d19 (0,56), d20 (0,59), d21 (0,68), d22 (0,57), d23 (0,59), d27 (0,71), d28 (0,77; dopuszczalne też „Taki właśnie bezmiar geniuszu / kryje Kaguya Shinomiya!”), d30 (0,56). d09: dwa wiersze wychodzą poza pole (0,94), więc trzy wiersze „Oto przed wami uparty osobnik, / który do tej pory z uporem maniaka twierdził, / że smartfon nie jest mu do niczego potrzebny.”. Otwarte (do drugiej, krótkiej rundy ankiety, jeśli prototyp nie rozstrzygnie zgodnie z zasadami): d10, d17, d24 — trzy wiersze z dobrymi cięciami wobec dwóch szerokich ze słabszym cięciem.
 
-Wspólne dla wszystkich dialogów: tagi (kursywa, kolor) zostają na tych samych słowach co w źródle i nigdy w środku słowa (d15, d16, d27, d28 pokazują dziś kursywę w złym miejscu); żaden wiersz nie jest zawijany przez libass inaczej, niż zaplanował rdzeń.
+Wspólne dla wszystkich dialogów: tagi (kursywa, a bez ustawionej czcionki dialogów także kolor) zostają na tych samych słowach co w źródle i nigdy w środku słowa (d15, d16, d27, d28 pokazują dziś kursywę w złym miejscu); żaden wiersz nie jest zawijany przez libass inaczej, niż zaplanował rdzeń.
 
 ### 6.2 Napisy poboczne (zestaw trudny)
 
