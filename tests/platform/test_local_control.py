@@ -589,7 +589,10 @@ def test_a_client_that_leaves_before_the_key_exchange_keeps_the_server_serving(t
     assert answer == {"kind": "echo", "echo": "value"}
 
 
-def test_a_silent_client_is_dropped_after_the_handshake_deadline(tmp_path: Path) -> None:
+def test_a_silent_client_is_dropped_after_the_handshake_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(local_control, "HANDSHAKE_TIMEOUT_S", 2 * HANG_GUARD_S)
     state_dir: Path = _state_dir(tmp_path)
     server, endpoint, key = _serving(state_dir, handshake_timeout_s=_HANDSHAKE_S)
     silent: ChannelConnection = ipc.Client(endpoint)
@@ -611,7 +614,10 @@ def test_a_silent_client_is_dropped_after_the_handshake_deadline(tmp_path: Path)
     assert answer == {"kind": "echo", "echo": "value"}
 
 
-def test_a_peer_that_never_answers_the_challenge_refuses_the_client_in_time(tmp_path: Path) -> None:
+def test_a_peer_that_never_answers_the_challenge_refuses_the_client_in_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(local_control, "HANDSHAKE_TIMEOUT_S", 2 * HANG_GUARD_S)
     state_dir: Path = _state_dir(tmp_path)
     endpoint: str = control_endpoint(state_dir)
     key: bytes = ensure_authkey(state_dir)

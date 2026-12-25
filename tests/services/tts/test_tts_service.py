@@ -46,7 +46,7 @@ from anishift.services.tts import (
     VoiceInfo,
 )
 
-_HANG_GUARD_S: Final[float] = 60.0
+_HANG_GUARD_S: Final[float] = 25.0
 
 
 class _Validator:
@@ -189,8 +189,8 @@ def _config() -> TtsConfig:
         voice_id="fake-voice",
         max_concurrency=2,
         queue_capacity=4,
-        request_timeout_s=_HANG_GUARD_S,
-        shutdown_deadline_s=_HANG_GUARD_S,
+        request_timeout_s=2 * _HANG_GUARD_S,
+        shutdown_deadline_s=2 * _HANG_GUARD_S,
     )
 
 

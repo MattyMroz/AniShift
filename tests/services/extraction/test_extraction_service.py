@@ -223,6 +223,7 @@ def test_extract_tracks_cancel_terminates_process_during_blocked_stdout(
             result.append(exc)
 
     monkeypatch.setattr(service, "ensure_binary", lambda _: Path("mkvextract.exe"))
+    monkeypatch.setattr(service, "_SHUTDOWN_GRACE_SECONDS", 2 * HANG_GUARD_S)
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     started = threading.Event()
     worker = threading.Thread(target=run_extraction)

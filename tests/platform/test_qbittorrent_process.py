@@ -16,7 +16,7 @@ from typing import Final, cast
 
 import httpx
 import pytest
-from conftest import CLIENT_GUARD_S, hidden_window_options
+from conftest import BASE_PYTHON, CLIENT_GUARD_S, hidden_window_options
 from loguru import logger as loguru_logger
 
 from anishift.platform import qbittorrent_process as processes
@@ -378,8 +378,8 @@ def test_a_client_that_survives_termination_still_reports_the_failed_shutdown(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process termination")
 def test_termination_ends_only_a_process_whose_identity_is_still_owned() -> None:
-    process: subprocess.Popen[bytes] = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)"],
+    process: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603
+        [BASE_PYTHON, "-c", "import time; time.sleep(60)"],
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
