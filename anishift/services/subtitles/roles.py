@@ -136,23 +136,21 @@ _RE_DRESSED: Final[re.Pattern[str]] = re.compile(
 """Tag that places or animates a line or changes its font, size, colour, border, shadow, blur or transparency."""
 
 _RE_SIGN_ACTOR: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?:(?i:signs?|text|captions?|credits?|sfx|messages?)\b(?!\s*/|\s+[A-Z][a-z]|(?i:.*\boverlap))"
-    r"|(?i:.*\bsigns?|.*title(?:card)?|signtext|signsrtol|signl)\s*$)"
+    r"(?i:signs?|text|captions?|credits?|sfx|messages?)\b(?!\s*/|\s+[A-Z][a-z]|(?i:.*\boverlap))"
+    r"|(?i:.*\bsigns?|.*title(?:card)?|signtext|signsrtol|signl)$"
 )
 """Actor of a sign and its place or colour; ``text/Name``, ``Sign Holder`` and ``sign overlap`` mark speech."""
 
-_RE_BARE_SIGN_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*(?:signs?|text)\s*", re.I)
+_RE_BARE_SIGN_ACTOR: Final[re.Pattern[str]] = re.compile(r"signs?|text", re.I)
 """Sign actor without a description, which releases also leave on plain speech by mistake."""
 
-_RE_READER: Final[re.Pattern[str]] = re.compile(r"\s*\w+\s*[-(,;:]\s*(.+?)\s*\)?\s*")
+_RE_READER: Final[re.Pattern[str]] = re.compile(r"\w+\s*[-(,;:]\s*(.+?)\s*\)?")
 """Actor of one word and a description, which may be the name of the character reading the text."""
 
-_RE_SONG_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*(?:(?:NC)?(?:OP|ED) ?\d*|(?i:opening|ending|insert song))\s*")
+_RE_SONG_ACTOR: Final[re.Pattern[str]] = re.compile(r"(?:NC)?(?:OP|ED) ?\d*|(?i:opening|ending|insert song)")
 """Actor of an opening or ending line; ``Ed`` is the name of a character, so only capitals mark a song."""
 
-_RE_SINGER: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?:(?P<name>.+?)\s*[-(,;:/]\s*)?(?i:singing|(?P<song>song))\s*\)?\s*"
-)
+_RE_SINGER: Final[re.Pattern[str]] = re.compile(r"(?:(?P<name>.+?)\s*[-(,;:/]\s*)?(?i:singing|(?P<song>song))\s*\)?")
 """Actor of a line a character sings, such as ``Anna; Singing``; ``Song`` may also be a part of a name."""
 
 _RE_CREDIT: Final[re.Pattern[str]] = re.compile(
@@ -169,7 +167,7 @@ _RE_ADVERT: Final[re.Pattern[str]] = re.compile(r"https?://|\bdiscord\.gg/|:\s*w
 _RE_CREDIT_STYLE: Final[re.Pattern[str]] = re.compile(r"credit|\bstaff\b", re.I)
 """Name of a style kept for the authors of the subtitles."""
 
-_RE_CREDIT_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*credits?\s*", re.I)
+_RE_CREDIT_ACTOR: Final[re.Pattern[str]] = re.compile(r"credits?", re.I)
 """Actor of a line naming the authors of the subtitles."""
 
 
@@ -222,7 +220,7 @@ def line_roles(
 
 
 def _role(event: SSAEvent, file: _File) -> Role:
-    if _sung_by_character(event.name, file):
+    if _sung_by_character(_actor(event), file):
         return Role.SONG
     if not is_drawing(event.text) and _speech(event, file):
         return Role.SPEECH
@@ -239,12 +237,12 @@ def _shown_role(event: SSAEvent, file: _File) -> Role:
     text: str = visible_text(event.text)
     if sum(char.isalpha() for char in text) < _MIN_LETTERS or _RE_SOUND_EFFECT.fullmatch(text):
         return Role.SILENT
-    kept_for_credits: bool = bool(_RE_CREDIT_STYLE.search(event.style) or _RE_CREDIT_ACTOR.fullmatch(event.name))
+    kept_for_credits: bool = bool(_RE_CREDIT_STYLE.search(event.style) or _RE_CREDIT_ACTOR.fullmatch(_actor(event)))
     return Role.SILENT if kept_for_credits or _credit(event, file) else Role.SIGN
 
 
 def _speech(event: SSAEvent, file: _File) -> bool:
-    if _credit(event, file) or (_sign_actor(event.name, file) and not _plain_sentence(event, file)):
+    if _credit(event, file) or (_sign_actor(_actor(event), file) and not _plain_sentence(event, file)):
         return False
     if _dialogue_line(event, file):
         return not _vetoed(event, file) and not _caption(event, file)
@@ -256,7 +254,7 @@ def _speech_in_rare_style(event: SSAEvent, file: _File) -> bool:
         return False
     if _shown_role(event, file) is not Role.SIGN or _in_capitals(event):
         return False
-    return bool(_RE_SENTENCE.search(visible_text(event.text))) or event.name.strip() in file.speakers
+    return bool(_RE_SENTENCE.search(visible_text(event.text))) or _actor(event) in file.speakers
 
 
 # ── Lines ─────────────────────────────────────────────────────────────────────
@@ -268,7 +266,7 @@ def _dialogue_line(event: SSAEvent, file: _File) -> bool:
 
 
 def _plain_sentence(event: SSAEvent, file: _File) -> bool:
-    if event.style != file.main_style or not _RE_BARE_SIGN_ACTOR.fullmatch(event.name):
+    if event.style != file.main_style or not _RE_BARE_SIGN_ACTOR.fullmatch(_actor(event)):
         return False
     return not _dressed(event, file) and bool(_RE_SENTENCE.search(visible_text(event.text)))
 
@@ -280,11 +278,11 @@ def _credit(event: SSAEvent, file: _File) -> bool:
     credit: re.Match[str] | None = _RE_CREDIT.prefixmatch(text)
     if credit is None or _RE_LINE_END.search(text):
         return False
-    return credit["person"] is None or event.name.strip() not in file.speakers
+    return credit["person"] is None or _actor(event) not in file.speakers
 
 
 def _caption(event: SSAEvent, file: _File) -> bool:
-    if not _dialogue_line(event, file) or event.name.strip() in file.speakers or not _in_capitals(event):
+    if not _dialogue_line(event, file) or _actor(event) in file.speakers or not _in_capitals(event):
         return False
     return file.captions >= (_CAPTION_SENTENCE if _RE_SENTENCE.search(visible_text(event.text)) else _SURE)
 
@@ -350,6 +348,10 @@ def _title_case(words: list[str]) -> bool:
 # ── Actors ────────────────────────────────────────────────────────────────────
 
 
+def _actor(event: SSAEvent) -> str:
+    return event.name.strip()
+
+
 def _sign_actor(name: str, file: _File) -> bool:
     reader: re.Match[str] | None = _RE_READER.fullmatch(name)
     return bool(_RE_SIGN_ACTOR.prefixmatch(name)) and not (reader and reader[1] in file.speakers)
@@ -365,7 +367,7 @@ def _sung_by_character(name: str, file: _File) -> bool:
 
 def _read_file(subs: SSAFile, dialogue: Sequence[SSAEvent], verdicts: Sequence[StyleVerdict]) -> _File:
     categories: dict[str, Category] = {verdict.style: verdict.category for verdict in verdicts}
-    names: set[str] = {event.name.strip() for event in dialogue if categories.get(event.style) is Category.DIALOG}
+    names: set[str] = {_actor(event) for event in dialogue if categories.get(event.style) is Category.DIALOG}
     capitals: set[str] = {
         visible_text(event.text)
         for event in dialogue
@@ -416,8 +418,8 @@ def _unnamed_songs(dialogue: Sequence[SSAEvent], roles: Sequence[Role]) -> list[
     for position, (event, role) in enumerate(zip(dialogue, roles, strict=True)):
         if role is Role.SONG or sung(event) or is_drawing(event.text) or not visible_text(event.text):
             continue
-        if _RE_SONG_ACTOR.fullmatch(event.name):
-            groups["actor", event.name].append((event.start, event.end, position))
+        if _RE_SONG_ACTOR.fullmatch(_actor(event)):
+            groups["actor", _actor(event)].append((event.start, event.end, position))
         elif role is Role.SPEECH:
             speech.append((event.start, event.end))
         elif not _RE_PLACED.search(event.text):
