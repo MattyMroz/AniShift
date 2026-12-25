@@ -170,15 +170,24 @@ def _parse_duration_us(container: dict[str, Any]) -> int:
 
 
 def _picture_duration_us(tracks: list[dict[str, Any]], container_us: int) -> int:
-    lengths: list[object] = [
-        track.get("properties", {}).get("tag_duration") for track in tracks if track.get("type") == "video"
-    ]
-    clock: re.Match[str] | None = _TAG_DURATION.fullmatch(str(lengths[0])) if lengths else None
-    if clock is None:
-        return container_us
-    hours, minutes, seconds, fraction = clock.groups()
-    picture_us: int = ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1_000_000 + int(f"{fraction:0<6}"[:6])
+    # A cover image is a video track of one frame, so only the longest one is the film.
+    picture_us: int = max(
+        (
+            _tag_duration_us(track.get("properties", {}).get("tag_duration"))
+            for track in tracks
+            if track.get("type") == "video"
+        ),
+        default=0,
+    )
     return picture_us if 0 < picture_us <= container_us else container_us
+
+
+def _tag_duration_us(value: object) -> int:
+    clock: re.Match[str] | None = _TAG_DURATION.fullmatch(str(value))
+    if clock is None:
+        return 0
+    hours, minutes, seconds, fraction = clock.groups()
+    return ((int(hours) * 60 + int(minutes)) * 60 + int(seconds)) * 1_000_000 + int(f"{fraction:0<6}"[:6])
 
 
 def identify(path: Path) -> MediaInfo:

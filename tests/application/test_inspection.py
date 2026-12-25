@@ -351,7 +351,8 @@ def test_an_odd_sized_portrait_or_tiny_cover_image_is_still_a_real_picture(
     [
         (1_420_000_000, ArtifactState.READY, ()),
         (1_480_000_000, ArtifactState.READY, ()),
-        (1_360_000_000, ArtifactState.INVALID, ("audio_duration_mismatch",)),
+        (1_411_000_000, ArtifactState.READY, ()),
+        (1_409_000_000, ArtifactState.INVALID, ("audio_duration_mismatch",)),
     ],
 )
 def test_narration_is_refused_only_when_it_ends_before_the_picture(
@@ -392,6 +393,24 @@ def test_external_audio_within_tolerance_is_fully_decoded(tmp_path: Path) -> Non
     assert artifact.state is ArtifactState.READY
     assert command[command.index("-i") + 1] == str(audio)
     assert command[-2:] == ("null", "-")
+
+
+@pytest.mark.parametrize(
+    ("role", "fits"), [(ExternalAudioRole.NARRATION_MIX, True), (ExternalAudioRole.SOURCE_AUDIO, False)]
+)
+def test_external_narration_may_run_past_the_picture_and_a_source_track_may_not(
+    tmp_path: Path, role: ExternalAudioRole, *, fits: bool
+) -> None:
+    group = _inspect_video(tmp_path, duration_us=10_000_000)
+    audio = tmp_path / "voice.eac3"
+    audio.write_bytes(b"audio")
+    inspector = WorkspaceInspector(_FakeProbe({}), runner=_FakeRunner(22_000_000), ffmpeg=Path("ffmpeg.exe"))
+
+    if fits:
+        inspector.register_external_audio(group, audio, role=role, cancel=NeverCancelledToken())
+        return
+    with pytest.raises(ExecutionError):
+        inspector.register_external_audio(group, audio, role=role, cancel=NeverCancelledToken())
 
 
 def test_external_audio_beyond_tolerance_is_rejected(tmp_path: Path) -> None:
