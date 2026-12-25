@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Final
 from anishift.paths import quality_dir
 from anishift.utils.logger import LoggerMode, setup_mode
 from anishift.utils.logger.config import FileConfig
-from scripts.subtitle_quality import calibrate, compare, replay, report
+from scripts.subtitle_quality import calibrate, compare, replay, report, split
 from scripts.subtitle_quality.episode import FRAMES_NAME, OUTPUT_NAME, SOURCE_NAME, EpisodeResult, analyse, episode_dirs
 from scripts.subtitle_quality.render import Shot, copy_scripts, render_shot
 
@@ -48,6 +48,9 @@ COMPARE_COMMAND: Final[str] = "compare"
 CALIBRATE_COMMAND: Final[str] = "calibrate"
 """First argument handing the command line to the layout measurement check against libass."""
 
+SPLIT_COMMAND: Final[str] = "split"
+"""First argument handing the command line to the check of which lines the narrator reads."""
+
 type Entry = tuple[str, str, str, str]
 """Gallery index row: episode, time, metric value and image file."""
 
@@ -61,6 +64,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return compare.main(arguments[1:], QUALITY_ROOT)
     if arguments[:1] == [CALIBRATE_COMMAND]:
         return calibrate.main(arguments[1:], QUALITY_ROOT)
+    if arguments[:1] == [SPLIT_COMMAND]:
+        return split.main(arguments[1:], QUALITY_ROOT)
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
         prog="python -m scripts.subtitle_quality",
         description=(
@@ -69,7 +74,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "made by python -m scripts.subtitle_quality.frames) and fonts/. "
             f"'{REPLAY_COMMAND}' as the first argument runs the writer replay instead, "
             f"'{COMPARE_COMMAND}' renders the before/after gallery of two replay folders, "
-            f"'{CALIBRATE_COMMAND}' checks the layout measurement against libass."
+            f"'{CALIBRATE_COMMAND}' checks the layout measurement against libass, "
+            f"'{SPLIT_COMMAND}' checks which lines the narrator reads."
         ),
     )
     parser.add_argument("roots", nargs="*", type=Path, help="episode folders or roots searched recursively")

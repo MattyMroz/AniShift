@@ -183,8 +183,9 @@ sama niczego nie usuwa obok źródła.
 
 - Co robi: lektor czyta polskie napisy ekranowe (szyldy, tytuły) w pauzach między kwestiami.
   Kwestie zostają dokładnie w tych samych miejscach; napis nigdy nie nachodzi na kwestię ani na
-  inny napis. Piosenek, karaoke, odgłosów w `*...*`, rysunków, napisów w czasie piosenek
-  (czołówka, tyłówka) i tekstów z mniej niż dwiema literami lektor nie czyta w żadnym trybie.
+  inny napis. Piosenek (także śpiewanych przez postać), karaoke, odgłosów w `*...*`, stopek
+  autorów napisów, rysunków, napisów w czasie piosenek (czołówka, tyłówka) i tekstów z mniej niż
+  dwiema literami lektor nie czyta w żadnym trybie.
 - Wartości · domyślnie: `off` (nie czyta), `smart` (czyta, gdy napis jest ważny i mieści się w
   pauzie; napisu przeczytanego w ciągu 10 s ani odgłosu zapisanego powtórzonym słowem, np.
   „TUP TUP”, nie czyta), `always` (czyta każdy napis, który mieści się w pauzie w czasie jego

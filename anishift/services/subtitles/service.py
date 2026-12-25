@@ -15,18 +15,7 @@ from pysubs2 import SSAEvent, SSAFile
 
 from anishift.errors import ErrorCode, ErrorContext
 from anishift.services.fonts import FontIndex
-from anishift.services.subtitles.classifier import (
-    Category,
-    StyleVerdict,
-    classify_styles,
-    line_category,
-    main_dialogue_style,
-    never_narrated,
-    screen_edge,
-    sung,
-    title_like,
-    written_in_capitals,
-)
+from anishift.services.subtitles.classifier import StyleVerdict, classify_styles, written_in_capitals
 from anishift.services.subtitles.errors import SubtitleError
 from anishift.services.subtitles.fitting import fit_signs
 from anishift.services.subtitles.geometry import RenderProfile, TextBox, measure_text
@@ -39,6 +28,7 @@ from anishift.services.subtitles.restyle import (
     restyle_signs,
     with_family,
 )
+from anishift.services.subtitles.roles import Role, line_roles, screen_edge, song_spans, title_like
 from anishift.services.subtitles.signs import static_weights
 from anishift.services.subtitles.text import (
     MarkerFault,
@@ -96,8 +86,6 @@ _COPY_WINDOW_MS: Final[int] = 500
 _SIGN_ECHO_MS: Final[int] = 2000
 """Largest distance between a sign's screen window and the start or end of a spoken line it echoes."""
 
-_SONG_GAP_MS: Final[int] = 5000
-"""Largest gap between consecutive song or karaoke lines that still belongs to the same song."""
 
 _RE_NON_WORD: Final[re.Pattern[str]] = re.compile(r"\W+")
 """Run of non-word characters ignored when comparing copies of one spoken line."""
@@ -310,31 +298,6 @@ def _spoken_runs(dialogue: Sequence[SSAEvent], decisions: Sequence[Decision], ki
     return _merge_echoes(_fbf_runs(spoken))
 
 
-def _spoken_mask(
-    subs: SSAFile,
-    dialogue: Sequence[SSAEvent],
-    spoken_styles: Collection[str] | None,
-    verdicts: Sequence[StyleVerdict],
-) -> list[bool]:
-    if spoken_styles is not None:
-        selected: set[str] = set(spoken_styles)
-        return [event.style in selected for event in dialogue]
-    categories: dict[str, Category] = {verdict.style: verdict.category for verdict in verdicts}
-    main_style: str | None = main_dialogue_style(verdicts)
-    play_res_y: int = RenderProfile.from_subs(subs, None).play_res_y
-    return [
-        line_category(
-            event,
-            categories.get(event.style, Category.UNCERTAIN),
-            in_main_style=event.style == main_style,
-            style=subs.styles.get(event.style),
-            play_res_y=play_res_y,
-        )
-        is Category.DIALOG
-        for event in dialogue
-    ]
-
-
 def split_subtitles(
     subs: SSAFile,
     *,
@@ -344,29 +307,25 @@ def split_subtitles(
 ) -> SubtitleSplit:
     """Mark every Dialogue line spoken or displayed and build the spoken stream."""
     dialogue: list[SSAEvent] = [event for event in subs.events if event.type == "Dialogue"]
-    every: Decision = "spoken"
-    decisions: tuple[Decision, ...] = (every,) * len(dialogue)
+    roles: tuple[Role, ...] = (Role.SPEECH,) * len(dialogue)
     final_verdicts: tuple[StyleVerdict, ...] = ()
     if kind == "ass":
         final_verdicts = tuple(verdicts) if verdicts is not None else tuple(classify_styles(subs))
-        mask: list[bool] = _spoken_mask(subs, dialogue, spoken_styles, final_verdicts)
-        decisions = tuple(_decision(event, spoken=spoken) for event, spoken in zip(dialogue, mask, strict=True))
+        roles = line_roles(subs, final_verdicts, spoken_styles)
+    decisions: tuple[Decision, ...] = tuple("spoken" if role is Role.SPEECH else "displayed" for role in roles)
     unweighed: SubtitleSplit = _split_with(kind, subs, dialogue, decisions, final_verdicts)
-    split: SubtitleSplit = replace(unweighed, sign_weights=_sign_weights(unweighed, dialogue))
+    split: SubtitleSplit = replace(unweighed, sign_weights=_sign_weights(unweighed, dialogue, roles))
     logger.info(
         "Subtitles classified",
         kind=kind,
         total_events=split.stats.total_events,
         spoken_events=split.stats.spoken_events,
         displayed_events=split.stats.displayed_events,
+        never_read_events=roles.count(Role.SONG) + roles.count(Role.SILENT),
         drawing_events=split.stats.drawing_events,
         collapsed_events=split.stats.collapsed_away,
     )
     return split
-
-
-def _decision(event: SSAEvent, *, spoken: bool) -> Decision:
-    return "spoken" if spoken and not is_drawing(event.text) else "displayed"
 
 
 def inherit_split(source: SubtitleSplit, subs: SSAFile) -> SubtitleSplit | None:
@@ -417,16 +376,14 @@ def _split_with(
     return SubtitleSplit(kind, subs, decisions, verdicts, spoken, stats)
 
 
-def _sign_weights(split: SubtitleSplit, dialogue: Sequence[SSAEvent]) -> tuple[SignWeight | None, ...]:
+def _sign_weights(
+    split: SubtitleSplit, dialogue: Sequence[SSAEvent], roles: Sequence[Role]
+) -> tuple[SignWeight | None, ...]:
     weights: list[SignWeight | None] = [None] * len(dialogue)
-    if split.kind != "ass":
-        return tuple(weights)
     candidates: list[tuple[int, SSAEvent]] = [
-        (order, event)
-        for order, (event, decision) in enumerate(zip(dialogue, split.decisions, strict=True))
-        if decision == "displayed" and not never_narrated(event)
+        (order, event) for order, (event, role) in enumerate(zip(dialogue, roles, strict=True)) if role is Role.SIGN
     ]
-    songs: list[tuple[int, int]] = _songs(dialogue)
+    songs: list[tuple[int, int]] = song_spans(dialogue, roles)
     runs: list[_Run] = [
         run
         for run in _merge_echoes(_fbf_runs(candidates))
@@ -439,17 +396,6 @@ def _sign_weights(split: SubtitleSplit, dialogue: Sequence[SSAEvent]) -> tuple[S
         for order, _ in run:
             weights[order] = weight
     return tuple(weights)
-
-
-def _songs(dialogue: Sequence[SSAEvent]) -> list[tuple[int, int]]:
-    """Return each song as one span over its sung lines, joining lines up to ``_SONG_GAP_MS`` apart."""
-    songs: list[tuple[int, int]] = []
-    for start, end in sorted((event.start, event.end) for event in dialogue if sung(event)):
-        if songs and start - songs[-1][1] <= _SONG_GAP_MS:
-            songs[-1] = (songs[-1][0], max(songs[-1][1], end))
-            continue
-        songs.append((start, end))
-    return songs
 
 
 def _sign_weight(
