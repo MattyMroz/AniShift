@@ -64,6 +64,9 @@ _MULTI_HINT: Final[str] = "Enter zmień · Esc wróć"
 _MULTI_SELECT_HINT: Final[str] = "Space zmień · Esc wróć"
 """Keyboard hint used by multi-choice setting editors."""
 
+_MARK_HINT: Final[str] = "Space zaznacz · Enter zaznacz i wróć · Esc wróć"
+"""Keys of a list whose choice is stored as soon as it is marked."""
+
 _SELECT_HINT: Final[str] = "Enter wybierz · Esc wróć"
 """Keyboard hint used by single-choice editors, where moving is not choosing."""
 
@@ -700,7 +703,7 @@ class SettingsController:
             self._editor.input.place(index, anchor)
 
     def select(self, index: int) -> bool:
-        """Point at a clicked row without choosing it, saving a pending edit, and report whether it stands there."""
+        """Point at a clicked row, marking a clicked option, and report whether the cursor stands there."""
         self._discard_armed = False
         if self._busy:
             return False
@@ -708,6 +711,7 @@ class SettingsController:
         if editor is not None:
             if 0 <= index < len(editor.options):
                 editor.selected = index
+                self._mark_option(editor)
             return editor.selected == index
         output: bool = self._category is _Category.OUTPUT
         if not 0 <= index < (len(_PRODUCTS) + 2 if output else len(self._items)) or index == self._selected:
@@ -1022,20 +1026,28 @@ class SettingsController:
             # Moving the cursor is not choosing: the bullet marks the stored value, so
             # walking the list must leave both the value and the file untouched.
             return
-        if key == "space" and editor.kind is _EditorKind.MULTI_SELECT:
-            value: str = editor.options[editor.selected].value
-            if editor.setting_id == "requested_products" and editor.selected_values == {value}:
-                return
-            if value in editor.selected_values:
-                editor.selected_values.remove(value)
-            else:
-                editor.selected_values.add(value)
-            self._schedule_editor_save(editor)
-            return
-        if key in {"enter", "right"} and editor.action is _EditorAction.SIGN_OUT:
+        if key == "space":
+            self._mark_option(editor)
+        elif key in {"enter", "right"} and editor.action is _EditorAction.SIGN_OUT:
             self._answer_sign_out(editor)
         elif key in {"enter", "right"}:
             self._submit_editor(editor)
+
+    def _mark_option(self, editor: _Editor) -> None:
+        option: _Option = editor.options[editor.selected]
+        if editor.kind is _EditorKind.MULTI_SELECT:
+            if editor.setting_id == "requested_products" and editor.selected_values == {option.value}:
+                return
+            editor.selected_values ^= {option.value}
+            self._schedule_editor_save(editor)
+        elif (
+            _stores_marked(editor)
+            and _option_mark(editor, option) != editor.current_value
+            and self._stores(editor, option.value)
+        ):
+            editor.current_value = _option_mark(editor, option)
+            self._refresh_menu()
+            self._reload_owner_settings()
 
     def _answer_sign_out(self, editor: _Editor) -> None:
         self._editor = None
@@ -1712,21 +1724,23 @@ class SettingsController:
             self._editor = None
             self._feedback = None
             return
+        if not self._stores(editor, raw_value):
+            return
+        self._editor = None
+        self._refresh_menu()
+        self._reload_owner_settings()
+
+    def _stores(self, editor: _Editor, raw_value: str) -> bool:
+        self._feedback = None
         try:
             self._apply_editor(editor, raw_value)
         except _PartialResetError as error:
             self._feedback = _Feedback(str(error), "error")
-            return
         except AniShiftError, OSError:
             self._feedback = _Feedback("✗ Nie udało się zapisać ustawienia", "error")
-            return
         except TypeError, ValueError:
             self._feedback = _Feedback(self._validation_message(editor.setting_id), "error")
-            return
-        self._editor = None
-        self._feedback = None
-        self._refresh_menu()
-        self._reload_owner_settings()
+        return self._feedback is None
 
     def _editor_raw_value(self, editor: _Editor) -> str:
         if editor.kind is _EditorKind.MULTI_SELECT:
@@ -2117,7 +2131,7 @@ class SettingsController:
         else:
             _append_editor_buffer(mark_inert(content), editor, columns, left)
         self._append_feedback(content, left, columns)
-        hint: str = _INPUT_HINT if not editor.options else _SELECT_HINT
+        hint: str = _INPUT_HINT if not editor.options else _MARK_HINT if _stores_marked(editor) else _SELECT_HINT
         if editor.kind is _EditorKind.MULTI_SELECT:
             hint = _MULTI_SELECT_HINT
         elif editor.kind is _EditorKind.VOICE:
@@ -2509,9 +2523,24 @@ def _option_marker(editor: _Editor, option: _Option, index: int) -> str:
         return "●" if index == editor.selected else "○"
     if editor.kind is _EditorKind.MULTI_SELECT:
         return "●" if option.value in editor.selected_values else "○"
+    return "●" if _option_mark(editor, option) == editor.current_value else "○"
+
+
+def _option_mark(editor: _Editor, option: _Option) -> str:
+    return f"{option.provider_id}\x1f{option.value}" if editor.action is _EditorAction.SELECT_MODEL else option.value
+
+
+def _stores_marked(editor: _Editor) -> bool:
+    if editor.kind is not _EditorKind.SELECT:
+        return False
     if editor.action is _EditorAction.SELECT_MODEL:
-        return "●" if f"{option.provider_id}\x1f{option.value}" == editor.current_value else "○"
-    return "●" if option.value == editor.current_value else "○"
+        return bool(editor.options[editor.selected].provider_id)
+    return editor.action in {
+        _EditorAction.UPDATE_SETTING,
+        _EditorAction.UPDATE_PRESET,
+        _EditorAction.UPDATE_RECIPE,
+        _EditorAction.UPDATE_ENVIRONMENT,
+    }
 
 
 def _window_end(sections: tuple[str, ...], start: int, row_budget: int) -> int:

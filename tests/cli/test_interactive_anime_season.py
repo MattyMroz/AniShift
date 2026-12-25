@@ -602,20 +602,16 @@ def test_leaving_the_orders_of_the_season_changes_nothing(panel: StateController
     assert _anime(panel)._screen is _Screen.SEASON
 
 
-def test_the_second_click_on_an_order_of_the_season_changes_nothing_under_it(
-    monkeypatch: pytest.MonkeyPatch, panel: StateController
+@pytest.mark.parametrize("choice", [("order:2",), ("order:2", "order:2"), ("up", "space")])
+def test_a_marked_order_of_the_season_sorts_at_once_and_its_window_stays_until_esc(
+    panel: StateController, choice: tuple[str, ...]
 ) -> None:
-    clock: list[float] = [100.0]
-    monkeypatch.setattr("anishift.cli.interactive.state.time.monotonic", lambda: clock[0])
-    _press(panel, "down", "text:g", "order:2")
-    clock[0] += 0.2
-    panel.handle_key("season_format:films")
+    _press(panel, "down", "text:g", *choice)
+    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● tytuł"]
     assert not panel.select(1)
+    _press(panel, "escape")
+
     assert "Sortowanie: tytuł" in _frame(panel)
-    assert len(_names(panel)) == 3
-    clock[0] += 0.5
-    panel.handle_key("season_format:films")
-    assert _names(panel) == ["Shiroi Film"]
 
 
 def test_an_anilist_outage_is_told_and_r_reads_again(panel: StateController, owner: _Owner) -> None:

@@ -389,7 +389,7 @@ def test_settings_click_saves_a_pending_number_before_leaving_its_row(monkeypatc
     assert controller._selected == other
 
 
-def test_settings_click_in_a_choice_editor_moves_without_choosing(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_click_in_a_choice_editor_chooses_and_leaves_it_open(monkeypatch: pytest.MonkeyPatch) -> None:
     application, _copied = _application(monkeypatch, _Mode.SETTINGS)
     service: FakeSettingsService = FakeSettingsService()
     controller: SettingsController = _settings(service, "general")
@@ -406,7 +406,7 @@ def test_settings_click_in_a_choice_editor_moves_without_choosing(monkeypatch: p
 
     assert editor.selected == target
     assert controller._editor is editor
-    assert service.saves == []
+    assert service.saves == [("processing_order_policy", editor.options[target].value)]
 
 
 @pytest.mark.parametrize("category", ["", "subtitles", "output", "general"])

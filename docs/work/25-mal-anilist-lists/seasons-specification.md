@@ -40,7 +40,7 @@ Najważniejsze: okładka i zwiastun pod ręką, bo po nich wybiera. Opisów nie 
 - **S9. `N` na listę** działa jak w W29: ten sam formularz, status Planowane, powrót do tego samego miejsca.
 - **S10. `Enter`** otwiera odcinki jak w wynikach, a `Esc` wraca do sezonu z tym samym kursorem.
 - **S11. `F` formaty:** na początku TV i krótkie TV, potem wszystkie, potem same filmy. **Sortowanie `G`** albo kliknięcie
-  otwiera to samo okno co na Liście, z kropką przy wybranej kolejności: popularność (na początku), data startu, tytuł. Oba stoją w linii nad tabelą jak na Liście. `T` jest tu zwiastunem.
+  otwiera to samo okno co na Liście, z kropką przy wybranej kolejności; kliknięcie i `Space` zostawiają je otwarte: popularność (na początku), data startu, tytuł. Oba stoją w linii nad tabelą jak na Liście. `T` jest tu zwiastunem.
 - **S12. Stany:** `Wczytuję sezon…`, awaria AniList mówi `AniList nie odpowiada · R spróbuj ponownie`, `R` odświeża.
   Przełączanie sezonów podczas wczytywania nie czeka i nie pokazuje danych innego sezonu.
 - **S13. Małe okna** 80×24, 60×16 i 80×8: kursor, tytuł i stopka zawsze widoczne, okładka znika jak na Liście.

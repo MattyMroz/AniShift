@@ -78,8 +78,7 @@ from anishift.cli.interactive.mal_list_view import (
     state_parts,
 )
 from anishift.cli.interactive.native_image import NativeImage
-from anishift.cli.interactive.order_form import ORDER_CLICK, OrderForm, render_orders
-from anishift.cli.interactive.pointer import DOUBLE_CLICK_SECONDS
+from anishift.cli.interactive.order_form import OrderForm, render_orders
 from anishift.cli.interactive.state_texts import TOO_MANY_WINDOWS, safe_text
 from anishift.cli.interactive.text_input import TextInput
 from anishift.cli.resident import ResidentSession
@@ -583,7 +582,7 @@ class MalListTab:
         self._form: EntryForm | None = None
         self._orders: OrderForm[ListOrder] | None = None
         self._orders_closed: bool = False
-        self._orders_clicked: float = float("-inf")
+
         self._asking: bool = False
         self._speech: Speech = Speech()
         self._ended: bool = False
@@ -1169,19 +1168,14 @@ class MalListTab:
     def _taken_by_orders(self, key: str, *, repeated: bool) -> bool:
         if self._orders is None:
             self._orders_closed = self._orders_closed and repeated
-            return self._orders_closed or self._doubles_order_click()
+            return self._orders_closed
         order: ListOrder | None = self._orders.handle(key)
         if order is not None:
             self._view.sort(order)
-        if order is not None or key in _BACK_KEYS:
+        if key == "enter" or key in _BACK_KEYS:
             self._orders = None
             self._orders_closed = True
-            if key.startswith(ORDER_CLICK):
-                self._orders_clicked = time.monotonic()
         return True
-
-    def _doubles_order_click(self) -> bool:
-        return time.monotonic() - self._orders_clicked < DOUBLE_CLICK_SECONDS
 
     def _list_key(self, key: str) -> bool:
         letter: str = key.casefold()
@@ -1639,7 +1633,7 @@ class MalListTab:
         with self._lock:
             position: int = self._view.offset + index
             covered: bool = self._form is not None or self._orders is not None
-            if covered or self._doubles_order_click() or not 0 <= position < len(self._view.shown):
+            if covered or not 0 <= position < len(self._view.shown):
                 return False
             self._view.point(position)
             self._view.forget_cursor()

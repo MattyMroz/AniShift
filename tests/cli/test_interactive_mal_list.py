@@ -280,8 +280,7 @@ def _keys(controller: StateController, *keys: str) -> None:
 
 def _sort(controller: StateController, order: ListOrder) -> None:
     orders: list[ListOrder] = list(WORDS[controller._mal._view.kind].orders)
-    _keys(controller, "text:t", f"order:{orders.index(order)}")
-    controller._mal._orders_clicked = float("-inf")
+    _keys(controller, "text:t", f"order:{orders.index(order)}", "enter")
 
 
 def test_the_tab_stands_between_anime_and_subscriptions_and_opens_on_watching(panel: StateController) -> None:
@@ -665,23 +664,18 @@ def test_every_filter_stays_whole_and_clickable_beside_the_cover(
     assert click_at(frame, TextPoint(sorting, lines[sorting].index("Sortowanie"))).kind is ClickKind.KEY
 
 
-def test_the_second_click_on_an_order_never_moves_the_cursor_of_the_list(
-    monkeypatch: pytest.MonkeyPatch, panel: StateController, owner: _Owner
+@pytest.mark.parametrize("choice", [("order:1",), ("order:1", "order:1"), ("down", "space")])
+def test_a_marked_order_sorts_at_once_and_its_window_stays_until_esc(
+    panel: StateController, choice: tuple[str, ...]
 ) -> None:
-    clock: list[float] = [100.0]
-    monkeypatch.setattr("anishift.cli.interactive.mal_list.time.monotonic", lambda: clock[0])
-    owner.entries = _shows(20)
-    _frame(panel)
-    _keys(panel, "text:t", "order:1")
-    clock[0] += 0.2
-    assert panel._mal.select(1) is False
-    for below in ("mal_filter:completed", "text:g"):
-        panel.handle_key(below)
-    assert (panel._mal._view.filter, panel._mal._view.kind) == (ListFilter.CURRENT, MalKind.ANIME)
-    clock[0] += 0.5
-    assert panel._mal.select(1) is True
-    panel.handle_key("mal_filter:completed")
-    assert panel._mal._view.filter is ListFilter.COMPLETED
+    _keys(panel, "text:t", *choice)
+
+    assert panel._mal.choosing_order
+    assert panel._mal._view.order is ListOrder.TITLE
+    assert [line.strip() for line in _frame(panel).splitlines() if "●" in line] == [f"{POINTER} ● tytuł"]
+    assert not panel._mal.select(1)
+    _keys(panel, "escape")
+    assert "Sortowanie: tytuł" in _frame(panel)
 
 
 @pytest.mark.parametrize(("columns", "shown"), [(50, False), (80, True)])

@@ -11,14 +11,14 @@ from rich.text import Text
 from anishift.cli.interactive.menu import paint_choices
 from anishift.cli.interactive.pointer import CRUMB_SEPARATOR
 
-__all__ = ["ORDER_CLICK", "OrderForm", "render_orders"]
+__all__ = ["OrderForm", "render_orders"]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-ORDER_CLICK: Final[str] = "order:"
+_CLICK_KEY: Final[str] = "order:"
 """Prefix of the key a click on a row sends, followed by the row."""
 
-_HINT: Final[str] = "↑↓ wybierz · Enter sortuj · Esc wróć bez zmian"
+_HINT: Final[str] = "↑↓ wybierz · Space zaznacz · Enter zaznacz i wróć · Esc wróć"
 """Keys of the window."""
 
 
@@ -39,15 +39,16 @@ class OrderForm[Order: StrEnum]:
         return tuple((label, order is self.current) for order, label in self._orders)
 
     def handle(self, key: str) -> Order | None:
-        """Move by one *key* or return the order it chooses."""
+        """Move by one *key* or mark the order it chooses and return it."""
         if key in {"up", "down"}:
             self.row = (self.row + (1 if key == "down" else -1)) % len(self._orders)
             return None
-        if key.startswith(ORDER_CLICK):
-            self.row = int(key.removeprefix(ORDER_CLICK))
+        if key.startswith(_CLICK_KEY):
+            self.row = int(key.removeprefix(_CLICK_KEY))
         elif key not in {"enter", "space"}:
             return None
-        return self._orders[self.row][0]
+        self.current = self._orders[self.row][0]
+        return self.current
 
 
 # ── Frame ─────────────────────────────────────────────────────────────────────
@@ -56,4 +57,4 @@ class OrderForm[Order: StrEnum]:
 def render_orders[Order: StrEnum](form: OrderForm[Order], columns: int, rows: int) -> Text:
     """Paint every order of *form* in one centered block."""
     title: str = CRUMB_SEPARATOR.join((form.name, "Sortowanie"))
-    return paint_choices(title, form.lines(), form.row, ORDER_CLICK, _HINT, columns, rows, exclusive=True)
+    return paint_choices(title, form.lines(), form.row, _CLICK_KEY, _HINT, columns, rows, exclusive=True)

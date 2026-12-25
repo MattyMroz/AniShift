@@ -74,10 +74,9 @@ from anishift.cli.interactive.menu import (
     wrap_entries,
 )
 from anishift.cli.interactive.native_image import NATIVE_IMAGE_ANCHOR, NativeImage
-from anishift.cli.interactive.order_form import ORDER_CLICK, OrderForm, render_orders
+from anishift.cli.interactive.order_form import OrderForm, render_orders
 from anishift.cli.interactive.pointer import (
     CRUMB_SEPARATOR,
-    DOUBLE_CLICK_SECONDS,
     Click,
     ClickKind,
     is_right_press,
@@ -322,7 +321,7 @@ class StateController:
         self._columns: ChosenColumns = columns or ChosenColumns()
         self._window: ColumnForm | OrderForm[SeasonOrder] | None = None
         self._window_closed: tuple[str, float] = ("", 0.0)
-        self._order_clicked: float = float("-inf")
+
         self._covers: CoverImages | None = covers
         self._mal: MalListTab = MalListTab(
             session,
@@ -602,25 +601,20 @@ class StateController:
         if key == _AUTOMATION_KEY:
             return False
         if form is None:
-            return self._still_closes_window(key) or self._doubles_order_click() or self._opens_window(key.casefold())
+            return self._still_closes_window(key) or self._opens_window(key.casefold())
         if key.startswith(_CLICKED_TAB):
             self._close_window()
             return False
         order: SeasonOrder | None = form.handle(key) if isinstance(form, OrderForm) else None
         if order is not None and self._anime is not None:
             self._anime.sort_season(order)
-        if order is not None or key in _CLOSING_KEYS:
+        if key in _CLOSING_KEYS:
             self._close_window()
             self._window_closed = (key, time.monotonic())
-            if key.startswith(ORDER_CLICK):
-                self._order_clicked = time.monotonic()
         elif isinstance(form, ColumnForm):
             form.handle(key)
         self._invalidate()
         return True
-
-    def _doubles_order_click(self) -> bool:
-        return time.monotonic() - self._order_clicked < DOUBLE_CLICK_SECONDS
 
     def _opens_window(self, key: str) -> bool:
         if key == _COLUMNS_KEY:
@@ -1100,7 +1094,7 @@ class StateController:
     def select(self, index: int) -> bool:
         """Move the cursor to a clicked row without running its action and report whether it stands there."""
         with self._lock:
-            if self._log is not None or self._window is not None or self._doubles_order_click():
+            if self._log is not None or self._window is not None:
                 return False
             if self._shows_list:
                 if self._help or not self._mal.select(index):
