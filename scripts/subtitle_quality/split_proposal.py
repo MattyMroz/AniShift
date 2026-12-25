@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from anishift.services.subtitles import classifier, service
 from anishift.services.subtitles.classifier import Category
-from anishift.services.subtitles.fuzzy import fall, nor, rise
+from anishift.services.subtitles.fuzzy import fall, rise
 from anishift.services.subtitles.text import is_drawing, visible_text
 
 if TYPE_CHECKING:
@@ -20,18 +20,6 @@ if TYPE_CHECKING:
     from anishift.services.subtitles.types import Decision, SubtitleSplit
 
 # ── Constants ─────────────────────────────────────────────────────────────────
-
-LOOK_WEIGHTS: Final[Mapping[str, float]] = {"font": 0.45, "size": 0.4, "placed": 0.3, "colour": 0.2, "edge": 0.2}
-"""Weight of each change of look at the start of a line; no single change makes a line a sign."""
-
-LOOK_SIGN: Final[float] = 0.5
-"""Combined weight of the changes from which a line is a sign."""
-
-LOOK_PLAIN: Final[float] = 0.4
-"""Combined weight of the changes from which a shown line no longer looks like speech."""
-
-SENTENCE_FACTOR: Final[float] = 0.85
-"""Factor on the combined weight of a line with a sentence mark, because losing speech is worse than reading a sign."""
 
 SIZE_TOLERANCE: Final[float] = 0.1
 """Relative difference under which two font sizes count as one."""
@@ -69,20 +57,10 @@ SONG_COVER: Final[tuple[float, float]] = (0.4, 0.7)
 SONG_SURE: Final[float] = 0.5
 """Degree from which a block is a song."""
 
-_RE_OPENING: Final[re.Pattern[str]] = re.compile(r"(?:\s*\{[^}]*\})+")
-"""Tag blocks before the first visible character of a line."""
-
-_RE_FONT: Final[re.Pattern[str]] = re.compile(r"\\fn([^\\}]+)")
-"""Font family tag."""
-
-_RE_SIZE: Final[re.Pattern[str]] = re.compile(r"\\fs(\d+(?:\.\d+)?)")
-"""Absolute font size tag."""
-
-_RE_COLOUR: Final[re.Pattern[str]] = re.compile(r"\\[1-4]?c&H")
-"""Colour tag of the text, border or shadow."""
-
-_RE_EDGE: Final[re.Pattern[str]] = re.compile(r"\\(?:[xy]?bord|[xy]?shad|blur|be|alpha|[1-4]a)")
-"""Border, shadow, blur or transparency tag."""
+_RE_DRESSED: Final[re.Pattern[str]] = re.compile(
+    r"\\(?:fn|fs\d|[1-4]?c&H|[xy]?bord|[xy]?shad|blur|be\d|alpha|[1-4]a&H)"
+)
+"""Font, size, colour, border, shadow, blur or transparency tag."""
 
 _RE_LETTERS: Final[re.Pattern[str]] = re.compile(
     r"(?<![\w'’])[^\W\d_]+(?:['’][^\W\d_]+)*"  # noqa: RUF001 - typographic apostrophe
@@ -99,22 +77,27 @@ _RE_ACTOR: Final[re.Pattern[str]] = re.compile(
 )
 """Actor of a sign; ``text/Name`` is a character reading the text and ``Sign Overlap`` is speech moved by a sign."""
 
-_RE_SONG_ACTOR: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?:(?:nc)?(?:op|ed)\d*|opening|ending|insert song)\s*", re.IGNORECASE
-)
-"""Actor of a song line; ``Ed`` is also a name, so its lines still have to look like a song."""
+_RE_READER: Final[re.Pattern[str]] = re.compile(r"\s*\w+\s*[-(,;:]\s*(.+?)\s*\)?\s*")
+"""Actor of one word and a description, which may be the name of the character reading the text."""
+
+_RE_SONG_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*(?:(?:NC)?(?:OP|ED) ?\d*|(?i:opening|ending|insert song))\s*")
+"""Actor of a song line; ``Ed`` is the name of a character, so only capitals mark a song."""
 
 _RE_BARE_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*(?:signs?|text)\s*", re.IGNORECASE)
 """Sign actor without a description, which releases also leave on plain speech by mistake."""
 
 _RE_CREDIT: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?i:(?:subtitle )?(?:translat(?:ion|or)|timing|edit(?:ing|or)|typesetting)(?: check)?"
-    r"|quality (?:control|check)|napisy|tłumacz(?:enie|ka)?|korekta|edycja|redakcja)"
-    r"(?i: by)?\s*[:-]\s*[^\W\d_a-ząćęłńóśźż]"
+    r"\s*(?i:(?:subtitle )?(?:translat(?:ion|ors?)|tim(?:ing|er)|edit(?:ing|or)|typesett(?:ing|er)|encod(?:ing|er))"
+    r"(?: check)?|quality (?:control|check)|karaoke|qc|tlc|ts"
+    r"|napisy|tłumacz(?:enie|ka|y)?|korekta|edycja|redakcja|wspierający)(?i: by)?"
+    r"\s*[:-]\s*[^\s,;]+(?:\s*$|[,;]| z | [^\W\d_a-ząćęłńóśźż])"
 )
-"""Start of a subtitle credit: a role in Polish or English, a colon or a hyphen, then a capitalized name."""
+"""Start of a subtitle credit: a role in Polish or English, a colon or a hyphen, then a nickname or a full name."""
 
-_RE_CREDIT_STYLE: Final[re.Pattern[str]] = re.compile(r"credit|\bstaff\b|napisy", re.IGNORECASE)
+_RE_ADVERT: Final[re.Pattern[str]] = re.compile(r"https?://|\bdiscord\.gg/|:\s*www\.|\bfree fansub\b", re.IGNORECASE)
+"""Address or notice of a subtitle group; an address inside a sentence may be speech."""
+
+_RE_CREDIT_STYLE: Final[re.Pattern[str]] = re.compile(r"credit|\bstaff\b", re.IGNORECASE)
 """Name of a style kept for the authors of the subtitles."""
 
 _RE_CREDIT_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*credits?\s*", re.IGNORECASE)
@@ -122,9 +105,6 @@ _RE_CREDIT_ACTOR: Final[re.Pattern[str]] = re.compile(r"\s*credits?\s*", re.IGNO
 
 
 # ── Types ─────────────────────────────────────────────────────────────────────
-
-type Look = frozenset[str]
-"""Changes of look at the start of one line, keys of ``LOOK_WEIGHTS``."""
 
 type Block = list[tuple[int, int, int]]
 """Start, end and position of the consecutive shown lines of one style."""
@@ -142,7 +122,6 @@ class Proposal:
 class _File:
     styles: Mapping[str, SSAStyle]
     main: str | None
-    usual: frozenset[tuple[str, str]]
     speakers: frozenset[str]
     captions: float
 
@@ -153,12 +132,11 @@ class _File:
 def propose(split: SubtitleSplit) -> Proposal:
     """Return the decisions of one ASS file under the proposed rules."""
     dialogue: list[SSAEvent] = [event for event in split.subs.events if event.type == "Dialogue"]
-    looks: list[Look] = [_look(event, split.subs.styles.get(event.style)) for event in dialogue]
-    file: _File = _read_file(split, dialogue, looks)
+    file: _File = _read_file(split, dialogue)
     decisions: list[Decision] = []
     reasons: list[str] = []
-    for event, look, decision in zip(dialogue, looks, split.decisions, strict=True):
-        reason: str = _reason(event, look, file, spoken=decision == "spoken")
+    for event, decision in zip(dialogue, split.decisions, strict=True):
+        reason: str = _reason(event, file, spoken=decision == "spoken")
         changed: Decision = "displayed" if decision == "spoken" else "spoken"
         decisions.append(changed if reason else decision)
         reasons.append(reason)
@@ -169,75 +147,53 @@ def propose(split: SubtitleSplit) -> Proposal:
     return Proposal(tuple(decisions), tuple(reasons))
 
 
-def _reason(event: SSAEvent, look: Look, file: _File, *, spoken: bool) -> str:
+def _reason(event: SSAEvent, file: _File, *, spoken: bool) -> str:
     if not spoken:
-        return "speech" if _speech(event, look, file) else ""
+        return "speech" if _speech(event, file) else ""
     text: str = visible_text(event.text)
-    if _RE_CREDIT.match(text) and not classifier._RE_SENTENCE.search(text):
+    if _RE_ADVERT.search(text):
         return "credit"
-    if _RE_ACTOR.match(event.name) and not _plain_sentence(event, look, file):
+    if event.name.strip() in file.speakers:
+        return ""
+    if _RE_CREDIT.prefixmatch(text) and not _RE_LINE_END.search(text):
+        return "credit"
+    if _sign_actor(event.name, file) and not _plain_sentence(event, file):
         return "actor"
-    if _look_weight(event, look, file) >= LOOK_SIGN:
-        return "look"
     return "capitals" if _caption(event, file) else ""
 
 
-def _speech(event: SSAEvent, look: Look, file: _File) -> bool:
+def _speech(event: SSAEvent, file: _File) -> bool:
     if event.style == file.main or classifier.never_narrated(event) or classifier._RE_NOTE.search(event.style):
         return False
-    if _RE_ACTOR.match(event.name) or not _like_main(event.style, file) or _capitals(event):
-        return False
-    if "placed" in look or _look_weight(event, look, file) >= LOOK_PLAIN:
+    if _sign_actor(event.name, file) or not _like_main(event.style, file) or _capitals(event) or _dressed(event, file):
         return False
     return bool(classifier._RE_SENTENCE.search(visible_text(event.text))) or event.name.strip() in file.speakers
 
 
-def _plain_sentence(event: SSAEvent, look: Look, file: _File) -> bool:
-    if event.style != file.main or look or not _RE_BARE_ACTOR.fullmatch(event.name):
+def _plain_sentence(event: SSAEvent, file: _File) -> bool:
+    if event.style != file.main or not _RE_BARE_ACTOR.fullmatch(event.name):
         return False
-    return not classifier._RE_POS.search(event.text) and bool(classifier._RE_PUNCT.search(event.plaintext))
+    return not _dressed(event, file) and bool(classifier._RE_PUNCT.search(event.plaintext))
 
 
 def _caption(event: SSAEvent, file: _File) -> bool:
-    if not _capitals(event):
-        return False
     sentence: bool = bool(classifier._RE_SENTENCE.search(visible_text(event.text)))
-    if sentence and event.name.strip() in file.speakers:
-        return False
-    return file.captions >= (CAPTION_SENTENCE if sentence else CAPTION_LABEL)
+    return _capitals(event) and file.captions >= (CAPTION_SENTENCE if sentence else CAPTION_LABEL)
 
 
 # ── Lines ─────────────────────────────────────────────────────────────────────
 
 
-def _look(event: SSAEvent, style: SSAStyle | None) -> Look:
-    opening: re.Match[str] | None = _RE_OPENING.prefixmatch(event.text)
-    tags: str = opening[0] if opening else ""
-    changes: set[str] = set()
-    fonts: list[str] = _RE_FONT.findall(tags)
-    if fonts and (style is None or fonts[-1].strip().lower() != style.fontname.lower()):
-        changes.add("font")
-    sizes: list[str] = _RE_SIZE.findall(tags)
-    if sizes and (style is None or abs(float(sizes[-1]) / style.fontsize - 1) > SIZE_TOLERANCE):
-        changes.add("size")
+def _dressed(event: SSAEvent, file: _File) -> bool:
+    style: SSAStyle | None = file.styles.get(event.style)
     if classifier._placed(event, classifier._alignment(event, style), classifier._style_alignment(style)):
-        changes.add("placed")
-    if _RE_COLOUR.search(tags):
-        changes.add("colour")
-    if _RE_EDGE.search(tags):
-        changes.add("edge")
-    return frozenset(changes)
-
-
-def _look_weight(event: SSAEvent, look: Look, file: _File) -> float:
-    weight: float = nor(*(LOOK_WEIGHTS[change] for change in look if (event.style, change) not in file.usual))
-    sentence: bool = bool(classifier._RE_SENTENCE.search(visible_text(event.text)))
-    return weight * SENTENCE_FACTOR if sentence else weight
+        return True
+    return bool(classifier._RE_POS.search(event.text) or _RE_DRESSED.search(event.text))
 
 
 def _capitals(event: SSAEvent) -> bool:
     words: list[str] = [word for word in _RE_LETTERS.findall(visible_text(event.text)) if len(word) > 1]
-    if not words or not all(word.isupper() for word in words):
+    if not words or not all(char.isupper() for word in words for char in word if char.isalpha()):
         return False
     return max(map(len, words)) >= LONG_WORD or (len(words) > 1 and set(words) != {"OK"})
 
@@ -245,14 +201,9 @@ def _capitals(event: SSAEvent) -> bool:
 # ── Files ─────────────────────────────────────────────────────────────────────
 
 
-def _read_file(split: SubtitleSplit, dialogue: Sequence[SSAEvent], looks: Sequence[Look]) -> _File:
+def _read_file(split: SubtitleSplit, dialogue: Sequence[SSAEvent]) -> _File:
     categories: dict[str, Category] = {verdict.style: verdict.category for verdict in split.verdicts}
-    speech: set[str] = {style for style, category in categories.items() if category is Category.DIALOG}
-    lines: Counter[str] = Counter(event.style for event in dialogue)
-    changes: Counter[tuple[str, str]] = Counter(
-        (event.style, change) for event, look in zip(dialogue, looks, strict=True) for change in look
-    )
-    names: set[str] = {event.name.strip() for event in dialogue if event.style in speech}
+    names: set[str] = {event.name.strip() for event in dialogue if categories.get(event.style) is Category.DIALOG}
     capitals: set[str] = {
         visible_text(event.text)
         for event in dialogue
@@ -261,8 +212,7 @@ def _read_file(split: SubtitleSplit, dialogue: Sequence[SSAEvent], looks: Sequen
     return _File(
         styles=split.subs.styles,
         main=classifier.main_dialogue_style(split.verdicts),
-        usual=frozenset(key for key, count in changes.items() if key[0] in speech and count * 2 > lines[key[0]]),
-        speakers=frozenset(name for name in names if name and not _RE_ACTOR.match(name)),
+        speakers=frozenset(name for name in names if name and not _RE_ACTOR.prefixmatch(name)),
         captions=_caption_habit(capitals),
     )
 
@@ -272,6 +222,11 @@ def _caption_habit(capitals: set[str]) -> float:
         return 0.0
     labels: int = sum(not classifier._RE_SENTENCE.search(text) for text in capitals)
     return min(rise(labels, *CAPTION_COUNT), rise(labels / len(capitals), *CAPTION_SHARE))
+
+
+def _sign_actor(name: str, file: _File) -> bool:
+    reader: re.Match[str] | None = _RE_READER.fullmatch(name)
+    return bool(_RE_ACTOR.prefixmatch(name)) and not (reader and reader[1] in file.speakers)
 
 
 def _like_main(name: str, file: _File) -> bool:
@@ -290,10 +245,16 @@ def never_read(split: SubtitleSplit, decisions: Sequence[Decision]) -> dict[int,
     dialogue: list[SSAEvent] = [event for event in split.subs.events if event.type == "Dialogue"]
     silent: dict[int, str] = dict.fromkeys(_songs(dialogue, decisions), "song")
     for position, (event, decision) in enumerate(zip(dialogue, decisions, strict=True)):
-        named: bool = bool(_RE_CREDIT_STYLE.search(event.style) or _RE_CREDIT_ACTOR.fullmatch(event.name))
-        if decision == "displayed" and (named or _RE_CREDIT.match(visible_text(event.text))):
+        if decision == "displayed" and _credit(event):
             silent[position] = "credit"
     return silent
+
+
+def _credit(event: SSAEvent) -> bool:
+    if _RE_CREDIT_STYLE.search(event.style) or _RE_CREDIT_ACTOR.fullmatch(event.name):
+        return True
+    text: str = visible_text(event.text)
+    return bool(_RE_CREDIT.prefixmatch(text) or _RE_ADVERT.search(text))
 
 
 def _songs(dialogue: Sequence[SSAEvent], decisions: Sequence[Decision]) -> list[int]:

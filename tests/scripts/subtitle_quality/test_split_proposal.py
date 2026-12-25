@@ -9,7 +9,7 @@ from anishift.services.subtitles.service import split_subtitles
 from scripts.subtitle_quality.split_proposal import never_read, propose
 
 if TYPE_CHECKING:
-    from anishift.services.subtitles.types import SubtitleSplit
+    from anishift.services.subtitles.types import Decision, SubtitleSplit
 
 _FEW_CAPTIONS: Final = ("STARY MŁYN",)
 _MANY_CAPTIONS: Final = ("STARY MŁYN", "PORA OBIADU", "ZAMKNIĘTE", "TRZY LATA TEMU", "DWORZEC", "NOWY DZIEŃ")
@@ -21,6 +21,7 @@ def _split(*lines: SSAEvent, captions: tuple[str, ...] = ()) -> SubtitleSplit:
     subs.styles["Top"] = SSAStyle(fontname="Arial", fontsize=40, alignment=Alignment.TOP_CENTER)
     subs.styles["Kartka"] = SSAStyle(fontname="Georgia", fontsize=70, alignment=Alignment.MIDDLE_CENTER)
     subs.styles["Magda"] = SSAStyle(fontname="Georgia", fontsize=30, alignment=Alignment.TOP_CENTER)
+    subs.styles["Napisy"] = SSAStyle(fontname="Georgia", fontsize=70, alignment=Alignment.MIDDLE_CENTER)
     for number in range(100):
         name: str = "Anna" if number % 2 else "Piotr"
         subs.events.append(_line(f"Zwykłe zdanie numer {number}.", name=name, start=1_000_000 + number * 3000))
@@ -42,20 +43,27 @@ def _line(text: str, *, name: str = "", style: str = "Default", start: int = 0, 
             _line(r"{\an8\fad(9,9)}Uwaga, schody!", name="text; top"), (), "displayed", id="text-actor-tagged"
         ),
         pytest.param(_line("Drogi pamiętniku...", name="text/Anna"), (), "spoken", id="text-read-by-character"),
+        pytest.param(_line("Drogi pamiętniku...", name="text (Anna)"), (), "spoken", id="text-read-in-brackets"),
+        pytest.param(_line("Drogi pamiętniku...", name="Text - Anna"), (), "spoken", id="text-read-after-hyphen"),
+        pytest.param(_line("Stolik numer dwa", name="text; left of Anna"), (), "displayed", id="text-beside-character"),
         pytest.param(_line("Nie słyszę cię.", name="Sign Overlap"), (), "spoken", id="speech-moved-by-sign"),
         pytest.param(_line("Zaraz wracam.", name="SIGN"), (), "spoken", id="sign-actor-by-mistake"),
         pytest.param(_line("Rozkaz króla!", name="messenger"), (), "spoken", id="character-messenger"),
         pytest.param(
-            _line(r"{\fnGeorgia\fs20\pos(100,80)}Kapitan straży."), (), "displayed", id="other-font-size-and-place"
+            _line(r"{\shad0\c&H00FFFF&}Gratulacje!", name="SIGN"), (), "displayed", id="sign-actor-in-other-look"
         ),
-        pytest.param(_line(r"{\pos(400,900)}Zaraz wracam."), (), "spoken", id="moved-only"),
-        pytest.param(_line(r"{\c&H00FFFF&}Zaraz wracam."), (), "spoken", id="coloured-only"),
-        pytest.param(_line(r"{\fs80}Uciekaj!"), (), "spoken", id="enlarged-shout"),
-        pytest.param(_line(r"{\fs60\pos(400,900)}Zaraz wracam."), (), "spoken", id="moved-and-enlarged-sentence"),
+        pytest.param(
+            _line(r"{\fnCourier New\fs30}Halo, słyszysz mnie?", name="Anna"), (), "spoken", id="voice-from-phone"
+        ),
+        pytest.param(
+            _line(r"{\fs30\pos(400,60)\c&H00FFFF&}Zaraz wracam."), (), "spoken", id="second-speaker-in-other-look"
+        ),
         pytest.param(_line("DZIEŃ SZÓSTY"), _MANY_CAPTIONS, "displayed", id="caption-in-file-of-captions"),
         pytest.param(_line("KTO TO BYŁ?"), _MANY_CAPTIONS, "displayed", id="caption-with-mark"),
         pytest.param(_line("HE, HE"), _MANY_CAPTIONS, "displayed", id="caption-of-short-words"),
         pytest.param(_line("PUŚĆ MNIE!", name="Anna"), _MANY_CAPTIONS, "spoken", id="shout-of-known-character"),
+        pytest.param(_line("PUŚĆ MNIE", name="Anna"), _MANY_CAPTIONS, "spoken", id="shout-of-character-without-mark"),
+        pytest.param(_line("我在NASA工作"), _MANY_CAPTIONS, "spoken", id="abbreviation-in-script-without-case"),
         pytest.param(_line("PUŚĆ MNIE!"), _FEW_CAPTIONS, "spoken", id="shout-in-file-without-captions"),
         pytest.param(_line("DZIEŃ SZÓSTY"), _FEW_CAPTIONS, "spoken", id="caption-in-file-without-captions"),
         pytest.param(_line("J-J-J..."), _MANY_CAPTIONS, "spoken", id="stutter"),
@@ -66,9 +74,12 @@ def _line(text: str, *, name: str = "", style: str = "Default", start: int = 0, 
         pytest.param(_line("Czekaj!", style="Top"), (), "spoken", id="sentence-in-rare-dialogue-style"),
         pytest.param(_line("no i co", style="Top", name="Anna"), (), "spoken", id="character-in-rare-dialogue-style"),
         pytest.param(_line("Rozdział szósty", style="Top"), (), "displayed", id="title-in-rare-dialogue-style"),
+        pytest.param(_line(r"{\fnGeorgia}Czekaj!", style="Top"), (), "displayed", id="rare-dialogue-style-other-look"),
         pytest.param(_line("Czekaj!", style="Kartka", name="Anna"), (), "displayed", id="message-in-other-style"),
-        pytest.param(_line("Korekta: Jan Nowak"), (), "displayed", id="credit"),
         pytest.param(_line("Tłumacz: co on mówi?"), (), "spoken", id="sentence-starting-like-credit"),
+        pytest.param(_line("Tłumacz: Nie wiem"), (), "spoken", id="answer-starting-like-credit"),
+        pytest.param(_line("Tłumacz: Jan Nowak", name="Anna"), (), "spoken", id="credit-said-by-known-character"),
+        pytest.param(_line("Wejdź na www.example.com"), (), "spoken", id="address-said-in-sentence"),
     ],
 )
 def test_propose_edge_case_gives_specified_decision(line: SSAEvent, captions: tuple[str, ...], decision: str) -> None:
@@ -77,13 +88,31 @@ def test_propose_edge_case_gives_specified_decision(line: SSAEvent, captions: tu
     assert propose(split).decisions[-1] == decision
 
 
-def test_propose_tag_on_most_lines_of_style_does_not_make_signs() -> None:
-    lines: list[SSAEvent] = [
-        _line(rf"{{\fnVerdana\fs30\blur1}}Zdanie numer {number}.", start=500_000 + number * 3000)
-        for number in range(150)
-    ]
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Korekta: Jan Nowak",
+        "Tłumaczy: Ala z ekipy",
+        "Translators: ola, jan-san",
+        "Timer: marek",
+        "Encoder: marek",
+        "TLC: Marek",
+        "QC: Marek_, Ola",
+        "Karaoke: Ola, Marek",
+        "Typesetter: Ola",
+        "TS: Jan Nowak",
+        "Strona: www.example.com",
+        "https://example.com/napisy",
+        "Zapraszamy na discord.gg/example",
+        "Enjoy our free fansub.",
+    ],
+)
+def test_propose_credit_in_dialogue_style_is_never_read(text: str) -> None:
+    split: SubtitleSplit = _split(_line(text))
+    decisions: tuple[Decision, ...] = propose(split).decisions
 
-    assert set(propose(_split(*lines)).decisions) == {"spoken"}
+    assert decisions[-1] == "displayed"
+    assert never_read(split, decisions) == {len(decisions) - 1: "credit"}
 
 
 def test_never_read_song_in_unnamed_style_is_found_and_short_preview_is_not() -> None:
@@ -106,6 +135,13 @@ def test_never_read_credit_by_style_or_role_is_found(line: SSAEvent) -> None:
     assert never_read(split, split.decisions) == {len(split.decisions) - 1: "credit"}
 
 
+def test_never_read_sign_in_style_named_after_subtitles_may_be_read() -> None:
+    split: SubtitleSplit = _split(_line("Piekarnia", style="Napisy"))
+
+    assert split.decisions[-1] == "displayed"
+    assert never_read(split, split.decisions) == {}
+
+
 def test_propose_song_named_by_actor_in_dialogue_style_is_silent() -> None:
     split: SubtitleSplit = _split(*_song(name="OP"))
 
@@ -115,8 +151,8 @@ def test_propose_song_named_by_actor_in_dialogue_style_is_silent() -> None:
 
 def test_propose_character_named_like_song_mark_stays_speech() -> None:
     talk: list[SSAEvent] = [
-        _line(f"Idziemy dalej, numer {number}!", name="Ed", start=400_000 + number * 4000, length=3800)
-        for number in range(15)
+        _line(f"i poszliśmy dalej {number}", name="Ed", start=400_000 + number * 4000, length=4000)
+        for number in range(10)
     ]
 
     assert set(propose(_split(*talk)).decisions) == {"spoken"}
