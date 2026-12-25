@@ -42,8 +42,6 @@ _CAPTION_SHARE: Final[tuple[float, float]] = (0.3, 0.6)
 _CAPTION_SENTENCE: Final[float] = 0.75
 """Degree of the caption habit from which even a capital line with a sentence mark is a caption."""
 
-_CAPTION_SILENT_WORDS: Final[int] = 2
-"""Most words of a caption in capitals that the narrator reads in no pause, like a sound effect."""
 
 _LONG_WORD: Final[int] = 4
 """Letters of the word that makes one capital word more than an abbreviation."""
@@ -225,8 +223,6 @@ def _role(event: SSAEvent, file: _File) -> Role:
         return Role.SONG
     if not is_drawing(event.text) and _speech(event, file):
         return Role.SPEECH
-    if _caption(event, file) and len(_RE_WORD.findall(visible_text(event.text))) <= _CAPTION_SILENT_WORDS:
-        return Role.SILENT
     return _shown_role(event, file)
 
 
