@@ -7,6 +7,7 @@ from types import FrameType, SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
@@ -156,7 +157,7 @@ def library(monkeypatch: pytest.MonkeyPatch) -> Iterator[StateController]:
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _settings(service: FakeSettingsService, category: str) -> SettingsController:
@@ -613,7 +614,7 @@ def test_subscription_list_click_moves_the_cursor_without_opening_details(monkey
         assert controller._tab == state_module._Tab.SUBSCRIPTIONS
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_processing_click_moves_the_cursor_without_a_command(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -643,7 +644,7 @@ def test_processing_click_moves_the_cursor_without_a_command(monkeypatch: pytest
         assert calls == []
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_message_drag_copies_the_report_and_a_click_keeps_it_open(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -711,7 +712,7 @@ def test_inert_interface_keeps_a_thousand_row_panel_render_within_a_fifth_of_its
         unmarked: int = _render_calls(application)
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
     assert "Series 0" in selected
     assert "PANEL" not in selected

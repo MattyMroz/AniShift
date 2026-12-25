@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 import test_panel_keys as keys
+from conftest import HANG_GUARD_S
 from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.input import DummyInput
@@ -93,7 +94,7 @@ def library(
         yield application, controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_hovered_bands_every_line_of_a_wrapped_row_only_over_the_list() -> None:
@@ -380,7 +381,7 @@ def episodes_app(
         yield application, probe
     finally:
         probe.panel.close()
-        probe.panel._thread.join(5)
+        probe.panel._thread.join(HANG_GUARD_S)
 
 
 def _box(frame: Text, nth: int) -> Point:

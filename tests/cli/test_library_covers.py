@@ -10,6 +10,7 @@ from typing import cast
 
 import pytest
 import test_panel_keys as keys
+from conftest import HANG_GUARD_S
 from PIL import Image, ImageOps
 
 from anishift.application import AppService
@@ -88,7 +89,7 @@ def panel(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[StateController, _C
         yield controller, covers
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _subscriptions(controller: StateController, count: int) -> None:
@@ -623,7 +624,7 @@ def test_every_panel_view_without_covers_equals_its_frame_without_a_slot(
         again: str = controller.render(160, 40).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
     assert _anchor(on) is not None
     assert off == plain
@@ -671,7 +672,7 @@ def test_k_in_the_panel_gives_the_frame_without_a_slot_and_back(monkeypatch: pyt
         again: str = application._render_frame(120, 40).plain
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
     assert _anchor(on) is not None
     assert off == plain
@@ -837,7 +838,7 @@ def _encoded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
 def _settle(images: CoverImages) -> None:
     worker: threading.Thread | None = images._worker
     if worker is not None:
-        worker.join(10)
+        worker.join(HANG_GUARD_S)
 
 
 def test_prepared_covers_encode_off_the_render_thread_and_the_next_start_reads_them_from_disk(
@@ -880,7 +881,7 @@ def test_a_cover_the_frame_asks_for_comes_before_the_queue_and_redraws_once(
     def held(path: Path, cell: NativeCell, **options: bool) -> str | None:
         order.append(int(path.stem))
         started.set()
-        release.wait(10)
+        release.wait(HANG_GUARD_S)
         return encode(path, cell, **options)
 
     monkeypatch.setattr(covers_module, "cover_payload", held)
@@ -889,7 +890,7 @@ def test_a_cover_the_frame_asks_for_comes_before_the_queue_and_redraws_once(
     redraws: list[None] = []
     images: CoverImages = CoverImages(lambda: _CELL, lambda: tmp_path, changed=lambda: redraws.append(None))
     images.prepare(range(1, 6))
-    assert started.wait(10)
+    assert started.wait(HANG_GUARD_S)
 
     asked: NativeImage | None = images.image(5)
     release.set()
@@ -921,10 +922,10 @@ def test_covers_switched_off_leave_the_table_centered_without_a_slot(
         on: str = controller.render(120, 40).plain
         worker: threading.Thread | None = images._worker
         if worker is not None:
-            worker.join(10)
+            worker.join(HANG_GUARD_S)
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
     assert images.box() is not None
     assert off == plain
@@ -1031,7 +1032,7 @@ def test_a_resized_cover_is_drawn_and_stored_at_its_own_size(tmp_path: Path) -> 
         ready.clear()
         images.resize(rows)
         assert images.image(21) is None
-        assert ready.wait(10)
+        assert ready.wait(HANG_GUARD_S)
         image: NativeImage | None = images.image(21)
         assert image is not None
         sizes.append((image.cell_columns, image.cell_rows))

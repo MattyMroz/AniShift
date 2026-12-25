@@ -54,7 +54,9 @@ from typer.testing import CliRunner
 cli_main = importlib.import_module("anishift.cli.main")
 cli_watch = importlib.import_module("anishift.cli.watch")
 autostart = importlib.import_module("anishift.platform.autostart")
+installer = importlib.import_module("anishift.setup.installer")
 cli_main.run_setup = lambda *, force=False: []
+cli_main.install_fonts = lambda: installer.ResourceResult("fonts", "skipped", "not in tests")
 cli_watch.watch_status = lambda state_dir: cli_watch.WatchStatus(running=False, pid=None)
 autostart.status = lambda: autostart.AutostartStatus.MISSING
 runner = CliRunner()

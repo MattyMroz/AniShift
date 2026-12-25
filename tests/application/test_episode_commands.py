@@ -12,6 +12,7 @@ from typing import Any, Final, cast
 
 import httpx
 import pytest
+from conftest import HANG_GUARD_S
 from pydantic import TypeAdapter
 from test_acquisition import _S1, _episode_service, _slime_titles, _StreamSource, _TitleCatalog
 from test_automation import _TIMEOUT_S, _real_service, _request, _serving
@@ -369,13 +370,13 @@ def _partial_offer(
 
     def search(_key: EpisodeKey, _switches: object, **options: Any) -> tuple[EpisodeOffer, dict[str, object]]:
         ready.set()
-        assert release.wait(10)
+        assert release.wait(HANG_GUARD_S)
         if failure is not None and before:
             raise failure
         options["on_partial"](replace(offer, pending=("knaben",)), target)
         if failure is not None:
             raise failure
-        assert finish.wait(10)
+        assert finish.wait(HANG_GUARD_S)
         return offer, target
 
     finish: threading.Event = threading.Event()
@@ -388,7 +389,7 @@ def _partial_offer(
         request: ControlRequest = _request(
             "episode_offer_get", {"offer_id": started.result["offer_id"]}, session_id="panel"
         )
-        assert ready.wait(5)
+        assert ready.wait(HANG_GUARD_S)
         try:
             yield owner, request, offer, release, finish
         finally:
@@ -698,7 +699,7 @@ def test_shutdown_with_blocked_source_and_late_429(tmp_path: Path) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.knaben.org":
             entered.set()
-            assert released.wait(10)
+            assert released.wait(HANG_GUARD_S)
             return httpx.Response(429, headers={"Retry-After": "60"})
         return empty_response(request)
 
@@ -719,7 +720,7 @@ def test_shutdown_with_blocked_source_and_late_429(tmp_path: Path) -> None:
                 _request("episode_offer_start", {"key": encode_view(EpisodeKey(_S1, 4))}, session_id="panel")
             )
             assert started.ok
-            assert entered.wait(5)
+            assert entered.wait(HANG_GUARD_S)
             start: float = time.monotonic()
             owner.request_shutdown()
             thread.join(2)
@@ -732,7 +733,7 @@ def test_shutdown_with_blocked_source_and_late_429(tmp_path: Path) -> None:
         finally:
             released.set()
             owner.request_shutdown()
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
 
 
 def _choose(

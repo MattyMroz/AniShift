@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from test_interactive_mouse import _click
 from test_panel_keys import _app, _label_point, _list_probe, _Probe
 
@@ -63,7 +64,7 @@ class _Episodes:
 
     def episodes(self, anilist_id: int) -> EpisodeListing:
         self.read.append(anilist_id)
-        assert self.release.wait(5)
+        assert self.release.wait(HANG_GUARD_S)
         moment: datetime = datetime(2026, 4, 1, 12, tzinfo=UTC)
         return EpisodeListing(
             anilist_id,
@@ -91,10 +92,10 @@ def panel(monkeypatch: pytest.MonkeyPatch) -> Iterator[StateController]:
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
         for thread in threading.enumerate():
             if thread.name == "anishift-library-episodes":
-                thread.join(5)
+                thread.join(HANG_GUARD_S)
 
 
 def test_each_season_entry_is_its_own_title_with_its_cover() -> None:
@@ -247,7 +248,7 @@ def test_crumb_click_returns_to_the_titles(monkeypatch: pytest.MonkeyPatch) -> N
 
     assert probe.panel._library_title is None
     probe.panel.close()
-    probe.panel._thread.join(5)
+    probe.panel._thread.join(HANG_GUARD_S)
 
 
 def test_tray_target_opens_the_title_of_its_set(panel: StateController) -> None:
@@ -284,7 +285,7 @@ def test_late_episode_titles_of_another_title_are_dropped(panel: StateController
     owner.release.set()
     for thread in threading.enumerate():
         if thread.name == "anishift-library-episodes":
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
 
     assert sorted(owner.read) == [1, 2]
     assert 1 not in panel._episode_info
@@ -317,7 +318,7 @@ def test_entry_title_names_its_row_even_when_an_earlier_set_lacks_it() -> None:
 def _joined_episode_reads(owner: _Episodes) -> list[int]:
     for thread in threading.enumerate():
         if thread.name == "anishift-library-episodes":
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
     return owner.read
 
 

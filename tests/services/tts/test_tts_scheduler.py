@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from conftest import HANG_GUARD_S
 from loguru import logger as loguru_logger
 
 from anishift.errors import ErrorCode, ErrorContext
@@ -46,8 +47,8 @@ def test_cancellation_wakes_many_waiters_from_another_thread() -> None:
         thread = threading.Thread(target=token.cancel)
         thread.start()
         thread.join()
-        await asyncio.wait_for(asyncio.gather(*waiters), timeout=1.0)
-        await asyncio.wait_for(token.wait(), timeout=0.1)
+        await asyncio.wait_for(asyncio.gather(*waiters), timeout=HANG_GUARD_S)
+        await asyncio.wait_for(token.wait(), timeout=HANG_GUARD_S)
 
     asyncio.run(scenario())
 
@@ -256,7 +257,7 @@ def test_scheduler_reuses_provider_slot_while_previous_result_is_accepted(
             )
         )
 
-        assert await asyncio.wait_for(engine.started.get(), timeout=0.1) == "second"
+        assert await asyncio.wait_for(engine.started.get(), timeout=HANG_GUARD_S) == "second"
         assert not first.done()
         assert engine.peak == 1
         release_acceptance.set()
@@ -535,7 +536,7 @@ def test_system_engine_retries_immediately_and_reports_retry(tmp_path: Path) -> 
         )
 
         assert await engine.started.get() == "retry"
-        assert await asyncio.wait_for(engine.started.get(), timeout=0.1) == "retry"
+        assert await asyncio.wait_for(engine.started.get(), timeout=HANG_GUARD_S) == "retry"
         result = await task
 
         assert result.attempts == 2

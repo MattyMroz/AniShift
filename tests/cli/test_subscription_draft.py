@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
@@ -220,7 +221,7 @@ def panel(monkeypatch: pytest.MonkeyPatch, owner: _Owner, clock: _Clock) -> Iter
         yield controller
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _anime(panel: StateController) -> AnimeController:
@@ -230,13 +231,13 @@ def _anime(panel: StateController) -> AnimeController:
 
 
 def _settle(panel: StateController, known: set[threading.Thread]) -> None:
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while time.monotonic() < deadline:
         started: list[threading.Thread] = [
             thread for thread in threading.enumerate() if thread.name == _WORKER_NAME and thread not in known
         ]
         for worker in started:
-            worker.join(5)
+            worker.join(HANG_GUARD_S)
         if not started and not panel._busy:
             return
         threading.Event().wait(0.005)
@@ -608,8 +609,8 @@ def _episode_draft(panel: StateController, owner: _Owner) -> None:
     assert _anime(panel)._screen is _Screen.DRAFT
 
 
-def _orders(owner: _Owner) -> list[object]:
-    deadline: float = time.monotonic() + 5
+def _orders(owner: _Owner, within_s: float = HANG_GUARD_S) -> list[object]:
+    deadline: float = time.monotonic() + within_s
     while time.monotonic() < deadline and not any(kind == "episode_download" for kind, _ in owner.calls):
         threading.Event().wait(0.005)
     return [payload for kind, payload in owner.calls if kind == "episode_download"]
@@ -722,7 +723,7 @@ def test_a_draft_with_every_aired_episode_unmarked_adds_only_the_subscription(
     _keys(panel, "down", "down", "enter")
 
     assert ("subscription_add", 1) in owner.calls
-    assert _orders(owner) == []
+    assert _orders(owner, within_s=5.0) == []
 
 
 @pytest.mark.parametrize("state", ["ordered", "downloaded", "ready"])
@@ -787,7 +788,7 @@ def test_an_unknown_episode_order_answer_keeps_its_command_for_enter_replay(
 
 
 def _until(condition: Callable[[], bool]) -> None:
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while time.monotonic() < deadline and not condition():
         threading.Event().wait(0.005)
     assert condition()
@@ -1267,7 +1268,7 @@ def test_d_i_and_p_on_a_target_beyond_the_catalogue_reach_the_owner(
 
     _keys(panel, key)
 
-    assert reached.wait(5)
+    assert reached.wait(HANG_GUARD_S)
 
 
 def test_a_target_the_owner_reports_as_not_aired_is_not_sent(

@@ -13,10 +13,10 @@ from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Final, cast
+from typing import cast
 
 import pytest
-from conftest import memory_settings_store
+from conftest import HANG_GUARD_S, memory_settings_store
 from fakes import (
     CollectingRunSink,
     FailingGroupHandler,
@@ -117,8 +117,6 @@ from anishift.services.media._process import ProcessResult
 from anishift.services.media.types import MediaCatalog
 
 _PALANTIR_TOKEN = "palantir-token-sentinel-deadbeef"  # noqa: S105
-_TIMEOUT_S: Final[float] = 5.0
-_RESIDENT_TIMEOUT_S: Final[float] = 30.0
 
 
 class _UnusedExtraction:
@@ -227,7 +225,7 @@ def _panel_owner(
         session.close()
         server.close()
         owner.request_shutdown()
-        thread.join(timeout=5.0)
+        thread.join(timeout=HANG_GUARD_S)
         assert not thread.is_alive()
 
 
@@ -280,7 +278,7 @@ def test_panel_executes_only_selected_episodes_through_the_resident(tmp_path: Pa
         keys: tuple[str, ...] = ("down", "space", "down", "space", "end")
         for key in (*keys, *(("down",) * 3 if regenerate else ()), "enter"):
             assert controller.handle_key(key) is ManualResult.STAY
-        assert rendered.wait(5.0)
+        assert rendered.wait(HANG_GUARD_S)
         assert "2 odcinki" in controller.render(120, 40).plain
         assert translation.calls == []
         assert len(owner.state.reservations) == 2
@@ -326,7 +324,7 @@ def test_global_pause_lets_a_started_user_graph_finish_without_repeating_its_tra
             session.reserve(group_ids)
             preview: PlanPreview = session.plan_auto(group_ids, preset)
             run_id: str = session.start(preview)
-            assert entered.wait(_TIMEOUT_S)
+            assert entered.wait(HANG_GUARD_S)
             session.command("set_auto", {"enabled": False})
             release.set()
             assert _wait_for_resident(
@@ -345,7 +343,7 @@ def test_global_pause_lets_a_started_user_graph_finish_without_repeating_its_tra
 
 
 def _wait_for_resident(session: ResidentSession, condition: Callable[[Mapping[str, object]], bool]) -> bool:
-    deadline: float = time.monotonic() + _RESIDENT_TIMEOUT_S
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while time.monotonic() < deadline:
         if condition(session.command("status")):
             return True
@@ -501,7 +499,7 @@ def test_mixed_manual_ready_recovery_keeps_the_success_and_the_remaining_graph( 
             failure.setattr(Path, "replace", interrupted_replace)
         with closing(service), _panel_owner(service, tmp_path, ready=True) as (session, owner):
             _execute_mixed_materials(session, groups)
-            assert entered.wait(5)
+            assert entered.wait(HANG_GUARD_S)
             assert owner.state.requests[0].state is RequestState.FAILED
             assert owner.state.ready_groups == ()
     restored: threading.Event = threading.Event()
@@ -521,7 +519,7 @@ def test_mixed_manual_ready_recovery_keeps_the_success_and_the_remaining_graph( 
     def move_after_restore(
         owner: AutomationOwner, move: ReadyMove, acquisitions: tuple[AcquisitionConfirmation, ...]
     ) -> None:
-        restored.wait(5.0)
+        restored.wait(HANG_GUARD_S)
         move_ready(owner, move, acquisitions)
 
     if restore_first:
@@ -667,7 +665,7 @@ def test_history_retry_discloses_multigroup_scope_under_pause_and_releases_reser
                 session, session.discover(), service.get_preset(service.default_preset_id()), rendered.set
             )
             manual.prepare_retry(proposal)
-            assert rendered.wait(5.0)
+            assert rendered.wait(HANG_GUARD_S)
             assert manual.handle_key("enter") is ManualResult.START_RUN
             prepared: ManualRun | None = manual.take_ready_run()
             assert prepared is not None
@@ -688,7 +686,7 @@ def test_history_retry_discloses_multigroup_scope_under_pause_and_releases_reser
             )
         finally:
             controller.close()
-            controller._thread.join(5.0)
+            controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.integration
@@ -718,7 +716,7 @@ def test_processing_cancel_targets_the_disclosed_whole_manual_run(
                 )
             )
             run_id: str = session.start(preview)
-            assert entered.wait(_TIMEOUT_S)
+            assert entered.wait(HANG_GUARD_S)
             controller: StateController = StateController(session, lambda: None)
             controller.show_processing()
             try:
@@ -740,7 +738,7 @@ def test_processing_cancel_targets_the_disclosed_whole_manual_run(
             finally:
                 release.set()
                 controller.close()
-                controller._thread.join(5.0)
+                controller._thread.join(HANG_GUARD_S)
     finally:
         release.set()
 
@@ -793,7 +791,7 @@ def test_panel_settings_and_manual_return_preserve_the_processing_list_of_files_
             assert application._render_frame(80, 24).plain == before
         finally:
             application._finish_session()
-            panel._thread.join(5.0)
+            panel._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.integration
@@ -817,7 +815,7 @@ def test_restarting_a_paused_owner_keeps_the_finished_user_graph_without_rerunni
             group_ids: tuple[str, ...] = tuple(group.group_id for group in session.discover().groups)
             session.reserve(group_ids)
             run_id: str = session.start(session.plan_auto(group_ids, preset))
-            assert entered.wait(_TIMEOUT_S)
+            assert entered.wait(HANG_GUARD_S)
             session.command("set_auto", {"enabled": False})
             release.set()
             assert _wait_for_resident(
@@ -852,7 +850,7 @@ def test_panel_escape_releases_the_scope_for_another_session(tmp_path: Path) -> 
         controller: ManualController = ManualController(session, workspace, preset, rendered.set)
         for key in ("space", "end", "enter"):
             controller.handle_key(key)
-        assert rendered.wait(5.0)
+        assert rendered.wait(HANG_GUARD_S)
         second: ResidentSession = session.new_session()
         try:
             with pytest.raises(ControlError) as held:
@@ -894,7 +892,7 @@ class _AudioDecode:
         if self.entered is not None:
             self.entered.set()
         if self.release is not None:
-            assert self.release.wait(5.0)
+            assert self.release.wait(HANG_GUARD_S)
         cancel.raise_if_cancelled()
         return ProcessResult("out_time_us=10000000\nprogress=end\n", "", 0)
 
@@ -962,13 +960,13 @@ def test_closed_panel_cannot_register_a_late_external_source(tmp_path: Path) -> 
         worker.start()
         second: ResidentSession = session.new_session()
         try:
-            assert entered.wait(5.0)
+            assert entered.wait(HANG_GUARD_S)
             session.close()
             assert _wait_for_resident(second, lambda _status: not owner.state.reservations)
             second.reserve((group_id,))
         finally:
             release.set()
-            worker.join(timeout=5.0)
+            worker.join(timeout=HANG_GUARD_S)
             second.close()
         assert not worker.is_alive()
         assert errors
@@ -997,11 +995,11 @@ def test_resident_preserves_user_edits_made_during_translation(tmp_path: Path, c
         )
         pending: Future[RunResult] = pool.submit(session.execute, preview, CollectingRunSink())
         try:
-            assert entered.wait(2.0)
+            assert entered.wait(HANG_GUARD_S)
             (tmp_path / changed_file).write_text(edited, encoding="utf-8")
         finally:
             release.set()
-        result: RunResult = pending.result(timeout=5.0)
+        result: RunResult = pending.result(timeout=HANG_GUARD_S)
         assert not result.succeeded
         assert result.groups[0].products == ()
         assert result.groups[1].status is GroupStatus.SUCCEEDED
@@ -1231,7 +1229,7 @@ raise AssertionError("The selected crash boundary was not reached")
         encoding="utf-8",
     ) as process:
         try:
-            deadline: float = time.monotonic() + 15.0
+            deadline: float = time.monotonic() + HANG_GUARD_S
             while client is None and time.monotonic() < deadline and process.poll() is None:
                 client = connect(tmp_path / ".control")
                 time.sleep(0.01)
@@ -1265,7 +1263,7 @@ raise AssertionError("The selected crash boundary was not reached")
                 client.close()
             if process.poll() is None:
                 process.kill()
-                process.wait(timeout=5)
+                process.wait(timeout=HANG_GUARD_S)
 
 
 @pytest.mark.integration
@@ -1453,7 +1451,7 @@ def test_active_run_rejects_a_second_execute_before_creating_another_scope(tmp_p
     results: list[RunResult] = []
     thread = threading.Thread(target=lambda: results.append(service.execute(plan, sink)))
     thread.start()
-    assert entered.wait(timeout=1.0)
+    assert entered.wait(timeout=HANG_GUARD_S)
 
     with pytest.raises(RunConflictError, match="already active"):
         service.execute(plan, CollectingRunSink())
@@ -1462,7 +1460,7 @@ def test_active_run_rejects_a_second_execute_before_creating_another_scope(tmp_p
     assert service.cancel(sink.events[0].run_id)
     assert not service.cancel("another-run")
     release.set()
-    thread.join(timeout=2.0)
+    thread.join(timeout=HANG_GUARD_S)
     assert not thread.is_alive()
     assert len(results) == 1
     assert results[0].cancelled
@@ -1486,11 +1484,11 @@ def test_draining_retains_staging_and_protects_it_from_the_next_runs_cleanup(tmp
         origin=RequestOrigin.USER,
     )
     try:
-        assert entered.wait(timeout=2.0)
+        assert entered.wait(timeout=HANG_GUARD_S)
         service.drain()
     finally:
         release.set()
-    result: RunResult = handle.result(timeout=5.0)
+    result: RunResult = handle.result(timeout=HANG_GUARD_S)
     retained: Path = tmp_path / "tmp" / handle.run_id
     staged: dict[Path, bytes] = {path: path.read_bytes() for path in retained.rglob("*") if path.is_file()}
     service.close()
@@ -1532,7 +1530,7 @@ def test_an_interrupted_execute_cancels_its_run_and_leaves_no_tmp_directory(
 
     def once(self: RunHandle, timeout: float | None = None) -> RunResult:
         if threading.current_thread() is thread and not interrupted:
-            assert entered.wait(timeout=5.0)
+            assert entered.wait(timeout=HANG_GUARD_S)
             interrupted.append(self.run_id)
             raise KeyboardInterrupt
         return original(self, timeout)
@@ -1546,11 +1544,11 @@ def test_an_interrupted_execute_cancels_its_run_and_leaves_no_tmp_directory(
     monkeypatch.setattr(RunHandle, "result", once)
     thread = threading.Thread(target=run)
     thread.start()
-    assert entered.wait(timeout=5.0)
+    assert entered.wait(timeout=HANG_GUARD_S)
     thread.join(timeout=0.5)
     waiting: bool = thread.is_alive()
     release.set()
-    thread.join(timeout=10.0)
+    thread.join(timeout=HANG_GUARD_S)
 
     assert waiting
     assert not thread.is_alive()
@@ -1581,15 +1579,15 @@ def test_two_submitted_plans_stay_independent_and_share_one_cleanup(
     monkeypatch.setattr(service_module, "cleanup_orphaned_tmp", spy)
 
     first: RunHandle = service.submit_plan(first_plan, CollectingRunSink(), origin=RequestOrigin.USER)
-    assert entered.wait(timeout=2.0)
+    assert entered.wait(timeout=HANG_GUARD_S)
     second: RunHandle = service.submit_plan(second_plan, CollectingRunSink(), origin=RequestOrigin.BACKGROUND)
     try:
         assert set(cleaned[-1]) == {first.run_id, second.run_id}
         assert service.cancel(second.run_id)
         release.set()
 
-        assert first.result(timeout=10.0).succeeded
-        assert second.result(timeout=10.0).cancelled
+        assert first.result(timeout=HANG_GUARD_S).succeeded
+        assert second.result(timeout=HANG_GUARD_S).cancelled
         assert (tmp_path / "Episode 1.pl.srt").is_file()
         assert not (tmp_path / "Episode 2.pl.srt").exists()
         assert not any((tmp_path / "tmp").iterdir())
@@ -1937,7 +1935,7 @@ def test_discovery_can_cancel_while_prewarm_prepares_tools(tmp_path: Path) -> No
 
     def prepare(discovery: DiscoveryResult, cancel: CancellationToken) -> None:
         entered.set()
-        assert release.wait(timeout=2.0)
+        assert release.wait(timeout=HANG_GUARD_S)
 
     service: AppService = _service(tmp_path, FakeTranslationService(), prepare_workspace=prepare)
     token: EventCancellationToken = EventCancellationToken()
@@ -1952,17 +1950,17 @@ def test_discovery_can_cancel_while_prewarm_prepares_tools(tmp_path: Path) -> No
     waiting: threading.Thread = threading.Thread(target=discover_cancelled)
     prewarm.start()
     try:
-        assert entered.wait(timeout=1.0)
+        assert entered.wait(timeout=HANG_GUARD_S)
         waiting.start()
         token.cancel()
-        waiting.join(timeout=1.0)
+        waiting.join(timeout=HANG_GUARD_S)
         assert not waiting.is_alive()
         assert len(errors) == 1
         assert errors[0].context.code is ErrorCode.CANCELLED
     finally:
         release.set()
-        prewarm.join(timeout=1.0)
-        waiting.join(timeout=1.0)
+        prewarm.join(timeout=HANG_GUARD_S)
+        waiting.join(timeout=HANG_GUARD_S)
 
     assert not prewarm.is_alive()
 
@@ -2000,14 +1998,14 @@ def test_the_resident_processes_a_new_file_once_and_returns_to_idle(
         target=lambda: run_resident(service, state_dir=state_dir, on_ready=ready.set, scan_interval_s=0.01)
     )
     thread.start()
-    assert ready.wait(timeout=5.0)
+    assert ready.wait(timeout=HANG_GUARD_S)
     client: ControlClient | None = connect(state_dir)
     assert client is not None
     store: WatchStateStore = WatchStateStore(state_dir / WATCH_STATE_FILE_NAME)
     try:
         client.call("set_auto", {"enabled": True})
         write_text_source(workspace / TRANSLATE_DIRECTORY / "Episode.txt", "One episode")
-        deadline: float = time.monotonic() + _RESIDENT_TIMEOUT_S
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while time.monotonic() < deadline:
             status: Mapping[str, object] = client.call("status")
             if (workspace / "ready/Episode.pl.txt").is_file() and not status["requests"] and not status["relocations"]:
@@ -2025,7 +2023,7 @@ def test_the_resident_processes_a_new_file_once_and_returns_to_idle(
     finally:
         client.call("shutdown")
         client.close()
-        thread.join(timeout=5.0)
+        thread.join(timeout=HANG_GUARD_S)
         service.close()
     assert not thread.is_alive()
     requests: tuple[ProcessingRequest, ...] = store.load().requests

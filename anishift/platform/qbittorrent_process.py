@@ -50,6 +50,9 @@ _START_TIMEOUT_S: Final[float] = 15.0
 _EXIT_TIMEOUT_S: Final[float] = 60.0
 """Deadline for an owned process to flush active downloads and exit after shutdown."""
 
+_REQUEST_TIMEOUT_S: Final[float] = 2.0
+"""Answer deadline of one request to the private Web UI."""
+
 _POLL_S: Final[float] = 0.25
 """Delay between readiness checks during process startup and shutdown."""
 
@@ -560,7 +563,7 @@ class ManagedQBittorrent:
             username="admin",
             password=self._password(),
             http=self._http,
-            timeout_s=2.0,
+            timeout_s=_REQUEST_TIMEOUT_S,
         )
 
     def _password(self) -> str:

@@ -11,11 +11,11 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import httpx
 import pytest
-from conftest import hidden_window_options, memory_settings_store
+from conftest import CLIENT_GUARD_S, hidden_window_options, memory_settings_store
 
 from anishift.application.acquisition import AcquisitionService
 from anishift.application.automation import AutomationOwner
@@ -38,6 +38,7 @@ from anishift.application.watch_state import WatchStateStore
 from anishift.config.presets import default_preset_file
 from anishift.config.settings import Settings
 from anishift.config.user_settings import UserSettings
+from anishift.platform import qbittorrent_process as process_module
 from anishift.platform.binaries import Binary, require_binary
 from anishift.platform.local_control import ControlClient, ControlServer, control_endpoint
 from anishift.platform.qbittorrent_process import ManagedQBittorrent
@@ -69,9 +70,13 @@ from anishift.services.tts.types import (
     SynthesizedRequest,
 )
 
+FLOW_S: Final[float] = 5 * CLIENT_GUARD_S
+_DIAL_S: Final[float] = 3.0
+_SEEDING: Final[frozenset[str]] = frozenset({"stalledUP", "uploading"})
 
-def wait_for(predicate: Callable[[], bool], label: str, timeout: float = 60.0) -> None:
-    deadline: float = time.monotonic() + timeout
+
+def wait_for(predicate: Callable[[], bool], label: str) -> None:
+    deadline: float = time.monotonic() + CLIENT_GUARD_S
     while not predicate():
         assert time.monotonic() < deadline, label
         time.sleep(0.05)
@@ -201,10 +206,11 @@ def private_client(
         requests.append(request)
 
     with (
-        httpx.Client(trust_env=False, timeout=5, event_hooks={"request": [record]}) as http,
+        httpx.Client(trust_env=False, timeout=CLIENT_GUARD_S, event_hooks={"request": [record]}) as http,
         monkeypatch.context() as patch,
     ):
         patch.setattr(subprocess, "Popen", hidden)
+        patch.setattr(process_module, "_REQUEST_TIMEOUT_S", CLIENT_GUARD_S)
         patch.setattr(qbittorrent_module, "DEFAULT_TRACKERS", ())
         manager: ManagedQBittorrent = ManagedQBittorrent(root, http=http)
         try:
@@ -229,7 +235,7 @@ def private_client(
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{manager._state.port}/api/v2/",
                 trust_env=False,
-                timeout=5,
+                timeout=CLIENT_GUARD_S,
             ) as api:
                 api.post("auth/login", data={"username": "admin", "password": manager._password()}).raise_for_status()
                 yield manager, api, peer
@@ -239,10 +245,10 @@ def private_client(
             manager.close()
             for child in children:
                 try:
-                    child.wait(timeout=10)
+                    child.wait(timeout=CLIENT_GUARD_S)
                 except subprocess.TimeoutExpired:
                     child.terminate()
-                    child.wait(timeout=10)
+                    child.wait(timeout=CLIENT_GUARD_S)
             assert all(child.poll() is not None for child in children)
             assert not tuple(root.rglob("*.mmdb"))
             logs: tuple[Path, ...] = tuple(root.rglob("*.log"))
@@ -250,6 +256,59 @@ def private_client(
             for log in logs:
                 text: str = log.read_text(encoding="utf-8").casefold()
                 assert not any(term in text for term in ("db-ip", "dbip", "geolocation", "geolokalizacji"))
+
+
+class Swarm:
+    def __init__(self, api: httpx.Client, seed_api: httpx.Client, peer: int, root: Path) -> None:
+        self.api: httpx.Client = api
+        self.seed_api: httpx.Client = seed_api
+        self.peer: int = peer
+        self.root: Path = root
+        self.dials: int = 0
+        self._torrents: dict[str, bytes] = {}
+
+        self._dialled_at: float = float("-inf")
+
+    def share(self, torrents: Mapping[str, bytes]) -> None:
+        self._torrents.update(torrents)
+        for info_hash in torrents:
+            self._add(info_hash)
+
+    def dial(self, info_hash: str) -> None:
+        if time.monotonic() - self._dialled_at < _DIAL_S:
+            return
+        found: httpx.Response = self.api.get("sync/torrentPeers", params={"hash": info_hash})
+        if not found.is_success or found.json().get("peers"):
+            return
+        self._forget_peers(info_hash)
+        self.seed_api.post(
+            "torrents/addPeers", data={"hashes": info_hash, "peers": f"127.0.0.1:{self.peer}"}
+        ).raise_for_status()
+        self.dials += 1
+        self._dialled_at = time.monotonic()
+
+    def _forget_peers(self, info_hash: str) -> None:
+        self.seed_api.post("torrents/delete", data={"hashes": info_hash, "deleteFiles": "false"}).raise_for_status()
+        wait_for(lambda: self._state(info_hash) is None, "seed removed")
+        self._add(info_hash)
+        wait_for(lambda: self._state(info_hash) in _SEEDING, "seed restored")
+
+    def _add(self, info_hash: str) -> None:
+        self.seed_api.post(
+            "torrents/add",
+            files={"torrents": ("fixture.torrent", self._torrents[info_hash])},
+            data={
+                "savepath": str(self.root),
+                "category": "AniShift",
+                "stopped": "false",
+                "autoTMM": "false",
+                "contentLayout": "Original",
+            },
+        ).raise_for_status()
+
+    def _state(self, info_hash: str) -> str | None:
+        listed: list[dict[str, str]] = self.seed_api.get("torrents/info", params={"hashes": info_hash}).json()
+        return listed[0]["state"] if listed else None
 
 
 class Releases:
@@ -468,7 +527,7 @@ def resident(
     finally:
         client.close()
         owner.request_shutdown()
-        thread.join(30)
+        thread.join(CLIENT_GUARD_S)
         server.close()
         service.close()
         assert not thread.is_alive()

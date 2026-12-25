@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from test_episode_selection import _NOW, _fixture_graph, _fixture_mapping
 
 from anishift.application.control import (
@@ -329,7 +330,7 @@ def test_saving_waits_out_a_reader_that_briefly_holds_the_state_file(tmp_path: P
 
     reader: threading.Thread = threading.Thread(target=hold)
     reader.start()
-    assert opened.wait(5)
+    assert opened.wait(HANG_GUARD_S)
     try:
         store.save(replace(_state(), policy=AutomationPolicy(auto_enabled=False)))
     finally:

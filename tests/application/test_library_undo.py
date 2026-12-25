@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from test_automation import (
     _INSTANCE,
     _await,
@@ -86,7 +87,7 @@ def test_library_deletion_needs_complete_and_persisted_release(
         assert network.released == ([frozenset({"hash"})] if released else [])
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -133,7 +134,7 @@ def test_release_read_does_not_block_owner_and_stale_proof_refuses(
     def proof(acquisitions: tuple[AcquisitionConfirmation, ...]) -> frozenset[str]:
         assert acquisitions == (owned,)
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG_GUARD_S)
         return frozenset({"hash"})
 
     monkeypatch.setattr(owner, "_read_released", proof)
@@ -143,20 +144,20 @@ def test_release_read_does_not_block_owner_and_stale_proof_refuses(
     )
     caller.start()
     try:
-        assert entered.wait(5)
+        assert entered.wait(HANG_GUARD_S)
         assert owner.handle(_request("status")).ok
         owner._on_owner(
             lambda: owner._save(replace(owner.state, acquisitions=(replace(owned, state=AcquisitionState.UNCERTAIN),)))
         )
         release.set()
-        caller.join(5)
+        caller.join(HANG_GUARD_S)
         assert len(responses) == 1
         assert responses[0].reason == "library_source_held"
     finally:
         release.set()
-        caller.join(5)
+        caller.join(HANG_GUARD_S)
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -256,7 +257,7 @@ def test_fresh_exact_bin_proof_settles_previous_noop_before_other_preflight_refu
         assert saved.outcomes[1].reason == "restore_receipt_missing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -315,7 +316,7 @@ def test_library_undo_survives_restart_and_never_falls_back(tmp_path: Path, coll
         )
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
     deleted: PendingDeletion = store.load().pending_deletions[-1]
     foreign: Path = tmp_path / "ready/01.pl.txt"
     if collision:
@@ -330,7 +331,7 @@ def test_library_undo_survives_restart_and_never_falls_back(tmp_path: Path, coll
             assert calls == []
             assert owner.handle(_request("deletion_preview", {"set_id": "set-01"})).ok
             owner.request_shutdown()
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
             owner = AutomationOwner(service, store, instance_id="third", restorer=lambda: nullcontext(restore))
             thread = _serving(owner)
             foreign.rename(tmp_path / "foreign-preserved")
@@ -353,7 +354,7 @@ def test_library_undo_survives_restart_and_never_falls_back(tmp_path: Path, coll
         ).ok
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -431,7 +432,7 @@ def test_saved_state_keeps_one_resident_run_of_deletions_while_undo_and_retry_ke
         assert _await(lambda: len(calls) == 4 and not owner._deleting)
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
     owner = AutomationOwner(service, store, instance_id="second", restorer=lambda: nullcontext(_restore_parked))
     thread = _serving(owner)
     try:
@@ -452,7 +453,7 @@ def test_saved_state_keeps_one_resident_run_of_deletions_while_undo_and_retry_ke
         assert _await(lambda: not owner._deleting)
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -472,7 +473,7 @@ def test_an_earlier_runs_deletion_ctrl_z_could_not_restore_stays_for_another_ctr
         assert _await(lambda: not owner._deleting and not (tmp_path / "ready/02.txt").exists())
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
     saved: WatchState = store.load()
     older: PendingDeletion = saved.pending_deletions[0]
     interrupted: PendingDeletion = replace(
@@ -509,7 +510,7 @@ def test_an_earlier_runs_deletion_ctrl_z_could_not_restore_stays_for_another_ctr
         assert owner.handle(_request("deletion_undo", command_id="undo-4")).reason == "restore_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -551,7 +552,7 @@ def test_ctrl_z_skips_a_deletion_whose_files_left_the_bin_and_restores_the_previ
         assert owner.handle(_request("deletion_undo", command_id="undo-3")).reason == "restore_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -589,7 +590,7 @@ def test_a_newer_deletion_the_bin_refuses_leaves_ctrl_z_restoring_the_previous_o
         assert _await(lambda: (tmp_path / "ready/02.txt").is_file() and not owner._deleting)
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -618,7 +619,7 @@ def test_each_ctrl_z_restores_the_next_older_deletion_until_none_is_left(tmp_pat
         assert owner.handle(_request("deletion_undo", command_id="undo-3")).reason == "restore_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -632,7 +633,7 @@ def test_ctrl_z_waits_while_a_newer_deletion_has_not_sent_anything_yet(tmp_path:
     @contextmanager
     def recycling() -> Iterator[Callable[[Path, tuple[int, int, int, int]], RecycleResult]]:
         if gated:
-            gate.wait(5)
+            gate.wait(HANG_GUARD_S)
         yield recycle
 
     owner: AutomationOwner = AutomationOwner(
@@ -652,7 +653,7 @@ def test_ctrl_z_waits_while_a_newer_deletion_has_not_sent_anything_yet(tmp_path:
     finally:
         gate.set()
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -697,7 +698,7 @@ def test_set_delete_and_undo_each_use_one_native_session_with_per_file_steps(tmp
         assert [check for _path, check in steps] == [True, True, False, False]
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -771,7 +772,7 @@ def test_set_delete_and_undo_save_once_per_file_with_each_file_in_flight_before_
         assert restored.completed
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -841,7 +842,7 @@ def test_a_failure_after_a_saved_result_never_counts_a_recycled_file_twice(
         assert len(operation.recycled) == len(set(operation.recycled))
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -910,7 +911,7 @@ def test_restored_set_is_listed_in_the_snapshot_that_ends_restoring(tmp_path: Pa
         )
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1015,7 +1016,7 @@ def test_one_ctrl_z_restores_every_set_of_the_last_del_and_the_next_one_the_del_
         assert owner.handle(_request("deletion_undo", command_id="undo-3")).reason == "restore_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1057,7 +1058,7 @@ def test_ctrl_z_restores_what_a_partly_failed_del_sent_out_and_retries_only_its_
         assert owner.handle(_request("deletion_undo", command_id="undo-3")).reason == "restore_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1071,7 +1072,7 @@ def test_after_a_restart_one_ctrl_z_restores_the_whole_last_del_and_nothing_olde
         _delete_all(owner, tmp_path, ("02", "03"), "season")
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
     owner = AutomationOwner(service, store, instance_id="second", restorer=lambda: nullcontext(_restore_parked))
     thread = _serving(owner)
     try:
@@ -1081,7 +1082,7 @@ def test_after_a_restart_one_ctrl_z_restores_the_whole_last_del_and_nothing_olde
         assert owner.handle(_request("deletion_undo", command_id="undo-2")).reason == "restore_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1106,7 +1107,7 @@ def test_a_deletion_batch_must_be_text(tmp_path: Path) -> None:
         assert owner.state.pending_deletions == ()
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1144,7 +1145,7 @@ def test_a_failed_workspace_episode_is_recycled_and_restored_like_a_library_set(
         assert again.reason == "undo_nothing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1173,7 +1174,7 @@ def test_del_on_a_failed_return_of_a_ready_episode_recycles_only_the_returned_fi
         assert owner.handle(_request("library_open", {"set_id": root_id})).ok
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1195,7 +1196,7 @@ def test_a_failed_episode_inside_the_library_offers_no_unrecorded_scope(tmp_path
         assert refused.reason == "library_set_missing"
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1217,7 +1218,7 @@ def test_a_failed_workspace_episode_held_by_its_torrent_is_refused(tmp_path: Pat
         assert source.is_file()
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1246,7 +1247,7 @@ def test_a_recycled_deletion_reports_a_set_whose_files_came_back_changed(tmp_pat
         assert deletion["returned"] is again
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1283,7 +1284,7 @@ def test_a_ready_set_without_a_record_opens_deletes_and_comes_back_with_ctrl_z(t
         assert set_id in {item.set_id for item in _read_ready_sets(owner)}
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 
@@ -1313,7 +1314,7 @@ def test_a_recorded_set_moved_into_a_ready_subfolder_opens_and_deletes_at_its_ne
         assert sorted(recycled) == ["01.pl.txt", "01.txt"]
     finally:
         owner.request_shutdown()
-        thread.join(5)
+        thread.join(HANG_GUARD_S)
         service.close()
 
 

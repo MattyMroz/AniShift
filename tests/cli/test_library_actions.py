@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application.control_views import (
     DeletionPreview,
@@ -70,7 +71,7 @@ def test_details_open_exact_file_but_not_heading(
         assert calls == ([] if missing else [(tmp_path / identity.path, key == "text:f")])
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_library_refusal_survives_snapshot_but_not_target_navigation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,7 +100,7 @@ def test_library_refusal_survives_snapshot_but_not_target_navigation(monkeypatch
         assert controller._notice == ""
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("details", [False, True])
@@ -142,7 +143,7 @@ def test_action_context_capture_holds_lock_and_failure_releases_busy(monkeypatch
         assert not controller._busy
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def test_undo_refusal_is_visible_without_synthetic_operation_rows(
@@ -165,7 +166,7 @@ def test_undo_refusal_is_visible_without_synthetic_operation_rows(
         assert controller._library() == []
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 class _DeletingOwner:
@@ -193,7 +194,7 @@ class _DeletingOwner:
         return {"subscriptions": []}
 
     def preview_deletion(self, set_id: str) -> DeletionPreview:
-        assert self.release.wait(5)
+        assert self.release.wait(HANG_GUARD_S)
         return DeletionPreview(f"preview-{set_id}", "instance", set_id, set_id, ())
 
     def delete_set(self, preview: DeletionPreview, batch: str) -> str:
@@ -205,7 +206,7 @@ class _DeletingOwner:
         return f"recycle-{preview.set_id}"
 
     def undo_removal(self, *, processing: bool) -> UndoneRemoval:
-        assert self.answer.wait(5)
+        assert self.answer.wait(HANG_GUARD_S)
         if self.refuse:
             raise ControlError("missing", reason="restore_receipt_missing", answered=True)
         self.undone.append("processing" if processing else "library")
@@ -230,7 +231,7 @@ def _shown(panel: StateController) -> list[str]:
 
 
 def _until(condition: Callable[[], bool]) -> None:
-    deadline: float = time.monotonic() + 5
+    deadline: float = time.monotonic() + HANG_GUARD_S
     while not condition() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert condition()
@@ -240,10 +241,10 @@ def _stop(owner: _DeletingOwner, panel: StateController) -> None:
     owner.release.set()
     owner.answer.set()
     panel.close()
-    panel._thread.join(5)
+    panel._thread.join(HANG_GUARD_S)
     for thread in threading.enumerate():
         if thread.name in {"anishift-library-delete", "anishift-library-undo"}:
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
 
 
 def test_library_delete_hides_the_row_before_the_owner_answers_without_a_question(
