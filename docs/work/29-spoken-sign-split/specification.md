@@ -55,7 +55,7 @@ Skąd wiadomo, że uciszone linie to naprawdę napisy z ekranu, a nie kwestie:
 Sam wygląd linii w stylu dialogu nigdy nie zabiera jej głosu, bo tak samo wygląda głos z telefonu i drugi mówca. Pole aktora ze znaną postacią, czyli taką, która ma kwestie w stylu dialogu tego pliku, chroni ją przed regułą 2 i przed uznaniem za stopkę, która zaczyna się od osoby („Tłumacz:”, „Timer:”). Stopki, która zaczyna się od czynności („Korekta:”, „Tłumaczenie:”), pole aktora nie chroni, bo w prawdziwych plikach takie linie mają wpisane imiona postaci.
 
 1. **Opis w polu aktora.** Linia, której pole aktora zaczyna się od słowa oznaczającego napis z ekranu, jest tylko na ekranie, także gdy po tym słowie stoi miejsce albo kolor. Gdy po tym słowie stoi samo imię znanej postaci, to ona czyta tekst na głos i linia zostaje u lektora. Nazwa postaci, która tylko zaczyna się od takiego słowa (`Sign Holder`), nie jest oznaczeniem. Nie jest nim też słowo, które stoi przy większości linii dialogu w pliku (`Caption`, `Title`, `text`), bo wtedy niczego nie odróżnia. Wyjątek to `SIGN`: tak wyglądają ścieżki z samymi szyldami.
-2. **Zwyczaj pliku.** Gdy plik używa wersalików do podpisów (ma ich co najmniej kilka różnych i są wyraźną częścią wszystkich linii wersalikami), każda linia w całości wersalikami jest napisem z ekranu. Lektor może ją przeczytać tylko w pauzie, także gdy ma jedno słowo albo jest tytułem odcinka. Odgłos z powtórzonego słowa („TUP, TUP”) tryb `smart` dalej pomija. Gdy plik tego zwyczaju nie ma, wersaliki znaczą krzyk i lektor czyta jak dziś. Zwyczaju nie ma plik, w którym wersaliki to duża część wszystkich linii, bo wtedy są po prostu jego pismem. Zwyczaju nie tworzą też opisy dźwięków w nawiasach, gwiazdkach albo nutach („[DRZWI SKRZYPIĄ]”), bo tak piszą napisy dla niesłyszących. Imię przed dwukropkiem chroni linię tak jak pole aktora, gdy w innym miejscu pliku stoi przed zwykłą kwestią („ANNA: Chodź tu” i „ANNA: OK”). Tekst w piśmie bez wielkich liter, na przykład chińskim, nie jest wersalikami, także gdy ma w środku łaciński skrót.
+2. **Zwyczaj pliku.** Gdy plik używa wersalików do podpisów (ma ich co najmniej kilka różnych i są wyraźną częścią wszystkich linii wersalikami), każda linia w całości wersalikami jest napisem z ekranu. Lektor może ją przeczytać tylko w pauzie, także gdy ma jedno słowo albo jest tytułem odcinka. Odgłos z powtórzonego słowa („TUP, TUP”) tryb `smart` dalej pomija. Gdy plik tego zwyczaju nie ma, wersaliki znaczą krzyk i lektor czyta jak dziś. Zwyczaju nie ma plik, w którym wersaliki to duża część wszystkich linii, bo wtedy są po prostu jego pismem. Podpisem przy ustalaniu zwyczaju nie jest też linia, w której stoi nawias, gwiazdka albo znak piosenki („[DRZWI SKRZYPIĄ]”, „TŁUM: (WIWATUJE)”, „♪”, „♫”, „#”), bo tak piszą napisy dla niesłyszących. Taka linia liczy się przeciw zwyczajowi, jak każda inna linia wersalikami. Imię przed dwukropkiem chroni linię tak jak pole aktora, gdy w innym miejscu pliku stoi przed zwykłą kwestią („ANNA: Chodź tu” i „ANNA: OK”). Tekst w piśmie bez wielkich liter, na przykład chińskim, nie jest wersalikami, także gdy ma w środku łaciński skrót.
 3. **Odzyskanie kwestii.** Linia w rzadkim stylu, który wygląda jak dialog (ta sama czcionka i prawie ten sam rozmiar), jest kwestią, gdy sama nie zmienia wyglądu i jest zdaniem albo mówi ją postać znana z dialogu. Styl, którego nazwa mówi, że to szyld, tytuł albo notatka, nie przechodzi przez tę regułę, nawet gdy wygląda jak dialog.
 4. **Nigdy, nawet w pauzie: piosenka i stopka.** Ciąg wielu linii bez kropek, trwający co najmniej pół minuty, pod którym nikt nie mówi, to piosenka, nawet gdy styl nie ma piosenki w nazwie. Taki ciąg w stylu dialogu jest piosenką tylko wtedy, gdy pole aktora nazywa go czołówką albo tyłówką, a skrót jest zapisany wielkimi literami (`OP`, `ED`, `ED2`). Linia, którą postać śpiewa w scenie, jest piosenką, gdy mówi to pole aktora (`Anna; Singing`, `Anna-Song`). Napis, który widać w czasie piosenki, nie jest czytany, jak dziś przy piosenkach nazwanych w stylu. Stopka to linia, która zaczyna się od roli przy napisach, dwukropka albo łącznika między spacjami i nazwiska albo pseudonimu, stoi w stylu na stopki albo podaje adres. Adres jest stopką tylko wtedy, gdy zaczyna albo kończy linię bez znaku końca zdania.
 
@@ -65,7 +65,7 @@ Z 340 podpisów wersalikami, które w gotowych odcinkach przestają być dialogi
 
 Postać, która „mówi” tylko napisem na ekranie, na przykład potwór bez głosu, zostaje jak dziś: na ekranie, z czytaniem w pauzie.
 
-Liczby stoją tylko w definicjach „mało”, „średnio” i „dużo”, na początku pliku `roles.py`. Najważniejsze: zwyczaj pliku z reguły 2 zaczyna się od czterech różnych podpisów bez kropki, wykrzyknika i pytajnika, które są blisko połową wszystkich linii wersalikami, a dla linii z takim znakiem potrzeba pięciu i ponad połowy. Zwyczaj znika, gdy wersaliki to około jednej trzeciej linii pliku. W sprawdzonych plikach z dialogiem to najwyżej 18%, a po przepisaniu całego pliku na wersaliki co najmniej 74%.
+Liczby stoją tylko w definicjach „mało”, „średnio” i „dużo”, na początku pliku `roles.py`. Najważniejsze: zwyczaj pliku z reguły 2 zaczyna się od czterech różnych podpisów bez kropki, wykrzyknika i pytajnika, które są blisko połową wszystkich linii wersalikami, a dla linii z takim znakiem potrzeba pięciu i ponad połowy. Zwyczaj znika, gdy wersaliki to około jednej trzeciej linii pliku. W sprawdzonych plikach z dialogiem to najwyżej 18%, a po przepisaniu całego pliku na wersaliki co najmniej 92%.
 
 ## Pliki SRT
 
@@ -73,11 +73,11 @@ Plik SRT nie ma stylów ani pola aktora, więc działa w nim tylko reguła 2, z 
 
 Sprawdzone pliki: 10 gotowych napisów SRT i 283 ścieżki SRT w 28 z 123 gotowych plików wideo, razem 93 745 linii.
 
-- 2989 linii przestaje być kwestią. Zgubionych kwestii: 0.
-- W ścieżkach wideo to 2835 linii. 508 przeczytał autor reguł, w tym wszystkie polskie i angielskie. Pozostałe 2327 w innych językach stoi w czasie, w którym inna ścieżka tego samego odcinka ma napis z ekranu. 4 wątpliwe miejsca sprawdzono na klatkach filmu: wszystkie widać na ekranie.
+- 2978 linii przestaje być kwestią. Zgubionych kwestii: 0.
+- W ścieżkach wideo to 2824 linie. 497 przeczytał autor reguł, w tym wszystkie polskie i angielskie. Pozostałe 2327 w innych językach stoi w czasie, w którym inna ścieżka tego samego odcinka ma napis z ekranu. 4 wątpliwe miejsca sprawdzono na klatkach filmu: wszystkie widać na ekranie.
 - W gotowych napisach SRT to 154 linie w 9 z 10 plików. Lektor przeczyta w pauzach około 106 z nich (szacunek jak wyżej, 15 znaków na sekundę).
 - Pliki ASS zapisane jako SRT (183 ze zbioru i 100 gotowych): żadna kwestia nie ginie, choć SRT gubi pole aktora, które chroni krzyk znanej postaci.
-- Pliki SRT bez podpisów przepisane całe na wersaliki (84 pliki w trzech zapisach: jak w pliku, jedna linia na napis, bez znaków zdania): żadna kwestia nie ginie.
+- Pliki SRT bez podpisów przepisane całe na wersaliki (86 plików w trzech zapisach: jak w pliku, jedna linia na napis, bez znaków zdania): żadna kwestia nie ginie.
 
 Napisy ekranowe z SRT powstają, gdy ten sam przebieg robi lektora albo pełne polskie napisy, i wtedy, gdy plik SRT jest po polsku. Zamówione same z obcego pliku nie powstają, jak dotąd, bo kosztowałyby przekład całego pliku ([#47](https://github.com/MattyMroz/AniShift/issues/47)).
 
@@ -115,7 +115,9 @@ Przykłady są wymyślone. „Czyta” znaczy: lektor czyta jak kwestię. „Ekr
 | SRT: odgłos w gwiazdkach w pliku z takim zwyczajem | „*BUM BUM*” | nigdy |
 | SRT: kwestia obok podpisów | „Puść mnie!” | czyta |
 | SRT: wersaliki w pliku bez takiego zwyczaju, także długie | „PUŚĆ MNIE!”, „PUŚĆ MNIE STĄD NATYCHMIAST” | czyta |
-| SRT dla niesłyszących: krzyk obok opisów dźwięków, bez podpisów | „[DRZWI SKRZYPIĄ]” i „UCIEKAJ!” | czyta oba, jak dziś |
+| SRT dla niesłyszących: krzyk obok opisów dźwięków, bez podpisów | „[DRZWI SKRZYPIĄ]”, „TŁUM: (WIWATUJE)” albo „# KWIATY ŚPIĄ #” i „UCIEKAJ!” | czyta wszystko, jak dziś |
+| SRT: cztery podpisy obok sześciu opisów dźwięków | „STARY MŁYN” | czyta |
+| SRT: podpis z numerem | „SALA #1” | ekran |
 | SRT: imię znane ze zwykłej kwestii, w pliku ze zwyczajem podpisów | „ANNA: OK”, „ANNA: PUŚĆ MNIE!”, a gdzie indziej „ANNA: Chodź tu.” | czyta |
 | SRT: imię, które stoi tylko przed wersalikami, w pliku ze zwyczajem podpisów | „ANNA: OK” | ekran |
 | SRT: podpis z dwukropkiem | „DZIEŃ 2: PRZYJAZD” | ekran |
@@ -172,7 +174,8 @@ Każdy z tych przypadków sprawdza `tests/services/subtitles/test_subtitles_role
 - **Podpis ze znakiem zdania w pliku SRT z czterema podpisami bez znaku:** 3 linie w jednym gotowym odcinku zostają kwestiami. Próg jest ten sam co w ASS.
 - **Szyld małymi literami i stopka w SRT:** lektor je czyta jak dziś, bo w SRT działa tylko reguła 2.
 - **Ścieżka SRT z samymi podpisami wersalikami:** lektor czyta ją jak dziś, bo wygląda jak krótki film zapisany w całości wersalikami. Takich ścieżek jest 24 z 283, a każda ma najwyżej 43 linie i stoi obok pełnych napisów.
-- **Podpisy wersalikami w nawiasach**, gdy plik nie ma innych podpisów: lektor je czyta, bo tak samo wyglądają opisy dźwięków. To 12 linii w 3 z 283 ścieżek SRT.
+- **Podpisy wersalikami w nawiasach**, gdy plik nie ma dość innych podpisów: lektor czyta je i podpisy obok nich, bo tak samo wyglądają opisy dźwięków. To 23 linie w 4 z 283 ścieżek SRT. Dotyczy to także ASS: w szerszym zbiorze 875 plików w różnych językach to 73 linie w 7 plikach. W zbiorze z etykietami i w gotowych odcinkach ASS nie zmienia się żadna linia.
+- **Opis dźwięku wersalikami bez nawiasów** („DRZWI SKRZYPIĄ”): wygląda dokładnie jak podpis, więc tworzy zwyczaj, a krzyk wersalikami w takim pliku trafia najwyżej do pauzy. W sprawdzonych plikach nie zginęła przez to żadna kwestia.
 - **Napis z ekranu zapisany jak zwykłe zdanie** w stylu dialogu, bez pola aktora i bez zmian wyglądu: nic w pliku go nie zdradza.
 - **Jedna linia z podpisem i kwestią naraz** („WYJŚCIE” i pod spodem „Tędy!”): lektor czyta całość, bo gubienie kwestii jest gorsze. W zbiorze jest 10 takich linii.
 
@@ -186,7 +189,7 @@ Każdy z tych przypadków sprawdza `tests/services/subtitles/test_subtitles_role
 
 - „Każda linia wersalikami to podpis”, bo zgubiłaby prawdziwy krzyk. W zbiorze i w gotowych odcinkach są kwestie wykrzyczane w całości wersalikami, w plikach bez zwyczaju podpisów.
 - „Linia z inną czcionką, rozmiarem i miejscem to szyld”, bo tak samo zapisuje się głos z telefonu i drugiego mówcę. Taka reguła nie zmieniała niczego w gotowych odcinkach, a w zbiorze łapała 84 linie, z czego 74 to stopki, które rozpoznaje teraz ich treść.
-- „Dwa wersy od myślnika to rozmowa, także wersalikami”, bo w prawdziwych plikach ze zwyczajem podpisów wszystkie 10 takich linii to napisy z ekranu.
+- „Dwa wersy od myślnika to rozmowa, także wersalikami”, bo w prawdziwych plikach ze zwyczajem podpisów wszystkie 10 takich linii to napisy z ekranu (w 3 przed myślnikiem stoi niewidoczny znak kierunku tekstu).
 - „Każda przesunięta linia to szyld”, bo przesunięte bywają zwykłe kwestie, gdy mówią dwie osoby.
 - Reguła piosenki dla linii w stylu dialogu po samym tekście, bo w próbie uznała za piosenkę dwie minuty zwykłej rozmowy.
 - Model językowy jako sędzia, bo dawałby różne wyniki dla tego samego pliku.
