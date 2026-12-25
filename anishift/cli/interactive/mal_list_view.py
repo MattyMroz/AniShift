@@ -651,7 +651,7 @@ def _connection_parts(  # noqa: PLR0911 - one sentence for each connection
 ) -> tuple[str, ...]:
     match status.connection:
         case ListConnection.SIGNED_OUT if not has_client_id:
-            return "Brak identyfikatora MyAnimeList", "dodaj ANISHIFT_MAL_CLIENT_ID do .env"
+            return "Brak identyfikatora MyAnimeList", f"wklej: {LOGIN_PATH}"
         case ListConnection.SIGNED_OUT:
             return "Niezalogowany do MyAnimeList", f"zaloguj: {LOGIN_PATH}"
         case ListConnection.LOGIN_REQUIRED:

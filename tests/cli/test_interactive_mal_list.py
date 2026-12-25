@@ -1143,7 +1143,7 @@ def test_80_columns_name_a_missing_client_id_whole(owner: _Owner) -> None:
     tab: MalListTab = _tab(owner, client_id=False)
     tab.enter()
 
-    assert "Brak identyfikatora MyAnimeList · dodaj ANISHIFT_MAL_CLIENT_ID do .env" in tab.body(80, 24, None).plain
+    assert "Brak identyfikatora MyAnimeList · wklej: U → Połączenia → MyAnimeList" in tab.body(80, 24, None).plain
 
 
 @pytest.mark.parametrize("columns", [80, 200])
@@ -1206,7 +1206,7 @@ def test_a_missing_client_id_is_named_instead_of_the_sign_in_hint() -> None:
     tab: MalListTab = _tab(owner, client_id=False)
     tab.enter()
 
-    assert "ANISHIFT_MAL_CLIENT_ID" in tab.body(120, 30, None).plain
+    assert "Brak identyfikatora" in tab.body(120, 30, None).plain
     assert "list_refresh" not in owner.kinds()
 
 
@@ -1717,7 +1717,33 @@ def test_signing_in_without_a_client_id_only_explains(owner: _Owner) -> None:
     account.sign_in()
 
     assert "list_login" not in owner.kinds()
-    assert "ANISHIFT_MAL_CLIENT_ID" in said[-1][0]
+    assert said[-1] == ("✗ Najpierw wklej Client ID, krok 3", "error")
+
+
+def test_the_account_opens_the_page_and_copies_the_address_it_asks_for(
+    monkeypatch: pytest.MonkeyPatch, owner: _Owner
+) -> None:
+    opened: list[str] = []
+    copied: list[str] = []
+
+    def opens(address: str) -> bool:
+        opened.append(address)
+        return True
+
+    def copies(value: str) -> bool:
+        copied.append(value)
+        return True
+
+    monkeypatch.setattr("anishift.cli.interactive.mal_list.webbrowser.open", opens)
+    monkeypatch.setattr("anishift.cli.interactive.mal_list.copy_text", copies)
+    account, said = _account(owner, client_id=False)
+
+    account.open_page()
+    account.copy_callback()
+
+    assert opened == ["https://myanimelist.net/apiconfig"]
+    assert copied == ["http://127.0.0.1:47821/callback"]
+    assert [style for _text, style in said[-2:]] == ["success", "success"]
 
 
 def test_signing_out_with_waiting_changes_names_them_and_needs_a_second_press(owner: _Owner) -> None:
@@ -1744,6 +1770,7 @@ def test_signing_out_with_nothing_waiting_needs_one_press(owner: _Owner) -> None
 class _Settings:
     def __init__(self) -> None:
         self.settings: UserSettings = UserSettings()
+        self.client_id: str = "id"
 
     def elevenreader_session(self) -> None:
         return None
@@ -1764,7 +1791,11 @@ class _Settings:
         return ()
 
     def current_settings(self) -> object:
-        return SimpleNamespace(mal_client_id="id", openai_compatible_base_url="")
+        return SimpleNamespace(mal_client_id=self.client_id, openai_compatible_base_url="")
+
+    def update_environment_setting(self, setting_id: str, value: str | None) -> None:
+        assert setting_id == "mal_client_id"
+        self.client_id = value or ""
 
 
 def test_the_connections_menu_leads_to_the_mal_sign_in_and_back(owner: _Owner) -> None:
@@ -1781,16 +1812,43 @@ def test_the_connections_menu_leads_to_the_mal_sign_in_and_back(owner: _Owner) -
     panel._selected = row
     panel.handle_key("enter")
     assert "MYANIMELIST" in panel.render(120, 30).plain
-    assert [item.label for item in panel._items][:3] == ["Stan", "Zaloguj (otwórz przeglądarkę)", "Wyloguj"]
+    assert [item.label for item in panel._items][3:5] == ["4. Zaloguj się", "Wyloguj"]
 
-    panel.handle_key("down")
-    panel.handle_key("enter")
+    for key in ("down", "down", "down", "enter"):
+        panel.handle_key(key)
     assert "list_login" in owner.kinds()
-    assert panel._items[0].current == "zalogowany"
+    assert panel._items[3].current == "zalogowany"
 
     panel.handle_key("escape")
 
     assert panel._items[panel._selected].label == "MyAnimeList"
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 30)])
+def test_a_pasted_client_id_is_stored_and_reaches_the_resident(owner: _Owner, size: tuple[int, int]) -> None:
+    owner.connection = ListConnection.SIGNED_OUT
+    settings: _Settings = _Settings()
+    settings.client_id = ""
+    panel: SettingsController = SettingsController(
+        cast("AppService", settings), lambda: None, resident=cast("ResidentSession", owner)
+    )
+    panel._mal = MalAccount(
+        cast("ResidentSession", owner), panel._mal_changed, has_client_id=lambda: bool(settings.client_id), run=_now
+    )
+    for entry in ("category:connections", "mal-account"):
+        panel._activate(entry)
+    first: str = panel.render(*size).plain
+    assert "1. Otwórz stronę MyAnimeList · myanimelist.net/apiconfig" in first
+    assert "2. Skopiuj adres powrotu · http://127.0.0.1:47821/callback" in first
+    assert "3. Wklej Client ID · brak" in first
+    assert "Create ID" in first
+
+    for key in ("down", "down", "enter", "paste:abc123", "enter"):
+        panel.handle_key(key)
+
+    assert settings.client_id == "abc123"
+    assert "reload_settings" in owner.kinds()
+    assert "3. Wklej Client ID · ustawiony" in panel.render(*size).plain
 
 
 def test_leaving_the_tab_stops_reading_changes(panel: StateController, owner: _Owner) -> None:

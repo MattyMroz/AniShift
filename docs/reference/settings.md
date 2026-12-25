@@ -672,6 +672,7 @@ błąd z nazwą dostawcy i liczbą kluczy, które zawiodły.
 | OpenAI-compatible · Adres | `openai_compatible_base_url` | `ANISHIFT_OPENAI_COMPATIBLE_BASE_URL` | bazowy URL tego serwera |
 | DeepL | `deepl_api_key` | `ANISHIFT_DEEPL_API_KEY` | silnik tłumaczenia `deepl` |
 | ElevenLabs | `elevenlabs_api_key` | `ANISHIFT_ELEVENLABS_API_KEY` | silnik lektora `elevenlabs`; ElevenBytes go nie używa |
+| MyAnimeList · Client ID | `mal_client_id` | `ANISHIFT_MAL_CLIENT_ID` | logowanie do MyAnimeList; ekran prowadzi krok po kroku od strony MAL do zalogowania |
 
 ## Pola poza panelem
 

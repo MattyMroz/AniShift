@@ -78,7 +78,7 @@ class FakeMal:
         )
         self.http: httpx.Client = httpx.Client(transport=self.control, follow_redirects=True)
         self.session: MalSession = MalSession(
-            MalConnection(self.http, self.control), client_id, self.store, clock=lambda: self.now
+            MalConnection(self.http, self.control), lambda: client_id, self.store, clock=lambda: self.now
         )
         self.client: MalClient = MalClient(self.session)
 

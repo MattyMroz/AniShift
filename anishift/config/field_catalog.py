@@ -1390,6 +1390,14 @@ def _environment_specs() -> tuple[SettingSpec, ...]:
             depends_on=(SettingCondition("llm_provider", ("openai_compatible",)),),
             invalidates=_TRANSLATION_INVALIDATES,
         ),
+        SettingSpec(
+            setting_id="mal_client_id",
+            label="MyAnimeList client ID",
+            description="Configure the ID of the owner's own MyAnimeList application, needed to sign in.",
+            value_type=SettingValueType.STRING,
+            default="",
+            scope=SettingScope.GLOBAL,
+        ),
     )
 
 

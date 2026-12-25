@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import webbrowser
 from collections.abc import Callable, Collection, Iterable, Mapping, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ import httpx
 from rich.text import Text
 
 from anishift.application import (
+    MAL_CALLBACK_URL,
     EntryEdit,
     ListChanged,
     ListConnection,
@@ -32,6 +34,7 @@ from anishift.application import (
     stored_covers,
 )
 from anishift.cli.interactive.actions import HELD_KEY_S, ScreenActions
+from anishift.cli.interactive.anime_clipboard import copy_text
 from anishift.cli.interactive.anime_columns import ColumnChoice
 from anishift.cli.interactive.column_form import ChosenColumns
 from anishift.cli.interactive.covers import CoverImages
@@ -155,6 +158,9 @@ _CHANGE_KEYS: Final[frozenset[str]] = frozenset(
     {"text:+", "text:c", "enter", "delete", *_MINUS_KEYS, *(f"text:{digit}" for digit in _DIGITS)}
 )
 """Keys that change the marked entries or the one under the cursor."""
+
+_CLIENT_PAGE: Final[str] = "https://myanimelist.net/apiconfig"
+"""Page on which the owner creates the MyAnimeList application and finds its Client ID."""
 
 _TICK_S: Final[float] = 1.0
 """Pace of the countdown and of the check for an old copy while the tab is open."""
@@ -345,11 +351,12 @@ class _Line:
 
 @dataclass(frozen=True, slots=True)
 class AccountRow:
-    """One row of the MyAnimeList sign-in screen; a row without an action only informs."""
+    """One step of the MyAnimeList sign-in screen with the *help* shown while the cursor stands on it."""
 
     key: str
     label: str
-    current: str = ""
+    current: str
+    help: str
 
 
 # ── Failures ──────────────────────────────────────────────────────────────────
@@ -1874,19 +1881,55 @@ class MalAccount:
         return "zalogowany"
 
     def rows(self) -> tuple[AccountRow, ...]:
-        """Return the rows of the sign-in screen: the state, the sign-in and the sign-out."""
+        """Return the steps from the page of MyAnimeList to a signed-in resident, then the sign-out."""
         return (
-            AccountRow("mal-state", "Stan", self.label()),
-            AccountRow("mal-login", "Zaloguj (otwórz przeglądarkę)"),
-            AccountRow("mal-logout", "Wyloguj"),
+            AccountRow(
+                "mal-page",
+                "1. Otwórz stronę MyAnimeList",
+                _CLIENT_PAGE.removeprefix("https://"),
+                "Kliknij Create ID · App Type: other · nazwa i opis dowolne",
+            ),
+            AccountRow(
+                "mal-callback",
+                "2. Skopiuj adres powrotu",
+                MAL_CALLBACK_URL,
+                "Wklej go na stronie w pole App Redirect URL i zapisz formularz",
+            ),
+            AccountRow(
+                "mal-client",
+                "3. Wklej Client ID",
+                "ustawiony" if self._has_client_id() else "brak",
+                "Skopiuj Client ID ze strony · Enter otwiera pole, prawy przycisk wkleja",
+            ),
+            AccountRow(
+                "mal-login",
+                "4. Zaloguj się",
+                self.label(),
+                "Otwiera przeglądarkę · zezwól na dostęp, a strona sama wróci do AniShift",
+            ),
+            AccountRow("mal-logout", "Wyloguj", "", "Zapomina logowanie na tym komputerze"),
         )
+
+    def open_page(self) -> None:
+        """Open the page of MyAnimeList on which the owner creates an application."""
+        try:
+            opened: bool = webbrowser.open(_CLIENT_PAGE)
+        except (webbrowser.Error, OSError) as problem:
+            logger.warning("The MyAnimeList page was not opened", error_class=type(problem).__name__)
+            opened = False
+        self._changed(*(("✓ Otwarto w przeglądarce", "success") if opened else (f"✗ Otwórz {_CLIENT_PAGE}", "error")))
+
+    def copy_callback(self) -> None:
+        """Copy the address MyAnimeList sends the owner back to."""
+        copied: bool = copy_text(MAL_CALLBACK_URL)
+        self._changed(*(("✓ Skopiowano", "success") if copied else ("✗ Nie udało się skopiować", "error")))
 
     def sign_in(self) -> None:
         """Open the MAL page in the browser and wait for the owner outside the interface thread."""
         if self.signing_in:
             return
         if not self._has_client_id():
-            self._changed("Dodaj ANISHIFT_MAL_CLIENT_ID do .env i zamknij proces w tle (anishift watch stop)", "error")
+            self._changed("✗ Najpierw wklej Client ID, krok 3", "error")
             return
         self._armed = False
         self.signing_in = True

@@ -85,6 +85,7 @@ def test_catalog_contract_is_complete_and_self_consistent() -> None:
         "llm_temperature",
         "llm_top_p",
         "llm_translation_style",
+        "mal_client_id",
         "mkv_tracks",
         "mp4_audio_source",
         "narrator_over_source_lu",

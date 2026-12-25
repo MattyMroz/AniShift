@@ -100,7 +100,8 @@ Zrobiony 2026-12-23: każda zmiana została potwierdzona ponownym odczytem listy
 
 - Logowanie otwiera stronę MAL w przeglądarce i wraca samo do AniShift. Odbiór działa tylko na adresie tego komputera i
   tylko w czasie logowania.
-- Token leży w `config/`, zaszyfrowany kluczem konta Windows, poza gitem. Identyfikator aplikacji MAL wpisuje właściciel.
+- Token leży w `config/`, zaszyfrowany kluczem konta Windows, poza gitem. Identyfikator aplikacji MAL właściciel
+  wkleja w Ustawieniach, w Połączeniach, gdzie stoją kolejne kroki z linkiem do strony MAL i adresem powrotu do skopiowania.
 - Token, identyfikator, nazwa konta i tytuły z listy nie trafiają do logów ani do repozytorium, bo jest publiczne.
 
 ### Obsługa przez agenta

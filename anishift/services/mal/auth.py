@@ -71,18 +71,18 @@ class _Unsaved:
 
 
 class MalSession:
-    """Sign the owner in and send requests one at a time with the stored token."""
+    """Sign the owner in and send requests one at a time with the stored token; *client_id* is asked at each sign-in."""
 
     def __init__(
         self,
         connection: MalConnection,
-        client_id: str,
+        client_id: Callable[[], str],
         store: MalTokenStore,
         *,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._connection: MalConnection = connection
-        self._client_id: str = client_id
+        self._client_id: Callable[[], str] = client_id
         self._store: MalTokenStore = store
         self._clock: Callable[[], float] = clock
         self._lock: threading.Lock = threading.Lock()
@@ -97,7 +97,7 @@ class MalSession:
         timeout_s: float = SIGN_IN_TIMEOUT_S,
     ) -> None:
         """Open the MAL page, wait for the owner's answer and store the token pair."""
-        if not self._client_id:
+        if not self._client_id():
             raise MalSignInError(SignInFailure.CLIENT_ID_MISSING)
         verifier: str = secrets.token_urlsafe(_VERIFIER_BYTES)
         try:
@@ -168,7 +168,7 @@ class MalSession:
         query: httpx.QueryParams = httpx.QueryParams(
             {
                 "response_type": "code",
-                "client_id": self._client_id,
+                "client_id": self._client_id(),
                 "code_challenge": verifier,
                 "code_challenge_method": "plain",
                 "state": state,
@@ -243,7 +243,7 @@ class MalSession:
 
     def _issued(self, grant: Mapping[str, str], *, refused: MalError) -> MalToken:
         response: httpx.Response = self._connection.send(
-            "POST", _TOKEN_URL, form={"client_id": self._client_id, **grant}
+            "POST", _TOKEN_URL, form={"client_id": self._client_id(), **grant}
         )
         if response.status_code in {HTTPStatus.BAD_REQUEST, HTTPStatus.UNAUTHORIZED}:
             logger.warning("MAL refused to issue a token", status=response.status_code)

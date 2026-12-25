@@ -324,6 +324,7 @@ _RECIPE_DESCRIPTIONS: Final[dict[str, str]] = {
 _FIELDS_COVERED_ELSEWHERE: Final[dict[str, str]] = {
     "llm_provider": "chosen atomically together with the model",
     "llm_provider_model_id": "chosen atomically together with the provider",
+    "mal_client_id": "edited on the MyAnimeList screen of the connections category",
     "openai_compatible_base_url": "edited inside the connections category",
     "palantir_enrollment_base_url": "edited inside the connections category",
     "palantir_fallback_enrollment_base_url": "edited inside the connections category",
@@ -1104,6 +1105,9 @@ class SettingsController:
             _SIGN_IN_KEY: self._start_sign_in,
             _SIGN_OUT_KEY: self._open_sign_out_confirmation,
             _MAL_KEY: self._enter_mal,
+            "mal-page": self._mal_open_page,
+            "mal-callback": self._mal_copy_callback,
+            "mal-client": self._open_mal_client_editor,
             "mal-login": self._mal_sign_in,
             "mal-logout": self._mal_sign_out,
         }
@@ -1156,6 +1160,23 @@ class SettingsController:
         self._refresh_menu()
         if self._mal is not None:
             self._mal.load()
+
+    def _mal_open_page(self) -> None:
+        if self._mal is not None:
+            self._mal.open_page()
+
+    def _mal_copy_callback(self) -> None:
+        if self._mal is not None:
+            self._mal.copy_callback()
+
+    def _open_mal_client_editor(self) -> None:
+        self._editor = _Editor(
+            title="MYANIMELIST · CLIENT ID",
+            kind=_EditorKind.TEXT,
+            action=_EditorAction.UPDATE_ENVIRONMENT,
+            setting_id="mal_client_id",
+            input=TextInput(self._service.current_settings().mal_client_id, pristine=True),
+        )
 
     def _mal_sign_in(self) -> None:
         if self._mal is not None:
@@ -2034,8 +2055,12 @@ class SettingsController:
         hint: str = _MENU_HINT
         if self._items and self._items[self._selected].key.startswith("setting:"):
             hint = _SETTING_HINT
-        if self._recipe is not None and rows >= _RECIPE_DESCRIPTION_MIN_ROWS:
-            hint = _RECIPE_DESCRIPTIONS[self._recipe] + "\n" + hint
+        described: str = "" if self._recipe is None else _RECIPE_DESCRIPTIONS[self._recipe]
+        if self._mal_open and self._mal is not None:
+            steps: dict[str, str] = {row.key: row.help for row in self._mal.rows()}
+            described = steps.get(self._items[self._selected].key, "") if self._items else ""
+        if described and rows >= _RECIPE_DESCRIPTION_MIN_ROWS:
+            hint = described + "\n" + hint
         return self._finish(content, hint, columns, rows)
 
     def _render_output(self, columns: int, rows: int) -> Text:
