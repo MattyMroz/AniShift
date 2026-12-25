@@ -12,6 +12,7 @@ import pytest
 import terminal_model as model
 import test_interactive_mascot_native as mascots
 import test_library_covers as layouts
+from conftest import HANG_GUARD_S
 from PIL import Image
 from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.data_structures import Size
@@ -67,7 +68,7 @@ def panel(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[StateController, _C
         yield controller, covers
     finally:
         controller.close()
-        controller._thread.join(5)
+        controller._thread.join(HANG_GUARD_S)
 
 
 def _terminal(
@@ -283,7 +284,7 @@ def test_a_cover_not_ready_keeps_its_slot_and_appears_in_the_first_frame_after_t
 
     def held(path: Path, cell: NativeCell, **options: bool) -> str | None:
         threads.add(threading.current_thread().name)
-        release.wait(10)
+        release.wait(HANG_GUARD_S)
         return encode(path, cell, **options)
 
     monkeypatch.setattr(covers_module, "cover_payload", held)
@@ -295,7 +296,7 @@ def test_a_cover_not_ready_keeps_its_slot_and_appears_in_the_first_frame_after_t
     anchor: tuple[int, int] | None = layouts._anchor(terminal.frame.plain)
 
     release.set()
-    assert ready.wait(10)
+    assert ready.wait(HANG_GUARD_S)
     terminal.paint()
 
     assert waiting is None
@@ -318,7 +319,7 @@ def test_covers_where_the_terminal_draws_cells_smaller_than_it_reports_leave_no_
     images.prepare(range(100, 130))
     worker: threading.Thread | None = images._worker
     if worker is not None:
-        worker.join(10)
+        worker.join(HANG_GUARD_S)
     controller._covers = images
     layouts._subscriptions(controller, 30)
     terminal: model.Terminal = _terminal(controller, cell=drawn)
@@ -351,7 +352,7 @@ def test_a_zoom_while_the_panel_runs_measures_the_cell_again_and_leaves_no_pixel
         terminal.paint()
         worker: threading.Thread | None = images._worker
         if worker is not None:
-            worker.join(10)
+            worker.join(HANG_GUARD_S)
         terminal.paint()
 
     settled()

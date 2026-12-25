@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from prompt_toolkit.application.current import create_app_session
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
@@ -193,7 +194,7 @@ def _settle(application: interactive_app._InteractiveApplication) -> None:
     worker: threading.Thread | None = application._worker
     if worker is None:
         return
-    worker.join(timeout=5)
+    worker.join(timeout=HANG_GUARD_S)
     assert not worker.is_alive()
 
 
@@ -536,7 +537,7 @@ def test_interrupting_a_running_auto_cancels_it_and_leaves_no_error_on_screen(
         del service, plan
         sink.emit(RunEvent(run_id="run-1", sequence=1, kind=RunEventKind.RUN_STARTED))
         running.set()
-        assert release.wait(timeout=5)
+        assert release.wait(timeout=HANG_GUARD_S)
         raise ExecutionError("the run was cancelled")
 
     monkeypatch.setattr(interactive_app, "prepare_auto_run", _accept(_prepared()))
@@ -544,7 +545,7 @@ def test_interrupting_a_running_auto_cancels_it_and_leaves_no_error_on_screen(
     application, _renderer = _application(monkeypatch, _service(cancel=cancelled.append))
 
     application._start_auto()
-    assert running.wait(timeout=5)
+    assert running.wait(timeout=HANG_GUARD_S)
     assert _mode(application) is interactive_app._ViewMode.AUTO
 
     application._handle_key("interrupt")

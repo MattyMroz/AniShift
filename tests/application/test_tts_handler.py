@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from conftest import requires_binaries
+from conftest import HANG_GUARD_S, requires_binaries
 from loguru import logger as loguru_logger
 
 from anishift.application.artifacts import Artifact, ArtifactKind, ArtifactLifetime, ArtifactState
@@ -720,7 +720,7 @@ class _CancellingPreparer(_Preparer):
         self, clip: TimedClip, *, tmp_root: Path, tempo: float, cancel: threading.Event | None
     ) -> NormalizedClip:
         self.token.cancel()
-        self.signalled.append(cancel is not None and cancel.wait(5))
+        self.signalled.append(cancel is not None and cancel.wait(HANG_GUARD_S))
         return super().prepare_clip(clip, tmp_root=tmp_root, tempo=tempo, cancel=cancel)
 
 

@@ -148,7 +148,7 @@ def _crash_at(boundary: str, owners: list[AutomationOwner], monkeypatch: pytest.
     return crashed
 
 
-def _download(setup: _Setup, owner: AutomationOwner, *, sidecar: bool = True) -> Path:
+def _download(setup: _Setup, owner: AutomationOwner, *, sidecar: bool = True, whole: bool = True) -> Path:
     assert owner.admit_episode("admit-1", _choice(3)).ok
     _until(lambda: bool(setup.network.metadata_added))
     setup.network.deliver(_HASH)
@@ -159,7 +159,7 @@ def _download(setup: _Setup, owner: AutomationOwner, *, sidecar: bool = True) ->
     if sidecar:
         (data / "Pack" / _NAMES[1]).write_bytes(_SUBTITLES)
     _until(lambda: setup.network.tracked[_HASH].state == "downloading")
-    setup.network.finish(_HASH)
+    setup.network.finish(_HASH, whole=whole)
     return data
 
 
@@ -208,7 +208,7 @@ def test_removal_or_cancel_preserves_a_handed_off_episode(
 ) -> None:
     monkeypatch.setattr(setup.network, "release_completed", lambda hashes: frozenset())
     with _running(setup) as owner:
-        _download(setup, owner)
+        _download(setup, owner, whole=not cancel)
         _until(lambda: _current(owner).assignments[0].publication is not None)
         _until(
             lambda: (publication := _current(owner).assignments[0].publication) is not None and publication.handed_off
@@ -828,7 +828,7 @@ def test_cleanup_requires_release_and_the_preserved_copy_even_after_ready_reloca
         item: AcquisitionConfirmation = _current(owner)
         target: Path = setup.root / _PUBLISHED[0]
         if proof == "missing":
-            target.unlink()
+            _unlink_when_released(target)
         elif proof == "changed":
             stamp: os.stat_result = target.stat()
             target.write_bytes(b"x" * len(_VIDEO))
@@ -903,7 +903,7 @@ def test_cleanup_with_a_protected_original_finishes_once_without_rehashing_on_re
     checked: list[str] = []
 
     def release(hashes: frozenset[str]) -> frozenset[str]:
-        (setup.root / _PUBLISHED[0]).unlink(missing_ok=True)
+        _unlink_when_released(setup.root / _PUBLISHED[0], missing_ok=True)
         return hashes
 
     def verify(path: Path, item: PublishedFile) -> bool:

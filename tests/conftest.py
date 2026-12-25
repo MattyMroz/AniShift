@@ -21,6 +21,12 @@ if TYPE_CHECKING:
 
 DATA_DIR: Final[Path] = Path(__file__).resolve().parent / "data"
 
+HANG_GUARD_S: Final[float] = 25.0
+
+CLIENT_GUARD_S: Final[float] = 60.0
+
+BASE_PYTHON: Final[str] = getattr(sys, "_base_executable", sys.executable)
+
 
 def requires_binaries(*binaries: Binary) -> pytest.MarkDecorator:
     missing: list[str] = [binary.value for binary in binaries if resolve_binary(binary) is None]

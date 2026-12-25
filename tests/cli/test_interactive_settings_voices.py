@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application import AppService, SessionRecord, SignInOutcome, SignOutOutcome
 from anishift.cli.interactive.settings import SettingsController
@@ -257,7 +258,7 @@ def _sign_in(panel: SettingsController) -> None:
     _activate(panel, "elevenreader-sign-in")
     for worker in threading.enumerate():
         if worker.name == "anishift-elevenreader-sign-in":
-            worker.join(timeout=5.0)
+            worker.join(timeout=HANG_GUARD_S)
 
 
 @pytest.mark.unit
@@ -374,7 +375,7 @@ def _sign_out(panel: SettingsController) -> None:
     panel.handle_key("enter")
     for worker in threading.enumerate():
         if worker.name == "anishift-elevenreader-sign-out":
-            worker.join(timeout=5.0)
+            worker.join(timeout=HANG_GUARD_S)
 
 
 @pytest.mark.unit

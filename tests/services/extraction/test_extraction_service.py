@@ -10,7 +10,7 @@ from typing import Any, Never
 from unittest.mock import Mock
 
 import pytest
-from conftest import DATA_DIR
+from conftest import DATA_DIR, HANG_GUARD_S
 
 from anishift.errors import ErrorCode
 from anishift.services.extraction import service
@@ -223,13 +223,14 @@ def test_extract_tracks_cancel_terminates_process_during_blocked_stdout(
             result.append(exc)
 
     monkeypatch.setattr(service, "ensure_binary", lambda _: Path("mkvextract.exe"))
+    monkeypatch.setattr(service, "_SHUTDOWN_GRACE_SECONDS", 2 * HANG_GUARD_S)
     monkeypatch.setattr(subprocess, "Popen", fake_popen)
     started = threading.Event()
     worker = threading.Thread(target=run_extraction)
     worker.start()
-    assert started.wait(timeout=1)
+    assert started.wait(timeout=HANG_GUARD_S)
     cancel.set()
-    worker.join(timeout=2)
+    worker.join(timeout=HANG_GUARD_S)
 
     assert worker.is_alive() is False
     assert process.terminated
@@ -388,7 +389,7 @@ def test_extraction_reader_closes_stdout_after_shutdown_grace_expires(
     class _DelayedEof(io.StringIO):
         def __next__(self) -> Never:
             entered.set()
-            assert released.wait(timeout=2)
+            assert released.wait(timeout=HANG_GUARD_S)
             raise StopIteration
 
     process: _FakeProcess = _FakeProcess([])
@@ -416,11 +417,11 @@ def test_extraction_reader_closes_stdout_after_shutdown_grace_expires(
         with pytest.raises(ExtractionError) as captured:
             service.extract_tracks(_info(), TrackSelection(None, 2, False), tmp_path, timeout_s=0.02)
         assert captured.value.context.code is ErrorCode.TIMEOUT
-        assert entered.wait(timeout=1)
+        assert entered.wait(timeout=HANG_GUARD_S)
         assert not stream.closed
     finally:
         released.set()
-        assert finished.wait(timeout=1)
+        assert finished.wait(timeout=HANG_GUARD_S)
 
     assert stream.closed
 

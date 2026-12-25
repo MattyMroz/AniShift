@@ -13,6 +13,7 @@ from typing import Final, cast
 import pytest
 import test_anime_episodes as episodes
 import test_subscription_draft as drafts
+from conftest import HANG_GUARD_S
 from prompt_toolkit.data_structures import Point
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 from rich.text import Text
@@ -847,7 +848,7 @@ def build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[
     yield make
     for panel in built:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def _listed(probe: _Probe) -> tuple[Action, ...]:
@@ -1153,7 +1154,7 @@ def test_library_d_opens_details_whose_keys_reach_the_right_file(
         assert panel._selected == 3
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_library_details_keep_their_file_rows_on_a_low_terminal(build: Callable[[str], _Probe]) -> None:
@@ -1431,7 +1432,7 @@ def test_a_refused_cancel_stays_named_beside_a_later_one_that_worked(
 def _join(name: str) -> None:
     for thread in threading.enumerate():
         if thread.name == name:
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("early", [False, True], ids=["after-the-answer", "before-the-answer"])
@@ -1683,7 +1684,7 @@ def _undone(build: Callable[[str], _Probe], answer: UndoneRemoval | ControlError
     probe.panel.handle_key("undo")
     for thread in threading.enumerate():
         if thread.name == "anishift-library-undo":
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
     return probe.panel._notice
 
 
@@ -1745,13 +1746,13 @@ def test_pausing_a_subscription_names_it_and_its_new_state(
         panel.handle_key(key)
         for thread in threading.enumerate():
             if thread.name == "anishift-state-action":
-                thread.join(5)
+                thread.join(HANG_GUARD_S)
         assert owner.calls == [("subscription_resume" if paused else "subscription_pause", {"subscription_id": "a"})]
         panel._receive(cast("ResidentSession", owner), {"event": "state_changed", "payload": {"auto_enabled": True}})
         assert panel._notice == f"{word} · Slime"
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 def test_p_on_an_episode_the_owner_cancelled_opens_its_releases(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2059,7 +2060,7 @@ def test_a_new_panel_opens_on_subscriptions_between_the_list_and_processing(
         assert panel._tab == tab
     finally:
         panel.close()
-        panel._thread.join(5)
+        panel._thread.join(HANG_GUARD_S)
 
 
 @pytest.mark.parametrize("name", ["subscriptions", "subscriptions_empty", "u08"])
@@ -2326,7 +2327,7 @@ def test_ctrl_z_in_processing_asks_the_owner_to_restore_the_latest_deletion(buil
     probe.panel.handle_key("undo")
     for thread in threading.enumerate():
         if thread.name == "anishift-library-undo":
-            thread.join(5)
+            thread.join(HANG_GUARD_S)
     assert undone == [True]
     assert probe.work == []
 

@@ -14,7 +14,7 @@ from unittest.mock import Mock
 import deepl
 import httpx
 import pytest
-from conftest import requires_binaries
+from conftest import HANG_GUARD_S, requires_binaries
 from fakes import FakeMediaProbe
 from loguru import logger as loguru_logger
 from pysubs2 import SSAEvent, SSAFile
@@ -1660,7 +1660,7 @@ def test_confirmed_absence_restarts_before_real_composition_without_retranslatio
                     _RunEventSink(),
                     journal=restored,
                 )
-            ).result(timeout=10.0)
+            ).result(timeout=HANG_GUARD_S)
         finally:
             coordinator.close()
     assert result.succeeded
@@ -1756,7 +1756,7 @@ def test_a_run_stopped_before_the_mix_records_again_only_when_its_manifest_canno
                     _RunEventSink(),
                     journal=restored,
                 )
-            ).result(timeout=10.0)
+            ).result(timeout=HANG_GUARD_S)
         finally:
             coordinator.close()
 

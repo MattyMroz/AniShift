@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 
 import anishift.platform.recycle as recycle_module
 import anishift.platform.recycle_worker as worker_module
@@ -241,7 +242,7 @@ def test_helper_cleanup_returns_with_an_inherited_pipe_open_without_killing_its_
             encoding="utf-8",
         )
         processes.append(process)
-        deadline: float = time.monotonic() + 5
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert ready.exists()
@@ -260,21 +261,21 @@ def test_helper_cleanup_returns_with_an_inherited_pipe_open_without_killing_its_
     call: threading.Thread = threading.Thread(target=call_once, daemon=True)
     call.start()
     try:
-        assert entered.wait(6)
-        call.join(2)
+        assert entered.wait(HANG_GUARD_S)
+        call.join(HANG_GUARD_S)
         assert not call.is_alive()
         assert results == [RecycleResult("uncertain", "recycle_cleanup_timeout")]
         assert processes[0].poll() is not None
         assert not survived.exists()
     finally:
         release.touch()
-        call.join(5)
-        deadline: float = time.monotonic() + 5
+        call.join(HANG_GUARD_S)
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while not survived.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
     assert survived.exists()
     assert processes[0].stdout is not None
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + HANG_GUARD_S
     while not processes[0].stdout.closed and time.monotonic() < deadline:
         time.sleep(0.01)
     assert processes[0].stdout.closed

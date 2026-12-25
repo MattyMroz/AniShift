@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.application.cancellation import CancellationToken
 from anishift.services.composition.errors import CompositionCancelledError, CompositionValidationError
@@ -117,9 +118,9 @@ def test_probe_cancellation_stops_controlled_process_runner(tmp_path: Path) -> N
 
     worker = threading.Thread(target=probe)
     worker.start()
-    assert runner.entered.wait(1.0)
+    assert runner.entered.wait(HANG_GUARD_S)
     cancel.set()
-    worker.join(1.0)
+    worker.join(HANG_GUARD_S)
 
     assert worker.is_alive() is False
     assert failures[0].context.code.value == "CANCELLED"

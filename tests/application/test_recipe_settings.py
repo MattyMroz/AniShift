@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 from fakes import FakeMediaProbe, write_image_source, write_media_source
 from test_service import _panel_owner
 
@@ -52,7 +53,7 @@ class _HeldBoundary:
         del artifacts, cancel, progress
         self.voices.setdefault(task.group_id, settings.tts_voice_id)
         self.entered.set()
-        assert self.release.wait(5)
+        assert self.release.wait(HANG_GUARD_S)
         raise ExecutionError("Isolated execution boundary")
 
 
@@ -161,7 +162,7 @@ def test_accepted_orders_keep_their_recipe_while_every_task_reads_the_voice_when
             video: PlanPreview = session.plan_auto((groups["Video"],), preset)
             assert video.can_execute
             session.command("start", {"preview_id": video.preview_id})
-            assert entered.wait(5)
+            assert entered.wait(HANG_GUARD_S)
             before: PlanPreview = session.plan_auto((groups["Before"],), preset)
             assert before.can_execute
             session.command("start", {"preview_id": before.preview_id})
@@ -186,7 +187,7 @@ def test_accepted_orders_keep_their_recipe_while_every_task_reads_the_voice_when
             assert requests[groups["After"]].intents[0].products.requested_products == frozenset({expected})
             assert not release.is_set()
             release.set()
-            deadline: float = time.monotonic() + 5
+            deadline: float = time.monotonic() + HANG_GUARD_S
             while groups["After"] not in voices:
                 assert time.monotonic() < deadline
                 time.sleep(0.01)

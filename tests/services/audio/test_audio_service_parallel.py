@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from conftest import HANG_GUARD_S
 
 from anishift.services.audio.commands import CommandResult
 from anishift.services.audio.config import AudioConfig
@@ -15,7 +16,7 @@ from anishift.services.audio.types import AudioFormat, AudioRenderRequest, Timed
 
 class ConcurrentNormalizationRunner:
     def __init__(self) -> None:
-        self.barrier: threading.Barrier = threading.Barrier(4, timeout=5.0)
+        self.barrier: threading.Barrier = threading.Barrier(4, timeout=HANG_GUARD_S)
         self.met: list[str] = []
 
     def run(

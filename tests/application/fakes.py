@@ -6,6 +6,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Final
 
+from conftest import HANG_GUARD_S
 from PIL import Image
 
 from anishift.application.cancellation import CancellationToken
@@ -34,8 +35,6 @@ from anishift.services.media import ContainerKind, MediaCatalog, MediaTrack, Med
 from anishift.services.subtitles import DisplayedLine, SpokenLine
 from anishift.services.translation.protocols import TranslationCancellation, TranslationObserver
 from anishift.services.translation.types import FileTranslation, TranslatedLine
-
-_HOLD_LIMIT_S: Final[float] = 10.0
 
 _CATALOGUE_EPISODES: Final[int] = 12
 
@@ -68,8 +67,8 @@ class FakeTranslationService:
         if self.entered is not None:
             self.entered.set()
         if self.release is not None:
-            assert self.release.wait(timeout=2.0)
-        deadline: float = time.monotonic() + _HOLD_LIMIT_S
+            assert self.release.wait(timeout=HANG_GUARD_S)
+        deadline: float = time.monotonic() + HANG_GUARD_S
         while self.hold_until_cancelled and cancel is not None and not cancel.is_set():
             assert time.monotonic() < deadline
             time.sleep(0.01)

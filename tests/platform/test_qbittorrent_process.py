@@ -16,16 +16,14 @@ from typing import Final, cast
 
 import httpx
 import pytest
-from conftest import hidden_window_options
+from conftest import BASE_PYTHON, CLIENT_GUARD_S, hidden_window_options
 from loguru import logger as loguru_logger
 
 from anishift.platform import qbittorrent_process as processes
 from anishift.platform.binaries import Binary, bundled_binary_path, external_bin_root
 from anishift.platform.qbittorrent_process import ManagedQBittorrent
-from anishift.services.torrents import TorrentInfo
 from anishift.services.torrents.errors import TorrentClientError
 
-_TIMEOUT_S: Final[float] = 30.0
 _START_ATTEMPT: Final[str] = "A closed taken-over client was started again"
 
 
@@ -39,6 +37,22 @@ def _encode(value: object) -> bytes:
     if isinstance(value, dict):
         return b"d" + b"".join(_encode(key) + _encode(value[key]) for key in sorted(value)) + b"e"
     raise TypeError(type(value).__name__)
+
+
+def _until(condition: Callable[[], bool]) -> bool:
+    deadline: float = time.monotonic() + CLIENT_GUARD_S
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _holds(path: Path, data: bytes) -> bool:
+    try:
+        return path.read_bytes() == data
+    except FileNotFoundError, PermissionError:
+        return False
 
 
 def _receipt(
@@ -282,7 +296,7 @@ def test_released_hashes_and_a_concurrent_receipt_save_never_block_each_other(tm
                     failures.append("read")
         finally:
             stop.set()
-            writer.join(_TIMEOUT_S)
+            writer.join(CLIENT_GUARD_S)
     assert failures == []
 
 
@@ -364,8 +378,8 @@ def test_a_client_that_survives_termination_still_reports_the_failed_shutdown(
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process termination")
 def test_termination_ends_only_a_process_whose_identity_is_still_owned() -> None:
-    process: subprocess.Popen[bytes] = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)"],
+    process: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603
+        [BASE_PYTHON, "-c", "import time; time.sleep(60)"],
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
@@ -374,12 +388,12 @@ def test_termination_ends_only_a_process_whose_identity_is_still_owned() -> None
         processes._terminate_process(process.pid, lambda seen: False)
         assert process.poll() is None
         processes._terminate_process(process.pid, lambda seen: seen == identity)
-        assert process.wait(timeout=_TIMEOUT_S) == 1
+        assert process.wait(timeout=CLIENT_GUARD_S) == 1
         assert processes._process_identity(process.pid) is None
     finally:
         if process.poll() is None:
             process.kill()
-            process.wait(timeout=_TIMEOUT_S)
+            process.wait(timeout=CLIENT_GUARD_S)
 
 
 def test_an_open_own_window_keeps_ownership_and_blocks_only_the_automatic_close(
@@ -599,7 +613,8 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             monkeypatch.setattr(processes, "_START_TIMEOUT_S", 5.0)
         else:
             occupied.close()
-            monkeypatch.setattr(processes, "_START_TIMEOUT_S", 15.0)
+            monkeypatch.setattr(processes, "_START_TIMEOUT_S", CLIENT_GUARD_S)
+            monkeypatch.setattr(processes, "_REQUEST_TIMEOUT_S", CLIENT_GUARD_S)
         child: subprocess.Popen[bytes] = launch(command, **kwargs, **hidden_window_options())
         children.append(child)
         return child
@@ -611,6 +626,9 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
     parallel: threading.Event = threading.Event()
     release: threading.Event = threading.Event()
     torrents: dict[str, bytes] = {}
+
+    def downloaded() -> bool:
+        return all(_holds(tmp_path / "downloads" / name, data) for name in ("one.bin", "two.bin"))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -632,7 +650,7 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
                 entered.add(name)
                 if {"one.bin", "two.bin"}.issubset(entered):
                     parallel.set()
-            if not release.wait(_TIMEOUT_S):
+            if not release.wait(CLIENT_GUARD_S):
                 self.send_error(503)
                 return
             start: int = 0
@@ -703,20 +721,10 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
                 assert first.preferences()["queueing_enabled"] is False
                 for name in hashes:
                     first.add_torrent(base + name + ".torrent", save_path=tmp_path / "downloads", category="AniShift")
-            assert parallel.wait(_TIMEOUT_S), entered
+            assert parallel.wait(CLIENT_GUARD_S), entered
             release.set()
-            deadline: float = time.monotonic() + _TIMEOUT_S
-            entries: tuple[TorrentInfo, ...] = ()
-            while time.monotonic() < deadline:
-                entries = first.torrents("AniShift")
-                if sum(item.progress == 1.0 for item in entries) == 2 and all(
-                    (tmp_path / "downloads" / name).is_file() for name in ("one.bin", "two.bin")
-                ):
-                    break
-                time.sleep(0.1)
-            assert sum(item.progress == 1.0 for item in entries) == 2, entries
-            assert (tmp_path / "downloads/one.bin").read_bytes() == data
-            assert (tmp_path / "downloads/two.bin").read_bytes() == data
+            assert _until(lambda: sum(item.progress == 1.0 for item in first.torrents("AniShift")) == 2)
+            assert _until(downloaded)
             first.finish_transfers()
             assert first.version() == second.version()
             assert second.torrents("AniShift") == ()
@@ -724,17 +732,14 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             first = ManagedQBittorrent(tmp_path / "first", http=http)
             assert len(first.torrents("AniShift")) == 3
             first.transfer_action(hashes["blocked.bin"], "cancel")
-            deadline = time.monotonic() + _TIMEOUT_S
-            while len(first.torrents("AniShift")) > 2 and time.monotonic() < deadline:
-                time.sleep(0.1)
+            assert _until(lambda: len(first.torrents("AniShift")) == 2)
             completed_hashes: frozenset[str] = frozenset({hashes["one.bin"], hashes["two.bin"]})
             assert first.release_completed(completed_hashes) == completed_hashes
-            assert (tmp_path / "downloads/one.bin").read_bytes() == data
-            assert (tmp_path / "downloads/two.bin").read_bytes() == data
+            assert _until(downloaded)
             first.finish_transfers()
             assert first_child is not None
             assert processes._process_identity(first_child.pid) is None
-            assert first_child.wait(timeout=_TIMEOUT_S) == 0
+            assert first_child.wait(timeout=CLIENT_GUARD_S) == 0
             assert first.release_completed(completed_hashes) == completed_hashes
             assert second.preferences()["save_path"] == second_preferences["save_path"]
             assert second_child is not None
@@ -748,10 +753,10 @@ def test_private_clients_download_concurrently_reconnect_and_stop_independently(
             for child in children:
                 if child is not None and child.poll() is None:
                     child.terminate()
-                    child.wait(timeout=_TIMEOUT_S)
+                    child.wait(timeout=CLIENT_GUARD_S)
             server.shutdown()
             server.server_close()
-            server_thread.join(_TIMEOUT_S)
+            server_thread.join(CLIENT_GUARD_S)
 
 
 def test_prepare_reconnects_a_running_own_client_without_starting_another(

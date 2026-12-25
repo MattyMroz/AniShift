@@ -87,6 +87,8 @@ def test_project_library_keeps_a_recorded_set_moved_or_renamed_inside_ready(tmp_
     target.mkdir(parents=True, exist_ok=True)
     for suffix in (".mkv", ".eac3", ".pl.ass"):
         shutil.move(tmp_path / "ready" / f"{_STEM}{suffix}", target / f"{stem}{suffix}")
+    moved: os.stat_result = (target / f"{stem}.eac3").lstat()
+    assert (moved.st_size, moved.st_mtime_ns) == (state.products[0].size, state.products[0].modified_ns)
 
     sets: tuple[LibrarySet, ...] = _project(state, tmp_path)
 

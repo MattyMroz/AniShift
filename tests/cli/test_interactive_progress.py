@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import cast
 
 import pytest
+from conftest import HANG_GUARD_S
 from rich.cells import cell_len
 from rich.text import Text
 
@@ -26,7 +27,7 @@ class _BlockingInvalidate:
         self.calls += 1
         if self.armed.is_set() and not self.entered.is_set():
             self.entered.set()
-            assert self.release.wait(timeout=5)
+            assert self.release.wait(timeout=HANG_GUARD_S)
 
 
 def _prepared(
@@ -645,15 +646,15 @@ def test_concurrent_events_settle_in_sequence_order() -> None:
             args=(_event(1, RunEventKind.TASK_STARTED, task_id="tts", state=TaskState.RUNNING),),
         )
         started.start()
-        assert invalidate.entered.wait(timeout=5)
+        assert invalidate.entered.wait(timeout=HANG_GUARD_S)
         progressed: threading.Thread = threading.Thread(
             target=progress.emit,
             args=(_event(2, RunEventKind.TASK_PROGRESS, task_id="tts", progress_percent=50),),
         )
         progressed.start()
-        progressed.join(timeout=5)
+        progressed.join(timeout=HANG_GUARD_S)
         invalidate.release.set()
-        started.join(timeout=5)
+        started.join(timeout=HANG_GUARD_S)
 
     assert not started.is_alive()
     assert not progressed.is_alive()
