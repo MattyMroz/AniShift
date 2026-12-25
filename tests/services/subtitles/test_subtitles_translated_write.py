@@ -720,8 +720,8 @@ def test_layout_translated_shrinks_every_part_of_a_sign_by_the_same_scale() -> N
 @pytest.mark.unit
 @pytest.mark.parametrize("kind", ["ass", "srt"])
 def test_layout_translated_reads_markers_over_the_style_the_translator_saw(kind: SubtitleKind) -> None:
-    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=24, primarycolor=Color(255, 255, 0), bold=True)
-    split: SubtitleSplit = _one_line_split(r"-Did you find the key?\N{\c&HFFFFFF&}-Not yet.", style, {"Main"})
+    style: SSAStyle = SSAStyle(fontname="Arial", fontsize=24, primarycolor=Color(255, 255, 0))
+    split: SubtitleSplit = _one_line_split(r"-Did you find the key?\N{\b1}-Not yet.", style, {"Main"})
     laid_out: TranslatedLayout = layout_translated(
         replace(split, kind=kind),
         {0: "– Udało ci się wreszcie znaleźć ten klucz? <s1>– Nie.</s1>"},
@@ -730,7 +730,8 @@ def test_layout_translated_reads_markers_over_the_style_the_translator_saw(kind:
     )
     assert laid_out.subs.events[0].style == "Main (dialog)"
     assert laid_out.subs.styles["Main (dialog)"].primarycolor == Color(255, 255, 255)
-    assert laid_out.subs.events[0].text == r"– Udało ci się wreszcie znaleźć ten klucz?\N{\c&HFFFFFF&}– Nie."
+    assert laid_out.subs.styles["Main (dialog)"].bold
+    assert laid_out.subs.events[0].text == r"– Udało ci się wreszcie znaleźć ten klucz?\N{\b1}– Nie."
 
 
 @pytest.mark.unit
