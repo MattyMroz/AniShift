@@ -6,11 +6,13 @@ import hashlib
 import subprocess
 import tempfile
 import threading
+import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import Final, Literal
 from urllib.parse import urlsplit
@@ -31,6 +33,7 @@ from anishift.utils.logger import get_logger
 from anishift.utils.rich_console import MultiProgressManager, ProgressBarManager
 
 __all__ = [
+    "RETRY_WAITS_S",
     "HashMismatchError",
     "InstallCancelledError",
     "InstallerError",
@@ -57,10 +60,26 @@ ProgressFn = Callable[[int], None]
 # ── Constants ────────────────────────────────────────────────────────────────
 
 _CHUNK_SIZE: Final[int] = 1 << 20
-"""Stream chunk size in bytes (1 MiB)."""
+"""Bytes of a file hashed at once (1 MiB)."""
+
+RETRY_WAITS_S: Final[tuple[float, ...]] = (2.0, 5.0, 15.0)
+"""Waits before the 3 repeats of a broken download; 22 s in total outlast a dropped connection or a busy server."""
 
 _DOWNLOAD_TIMEOUT: Final[float] = 30.0
-"""Per-operation (connect/read/write) HTTP timeout in seconds."""
+"""Per-operation (connect/read/write) HTTP timeout in seconds, and the period :data:`_STALL_BYTES` is counted over."""
+
+_STALL_BYTES: Final[int] = 300_000
+"""Fewest bytes of a live download per period; at this 10 kB/s the largest archive would take over 7 hours."""
+
+_TRANSIENT_ERRORS: Final[tuple[type[httpx.HTTPError], ...]] = (
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.RemoteProtocolError,
+)
+"""Faults of the connection that a repeated download may not meet again."""
+
+_TRANSIENT_REFUSALS: Final[frozenset[int]] = frozenset({HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_MANY_REQUESTS})
+"""Client-error statuses that ask for a repeat; every status from 500 up does too, also the 618 of GitHub's storage."""
 
 _MAX_PARALLEL: Final[int] = 2
 """Maximum resources downloaded at the same time."""
@@ -202,17 +221,75 @@ def _download_httpx(
     progress: ProgressFn | None = None,
     cancel: Callable[[], bool] | None = None,
 ) -> None:
-    """Stream *resource*'s archive to *target* over HTTPS."""
+    """Download *resource*'s archive to *target* over HTTPS, repeating an attempt that a passing fault broke."""
+    for attempt, wait_s in enumerate(RETRY_WAITS_S, start=1):
+        try:
+            _stream_archive(resource, target, progress=progress, cancel=cancel)
+        except httpx.HTTPError as error:
+            if not _is_transient(error):
+                raise
+            logger.warning(
+                "External resource download retry scheduled",
+                resource=resource.name,
+                attempt=attempt,
+                delay_s=wait_s,
+                error_type=type(error).__name__,
+            )
+        else:
+            return
+        _pause(wait_s, cancel)
+    _stream_archive(resource, target, progress=progress, cancel=cancel)
+
+
+def _stream_archive(
+    resource: Resource,
+    target: Path,
+    *,
+    progress: ProgressFn | None,
+    cancel: Callable[[], bool] | None,
+) -> None:
     _raise_if_cancelled(cancel)
     with httpx.stream("GET", resource.source.url, follow_redirects=True, timeout=_DOWNLOAD_TIMEOUT) as response:
         response.raise_for_status()
+        if progress is not None and target.exists():
+            progress(-target.stat().st_size)
         with target.open("wb") as handle:
-            for chunk in response.iter_bytes(_CHUNK_SIZE):
+            for chunk in _live_chunks(response):
                 _raise_if_cancelled(cancel)
                 handle.write(chunk)
                 if progress is not None:
                     progress(len(chunk))
     _raise_if_cancelled(cancel)
+
+
+def _live_chunks(response: httpx.Response) -> Iterator[bytes]:
+    started: float = time.monotonic()
+    received: int = 0
+    for chunk in response.iter_bytes():
+        yield chunk
+        received += len(chunk)
+        elapsed: float = time.monotonic() - started
+        if elapsed < _DOWNLOAD_TIMEOUT:
+            continue
+        if received < _STALL_BYTES:
+            message: str = f"the server sent only {received} bytes in {elapsed:.0f} s"
+            raise httpx.ReadTimeout(message, request=response.request)
+        started += elapsed
+        received = 0
+
+
+def _is_transient(error: httpx.HTTPError) -> bool:
+    if isinstance(error, httpx.HTTPStatusError):
+        status: int = error.response.status_code
+        return status in _TRANSIENT_REFUSALS or status >= HTTPStatus.INTERNAL_SERVER_ERROR
+    return isinstance(error, _TRANSIENT_ERRORS)
+
+
+def _pause(wait_s: float, cancel: Callable[[], bool] | None) -> None:
+    end: float = time.monotonic() + wait_s
+    while (left := end - time.monotonic()) > 0:
+        _raise_if_cancelled(cancel)
+        time.sleep(min(left, _WAIT_POLL_SECONDS))
 
 
 def _raise_if_cancelled(cancel: Callable[[], bool] | None) -> None:
@@ -252,18 +329,7 @@ def _install_resource(
         tmp_dir: Path = Path(tmp)
         suffix: str = Path(urlsplit(resource.source.url).path).suffix or f".{resource.archive}"
         archive: Path = tmp_dir / f"{resource.name}{suffix}"
-        download(resource, archive)
-
-        actual: str = sha256_file(archive)
-        if actual != resource.sha256:
-            raise HashMismatchError(
-                context=ErrorContext(
-                    code=ErrorCode.BINARY_HASH_MISMATCH,
-                    message=f"{resource.name}: sha256 mismatch — corrupt download or stale manifest",
-                    suggestion="Re-run `anishift setup`; if it persists, update external/bin_hashes.json",
-                    details={"expected": resource.sha256, "actual": actual},
-                ),
-            )
+        _download_verified(resource, archive, download)
 
         staged: Path = tmp_dir / "staged"
         extractor: Path | None = _prepare_extractor(resource, dest_root, download)
@@ -275,6 +341,24 @@ def _install_resource(
 
     logger.info("External resource installation completed", resource=resource.name)
     return ResourceResult(resource.name, "installed", "downloaded and verified")
+
+
+def _download_verified(resource: Resource, archive: Path, download: DownloadFn) -> None:
+    download(resource, archive)
+    actual: str = sha256_file(archive)
+    if actual != resource.sha256:
+        logger.warning("External resource checksum differs; downloading once more", resource=resource.name)
+        download(resource, archive)
+        actual = sha256_file(archive)
+    if actual != resource.sha256:
+        raise HashMismatchError(
+            context=ErrorContext(
+                code=ErrorCode.BINARY_HASH_MISMATCH,
+                message=f"{resource.name}: sha256 mismatch — corrupt download or stale manifest",
+                suggestion="Re-run `anishift setup`; if it persists, update external/bin_hashes.json",
+                details={"expected": resource.sha256, "actual": actual},
+            ),
+        )
 
 
 def _prepare_extractor(resource: Resource, dest_root: Path, download: DownloadFn) -> Path | None:
