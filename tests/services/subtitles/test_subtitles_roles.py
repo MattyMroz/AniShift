@@ -96,6 +96,8 @@ def _fates(split: SubtitleSplit, last: int) -> list[str]:
         pytest.param(_line("Editor-Team Berlin ruft an"), (), "spoken", id="compound-starting-like-person"),
         pytest.param(_line("Tłumacz: Jan Nowak", name="Anna"), (), "spoken", id="credit-said-by-known-character"),
         pytest.param(_line("Wejdź na www.example.com"), (), "spoken", id="address-said-in-sentence"),
+        pytest.param(_line("Wejdź na https://example.com i zobacz."), (), "spoken", id="address-inside-sentence"),
+        pytest.param(_line("Napisz na discord.gg/example!"), (), "spoken", id="address-ending-sentence"),
         pytest.param(_line("QC Anna Kowalska", style="Credits"), (), "never", id="credit-in-its-own-style"),
         pytest.param(_line("Edycja: A. Nowak", style="Kartka"), (), "never", id="credit-in-sign-style"),
         pytest.param(_line("Piekarnia", style="Napisy"), (), "pause", id="sign-in-style-named-after-subtitles"),

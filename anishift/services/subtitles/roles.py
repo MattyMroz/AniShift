@@ -161,8 +161,10 @@ _RE_CREDIT: Final[re.Pattern[str]] = re.compile(
 )
 """Start of a subtitle credit: a task and a capital letter, or a ``person``, who may also speak, and only names."""
 
-_RE_ADVERT: Final[re.Pattern[str]] = re.compile(r"https?://|\bdiscord\.gg/|:\s*www\.|\bfree fansub\b", re.I)
-"""Address or notice of a subtitle group; an address inside a sentence may be speech."""
+_RE_ADVERT: Final[re.Pattern[str]] = re.compile(
+    r"(?:^\s*https?://.*|(?:https?://|\bdiscord\.gg/|:\s*www\.)\S*)[^\s.!?…]\s*$|\bfree fansub\b", re.I
+)
+"""Notice of a subtitle group: an address that starts or ends a line without a sentence mark, or its own words."""
 
 _RE_CREDIT_STYLE: Final[re.Pattern[str]] = re.compile(r"credit|\bstaff\b", re.I)
 """Name of a style kept for the authors of the subtitles."""
