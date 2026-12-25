@@ -70,6 +70,7 @@ class FakeMal:
         client_id: str = CLIENT_ID,
     ) -> None:
         self.now: float = NOW
+        self.client_id: str = client_id
         self.sent: list[httpx.Request] = []
         self._respond: Respond = respond
         self.store: MemoryStore = MemoryStore(token or MalToken(ACCESS, REFRESH, NOW + MONTH_S) if signed_in else None)
@@ -78,7 +79,7 @@ class FakeMal:
         )
         self.http: httpx.Client = httpx.Client(transport=self.control, follow_redirects=True)
         self.session: MalSession = MalSession(
-            MalConnection(self.http, self.control), lambda: client_id, self.store, clock=lambda: self.now
+            MalConnection(self.http, self.control), lambda: self.client_id, self.store, clock=lambda: self.now
         )
         self.client: MalClient = MalClient(self.session)
 

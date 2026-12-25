@@ -1887,7 +1887,7 @@ class MalAccount:
                 "mal-page",
                 "1. Otwórz stronę MyAnimeList",
                 _CLIENT_PAGE.removeprefix("https://"),
-                "Kliknij Create ID · App Type: other · nazwa i opis dowolne",
+                "Kliknij Create ID · App Type: other · resztę pól wypełnij dowolnie",
             ),
             AccountRow(
                 "mal-callback",
@@ -1909,6 +1909,11 @@ class MalAccount:
             ),
             AccountRow("mal-logout", "Wyloguj", "", "Zapomina logowanie na tym komputerze"),
         )
+
+    @property
+    def signed_in(self) -> bool:
+        """Whether the resident holds a sign-in made with the present Client ID or an older one."""
+        return self._status is not None and self._status.connection is not ListConnection.SIGNED_OUT
 
     def open_page(self) -> None:
         """Open the page of MyAnimeList on which the owner creates an application."""

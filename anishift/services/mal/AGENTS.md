@@ -4,7 +4,7 @@ Rozmowa z API MyAnimeList v2: logowanie właściciela, odczyt jego list anime i 
 
 ## Składanie
 
-`MalClient(MalSession(MalConnection(http, control), client_id, MalTokenStore(path)))`, gdzie `control` to transport klienta `http`; z niego pochodzi koniec wstrzymania w `MalPausedError.until`.
+`MalClient(MalSession(MalConnection(http, control), client_id, MalTokenStore(path)))`, gdzie `client_id` to funkcja, bo właściciel zmienia go w panelu bez restartu rezydenta, a `control` to transport klienta `http`; z niego pochodzi koniec wstrzymania w `MalPausedError.until`.
 
 ## Reguły
 

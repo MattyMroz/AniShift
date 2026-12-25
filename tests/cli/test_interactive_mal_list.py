@@ -1843,12 +1843,56 @@ def test_a_pasted_client_id_is_stored_and_reaches_the_resident(owner: _Owner, si
     assert "3. Wklej Client ID · brak" in first
     assert "Create ID" in first
 
-    for key in ("down", "down", "enter", "paste:abc123", "enter"):
+    for key in ("down", "down", "enter", "paste:abc123\r\n", "enter"):
         panel.handle_key(key)
 
     assert settings.client_id == "abc123"
     assert "reload_settings" in owner.kinds()
     assert "3. Wklej Client ID · ustawiony" in panel.render(*size).plain
+
+
+def _client_id_field(owner: _Owner, settings: _Settings) -> SettingsController:
+    panel: SettingsController = SettingsController(
+        cast("AppService", settings), lambda: None, resident=cast("ResidentSession", owner)
+    )
+    panel._mal = MalAccount(cast("ResidentSession", owner), panel._mal_changed, has_client_id=lambda: True, run=_now)
+    for entry in ("category:connections", "mal-account", "mal-client"):
+        panel._activate(entry)
+    return panel
+
+
+def test_a_typed_client_id_is_stored_by_enter_only(monkeypatch: pytest.MonkeyPatch, owner: _Owner) -> None:
+    settings: _Settings = _Settings()
+    clock: list[float] = [100.0]
+    monkeypatch.setattr("anishift.cli.interactive.settings.time.monotonic", lambda: clock[0])
+    panel: SettingsController = _client_id_field(owner, settings)
+    panel.handle_key("text:x")
+    clock[0] += 60.0
+    panel.flush_pending()
+    panel.handle_key("escape")
+    panel.close()
+
+    assert settings.client_id == "id"
+    assert "reload_settings" not in owner.kinds()
+
+
+@pytest.mark.parametrize("pasted", ['"abc123"', "abc 123", "Client ID: abc123"])
+def test_a_client_id_with_other_characters_is_refused(owner: _Owner, pasted: str) -> None:
+    settings: _Settings = _Settings()
+    panel: SettingsController = _client_id_field(owner, settings)
+    for key in (f"paste:{pasted}", "enter"):
+        panel.handle_key(key)
+
+    assert settings.client_id == "id"
+    assert "Client ID to same litery i cyfry" in panel.render(120, 30).plain
+
+
+def test_another_client_id_asks_a_signed_in_owner_to_sign_in_again(owner: _Owner) -> None:
+    panel: SettingsController = _client_id_field(owner, _Settings())
+    for key in ("paste:other1", "enter"):
+        panel.handle_key(key)
+
+    assert "zaloguj się ponownie, krok 4" in panel.render(120, 30).plain
 
 
 def test_leaving_the_tab_stops_reading_changes(panel: StateController, owner: _Owner) -> None:

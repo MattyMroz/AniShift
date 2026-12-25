@@ -464,6 +464,7 @@ class _EditorAction(StrEnum):
     SELECT_CUSTOM_MODEL = "select_custom_model"
     UPDATE_SECRET = "update_secret"  # noqa: S105 - operation name, never a credential
     UPDATE_ENVIRONMENT = "update_environment"
+    UPDATE_CLIENT_ID = "update_client_id"
     REMOVE_SECRET = "remove_secret"  # noqa: S105 - operation name, never a credential
     ADD_KEY = "add_key"
     REMOVE_KEY = "remove_key"
@@ -573,6 +574,12 @@ _CONNECTIONS: Final[tuple[_Connection, ...]] = (
 
 _MAL_KEY: Final[str] = "mal-account"
 """Menu key of the MyAnimeList sign-in."""
+
+_CLIENT_ID_SETTING: Final[str] = "mal_client_id"
+"""Setting with the owner's MyAnimeList application."""
+
+_CLIENT_ID_HINT: Final[str] = "Prawy przycisk wkleja · Enter zapisz · Esc anuluj"
+"""Keys of the Client ID field, which stores nothing before Enter."""
 
 _PROFILE_BUSY: Final[_Feedback] = _Feedback(
     "✗ Profil przeglądarki jest w użyciu — zamknij okno ElevenReadera albo poczekaj na koniec nagrywania", "error"
@@ -843,10 +850,11 @@ class SettingsController:
         self._feedback = None
         if editor.kind is _EditorKind.PASSWORD or editor.action in {
             _EditorAction.UPDATE_VOICE,
+            _EditorAction.UPDATE_CLIENT_ID,
             _EditorAction.SELECT_CUSTOM_MODEL,
         }:
-            # A half-typed secret must never reach .env, and half a voice line is not
-            # a voice, so both stay explicit while every other value saves itself.
+            # A half-typed secret or Client ID must never reach .env, and half a voice line is not
+            # a voice, so they stay explicit while every other value saves itself.
             return
         self._schedule_editor_save(editor)
 
@@ -1010,6 +1018,8 @@ class SettingsController:
         self._handle_text_key(editor, key)
 
     def _handle_text_key(self, editor: _Editor, key: str) -> None:
+        if key.startswith("paste:"):
+            key = key.rstrip("\r\n")
         if key.startswith(("text:", "paste:")):
             text: str = key.partition(":")[2]
             if text and not text.isprintable():
@@ -1173,8 +1183,8 @@ class SettingsController:
         self._editor = _Editor(
             title="MYANIMELIST · CLIENT ID",
             kind=_EditorKind.TEXT,
-            action=_EditorAction.UPDATE_ENVIRONMENT,
-            setting_id="mal_client_id",
+            action=_EditorAction.UPDATE_CLIENT_ID,
+            setting_id=_CLIENT_ID_SETTING,
             input=TextInput(self._service.current_settings().mal_client_id, pristine=True),
         )
 
@@ -1752,11 +1762,19 @@ class SettingsController:
             self._editor = None
             self._feedback = None
             return
+        replaced: str = self._service.current_settings().mal_client_id if self._mal_open else ""
         if not self._stores(editor, raw_value):
             return
         self._editor = None
         self._refresh_menu()
-        self._reload_owner_settings()
+        if self._reload_owner_settings() and editor.action is _EditorAction.UPDATE_CLIENT_ID:
+            self._tell_client_id(raw_value.strip(), replaced)
+
+    def _tell_client_id(self, stored: str, replaced: str) -> None:
+        if self._service.current_settings().mal_client_id != stored:
+            self._feedback = _Feedback("Zapisano, ale wygrywa zmienna systemowa ANISHIFT_MAL_CLIENT_ID", "warning")
+        elif stored != replaced and self._mal is not None and self._mal.signed_in:
+            self._feedback = _Feedback("Zapisano nowy Client ID · zaloguj się ponownie, krok 4", "warning")
 
     def _stores(self, editor: _Editor, raw_value: str) -> bool:
         self._feedback = None
@@ -1783,6 +1801,14 @@ class SettingsController:
             _EditorAction.UPDATE_ENVIRONMENT,
         }:
             self._save_setting_editor(editor, raw_value)
+            return
+        if editor.action is _EditorAction.UPDATE_CLIENT_ID:
+            client_id: str = raw_value.strip()
+            if client_id and not (client_id.isascii() and client_id.isalnum()):
+                msg = "The Client ID holds a character MyAnimeList never uses"
+                raise ValueError(msg)
+            if client_id != self._service.current_settings().mal_client_id:
+                self._service.update_environment_setting(_CLIENT_ID_SETTING, client_id)
             return
         if editor.action is _EditorAction.UPDATE_VOICE:
             voices: tuple[CustomVoiceSetting, ...] = self._voices_after_edit(editor, raw_value)
@@ -1829,6 +1855,8 @@ class SettingsController:
             spec: SettingSpec = _required_spec(self._catalog_snapshot().specs, setting_id)
         except AniShiftError, OSError, ValueError:
             return "✗ Nieprawidłowa wartość"
+        if setting_id == _CLIENT_ID_SETTING:
+            return "✗ Client ID to same litery i cyfry"
         if setting_id == _FONT_FILE_SETTING:
             return "✗ Nie można użyć tej czcionki · potrzebny istniejący plik z polskimi literami"
         if spec.minimum is not None and spec.maximum is not None:
@@ -2166,6 +2194,8 @@ class SettingsController:
         hint: str = _INPUT_HINT if not editor.options else _MARK_HINT if _stores_marked(editor) else _SELECT_HINT
         if editor.kind is _EditorKind.MULTI_SELECT:
             hint = _MULTI_SELECT_HINT
+        elif editor.action is _EditorAction.UPDATE_CLIENT_ID:
+            hint = _CLIENT_ID_HINT
         elif editor.kind is _EditorKind.VOICE:
             hint = _VOICE_EDIT_HINT if editor.current_value else _VOICE_HINT
         elif editor.kind is _EditorKind.PASSWORD:
